@@ -1,0 +1,6 @@
+# macOS refuses undefined symbols in a dylib; a Python extension resolves them from the interpreter at load time.
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]

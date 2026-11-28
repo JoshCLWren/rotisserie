@@ -42,6 +42,7 @@ include = [
   "/factory/native/Cargo.toml",
   "/factory/native/Cargo.lock",
   "/factory/native/build_extension.py",
+  "/factory/native/.cargo/config.toml",
   "/factory/native/src",
   "/hatch_build.py",
   "/factory/.github/scripts/factory_provider_registry.py",
@@ -264,6 +265,7 @@ cache-keys = [
   { file = "factory/native/Cargo.toml" },
   { file = "factory/native/Cargo.lock" },
   { file = "factory/native/build_extension.py" },
+  { file = "factory/native/.cargo/config.toml" },
   { file = "factory/native/src/**/*.rs" },
 ]
 
