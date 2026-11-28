@@ -6,11 +6,16 @@ adopter repository, so every test binds the same one.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from rotisserie.factory_console import runtime
 
 FAKE_ADOPTER = "acme/widgets"
+# xdist workers inherit the controller's bound prefix; a fresh process would read it
+# as an operator override and never rebind for --repo.
+os.environ.pop("FACTORY_MARKER_PREFIX", None)
 runtime.bind_repository(FAKE_ADOPTER)
 
 

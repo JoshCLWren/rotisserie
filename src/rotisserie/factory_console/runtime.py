@@ -21,51 +21,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
-RUNTIME_MODULES = (
-    "factory_provider_registry",
-    "factory_worker_slots",
-    "factory_manual_model",
-    "factory_settings",
-    "factory_dispatch_credential_filter",
-    "factory_fleet_switch",
-    "factory_incident",
-    "factory_published_model_catalog",
-    "factory_work_policy",
-    "factory_rotisserie_adopter",
-    "factory_branch_sync",
-    "factory_main_health",
-    "factory_review_policy",
-    "factory_self_heal_rules",
-    "factory_review_exclusion",
-    "factory_self_review_allowance",
-    "factory_label_policy",
-    "factory_adopter",
-    "factory_billing_pool",
-    "factory_turso_usage",
-    "factory_dynamic_outcome",
-    "factory_item_loop",
-    "factory_state_labels",
-    "factory_merge_linkage",
-    "factory_review_findings",
-    "factory_acceptance_criteria",
-    "factory_deps",
-    "factory_ready",
-    "factory_split_plan",
-    "factory_work_policy_base",
-    "factory_issue_intake_guard",
+from rotisserie.factory_console.runtime_manifest import (
+    RUNTIME_DEPENDENCIES as RUNTIME_DEPENDENCIES,
 )
-
-# Every file the wheel must carry, keyed by module name, with its checkout path.
-# The entries after the comprehension are not loaded by name; the modules above import them.
-RUNTIME_SOURCES = {
-    **{name: f"factory/.github/scripts/{name}.py" for name in RUNTIME_MODULES},
-    "factory_work_policy_assignment": "factory/.github/scripts/factory_work_policy_assignment.py",
-    "factory_work_policy_backlog": "factory/.github/scripts/factory_work_policy_backlog.py",
-    "factory_work_policy_candidates": "factory/.github/scripts/factory_work_policy_candidates.py",
-    "factory_acceptance_escalation": "factory/.github/scripts/factory_acceptance_escalation.py",
-    "factory_work_policy_priority": "factory/.github/scripts/factory_work_policy_priority.py",
-    "factory_eligibility": "factory/scripts/factory_eligibility.py",
-}
+from rotisserie.factory_console.runtime_manifest import RUNTIME_MODULES as RUNTIME_MODULES
+from rotisserie.factory_console.runtime_manifest import RUNTIME_SOURCES as RUNTIME_SOURCES
 
 # Factory provider keys that the GitHub dispatch accepts under another name.
 PROVIDER_ALIASES = {"opencode-go": "opencode-free", "opencode-free": "opencode-free"}
@@ -111,17 +71,15 @@ def bind_repository(repository: str) -> None:
 def module(name: str) -> ModuleType:
     if name not in RUNTIME_MODULES:
         raise RuntimeUnavailableError(f"{name} is not a factory runtime module")
+    # The directory stays on sys.path: the runtime modules import siblings inside
+    # function bodies, long after this import returns.
     directory = str(runtime_directory())
-    inserted = directory not in sys.path
-    if inserted:
+    if directory not in sys.path:
         sys.path.insert(0, directory)
     try:
         return importlib.import_module(name)
     except ImportError as exc:  # pragma: no cover - packaging defect
         raise RuntimeUnavailableError(f"factory runtime module {name} failed to load") from exc
-    finally:
-        if inserted:
-            sys.path.remove(directory)
 
 
 @dataclass(frozen=True)

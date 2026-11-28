@@ -38,6 +38,7 @@ from factory_work_policy import (
     producer_worker_from_pr,
 )
 from factory_adopter import MARKER_PREFIX, repository
+from factory_urgent_intake import intake_with_urgent_reserve
 
 DIMENSIONS = ["completion", "eligibility", "ownership", "ranking", "recovery", "review"]
 
@@ -336,8 +337,6 @@ def intake_verdicts(
     envelope = json.loads(completed.stdout)
     if envelope.get("status") != "ok":
         raise ValueError("Rotisserie decision was not successful")
-    from factory_urgent_intake import intake_with_urgent_reserve
-
     return intake_with_urgent_reserve(
         envelope["evidence"]["decisions"]["observations"], issues, prs,
         pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit,

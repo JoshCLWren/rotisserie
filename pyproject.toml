@@ -59,6 +59,67 @@ include = [
   "/factory/.github/scripts/factory_work_policy_backlog.py",
   "/factory/.github/scripts/factory_work_policy_base.py",
   "/factory/.github/scripts/factory_work_policy_candidates.py",
+  "/factory/.github/scripts/factory_urgent_intake.py",
+  "/factory/.github/scripts/classify_fixed_model_patterns.py",
+  "/factory/.github/scripts/factory_crash.py",
+  "/factory/.github/scripts/factory_crash_store.py",
+  "/factory/.github/scripts/factory_discovery.py",
+  "/factory/.github/scripts/factory_duplicate_context.py",
+  "/factory/.github/scripts/factory_forced_model.py",
+  "/factory/.github/scripts/factory_health_cooldown.py",
+  "/factory/.github/scripts/factory_implementation_delivery.py",
+  "/factory/.github/scripts/factory_kilo_catalog.py",
+  "/factory/.github/scripts/factory_lease_owners.py",
+  "/factory/.github/scripts/factory_libsql.py",
+  "/factory/.github/scripts/factory_memory.py",
+  "/factory/.github/scripts/factory_model_attempt_events.py",
+  "/factory/.github/scripts/factory_model_failover.py",
+  "/factory/.github/scripts/factory_model_track_record.py",
+  "/factory/.github/scripts/factory_no_progress_retirement.py",
+  "/factory/.github/scripts/factory_opencode_go.py",
+  "/factory/.github/scripts/factory_post_merge_closure.py",
+  "/factory/.github/scripts/factory_post_merge_closure_github.py",
+  "/factory/.github/scripts/factory_post_merge_closure_policy.py",
+  "/factory/.github/scripts/factory_provider_candidates.py",
+  "/factory/.github/scripts/factory_quota_probe.py",
+  "/factory/.github/scripts/factory_quota_reset.py",
+  "/factory/.github/scripts/factory_runtime_model_select.py",
+  "/factory/.github/scripts/factory_runtime_view.py",
+  "/factory/.github/scripts/factory_self_heal.py",
+  "/factory/.github/scripts/factory_self_heal_actions.py",
+  "/factory/.github/scripts/factory_self_heal_duplicates.py",
+  "/factory/.github/scripts/factory_self_heal_incident.py",
+  "/factory/.github/scripts/factory_self_heal_issue_ready.py",
+  "/factory/.github/scripts/factory_self_heal_loops.py",
+  "/factory/.github/scripts/factory_self_heal_park_retry.py",
+  "/factory/.github/scripts/factory_self_heal_self_review.py",
+  "/factory/.github/scripts/factory_self_heal_split.py",
+  "/factory/.github/scripts/factory_self_heal_state.py",
+  "/factory/.github/scripts/factory_source_budget.py",
+  "/factory/.github/scripts/factory_state_ledger.py",
+  "/factory/.github/scripts/factory_state_ledger_core.py",
+  "/factory/.github/scripts/factory_state_ledger_events.py",
+  "/factory/.github/scripts/factory_state_ledger_external.py",
+  "/factory/.github/scripts/factory_state_ledger_operations.py",
+  "/factory/.github/scripts/factory_state_ledger_slots.py",
+  "/factory/.github/scripts/factory_state_operations.py",
+  "/factory/.github/scripts/factory_state_operations_backoff.py",
+  "/factory/.github/scripts/factory_state_operations_quota.py",
+  "/factory/.github/scripts/factory_state_operations_reliability.py",
+  "/factory/.github/scripts/factory_state_operations_slots.py",
+  "/factory/.github/scripts/factory_track_record_cooldown.py",
+  "/factory/.github/scripts/factory_turso_backoff.py",
+  "/factory/.github/scripts/factory_turso_core.py",
+  "/factory/.github/scripts/factory_turso_cursors.py",
+  "/factory/.github/scripts/factory_turso_events.py",
+  "/factory/.github/scripts/factory_turso_exports.py",
+  "/factory/.github/scripts/factory_turso_external.py",
+  "/factory/.github/scripts/factory_turso_leases.py",
+  "/factory/.github/scripts/factory_turso_loops.py",
+  "/factory/.github/scripts/factory_turso_model_reset.py",
+  "/factory/.github/scripts/factory_turso_operations.py",
+  "/factory/.github/scripts/factory_turso_runtime.py",
+  "/factory/.github/scripts/factory_turso_slots.py",
   "/factory/.github/scripts/factory_issue_intake_guard.py",
   "/factory/.github/scripts/factory_acceptance_escalation.py",
   "/factory/.github/scripts/factory_work_policy_priority.py",
@@ -112,6 +173,67 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_work_policy_backlog.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_backlog.py"
 "factory/.github/scripts/factory_work_policy_base.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_base.py"
 "factory/.github/scripts/factory_work_policy_candidates.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_candidates.py"
+"factory/.github/scripts/factory_urgent_intake.py" = "rotisserie/factory_console/factory_runtime/factory_urgent_intake.py"
+"factory/.github/scripts/classify_fixed_model_patterns.py" = "rotisserie/factory_console/factory_runtime/classify_fixed_model_patterns.py"
+"factory/.github/scripts/factory_crash.py" = "rotisserie/factory_console/factory_runtime/factory_crash.py"
+"factory/.github/scripts/factory_crash_store.py" = "rotisserie/factory_console/factory_runtime/factory_crash_store.py"
+"factory/.github/scripts/factory_discovery.py" = "rotisserie/factory_console/factory_runtime/factory_discovery.py"
+"factory/.github/scripts/factory_duplicate_context.py" = "rotisserie/factory_console/factory_runtime/factory_duplicate_context.py"
+"factory/.github/scripts/factory_forced_model.py" = "rotisserie/factory_console/factory_runtime/factory_forced_model.py"
+"factory/.github/scripts/factory_health_cooldown.py" = "rotisserie/factory_console/factory_runtime/factory_health_cooldown.py"
+"factory/.github/scripts/factory_implementation_delivery.py" = "rotisserie/factory_console/factory_runtime/factory_implementation_delivery.py"
+"factory/.github/scripts/factory_kilo_catalog.py" = "rotisserie/factory_console/factory_runtime/factory_kilo_catalog.py"
+"factory/.github/scripts/factory_lease_owners.py" = "rotisserie/factory_console/factory_runtime/factory_lease_owners.py"
+"factory/.github/scripts/factory_libsql.py" = "rotisserie/factory_console/factory_runtime/factory_libsql.py"
+"factory/.github/scripts/factory_memory.py" = "rotisserie/factory_console/factory_runtime/factory_memory.py"
+"factory/.github/scripts/factory_model_attempt_events.py" = "rotisserie/factory_console/factory_runtime/factory_model_attempt_events.py"
+"factory/.github/scripts/factory_model_failover.py" = "rotisserie/factory_console/factory_runtime/factory_model_failover.py"
+"factory/.github/scripts/factory_model_track_record.py" = "rotisserie/factory_console/factory_runtime/factory_model_track_record.py"
+"factory/.github/scripts/factory_no_progress_retirement.py" = "rotisserie/factory_console/factory_runtime/factory_no_progress_retirement.py"
+"factory/.github/scripts/factory_opencode_go.py" = "rotisserie/factory_console/factory_runtime/factory_opencode_go.py"
+"factory/.github/scripts/factory_post_merge_closure.py" = "rotisserie/factory_console/factory_runtime/factory_post_merge_closure.py"
+"factory/.github/scripts/factory_post_merge_closure_github.py" = "rotisserie/factory_console/factory_runtime/factory_post_merge_closure_github.py"
+"factory/.github/scripts/factory_post_merge_closure_policy.py" = "rotisserie/factory_console/factory_runtime/factory_post_merge_closure_policy.py"
+"factory/.github/scripts/factory_provider_candidates.py" = "rotisserie/factory_console/factory_runtime/factory_provider_candidates.py"
+"factory/.github/scripts/factory_quota_probe.py" = "rotisserie/factory_console/factory_runtime/factory_quota_probe.py"
+"factory/.github/scripts/factory_quota_reset.py" = "rotisserie/factory_console/factory_runtime/factory_quota_reset.py"
+"factory/.github/scripts/factory_runtime_model_select.py" = "rotisserie/factory_console/factory_runtime/factory_runtime_model_select.py"
+"factory/.github/scripts/factory_runtime_view.py" = "rotisserie/factory_console/factory_runtime/factory_runtime_view.py"
+"factory/.github/scripts/factory_self_heal.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal.py"
+"factory/.github/scripts/factory_self_heal_actions.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_actions.py"
+"factory/.github/scripts/factory_self_heal_duplicates.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_duplicates.py"
+"factory/.github/scripts/factory_self_heal_incident.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_incident.py"
+"factory/.github/scripts/factory_self_heal_issue_ready.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_issue_ready.py"
+"factory/.github/scripts/factory_self_heal_loops.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_loops.py"
+"factory/.github/scripts/factory_self_heal_park_retry.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_park_retry.py"
+"factory/.github/scripts/factory_self_heal_self_review.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_self_review.py"
+"factory/.github/scripts/factory_self_heal_split.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_split.py"
+"factory/.github/scripts/factory_self_heal_state.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_state.py"
+"factory/.github/scripts/factory_source_budget.py" = "rotisserie/factory_console/factory_runtime/factory_source_budget.py"
+"factory/.github/scripts/factory_state_ledger.py" = "rotisserie/factory_console/factory_runtime/factory_state_ledger.py"
+"factory/.github/scripts/factory_state_ledger_core.py" = "rotisserie/factory_console/factory_runtime/factory_state_ledger_core.py"
+"factory/.github/scripts/factory_state_ledger_events.py" = "rotisserie/factory_console/factory_runtime/factory_state_ledger_events.py"
+"factory/.github/scripts/factory_state_ledger_external.py" = "rotisserie/factory_console/factory_runtime/factory_state_ledger_external.py"
+"factory/.github/scripts/factory_state_ledger_operations.py" = "rotisserie/factory_console/factory_runtime/factory_state_ledger_operations.py"
+"factory/.github/scripts/factory_state_ledger_slots.py" = "rotisserie/factory_console/factory_runtime/factory_state_ledger_slots.py"
+"factory/.github/scripts/factory_state_operations.py" = "rotisserie/factory_console/factory_runtime/factory_state_operations.py"
+"factory/.github/scripts/factory_state_operations_backoff.py" = "rotisserie/factory_console/factory_runtime/factory_state_operations_backoff.py"
+"factory/.github/scripts/factory_state_operations_quota.py" = "rotisserie/factory_console/factory_runtime/factory_state_operations_quota.py"
+"factory/.github/scripts/factory_state_operations_reliability.py" = "rotisserie/factory_console/factory_runtime/factory_state_operations_reliability.py"
+"factory/.github/scripts/factory_state_operations_slots.py" = "rotisserie/factory_console/factory_runtime/factory_state_operations_slots.py"
+"factory/.github/scripts/factory_track_record_cooldown.py" = "rotisserie/factory_console/factory_runtime/factory_track_record_cooldown.py"
+"factory/.github/scripts/factory_turso_backoff.py" = "rotisserie/factory_console/factory_runtime/factory_turso_backoff.py"
+"factory/.github/scripts/factory_turso_core.py" = "rotisserie/factory_console/factory_runtime/factory_turso_core.py"
+"factory/.github/scripts/factory_turso_cursors.py" = "rotisserie/factory_console/factory_runtime/factory_turso_cursors.py"
+"factory/.github/scripts/factory_turso_events.py" = "rotisserie/factory_console/factory_runtime/factory_turso_events.py"
+"factory/.github/scripts/factory_turso_exports.py" = "rotisserie/factory_console/factory_runtime/factory_turso_exports.py"
+"factory/.github/scripts/factory_turso_external.py" = "rotisserie/factory_console/factory_runtime/factory_turso_external.py"
+"factory/.github/scripts/factory_turso_leases.py" = "rotisserie/factory_console/factory_runtime/factory_turso_leases.py"
+"factory/.github/scripts/factory_turso_loops.py" = "rotisserie/factory_console/factory_runtime/factory_turso_loops.py"
+"factory/.github/scripts/factory_turso_model_reset.py" = "rotisserie/factory_console/factory_runtime/factory_turso_model_reset.py"
+"factory/.github/scripts/factory_turso_operations.py" = "rotisserie/factory_console/factory_runtime/factory_turso_operations.py"
+"factory/.github/scripts/factory_turso_runtime.py" = "rotisserie/factory_console/factory_runtime/factory_turso_runtime.py"
+"factory/.github/scripts/factory_turso_slots.py" = "rotisserie/factory_console/factory_runtime/factory_turso_slots.py"
 "factory/.github/scripts/factory_issue_intake_guard.py" = "rotisserie/factory_console/factory_runtime/factory_issue_intake_guard.py"
 "factory/.github/scripts/factory_acceptance_escalation.py" = "rotisserie/factory_console/factory_runtime/factory_acceptance_escalation.py"
 "factory/.github/scripts/factory_work_policy_priority.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_priority.py"
