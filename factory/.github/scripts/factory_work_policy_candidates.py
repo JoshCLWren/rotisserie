@@ -124,7 +124,10 @@ def pr_is_static_candidate(
     # Cursor/fix delivery PRs are admitted so they can finish through review.
     if not is_factory_managed_pr(pr):
         return False
-    if labels & BLOCKED_LABELS or 'factory:ready' in labels:
+    if labels & BLOCKED_LABELS:
+        return False
+    # A confirmed conflict needs a repair worker even while main CI blocks merges.
+    if 'factory:ready' in labels and not pr_is_conflicted(pr):
         return False
     if not item_is_unowned(labels):
         return False
