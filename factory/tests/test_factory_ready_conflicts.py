@@ -3,8 +3,42 @@ from __future__ import annotations
 
 import pytest
 
-from test_factory_work_policy import policy, pr_fixture
-from test_factory_work_controller import controller
+import importlib.util
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import factory_work_policy as policy
+
+
+@pytest.fixture
+def controller(monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "factory_work_controller_ready_conflicts", SCRIPTS / "factory-work-controller.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def pr_fixture(*, number, issue, labels, mergeable, merge_state):
+    return {
+        "number": number,
+        "state": "OPEN",
+        "isDraft": False,
+        "labels": [{"name": label} for label in labels],
+        "headRefName": f"factory/18-{issue}-nvidia",
+        "headRefOid": "a" * 40,
+        "body": "Worker: opencode-free-model-factory-18",
+        "createdAt": "2026-08-16T01:00:00Z",
+        "mergeable": mergeable,
+        "mergeStateStatus": merge_state,
+    }
 
 
 @pytest.mark.parametrize("mergeable,merge_state,expected", [
