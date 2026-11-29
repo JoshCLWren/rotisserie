@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import quote
 from factory_adopter import MARKER_PREFIX
 import factory_crash
+import factory_issue_pr_guard as guard
 
 PREFIX = "factory/work-checkpoints/"
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -223,8 +224,7 @@ def incorporated(repo: str, saved: dict, destination: str) -> bool:
 
 def recovery_prs(repo: str, branch_name: str) -> list[dict]:
     """Find draft handoff PRs by the exact same-repository head branch."""
-    owner = repo.split("/", 1)[0]
-    branch = quote(f"{owner}:{branch_name}", safe="")
+    branch = quote(f"{repo.split('/', 1)[0]}:{branch_name}", safe="")
     return pages(f"repos/{repo}/pulls?state=all&head={branch}")
 
 
@@ -522,6 +522,8 @@ def publish(repo: str, run_id: str, *, cleanup: bool = False, source_ended: bool
             if run.get("status") != "completed" and not check_write(
                     repo, run_id, saved["mode"], saved["number"], saved["worker"]):
                 raise RuntimeError("Source assignment no longer owns this persisted work")
+            if rival := guard.rival_pr(repo, issue["number"], saved["branch"], pages):
+                return guard.skipped(rival)
             pr = api(f"repos/{repo}/pulls", "POST", title=issue["title"],
                      head=saved["branch"], base="main", body=work_body(issue, saved, run, run_id),
                      draft=False)
@@ -606,11 +608,9 @@ def record_delivery(repo: str, run_id: str, saved: dict, delivered_pr: int) -> d
 def enrich_outcome(path: Path, result: dict) -> None:
     """Add verified persistence without rewriting the worker's failing outcome."""
     outcome = json.loads(path.read_text())
-    outcome["checkpoint_saved"] = result.get("saved", False)
-    outcome["checkpoint_published"] = result.get("published", False)
-    outcome["checkpoint_validated"] = result.get("validated", False)
-    outcome["work_pr"] = result.get("work_pr", "")
-    outcome["recovery_pr"] = result.get("work_pr", "")
+    outcome.update({f"checkpoint_{key}": result.get(key, False)
+                    for key in ("saved", "published", "validated")})
+    outcome["work_pr"] = outcome["recovery_pr"] = result.get("work_pr", "")
     outcome["checkpoint_sha"] = result.get("checkpoint_sha", "")
     path.write_text(json.dumps(outcome) + "\n")
 
