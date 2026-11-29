@@ -163,7 +163,8 @@ def _trusted_body(repo: str, number: int, body: str) -> bool:
         login = str(actor.get("login") or "").lower()
         return (
             actor.get("__typename") == "User" and login == owner.lower()
-            or actor.get("__typename") == "Bot" and login in {"github-actions", "github-actions[bot]"}
+            or (actor.get("__typename") == "Bot" and login in {"github-actions", "github-actions[bot]"}
+                and not re.search(r"(?im)^\s*<!--\s*\S*-factory-split-child-v1:", body))
         )
     except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):
         return False
@@ -219,6 +220,19 @@ def _note(api: Any, number: int, claim: str, status: str, detail: str) -> None:
         return
     api(f"issues/{number}/comments", "--method", "POST",
         payload={"body": f"{marker}\nEvidence-only verification: **{status}**. {detail}"})
+
+
+def _report(scope: dict[str, Any], detail: dict[str, Any]) -> str:
+    """Publish actual, bounded evidence without printing search literals or source blobs."""
+    lines = [detail["reason"], f"Main revision: `{scope['head']}`.",
+             f"Issue body digest: `{scope['issue_digest']}`."]
+    prior = detail.get("prior_delivery")
+    if prior:
+        lines.append(f"Prior delivery: PR #{prior['pr']}, merge `{prior['merge_revision']}`; "
+                     f"ancestor of verified revision: {prior['ancestor']}.")
+    for item in detail["observations"]:
+        lines.append(f"- {item['criterion']}: {item['result']} ({item['environment']}): {item['evidence']}")
+    return "\n\n".join(lines)
 
 
 def _runtime_event(repo: str, scope: dict[str, Any], terminal: dict[str, Any]) -> None:
@@ -381,7 +395,7 @@ def execute(repo: str, assignment: dict[str, Any], worker: str, run: str, api: A
             })
         elif any(authorized.get(key) != value for key, value in detail.items()):
             raise RuntimeError("verification observations conflict with prior authorization")
-        _note(api, number, scope["claim_id"], "authorized", decision.reason)
+        _note(api, number, scope["claim_id"], "authorized", _report(scope, detail))
         final, _ = _current(repo, scope, api)
         if decide(final, observations, prior_delivery=prior).status != "verified":
             raise RuntimeError("verification authorization changed before closure")
@@ -394,8 +408,9 @@ def execute(repo: str, assignment: dict[str, Any], worker: str, run: str, api: A
     terminal = _record(repo, scope, "outcome", detail)
     if decision.status != "verified":
         row = api(f"issues/{number}")
-        if _owned(row, scope) and row.get("state") == "open" and _live_lease(repo, scope):
-            _note(api, number, scope["claim_id"], decision.status, decision.reason)
+        if (_owned(row, scope) and row.get("state") == "open" and _live_lease(repo, scope)
+                and not _human_controlled(number, str(row.get("body") or ""), _labels(row))):
+            _note(api, number, scope["claim_id"], decision.status, _report(scope, detail))
     _finish(repo, scope, terminal, api)
     return terminal
 

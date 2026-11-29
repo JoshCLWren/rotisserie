@@ -11,6 +11,11 @@ The issue contract must be authored or last edited by the repository owner
 or trusted Actions controller, with explicit `## Acceptance criteria` and
 `## Verification checks` sections. The latter is a JSON object containing
 one to thirty checks, covering every criterion in order (A1, A2, ...).
+Model-generated split bodies are not closure authority: a split child must
+have an owner-authored or owner-edited contract. Existing prose-only
+acceptance tickets need structured checks before they can be completed; they
+are never silently treated as successful. The issue receives the revision,
+prior delivery provenance, and actual per-criterion evidence before closure.
 For example, a previously merged caller migration can be verified with:
 
 ```json

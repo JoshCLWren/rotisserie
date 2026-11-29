@@ -12,7 +12,7 @@ import pytest
 import factory_state_ledger as ledger
 import factory_verification_contract as checks
 import factory_verification_controller as controller
-from factory_work_policy_candidates import body_depends_on_unresolved
+from factory_work_policy_candidates import body_depends_on_unresolved, build_candidates
 from tests import turso_support as support
 
 ISSUE = 5955
@@ -145,7 +145,12 @@ def execute(env, assignment, run="900"):
 
 def dependent_blocked(host):
     open_issues = {ISSUE, DEPENDENT} if host.row["state"] == "open" else {DEPENDENT}
-    return body_depends_on_unresolved("Depends on #5955", open_issues)
+    dependent = {"number": DEPENDENT, "title": "Dependent", "state": "OPEN",
+                 "body": "Depends on #5955", "labels": [{"name": "factory"}, {"name": "factory:unowned"}]}
+    rows = [dependent] + ([host.row] if ISSUE in open_issues else [])
+    blocked = body_depends_on_unresolved(dependent["body"], open_issues)
+    assert (DEPENDENT not in {c.number for c in build_candidates(rows, [])}) == blocked
+    return blocked
 
 
 def test_verified_child_closes_without_code_or_pr_and_releases_dependent(env):
@@ -157,6 +162,10 @@ def test_verified_child_closes_without_code_or_pr_and_releases_dependent(env):
     assert result["status"] == "verified"
     assert result["prior_delivery"]["merge_revision"] == host.merge
     assert len(result["observations"]) == 2
+    comment = host.comments[0]["body"]
+    assert host.head in comment and host.merge in comment
+    assert "git grep absent" in comment and "no match" in comment
+    assert "Actions run 101 job 102" in comment
     assert not dependent_blocked(host) and host.close_calls == 1
     assert host.labels() == {"factory", "ralph-status:done"}
     assert git("status", "--porcelain") == "" and git("rev-parse", "HEAD") == host.head
@@ -258,3 +267,27 @@ def test_contract_cannot_execute_shell_or_accept_duplicate_json_fields():
         checks.plan(invalid)
     with pytest.raises(checks.ContractError):
         checks.plan(body().replace('"prior_pr": 5939', '"prior_pr": 5939, "prior_pr": 9999'))
+
+
+@pytest.mark.parametrize("actor_type,login,edited,split,expected", [
+    ("User", "owner", False, True, True),
+    ("User", "owner", True, True, True),
+    ("Bot", "github-actions", False, True, False),
+    ("Bot", "github-actions", False, False, True),
+    ("Bot", "worker-app", True, False, False),
+    ("User", "other", True, True, False),
+])
+def test_contract_authority_is_live_and_split_model_cannot_authorize_closure(
+    monkeypatch, actor_type, login, edited, split, expected,
+):
+    value = body() if split else body().split("\\n", 1)[-1]
+    if not split:
+        value = value.replace("<!-- example-factory-split-child-v1:parent-5718:index-3 -->", "")
+    actor = {"__typename": actor_type, "login": login}
+    node = {"number": ISSUE, "body": value, "author": actor,
+            "editor": actor if edited else None, "lastEditedAt": "2026-11-29T00:00:00Z" if edited else None}
+    monkeypatch.setattr(controller.closure, "_run_gh", lambda *_: json.dumps(
+        {"data": {"repository": {"issue": node}}}
+    ))
+    assert controller._trusted_body("owner/repo", ISSUE, value) is expected
+    assert not controller._trusted_body("owner/repo", ISSUE, value + "changed")

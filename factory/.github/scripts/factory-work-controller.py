@@ -2437,11 +2437,11 @@ def dispatch_next(
                     break
             continue
         try:
+            assignment = assignment_context(candidate, worker) | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})
             run_gh([
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
                 '--ref', 'main', '-f', f'worker={worker}',
-                '-f', 'assignment=' + json.dumps(
-                    assignment_context(candidate, worker) | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})),
+                '-f', 'assignment=' + json.dumps(assignment),
                 '-f', f'model={model}', '-f', f'provider={source}',
             ])
         except RuntimeError:
@@ -2451,7 +2451,7 @@ def dispatch_next(
             raise RuntimeError('Could not confirm worker dispatch. Inspect Actions before retrying.') from None
         factory_active_workers.note_dispatched(REPO, worker)
         if candidate.kind == 'issue':
-            chosen_action: str | None = 'split' if force_slot and action == 'split' else 'implement'
+            chosen_action: str | None = str(assignment.get('action') or 'implement')
         elif force_slot and target_spec and action != 'advance':
             chosen_action = action
         elif force_slot:

@@ -133,7 +133,10 @@ def literal_check(item: dict[str, Any], head: str) -> tuple[str, str, str]:
         return "unavailable", "checkout", "git grep failed"
     matches = found.returncode == 0
     passed = matches == (item["kind"] == "contains")
-    return ("pass" if passed else "fail"), "checkout", "literal source check on " + ", ".join(paths)
+    return ("pass" if passed else "fail"), "checkout", (
+        f"git grep {item['kind']} on {head}: {'match' if matches else 'no match'}; "
+        f"literal SHA256 {digest(item['text'])}; paths: " + ", ".join(paths)
+    )
 
 
 def ci_check(api: Any, repo: str, item: dict[str, Any], head: str) -> tuple[str, str, str]:
