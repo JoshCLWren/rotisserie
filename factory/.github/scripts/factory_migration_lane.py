@@ -239,12 +239,18 @@ def ensure_wait_label() -> None:
     run_gh(["api", f"repos/{REPO}/labels/{WAIT_LABEL}"])
 
 
+@__import__("functools").cache
 def open_pull_requests() -> list[dict[str, Any]]:
     from factory_discovery import discovered_pull_requests
 
     return discovered_pull_requests(REPO, lambda: flatten_pages(gh_json(
         ["api", "--paginate", "--slurp", f"repos/{REPO}/pulls?state=open&per_page=100"]
     )))
+
+
+def waiting_issues() -> list[dict[str, Any]]:
+    query = f"repos/{REPO}/issues?state=open&labels={WAIT_LABEL}&per_page=100"
+    return flatten_pages(gh_json(["api", "--paginate", "--slurp", query]))
 
 
 def pr_changed_files(pr_number: int) -> list[dict[str, Any]]:
@@ -437,6 +443,13 @@ def reconcile(*, dry_run: bool = False) -> dict[str, Any]:
         for number in (*release, *stale):
             release_pr(by_number[number])
 
+    from factory_migration_lane_orphans import release_orphaned_waits
+
+    stranded = waiting_issues()
+    orphans = release_orphaned_waits(
+        waiting_issues=stranded, open_prs=open_pull_requests() if stranded else [],
+        replace_labels=replace_labels, dry_run=dry_run,
+    )
     freed = {*release, *stale}
     waiting = sorted(
         {*(pr.number for pr in migration_prs if pr.is_waiting and pr.number not in freed), *park}
@@ -448,6 +461,7 @@ def reconcile(*, dry_run: bool = False) -> dict[str, Any]:
         "parked": list(park),
         "released": release[0] if len(release) == 1 else (list(release) or None),
         "stale_released": list(stale),
+        "orphans_released": orphans,
         "waiting": waiting,
         "dry_run": dry_run,
     }

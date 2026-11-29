@@ -24,6 +24,7 @@ def load_lane() -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    module.waiting_issues = lambda: []
     return module
 
 
@@ -401,8 +402,22 @@ def test_read_only_migration_sweep_does_not_probe_label_or_change_ownership(monk
     monkeypatch.setattr(module, "replace_labels", lambda *_: pytest.fail("no lane work: no labels"))
     assert module.reconcile() == {
         "holder": None, "lanes": {}, "parked": [], "released": None, "stale_released": [],
-        "waiting": [], "dry_run": False,
+        "orphans_released": [], "waiting": [], "dry_run": False,
     }
+
+
+def test_reconcile_requeues_an_issue_whose_waiting_pr_closed(monkeypatch: MonkeyPatch) -> None:
+    module = load_lane()
+    writes: dict[int, set[str]] = {}
+    stranded = {"number": 3677, "labels": [{"name": "factory:migration-wait"},
+                                           {"name": "factory:unowned"}]}
+    monkeypatch.setattr(module, "current_migration_prs", lambda: [])
+    monkeypatch.setattr(module, "waiting_issues", lambda: [stranded])
+    monkeypatch.setattr(module, "open_pull_requests", lambda: [])
+    monkeypatch.setattr(module, "replace_labels", lambda n, labels: writes.__setitem__(n, labels))
+
+    assert module.reconcile()["orphans_released"] == [3677]
+    assert writes == {3677: {"factory", "factory:unowned", "ralph-status:pending"}}
 
 
 
