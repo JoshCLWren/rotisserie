@@ -71,15 +71,22 @@ def test_pr_event_reads_only_the_pr_and_its_linked_issue(controller, monkeypatch
     assert calls == [('pr', 42), ('issue', 41)]
 
 
-def test_targeted_issue_snapshot_reads_only_the_target(controller, monkeypatch):
+def test_targeted_intake_uses_the_repository_issue_snapshot(controller, monkeypatch, tmp_path):
     monkeypatch.setenv('FACTORY_DISCOVERY_TARGET', 'issue:77')
-    rows = {77: {'number': 77, 'state': 'open', 'body': 'Product fix',
-                 'labels': [{'name': 'factory:unowned'}]}}
-    monkeypatch.setattr(controller, 'target_json', lambda n: rows[n])
-    monkeypatch.setattr(controller, 'gh_json', lambda *_: pytest.fail('global inventory discovery'))
+    monkeypatch.setenv('FACTORY_DISCOVERY_DIR', str(tmp_path))
+    rows = [
+        {'number': n, 'state': 'OPEN', 'body': 'Product fix',
+         'labels': ['factory', 'factory:unowned', 'bug', 'user-reported']}
+        for n in (76, 77)
+    ]
+    monkeypatch.setattr(controller, 'gh_json', lambda args: rows if args[:2] == ['issue', 'list'] else pytest.fail(args))
     selected = controller.list_issues()
-    assert [row['number'] for row in selected] == [77]
-    assert [(c.kind, c.number) for c in controller.build_candidates(selected, [])] == [('issue', 77)]
+    assert selected == rows
+    backlog = [{'number': 90, 'labels': ['factory', 'factory:unowned', 'factory:review']}]
+    ranked = controller.build_candidates(selected, backlog, review_backlog_limit=1)
+    assert [(c.number, c.urgent_reserve_targets) for c in ranked if c.kind == 'issue'] == [
+        (76, (76, 77)),
+    ]
 
 
 def test_worker_ownership_check_is_independent_of_narrow_candidate_view(controller, monkeypatch):

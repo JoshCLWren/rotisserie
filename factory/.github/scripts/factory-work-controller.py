@@ -92,17 +92,10 @@ def gh_json(args: list[str], *, input_json: object | None = None) -> object | No
 
 def list_issues() -> list[dict[str, Any]]:
     """Read one run-local discovery inventory; authorization stays live."""
-    hint = os.environ.get('FACTORY_DISCOVERY_TARGET', '')
-    if re.fullmatch(r'(issue|pr):[1-9][0-9]*', hint):
-        kind, raw_number = hint.split(':')
-        number = int(raw_number)
-        rows: list[dict[str, Any]] = []
-        if kind == 'pr':
-            pr = list_prs()[0]
-            number = linked_issue_from_pr(pr)
-        if number is not None:
-            rows.append(canonical_target('issue', target_json(number)))
-        return rows
+    # A targeted issue still competes for the repo-wide intake reserve.
+    if re.fullmatch(r'pr:[1-9][0-9]*', os.environ.get('FACTORY_DISCOVERY_TARGET', '')):
+        number = linked_issue_from_pr(list_prs()[0])
+        return [canonical_target('issue', target_json(number))] if number is not None else []
     return discover(REPO, 'issue', lambda: cast(list[dict[str, Any]], gh_json([
         'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', '1000',
         '--json', 'number,title,body,labels,createdAt,updatedAt',
@@ -542,19 +535,19 @@ def assign_candidate(
     if worker_has_active_lease(worker):
         return trace.skip(candidate.number, f'Factory {worker} already owns a GitHub target')
 
-    # Acquire one atomic worker + issue/PR reservation before mutating GitHub.
-    # GitHub live checks remain required; a store conflict never grants a claim.
+    # Fence the target and any urgent overflow in the same transaction.
     try:
         claim_token = acquire_lease(
             REPO, worker, numbers, FIXED_LEASE_TTL_SECONDS,
             external_wip_seen=EXTERNAL_WIP_SEEN if candidate.kind == 'issue' else None,
+            urgent_reserve_targets=candidate.urgent_reserve_targets,
         )
     except Exception as exc:
         if type(exc).__name__ not in ('ClaimsPaused', 'StoreBlocked'):
             raise RuntimeError(f'factory store unavailable during assignment ({type(exc).__name__})') from exc
         return trace.skip(candidate.number, f'new claims paused: {exc}')
     if claim_token is None:
-        return trace.skip(candidate.number, trace.store_conflict(REPO, worker, numbers))
+        return trace.skip(candidate.number, trace.store_conflict(REPO, worker, numbers, urgent=bool(candidate.urgent_reserve_targets)))
 
     def release_verified_claims(claimed_numbers: list[int]) -> None:
         """Release only labels this worker can still prove it owns."""
@@ -1541,6 +1534,8 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
             assigned = assign_candidate(candidate, worker)
         if assigned and (not operator_force or factory_dispatch_holds.released(REPO, candidate, prs)):
             reason = ' conflict-repair' if candidate.conflicted else ''
+            if candidate.urgent_reserve_targets:
+                reason += ' urgent-reserve'
             print(f'[factory-controller] assigned {candidate.kind} #{candidate.number} lane={candidate.lane} priority={candidate.priority}{reason} to Factory {worker}', file=sys.stderr)
             if action is not None:
                 log_completion_result(candidate, canonical_candidates, worker, action)

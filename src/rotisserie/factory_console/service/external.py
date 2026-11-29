@@ -202,6 +202,7 @@ def reserve_next(
         wip_limit=chosen.capacity["wip_limit"],
         offer_at=snapshot.generated_at,
         wip_exempt=_bypasses_wip(github, chosen),
+        urgent_reserve_targets=chosen.urgent_reserve_targets,
     )
     if outcome.get("status") != "reserved":
         return outcome

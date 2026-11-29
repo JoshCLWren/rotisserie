@@ -243,6 +243,10 @@ def build_candidates(
     candidates: list[Candidate] = []
     overflow: list[Candidate] = []
     reserve = review_backlog_full and urgent_reserve_available(issues, prs)
+    urgent_targets = tuple(sorted(
+        int(issue['number']) for issue in issues
+        if int(issue['number']) in open_numbers and needs_urgent_reserve(issue)
+    )) if reserve else ()
     for issue in issues:
         number = int(issue['number'])
         in_incident = number in incident_issues
@@ -281,6 +285,7 @@ def build_candidates(
                 stage=stage_of(labels),
                 override=OVERRIDE_LABEL in labels,
                 incident=in_incident,
+                urgent_reserve_targets=urgent_targets if use_reserve else (),
             )
         )
     if overflow:

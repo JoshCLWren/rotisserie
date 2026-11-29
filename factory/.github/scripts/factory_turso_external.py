@@ -50,6 +50,7 @@ def reserve_external(
     wip_limit: int,
     offer_at: str,
     wip_exempt: bool = False,
+    urgent_reserve_targets: tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """Atomically fence one external claim on the factory's target keys."""
     numbers = _external_request(repo, actor, client, numbers)
@@ -76,15 +77,18 @@ def reserve_external(
     anchor = _external_key(repo, token)
     marks, key_params = placeholders("tk", keys)
     capacity = action == "implement" and not wip_exempt
+    urgent_sql, urgent_params = core.urgent_reserve_guard(repo, urgent_reserve_targets, numbers)
     guard = (
         f"NOT EXISTS (SELECT 1 FROM factory_lease WHERE lease_key IN ({marks})"
         " AND (expires_at > unixepoch() OR external = 1))"
         " AND (:capacity = 0 OR :observed"
         " + (SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external' AND wip = 1)"
         " + (SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'worker'"
-        " AND expires_at > unixepoch() AND acquired_at > :offer - 300) < :limit)",
+        " AND expires_at > unixepoch() AND acquired_at > :offer - 300) < :limit)"
+        f" AND {urgent_sql}",
         {
             **key_params,
+            **urgent_params,
             "capacity": int(capacity),
             "observed": observed_wip,
             "offer": int(offered.timestamp()),
@@ -105,6 +109,8 @@ def reserve_external(
         "offer_at": offer_at,
     }
     detail = {k: claim[k] for k in ("actor", "client", "target", "action", "head", "offer_at")}
+    if urgent_reserve_targets:
+        detail["urgent_reserve"] = True
     common = {
         "repo": repo,
         "token": token,
@@ -148,7 +154,8 @@ def reserve_external(
                 "targets": sorted(str(r["lease_key"]) for r in held),
                 "retry": "refresh_frontier",
             }
-        return {"status": "conflict", "reason": "wip_capacity_changed", "retry": "refresh_frontier"}
+        reason = "wip_capacity_or_urgent_reserve_changed" if urgent_reserve_targets else "wip_capacity_changed"
+        return {"status": "conflict", "reason": reason, "retry": "refresh_frontier"}
     return {
         "status": "reserved",
         "claim_id": token,

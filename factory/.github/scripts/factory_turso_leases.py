@@ -60,6 +60,7 @@ def claim_statements(
     external_wip_seen: int | None,
     cap: int | None,
     slot: tuple[str, int, bool] | None = None,
+    urgent_reserve_targets: tuple[int, ...] = (),
 ) -> list[core.Statement]:
     """The acquisition batch: anchor worker row, then targets, reservation and event."""
     worker_key = _keys(repo, worker, [])[0]
@@ -81,15 +82,18 @@ def claim_statements(
         )
         slot_params = {"distinct": int(distinct), "slot_number": number}
     free_sql, free_params = core.free_keys_guard(held)
+    urgent_sql, urgent_params = core.urgent_reserve_guard(repo, urgent_reserve_targets, targets)
     guard = (
         f"{free_sql} AND {DAILY_CAP_GUARD} AND {BUDGET_GUARD} AND {slot_sql}"
-        f" AND (:wip_seen IS NULL OR {EXTERNAL_WIP} <= :wip_seen)",
+        f" AND (:wip_seen IS NULL OR {EXTERNAL_WIP} <= :wip_seen)"
+        f" AND {urgent_sql}",
         {
             **free_params,
             **slot_params,
             "cap": cap,
             "source": source,
             "wip_seen": external_wip_seen,
+            **urgent_params,
         },
     )
     operation = None if slot is None else f"slot:{slot[0]}"
@@ -103,7 +107,10 @@ def claim_statements(
         "operation": operation,
         "slot": None if slot is None else slot[0],
     }
-    statements = [core.lease_upsert(key=worker_key, kind="worker", guard=guard, **common)]
+    statements = [core.lease_upsert(
+        key=worker_key, kind="worker", guard=guard,
+        detail={"urgent_reserve": True} if urgent_reserve_targets else None, **common,
+    )]
     mine = core.held_guard(worker_key, token)
     for key, number in extra_keys:
         kind = "target" if slot is None else "slot"
@@ -157,6 +164,7 @@ def acquire_lease(
     *,
     external_wip_seen: int | None = None,
     explicit: bool = False,
+    urgent_reserve_targets: tuple[int, ...] = (),
 ) -> str | None:
     """Claim UUID on success, ``None`` on conflict or ineligibility, ``''`` without a store.
 
@@ -189,6 +197,7 @@ def acquire_lease(
         source,
         external_wip_seen=external_wip_seen,
         cap=daily_cap(worker, source),
+        urgent_reserve_targets=urgent_reserve_targets,
     )
     worker_key = _keys(repo, worker, [])[0]
     core.reconciled_batch(db, statements, lambda: core.claim_of(db, worker_key) == token)

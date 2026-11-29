@@ -140,6 +140,26 @@ def free_keys_guard(keys: Sequence[str], prefix: str = "fk") -> tuple[str, dict[
     )
 
 
+def urgent_reserve_guard(
+    repo: str, urgent_targets: Sequence[int], claim_targets: Sequence[int]
+) -> tuple[str, dict[str, Any]]:
+    """Fence overflow claims across ranked snapshots and both dispatch paths."""
+    from factory_state_ledger_core import _target_key
+
+    if not urgent_targets:
+        return "1", {}
+    # The ordinary target guard already covers the selected issue. Check other
+    # urgent targets too, including claims started when capacity was available.
+    keys = [_target_key(repo, n) for n in urgent_targets if n not in claim_targets]
+    other_sql, params = free_keys_guard(keys, "urgent") if keys else ("1", {})
+    return (
+        f"{other_sql} AND NOT EXISTS (SELECT 1 FROM factory_lease WHERE repo = :repo"
+        " AND kind IN ('worker', 'external') AND (expires_at > unixepoch() OR external = 1)"
+        " AND json_extract(detail, '$.urgent_reserve') = 1)",
+        params,
+    )
+
+
 def held_guard(key: str, token: str) -> tuple[str, dict[str, Any]]:
     return (
         "EXISTS (SELECT 1 FROM factory_lease WHERE lease_key = :g_key AND claim_id = :g_token)",

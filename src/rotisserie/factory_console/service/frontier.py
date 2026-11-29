@@ -47,6 +47,7 @@ class Offer:
     provenance: dict[str, object]
     stage: str = ""
     ready: bool = False
+    urgent_reserve_targets: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -302,6 +303,7 @@ def from_snapshot(
                 },
                 stage=str(candidate.stage or ("new" if kind == "issue" else "")),
                 ready=not blockers,
+                urgent_reserve_targets=getattr(candidate, "urgent_reserve_targets", ()),
             )
         )
     represented = {offer.target for offer in offers}

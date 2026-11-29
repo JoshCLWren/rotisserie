@@ -33,6 +33,7 @@ class Candidate:
     is_fork: bool = False
     override: bool = False
     incident: bool = False
+    urgent_reserve_targets: tuple[int, ...] = ()
 
     def sort_key(self) -> tuple[int, int, int, int, float, int]:
         """Return the deterministic queue ordering key: incidents, owner picks, then oldest work."""
