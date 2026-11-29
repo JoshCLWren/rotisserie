@@ -96,6 +96,7 @@ permissions:
 
 jobs:
   run:
+    if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' }}
     uses: ./.github/workflows/free-model-factory-run.yml
     with:
       worker: ${{ inputs.worker }}
@@ -165,7 +166,16 @@ jobs:
           url: ${{ secrets.FACTORY_TURSO_URL }}
           token: ${{ secrets.FACTORY_TURSO_TOKEN }}
 
+      - name: Execute independently corroborated verification assignment
+        if: ${{ fromJSON(inputs.assignment || '{}').action == 'verify' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_WORKER: ${{ inputs.worker }}
+          INPUT_ASSIGNMENT: ${{ inputs.assignment }}
+        run: python3 .github/scripts/factory_verification_controller.py
+
       - name: Classify and persist this completed worker
+        if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

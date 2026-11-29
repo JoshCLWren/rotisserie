@@ -31,8 +31,7 @@ SOURCE_SUFFIXES = (
 TYPE_LINE = re.compile(
     r"(?im)^\s*(?:\*\*)?(?:issue\s+type|deliverable\s+type|"
     r"work\s+type)\s*:(?:\*\*)?\s*(?:\*\*)?"
-    r"(docs-only|documentation-only|documentation|investigation|"
-    r"planning|prd|acceptance-only|test-only)(?:\*\*)?\s*$"
+    r"(docs-only|documentation-only|documentation|planning|prd|test-only)(?:\*\*)?\s*$"
 )
 UNPARSED = "__UNPARSED_SOURCE__"
 PATCH_HEADER = re.compile(r"^diff --git a/(.+) b/(.+)$")

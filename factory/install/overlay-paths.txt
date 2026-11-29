@@ -172,6 +172,8 @@
 .github/scripts/factory_turso_migrate_map.py
 .github/scripts/factory_turso_migrate_neon.py
 .github/scripts/factory_turso_migrate_rows.py
+.github/scripts/factory_verification_contract.py
+.github/scripts/factory_verification_controller.py
 .github/scripts/factory_verification_evidence.py
 .github/scripts/factory_work_policy.py
 .github/scripts/factory_work_policy_assignment.py

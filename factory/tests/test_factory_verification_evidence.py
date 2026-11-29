@@ -6,9 +6,8 @@ import hashlib
 import pytest
 
 import factory_implementation_delivery as delivery
-from factory_acceptance_criteria import criteria
 from factory_verification_evidence import (
-    Observation, PriorDelivery, VerificationContext, decide, is_verification_only,
+    Observation, PriorDelivery, VerificationContext, decide, is_verification_only, verification_criteria,
 )
 
 BODY = (
@@ -41,14 +40,14 @@ def observations(context):
             result="pass", check_ref=f"check-run/{index}",
             evidence=f"Observed focused check for {criterion.text}",
         )
-        for index, criterion in enumerate(criteria(context.body), 1)
+        for index, criterion in enumerate(verification_criteria(context.body), 1)
     ]
 
 
 def test_previously_delivered_split_child_requires_no_new_diff(context):
     previous = PriorDelivery(context.repo, 5939, "b" * 40, HEAD, True, True)
     assert is_verification_only(context.body)
-    assert not delivery.is_implementation_issue(context.body)
+    assert delivery.is_implementation_issue(context.body)
     assert decide(context, observations(context), prior_delivery=previous).status == "verified"
     assert decide(context, [], prior_delivery=previous).status == "unverified"
     assert decide(context, observations(context), prior_delivery=replace(

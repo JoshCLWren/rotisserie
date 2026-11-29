@@ -90,6 +90,14 @@ class Decision:
     reason: str
 
 
+def verification_criteria(body: str):
+    """Use the explicit acceptance rubric, not the machine-check declaration itself."""
+    match = re.search(r"(?im)^#{1,6}[ \t]+Acceptance criteria[ \t]*$([\s\S]*?)(?=^#{1,6}[ \t]+|\Z)", body)
+    if not match or not match[1].strip():
+        raise ValueError("missing explicit acceptance criteria")
+    return criteria("## Acceptance criteria\n" + match[1])
+
+
 def decide(
     context: VerificationContext,
     observations: Sequence[Observation],
@@ -125,7 +133,7 @@ def decide(
     ):
         return refuse("prior delivery is not a verified ancestor of the current revision")
     try:
-        rubric = criteria(context.body)
+        rubric = verification_criteria(context.body)
     except ValueError:
         return refuse("missing acceptance criteria")
     if not rubric:
