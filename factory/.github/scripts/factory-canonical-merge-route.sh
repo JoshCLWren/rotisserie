@@ -120,6 +120,36 @@ factory_classify_closure_outcome() {
   esac
 }
 
+# Prepare one explicit message for the reviewed PR, not its checkpoint branch.
+factory_prepare_merge_message() {
+  local pr="$1" expected_head="$2" metadata title body summary issue
+  FACTORY_MERGE_SUBJECT= FACTORY_MERGE_BODY=
+  metadata="$(gh api "repos/${GITHUB_REPOSITORY:?}/pulls/${pr}")" || return 1
+  title="$(jq -er --arg head "$expected_head" 'select(.head.sha == $head) | .title | select(type == "string" and length > 0)' <<< "$metadata")" || return 1
+  [[ "$title" =~ [^[:space:]] && "$title" != *$'\n'* && "$title" != *$'\r'* ]] || return 1
+  case "${title,,}" in
+    "merge pull request"*|factory/*|checkpoint|checkpoint\ for\ issue*|wip|wip:*|update|fix|changes) return 1 ;;
+  esac
+  FACTORY_MERGE_SUBJECT="$title"
+  [[ "$title" == *" (#${pr})" ]] || FACTORY_MERGE_SUBJECT+=" (#${pr})"
+  body="$(jq -r '.body // ""' <<< "$metadata")" || return 1
+  issue="$(awk 'tolower($0) ~ /^(closes|fixes|resolves|part of) #[0-9]+[.]?$/ { match($0, /#[0-9]+/); print substr($0,RSTART,RLENGTH); exit }' <<< "$body")"
+  # Never present the original checkpoint assignment as completed work.
+  if [[ "$body" == *"factory-checkpoint-handoff:"* ]]; then
+    body="$(awk '/^## Final implementation[[:space:]]*$/ { found=1; next } found && /^## / { exit } found { print }' <<< "$body")"
+  fi
+  summary="$(awk '
+    /^[[:space:]]*$/ { if (started) exit; next }
+    /^#+ / || /^<!--/ || /^(Closes|Fixes|Resolves|Part of) #[0-9]+/ { if (started) exit; next }
+    /^(Model|Worker|Source run|Validation):/ || /factory\/work-checkpoints\// { exit }
+    { started=1; print }
+  ' <<< "$body")"
+  # No fabricated implementation details for legacy checkpoint PRs.
+  FACTORY_MERGE_BODY="${summary:-$title}"
+  FACTORY_MERGE_BODY+=$'\n\n'"Pull request: #${pr}"
+  if [[ -n "$issue" ]]; then FACTORY_MERGE_BODY+=$'\n'"Related issue: ${issue}"; fi
+}
+
 factory_merge_with_canonical_gates() {
   local pr="$1" expected_head="$2"
   local closure_script='' closure_output='' closure_status=0 outcome=''
@@ -135,6 +165,11 @@ factory_merge_with_canonical_gates() {
   fi
   if ! declare -F factory_dispatch_production_deploy >/dev/null; then
     FACTORY_MERGE_GATE_REASON='deploy dispatch helper is unavailable'
+    return 1
+  fi
+
+  if ! factory_prepare_merge_message "$pr" "$expected_head"; then
+    FACTORY_MERGE_GATE_REASON='missing descriptive PR title or current-head metadata'
     return 1
   fi
 
@@ -161,7 +196,7 @@ factory_merge_with_canonical_gates() {
 
   # --match-head-commit makes GitHub reject the merge when the reviewed head
   # moved after the gates were evaluated.
-  if gh pr merge "$pr" --merge --match-head-commit "$expected_head" --delete-branch; then
+  if gh pr merge "$pr" --squash --match-head-commit "$expected_head" --delete-branch --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
     factory_dispatch_production_deploy "Factory ${WORKER:-worker} merged PR #${pr}"
     python3 "$main_health" after-merge --repo "$GITHUB_REPOSITORY" --previous "$main_before" >/dev/null || \
       printf '[factory-merge] could not dispatch verification of the resulting main; the drain will\n' >&2

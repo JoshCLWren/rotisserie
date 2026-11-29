@@ -154,6 +154,8 @@ def _run_drain(
     work = tmp_path / "work"
     (work / ".github/scripts").mkdir(parents=True)
     shutil.copy(HELPER, work / ".github/scripts" / HELPER.name)
+    route = ROOT / ".github/scripts/factory-canonical-merge-route.sh"
+    shutil.copy(route, work / ".github/scripts" / route.name)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
@@ -163,6 +165,7 @@ def _run_drain(
         f"""echo "gh $*" >> {log}
 case "$1 $2" in
   "api --paginate"|"pr list") printf '{rows}' ;;
+  "api repos/acme/widgets/pulls/"*) pr="${{2##*/}}"; printf '{{"head":{{"sha":"sha%s"}},"title":"Fix Roll behavior","body":"Closes #123."}}\\n' "$pr" ;;
   "pr merge") exit {merge_exit} ;;
   "pr view") echo MERGED ;;
   "workflow run") exit 0 ;;
@@ -206,6 +209,7 @@ def test_drains_dispatch_one_deploy_after_the_last_merge(tmp_path: Path) -> None
         # Serialized: one merge per drain run even with two ready PRs; the
         # next merge waits for the resulting main's CI.
         assert len(merges) == 1, (rel, calls)
+        assert "--squash --match-head-commit sha100 --subject Fix Roll behavior (#100) --body Fix Roll behavior" in calls[merges[0]]
         assert len(dispatches) == 1, (rel, calls)
         assert dispatches[0] > merges[-1], (rel, calls)
         assert (
