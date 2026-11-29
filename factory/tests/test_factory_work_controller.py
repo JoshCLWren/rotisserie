@@ -2309,3 +2309,19 @@ def test_assignment_handoff_uses_the_owner_label_without_neon(
     assert controller._active_claim("62", 10, "neon-claim") is None
     monkeypatch.setenv("FACTORY_STATE_REQUIRED", "true")
     assert controller._active_claim("62", 10) is None
+
+
+@pytest.mark.parametrize("mergeable,merge_state,outcome,absent,expected", [
+    (False, "dirty", "passed", False, True),
+    (False, "dirty", "waiting", True, True),
+    (False, "dirty", "waiting", False, False),
+    (True, "clean", "passed", False, False),
+    (None, "unknown", "passed", False, False),
+])
+def test_ready_conflict_live_guard(controller, monkeypatch, mergeable, merge_state, outcome, absent, expected):
+    candidate = controller.Candidate("pr", 6072, 3, 0, "", stage="factory:ready", conflicted=True)
+    monkeypatch.setattr(controller, "target_json", lambda _: {"labels": [{"name": "factory:ready"}]})
+    monkeypatch.setattr(controller, "live_pr_state", lambda _: {"mergeable": mergeable, "mergeable_state": merge_state})
+    monkeypatch.setattr(controller, "required_checks_outcome", lambda _: outcome)
+    monkeypatch.setattr(controller, "conflicted_head_without_published_ci", lambda _: absent)
+    assert controller.candidate_is_live_executable(candidate) is expected
