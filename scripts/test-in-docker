@@ -8,7 +8,11 @@ set -eu
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 image="rotisserie-test"
 
-docker build --quiet --tag "$image" - < "$root/scripts/test.Dockerfile" >/dev/null
+# The container user takes the host user's uid so it can write the mounted checkout.
+uid="$(id -u)"
+[ "$uid" -ne 0 ] || uid=1001
+
+docker build --quiet --tag "$image" --build-arg "RUNNER_UID=$uid" - < "$root/scripts/test.Dockerfile" >/dev/null
 
 if ! docker run --rm --volume "$root:/work" "$image" test -f /work/scripts/ci-in-container.sh; then
   echo "Docker cannot see $root. Use a checkout in a folder Docker shares, such as one under \$HOME." >&2
@@ -30,6 +34,6 @@ tty=""
 exec docker run --rm ${tty:+"$tty"} \
   --volume "$root:/work" \
   ${git_dir:+--volume "$git_dir:$git_dir"} \
-  --volume rotisserie-test-cache:/home/runner/.cache \
-  --volume rotisserie-test-venvs:/home/runner/venvs \
+  --volume rotisserie-test-cache-$uid:/home/runner/.cache \
+  --volume rotisserie-test-venvs-$uid:/home/runner/venvs \
   "$image" bash /work/scripts/ci-in-container.sh "$@"
