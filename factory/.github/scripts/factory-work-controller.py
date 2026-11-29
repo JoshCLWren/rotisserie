@@ -393,7 +393,17 @@ def candidate_is_live_executable(candidate: Candidate) -> bool:
     target = target_json(candidate.number)
     labels = {label['name'] for label in target.get('labels', [])}
     if 'factory:ready' in labels:
-        return False
+        if not candidate.conflicted:
+            return False
+        # A ranked conflict may have been resolved since discovery. Require
+        # live GitHub confirmation before taking a ready PR out of the drain.
+        try:
+            live = live_pr_state(candidate.number)
+        except RuntimeError:
+            return False
+        if not (live.get('mergeable') is False
+                or str(live.get('mergeable_state') or '').upper() == 'DIRTY'):
+            return False
     outcome = required_checks_outcome(candidate.number)
     if outcome == 'waiting':
         if not candidate.conflicted or 'factory:ci' in labels:
