@@ -9,6 +9,7 @@
 .github/scripts/classify_fixed_model_patterns.py
 .github/scripts/classify_fixed_model_testing.py
 .github/scripts/factory-canonical-merge-route.sh
+.github/scripts/factory-claim-release-generation.sh
 .github/scripts/factory-dispatch-production-deploy.sh
 .github/scripts/factory-expected-workers.cjs
 .github/scripts/factory-fast-checks.sh

@@ -46,12 +46,27 @@ BLOCKED_LABELS = {'factory:blocked', 'ralph-status:blocked', 'wontfix', 'invalid
 TRUSTED_ASSOCIATIONS = {'OWNER', 'MEMBER', 'COLLABORATOR'}
 TRUSTED_FACTORY_APP_SLUGS = set(TRUSTED_MARKER_APP_SLUGS)
 REQUIRED_CHECK_FAILURE_STATES = frozenset({'CANCELLED', 'ERROR', 'FAILURE', 'STALE', 'STARTUP_FAILURE', 'TIMED_OUT'})
+# Review-stage failures that say nothing about the code: the worker never
+# produced an authoritative verdict. They share one exact-head retry budget.
+TRANSIENT_REVIEW_FAILURE_REASONS = (
+    'transient-model-interruption',
+    'review-agent-failed',
+    'controller-assignment-read-failed',
+    'semantic-review-head-read-failed',
+    'missing-semantic-verdict',
+    'conflicting-semantic-verdict',
+    'authoritative-diff-read-failed',
+    'fork-repair-execution-failed',
+    'fork-repair-result-invalid',
+    'fork-dispatch-failed',
+    'semantic-review-head-changed',
+)
 NO_DIFF_ATTEMPT_RE = re.compile(
     rf'<!--\s*{MARKER_PREFIX}-factory-claim-released-v3:'
     r'(?P<kind>issue|pr)-(?P<number>\d+):(?P<worker>[^:>\s]+):(?P<epoch>\d{10}):'
-    r'(?P<reason>(?:repair-)?no-persisted-change-handoff|transient-model-interruption|'
-    r'review-agent-failed|controller-assignment-read-failed|semantic-review-head-read-failed|'
-    r'missing-semantic-verdict|conflicting-semantic-verdict|authoritative-diff-read-failed|fork-repair-execution-failed|fork-repair-result-invalid|fork-dispatch-failed)'
+    r'(?P<reason>(?:repair-)?no-persisted-change-handoff|'
+    + '|'.join(TRANSIENT_REVIEW_FAILURE_REASONS)
+    + r')'
     r'(?::sha=(?P<sha>[0-9a-fA-F]{7,40}))?'
     r'(?::stage=(?P<stage>factory:[a-z-]+))?'
     r'(?::conflicted=(?P<conflicted>[01]))?'

@@ -77,6 +77,7 @@ from factory_work_policy_base import (
     stage_of,
     STAGE_PRECEDENCE,
     TITLE_ISSUE_RE,
+    TRANSIENT_REVIEW_FAILURE_REASONS,
     TRUSTED_ASSOCIATIONS,
     TRUSTED_FACTORY_APP_SLUGS,
 )
@@ -153,17 +154,20 @@ def parse_no_diff_attempts_from_comments(
                 and epoch <= retired_issue_epochs.get(int(match.group('number')), 0)
             ):
                 continue
-            transient = match.group('reason') in {
-                'transient-model-interruption', 'review-agent-failed',
-                'controller-assignment-read-failed', 'semantic-review-head-read-failed',
-                'missing-semantic-verdict', 'conflicting-semantic-verdict',
-                'authoritative-diff-read-failed', 'fork-repair-execution-failed',
-                'fork-repair-result-invalid', 'fork-dispatch-failed',
-            }
+            reason = match.group('reason')
+            transient = reason in TRANSIENT_REVIEW_FAILURE_REASONS
             if transient and match.group('kind') != 'pr':
                 continue
-            attempt_cutoff = max(cutoff, now_epoch - FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS) if transient else cutoff
-            if epoch <= attempt_cutoff or epoch > now_epoch:
+            # A head-change diagnosis is usable evidence only when the marker
+            # pins the exact head the worker compared. An unscoped legacy
+            # marker is inert, and a marker pinned to a previous head can
+            # never suppress a genuinely new one.
+            if reason == 'semantic-review-head-changed' and not match.group('sha'):
+                continue
+            # Transient review failures stay countable for the whole reset
+            # window; each attempt's cooldown is computed against the current
+            # head at match time, so the backoff can escalate.
+            if epoch <= cutoff or epoch > now_epoch:
                 continue
             sha = match.group('sha')
             conflicted_raw = match.group('conflicted')

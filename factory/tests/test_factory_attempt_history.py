@@ -39,12 +39,14 @@ HISTORY = _load("factory_attempt_history", SCRIPTS / "factory_attempt_history.py
 CONTROLLER = _load("factory_history_controller_test", SCRIPTS / "factory-work-controller.py")
 
 
-def _attempt(identity: int, epoch: int) -> dict[str, object]:
+def _attempt(
+    identity: int, epoch: int, reason: str = "review-agent-failed",
+) -> dict[str, object]:
     return {
         "id": identity, "author_association": "OWNER",
         "body": (
             "<!-- widgets-factory-claim-released-v3:pr-2264:worker:"
-            f"{epoch}:review-agent-failed:sha={HEAD}:stage=factory:review:conflicted=0 -->"
+            f"{epoch}:{reason}:sha={HEAD}:stage=factory:review:conflicted=0 -->"
         ),
     }
 
@@ -59,7 +61,13 @@ def test_multiple_assignments_read_fifteen_history_pages_once_and_honor_new_atte
     forged = {**_attempt(2001, NOW + 5), "performed_via_github_app": {"slug": "worker-app"}}
     responses = [
         pages,
-        [[forged], [_attempt(1501, NOW + 5), _attempt(1502, NOW + 5)]],
+        # Substantive no-change handoffs, not transient review failures: four
+        # transient failures at one head now cool that head (issue #163), which
+        # is a separate rule from the delta read this test proves.
+        [[forged], [
+            _attempt(1501, NOW + 5, "repair-no-persisted-change-handoff"),
+            _attempt(1502, NOW + 5, "repair-no-persisted-change-handoff"),
+        ]],
         [[{"id": 1501, "body": "withdrawn"}]],
     ]
     since_values: list[int] = []

@@ -46,6 +46,14 @@ if [[ -f "$(dirname "${BASH_SOURCE[0]}")/factory-canonical-merge-route.sh" ]]; t
 else
   source .github/scripts/factory-canonical-merge-route.sh
 fi
+# Exact retry-generation fields for claim-release markers, pinned to the head
+# the work item was reviewed at (see factory-claim-release-generation.sh).
+# shellcheck source=factory-claim-release-generation.sh
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/factory-claim-release-generation.sh" ]]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/factory-claim-release-generation.sh"
+else
+  source .github/scripts/factory-claim-release-generation.sh
+fi
 FACTORY_PUSH_BLOCKED_REASON=''
 
 log() { printf '[factory:%s][source:%s][model:%s] %s\n' "$WORKER" "$SOURCE" "$MODEL" "$*"; }
@@ -95,40 +103,12 @@ current_owner_is_self() {
   jq -e --arg owner "$OWNER" 'index($owner) != null' >/dev/null <<< "$labels"
 }
 
-pr_no_diff_generation_fields() {
-  local number="$1" stage="$2" prefer_live="${3:-0}"
-  local sha="" conflicted=0 meta='{}' mergeable='' merge_state=''
-  if [[ "$prefer_live" != 1 ]]; then
-    if [[ -n "${PR_HEAD_REPOSITORY:-}" && "$PR_HEAD_REPOSITORY" != "${GITHUB_REPOSITORY:-}" ]]; then
-      sha="${EXPECTED_HEAD:-}"
-    else
-      sha="$(git rev-parse HEAD 2>/dev/null || true)"
-    fi
-  fi
-  meta="$(gh pr view "$number" --json headRefOid,mergeable,mergeStateStatus 2>/dev/null || true)"
-  [[ -n "$meta" ]] || meta='{}'
-  if [[ ! "$sha" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-    sha="$(jq -r '.headRefOid // empty' <<<"$meta" 2>/dev/null || true)"
-  fi
-  mergeable="$(jq -r '.mergeable // empty' <<<"$meta" 2>/dev/null || true)"
-  merge_state="$(jq -r '.mergeStateStatus // empty' <<<"$meta" 2>/dev/null || true)"
-  mergeable="${mergeable^^}"
-  merge_state="${merge_state^^}"
-  if [[ "$mergeable" == 'CONFLICTING' || "$merge_state" == 'DIRTY' ]]; then
-    conflicted=1
-  fi
-  if [[ ! "$sha" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-    return 1
-  fi
-  printf ':sha=%s:stage=%s:conflicted=%s' "${sha,,}" "$stage" "$conflicted"
-}
-
 release_target() {
   local number="$1" fallback_stage="$2" reason="$3" target_kind="${4:-target}"
   local stage epoch marker generation="" bounded=0
   case "$reason" in
     no-persisted-change-handoff|repair-no-persisted-change-handoff) bounded=1 ;;
-    transient-model-interruption|review-agent-failed|controller-assignment-read-failed|semantic-review-head-read-failed|missing-semantic-verdict|conflicting-semantic-verdict|authoritative-diff-read-failed|fork-repair-execution-failed|fork-repair-result-invalid|fork-dispatch-failed)
+    transient-model-interruption|review-agent-failed|controller-assignment-read-failed|semantic-review-head-read-failed|missing-semantic-verdict|conflicting-semantic-verdict|authoritative-diff-read-failed|fork-repair-execution-failed|fork-repair-result-invalid|fork-dispatch-failed|semantic-review-head-changed)
       [[ "$target_kind" != pr ]] || bounded=1
       ;;
   esac
@@ -151,9 +131,10 @@ release_target() {
   epoch="$(date +%s)"
   if (( bounded )); then
     if [[ "$target_kind" == 'pr' ]]; then
-      local prefer_live=0
+      local prefer_live=0 prefer_expected=0
       [[ "$reason" != controller-assignment-read-failed ]] || prefer_live=1
-      if ! generation="$(pr_no_diff_generation_fields "$number" "$stage" "$prefer_live")"; then
+      [[ "$reason" != semantic-review-head-changed ]] || prefer_expected=1
+      if ! generation="$(pr_no_diff_generation_fields "$number" "$stage" "$prefer_live" "$prefer_expected")"; then
         FACTORY_RETAIN_LEASE_ON_EXIT=1
         log "unable to pin no-diff generation to head SHA for pr #${number}; retaining the lease"
         return 1
@@ -172,7 +153,7 @@ release_target() {
     # durable marker; never rewrite no-diff failures as factory:blocked.
     replace_labels "$number" 'factory:unowned' "$stage"
     if [[ "$reason" != *no-persisted-change-handoff ]]; then
-      log "review retry recorded for PR #${number}${generation}; after three failures this generation cools down for 30 minutes"
+      log "review retry recorded for PR #${number}${generation}; this exact head cools down once its failed claims reach the retry limit"
     fi
   else
     replace_labels "$number" 'factory:unowned' "$stage"
