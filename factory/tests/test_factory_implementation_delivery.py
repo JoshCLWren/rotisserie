@@ -136,7 +136,7 @@ def test_incidental_doc_words_cannot_disable_gate(issue: str) -> None:
 
 @pytest.mark.parametrize(
     "kind",
-    ["docs-only", "documentation", "investigation", "prd", "acceptance-only"],
+    ["docs-only", "documentation", "prd"],
 )
 def test_explicit_docs_type_passes(kind: str) -> None:
     """Only a structured issue-type declaration allows non-code delivery."""

@@ -48,6 +48,7 @@ CONTEXT_HEADINGS = (
     "context",
     "original report",
     "reporter evidence",
+    "verification checks",
     "verbatim",
     *PROBLEM_HEADINGS,
 )
