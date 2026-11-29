@@ -18,7 +18,7 @@ import factory_state_ledger as ledger
 import factory_post_merge_closure_github as closure
 from factory_adopter import repository
 from factory_merge_linkage import linkage
-from factory_post_merge_closure_policy import target_labels
+from factory_post_merge_closure_policy import PROTECTED_ISSUES, _issue_is_acceptance_parent, eligibility, target_labels
 from factory_self_heal import GhCli
 from factory_verification_contract import ContractError, digest, observe, plan, previous
 from factory_verification_evidence import Decision, VerificationContext, decide, is_verification_only
@@ -142,6 +142,38 @@ def _successor(api: Any, number: int) -> bool:
     return False
 
 
+def _trusted_body(repo: str, number: int, body: str) -> bool:
+    """Do not let a worker App edit an ordinary ticket into a verification contract."""
+    owner, name = repo.split("/", 1)
+    query = (
+        "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)"
+        "{issue(number:$number){number body lastEditedAt author{__typename login}"
+        " editor{__typename login}}}}"
+    )
+    try:
+        raw = closure._run_gh("api", "graphql", "-f", f"query={query}",
+                              "-f", f"owner={owner}", "-f", f"name={name}",
+                              "-F", f"number={number}")
+        node = json.loads(raw)["data"]["repository"]["issue"]
+        if node.get("number") != number or node.get("body") != body:
+            return False
+        actor = node.get("editor") if node.get("lastEditedAt") else node.get("author")
+        if not isinstance(actor, dict):
+            return False
+        login = str(actor.get("login") or "").lower()
+        return (
+            actor.get("__typename") == "User" and login == owner.lower()
+            or actor.get("__typename") == "Bot" and login in {"github-actions", "github-actions[bot]"}
+        )
+    except (RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _human_controlled(number: int, body: str, labels: list[str]) -> bool:
+    return (number in PROTECTED_ISSUES or eligibility.is_manual_only(body)
+            or _issue_is_acceptance_parent(labels, body))
+
+
 def _current(repo: str, scope: dict[str, Any], api: Any, *, allow_closed: bool = False) -> tuple[VerificationContext, dict[str, Any]]:
     """Reacquire canonical authorization at every mutation boundary."""
     row = api(f"issues/{scope['number']}")
@@ -154,11 +186,14 @@ def _current(repo: str, scope: dict[str, Any], api: Any, *, allow_closed: bool =
         raise RuntimeError("issue no longer open")
     if not _owned(row, scope):
         raise RuntimeError("issue ownership changed during verification")
+    if _human_controlled(scope["number"], body, _labels(row)):
+        raise RuntimeError("manual-only, protected or acceptance-parent contract")
     if not _live_lease(repo, scope):
         raise RuntimeError("verification claim expired or was replaced")
     dependencies, known = closure._declared_dependency_blockers(scope["number"], body)
     reopen = closure._reopened_by_person(scope["number"], scope["assigned_at"])
-    allowed = reopen is False and not _successor(api, scope["number"])
+    allowed = (reopen is False and not _successor(api, scope["number"])
+               and _trusted_body(repo, scope["number"], body))
     return VerificationContext(
         repo, scope["number"], body, scope["head"], tuple(_labels(row)), scope["claim_id"],
         "verify", scope["worker"], True, known and not dependencies, allowed,
@@ -186,12 +221,98 @@ def _note(api: Any, number: int, claim: str, status: str, detail: str) -> None:
         payload={"body": f"{marker}\nEvidence-only verification: **{status}**. {detail}"})
 
 
+def _runtime_event(repo: str, scope: dict[str, Any], terminal: dict[str, Any]) -> None:
+    """Record the existing run terminal identity without charging model or delivery metrics."""
+    status, run = terminal["status"], terminal["run_id"]
+    execution = (
+        "success" if status in {"verified", "implementation-required"}
+        else "environment_failure" if status == "capability-blocked" else "work_failure"
+    )
+    detail = {
+        "event_id": f"runtime:{run}", "worker": scope["worker"], "run_id": run,
+        "claim_id": scope["claim_id"], "outcome_class": execution,
+        "action_kind": "verify", "selected_kind": "issue", "selected_number": str(scope["number"]),
+        "verification_outcome": status, "persisted_work": False, "delivery_outcome": "none",
+        "delivery_pr": None, "source": None, "model": None,
+    }
+    guard, params = _guard(repo, scope)
+    guard += (
+        " AND EXISTS (SELECT 1 FROM factory_state_events WHERE repo=:repo AND event_id=:terminal"
+        " AND run_id=:run AND detail ->> '$.status'=:status)"
+    )
+    params |= {"terminal": f"verification:outcome:{scope['claim_id']}", "run": run, "status": status}
+    event = core.event_insert(
+        repo, "github-actions", "worker_completed" if execution == "success" else "worker_failed",
+        detail, subject_type="worker", subject_number=int(scope["worker"]), guard=(guard, params),
+    )
+    db = core.store()
+    db.batch([event])
+    found = _read(repo, detail["event_id"])
+    if not found or any(found.get(key) != value for key, value in detail.items()):
+        raise RuntimeError("verification terminal run identity was not persisted")
+
+
+def _finish(repo: str, scope: dict[str, Any], terminal: dict[str, Any], api: Any) -> None:
+    """Retry-safe finalization; never remove another worker or a person's labels."""
+    if not _live_lease(repo, scope):
+        return
+    _runtime_event(repo, scope, terminal)
+    number, status = scope["number"], terminal["status"]
+    row = api(f"issues/{number}")
+    if _owned(row, scope):
+        labels = _labels(row)
+        body = str(row.get("body") or "")
+        current = digest(body) == scope["issue_digest"] and not _human_controlled(number, body, labels)
+        if current and status == "verified" and row.get("state") == "closed" and row.get("state_reason") == "completed":
+            replacement = target_labels(labels)
+        elif current and status != "verified" and row.get("state") == "open":
+            replacement = _pending_labels(labels, blocked=status == "capability-blocked")
+        else:
+            # The issue changed while we held the claim. Preserve every human
+            # or new workflow state; remove only our own transient owner label.
+            replacement = [label for label in labels if label != f"factory:{scope['worker']}"]
+        if not _live_lease(repo, scope):
+            raise RuntimeError("verification claim changed before label cleanup")
+        closure._replace_labels(number, replacement)
+    ledger.release_lease(repo, scope["worker"], scope["claim_id"], "verification-" + status)
+    ledger.record_lifecycle(repo, terminal["run_id"], scope["worker"], "finished", scope["claim_id"])
+
+
+def _closed_by_controller(api: Any, scope: dict[str, Any], authorized: dict[str, Any]) -> bool:
+    """Recognize a lost close response only from the trusted controller's close event."""
+    pages = api(f"issues/{scope['number']}/events?per_page=100", "--paginate", "--slurp")
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        return False
+    transitions = [
+        row for page in pages for row in page if isinstance(row, dict)
+        and row.get("event") in {"closed", "reopened"}
+    ]
+    if not transitions:
+        return False
+    latest = transitions[-1]
+    return (
+        latest.get("event") == "closed"
+        and (latest.get("actor") or {}).get("login") == "github-actions[bot]"
+        and str(latest.get("created_at") or "") >= authorized["authorized_at"]
+    )
+
+
+def _outcome(run: str, decision: Decision, observations: list[Any], prior: Any = None) -> dict[str, Any]:
+    return {
+        "run_id": run, "status": decision.status, "reason": decision.reason,
+        "observations": [asdict(item) for item in observations],
+        "prior_delivery": asdict(prior) if prior is not None else None,
+        "persisted_work": False, "delivery_outcome": "none",
+        "merge_credit": False, "deployment_credit": False,
+    }
+
+
 def execute(repo: str, assignment: dict[str, Any], worker: str, run: str, api: Any) -> dict[str, Any]:
     """Execute one attested claim; a worker cannot supply the evidence or close an issue."""
     scope = _scope(assignment)
     if (scope["kind"] != "issue" or scope["action"] != "verify" or scope["worker"] != worker
             or not worker.isdecimal() or not run.isdecimal() or type(scope["number"]) is not int
-            or not scope["claim_id"] or not isinstance(scope["head"], str)
+            or scope["number"] <= 0 or not scope["claim_id"] or not isinstance(scope["head"], str)
             or not SHA.fullmatch(scope["head"])):
         raise RuntimeError("invalid verification assignment")
     attestation = _read(repo, f"verification:assignment:{scope['claim_id']}")
@@ -201,64 +322,82 @@ def execute(repo: str, assignment: dict[str, Any], worker: str, run: str, api: A
     if terminal:
         if terminal.get("scope") != scope or terminal.get("run_id") != run:
             raise RuntimeError("verification assignment replayed by another run")
+        _finish(repo, scope, terminal, api)
         return terminal
     if not _live_lease(repo, scope):
         raise RuntimeError("verification claim is no longer current")
     _record(repo, scope, "started", {"run_id": run})
-    # The store renewal is tied to this verified worker/run/claim.
     ledger.record_lifecycle(repo, run, worker, "started", scope["claim_id"])
     number = scope["number"]
-    context, row = _current(repo, scope, api)
-    if not context.prerequisites_complete or not context.closure_authorized:
-        decision, observations = Decision("unverified", "dependency or closure gate is not satisfied"), []
-    else:
-        try:
-            contract = plan(context.body)
-            observations = observe(api, context, contract)
-            prior = previous(api, context, contract["prior_pr"]) if contract.get("prior_pr") else None
-            decision = decide(context, observations, prior_delivery=prior)
-        except ContractError as exc:
-            decision, observations = Decision("capability-blocked", str(exc)), []
-    # A no-diff run is never a completion. Recheck the live snapshot and the
-    # independent observations immediately before the canonical state change.
-    fresh, row = _current(repo, scope, api)
-    if not fresh.prerequisites_complete or not fresh.closure_authorized:
-        decision = Decision("unverified", "dependency or closure gate changed")
-    elif decision.status == "verified":
-        decision = decide(fresh, observations, prior_delivery=prior)
-    detail = {"run_id": run, "status": decision.status, "reason": decision.reason,
-              "observations": [asdict(item) for item in observations],
-              "persisted_work": False, "delivery_outcome": "none",
-              "merge_credit": False, "deployment_credit": False}
+
+    # If the GitHub close succeeded but its response or the store write was
+    # lost, recover only the same attested run's actual controller closure.
+    authorized = _read(repo, f"verification:authorized:{scope['claim_id']}")
+    if authorized:
+        row = api(f"issues/{number}")
+        if row.get("state") == "closed":
+            if (authorized.get("run_id") != run or row.get("state_reason") != "completed"
+                    or digest(str(row.get("body") or "")) != scope["issue_digest"]
+                    or not _owned(row, scope) or not _closed_by_controller(api, scope, authorized)):
+                raise RuntimeError("cannot ratify prior verification closure")
+            detail = {key: value for key, value in authorized.items()
+                      if key not in {"event_id", "worker", "claim_id", "issue", "scope", "repo", "authorized_at"}}
+            terminal = _record(repo, scope, "outcome", detail)
+            _finish(repo, scope, terminal, api)
+            return terminal
+
+    observations: list[Any] = []
+    prior = None
+    try:
+        context, _ = _current(repo, scope, api)
+        if not context.prerequisites_complete or not context.closure_authorized:
+            decision = Decision("unverified", "dependency, trusted contract or closure gate is not satisfied")
+        else:
+            try:
+                contract = plan(context.body)
+                observations = observe(api, context, contract)
+                prior = previous(api, context, contract["prior_pr"]) if contract.get("prior_pr") else None
+                decision = decide(context, observations, prior_delivery=prior)
+            except ContractError as exc:
+                decision = Decision("capability-blocked", str(exc))
+            except (RuntimeError, ValueError, TypeError, AttributeError, OSError):
+                decision = Decision("capability-blocked", "trusted merge or check evidence unavailable")
+        fresh, _ = _current(repo, scope, api)
+        if not fresh.prerequisites_complete or not fresh.closure_authorized:
+            decision = Decision("unverified", "dependency, trusted contract or closure gate changed")
+        elif decision.status == "verified":
+            decision = decide(fresh, observations, prior_delivery=prior)
+    except RuntimeError as exc:
+        decision = Decision("unverified", str(exc))
+
+    detail = _outcome(run, decision, observations, prior)
     if decision.status == "verified":
-        # Persist authorization before GitHub closure, not completion credit.
-        _record(repo, scope, "authorized", detail)
+        # Persist authorization first, and recheck live guards immediately
+        # before closing. Only observed canonical closure gets completion credit.
+        # Seconds are the precision of GitHub issue event timestamps.
+        if authorized is None:
+            authorized = _record(repo, scope, "authorized", detail | {
+                "authorized_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            })
+        elif any(authorized.get(key) != value for key, value in detail.items()):
+            raise RuntimeError("verification observations conflict with prior authorization")
         _note(api, number, scope["claim_id"], "authorized", decision.reason)
-        final, row = _current(repo, scope, api)
+        final, _ = _current(repo, scope, api)
         if decide(final, observations, prior_delivery=prior).status != "verified":
             raise RuntimeError("verification authorization changed before closure")
         closure._close_issue(number)
         confirmed = api(f"issues/{number}")
-        if confirmed.get("state") != "closed" or confirmed.get("state_reason") != "completed":
-            raise RuntimeError("canonical issue completion not confirmed")
-        if digest(str(confirmed.get("body") or "")) != scope["issue_digest"]:
-            raise RuntimeError("issue revision changed at closure")
-        if not _live_lease(repo, scope) or not _owned(confirmed, scope):
-            raise RuntimeError("ownership changed at closure")
-        _record(repo, scope, "outcome", detail)
-        closure._replace_labels(number, target_labels(_labels(confirmed)))
-    else:
-        # A real failing regression goes back to the implementation lane.
-        # Missing authenticated capability is held explicitly for an operator.
-        _record(repo, scope, "outcome", detail)
-        _note(api, number, scope["claim_id"], decision.status, decision.reason)
-        current, row = _current(repo, scope, api)
-        closure._replace_labels(number, _pending_labels(
-            _labels(row), blocked=decision.status == "capability-blocked",
-        ))
-    ledger.release_lease(repo, worker, scope["claim_id"], "verification-" + decision.status)
-    ledger.record_lifecycle(repo, run, worker, "finished", scope["claim_id"])
-    return detail
+        if (confirmed.get("state") != "closed" or confirmed.get("state_reason") != "completed"
+                or digest(str(confirmed.get("body") or "")) != scope["issue_digest"]
+                or not _live_lease(repo, scope) or not _owned(confirmed, scope)):
+            raise RuntimeError("canonical issue completion not confirmed at owned revision")
+    terminal = _record(repo, scope, "outcome", detail)
+    if decision.status != "verified":
+        row = api(f"issues/{number}")
+        if _owned(row, scope) and row.get("state") == "open" and _live_lease(repo, scope):
+            _note(api, number, scope["claim_id"], decision.status, decision.reason)
+    _finish(repo, scope, terminal, api)
+    return terminal
 
 
 def main() -> int:
@@ -275,4 +414,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import factory_crash
+
+    raise SystemExit(factory_crash.run(main))

@@ -43,6 +43,15 @@ def _path(value: object) -> bool:
     )
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in found:
+            raise ContractError("duplicate verification contract field")
+        found[key] = value
+    return found
+
+
 def plan(body: str) -> dict[str, Any]:
     """Read exactly one bounded, explicit JSON plan covering the entire rubric."""
     sections = SECTION.findall(body)
@@ -54,7 +63,7 @@ def plan(body: str) -> dict[str, Any]:
     if len(raw) > 16000:
         raise ContractError("verification contract too large")
     try:
-        found = json.loads(raw)
+        found = json.loads(raw, object_pairs_hook=_unique_object)
         rubric = verification_criteria(body)
     except ValueError as exc:
         raise ContractError("invalid verification JSON or acceptance criteria") from exc
@@ -70,7 +79,8 @@ def plan(body: str) -> dict[str, Any]:
     covered: set[str] = set()
     literals: dict[tuple[str, tuple[str, ...]], str] = {}
     for item in checks:
-        if not isinstance(item, dict) or item.get("criterion") not in ids:
+        if (not isinstance(item, dict) or not isinstance(item.get("criterion"), str)
+                or item["criterion"] not in ids or not isinstance(item.get("kind"), str)):
             raise ContractError("unknown acceptance criterion")
         criterion, kind = item["criterion"], item.get("kind")
         covered.add(criterion)
@@ -132,7 +142,8 @@ def ci_check(api: Any, repo: str, item: dict[str, Any], head: str) -> tuple[str,
     result = api(
         f"actions/workflows/{workflow}/runs?head_sha={head}&branch=main&event=push&per_page=100"
     )
-    if not isinstance(result, Mapping) or not isinstance(result.get("workflow_runs"), list):
+    if (not isinstance(result, Mapping) or not isinstance(result.get("workflow_runs"), list)
+            or result.get("total_count", 0) > 100):
         return "unavailable", "ci", "workflow runs unreadable"
     runs = [
         row for row in result["workflow_runs"] if isinstance(row, Mapping)
@@ -147,7 +158,8 @@ def ci_check(api: Any, repo: str, item: dict[str, Any], head: str) -> tuple[str,
     if run.get("status") != "completed":
         return "unavailable", "ci", "exact-main workflow is not finished"
     jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")
-    if not isinstance(jobs, Mapping) or not isinstance(jobs.get("jobs"), list):
+    if (not isinstance(jobs, Mapping) or not isinstance(jobs.get("jobs"), list)
+            or jobs.get("total_count", 0) > 100):
         return "unavailable", "ci", "workflow jobs unreadable"
     matching = [job for job in jobs["jobs"] if isinstance(job, Mapping)
                 and job.get("name") == item["job"] and job.get("head_sha") == head]
