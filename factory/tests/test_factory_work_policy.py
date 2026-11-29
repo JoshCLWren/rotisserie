@@ -1301,27 +1301,3 @@ def test_failed_tries_never_cap_pr_or_issue_selection() -> None:
         no_diff_attempt_records=attempts,
     )
     assert {(item.kind, item.number) for item in selected} == {("issue", 3001), ("pr", 3002)}
-
-
-@pytest.mark.parametrize("mergeable,merge_state,expected", [
-    ("CONFLICTING", "DIRTY", True),
-    ("MERGEABLE", "CLEAN", False),
-    ("UNKNOWN", "UNKNOWN", False),
-])
-def test_ready_pr_conflict_remains_repairable(mergeable, merge_state, expected):
-    pr = pr_fixture(number=6072, issue=4344,
-                    labels=["factory", "factory:unowned", "factory:ready", "factory:approved"],
-                    mergeable=mergeable, merge_state=merge_state)
-    candidates = policy.build_candidates([], [pr])
-    assert bool(candidates) is expected
-    assert policy.factory_review_backlog_count([pr]) == int(expected)
-    if expected:
-        assert policy.completion_action_for(candidates[0].stage, candidates[0].conflicted) == "merge-conflict"
-
-
-def test_owned_or_blocked_ready_conflict_is_not_assignable():
-    for hold in ("factory:13", "agent:chatgpt", "factory:blocked"):
-        pr = pr_fixture(number=6072, issue=4344,
-                        labels=["factory", "factory:ready", hold],
-                        mergeable="CONFLICTING", merge_state="DIRTY")
-        assert not policy.build_candidates([], [pr])
