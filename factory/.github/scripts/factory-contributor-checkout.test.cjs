@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const source = readFileSync('.github/scripts/free-model-factory-worker-primitives.sh', 'utf8');
+const generationSource = readFileSync('.github/scripts/factory-claim-release-generation.sh', 'utf8');
 const checkout = source.match(/^checkout_target\(\) \{\n.*?^\}/ms)[0];
 
 for (const collision of [false, true]) {
@@ -97,7 +98,7 @@ for (const [observed, expected, owner, reason] of [
   });
 }
 
-const generation = source.match(/^pr_no_diff_generation_fields\(\) \{\n.*?^\}/ms)[0];
+const generation = generationSource.match(/^pr_no_diff_generation_fields\(\) \{\n.*?^\}/ms)[0];
 for (const conflicted of [false, true]) {
   test(`pre-session failure pins the live head and conflict=${conflicted}`, () => {
     const result = spawnSync('bash', ['-c', `${generation}
