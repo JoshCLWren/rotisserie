@@ -649,14 +649,9 @@ def test_assign_candidate_refuses_second_active_lease(
     monkeypatch.setattr(controller, "record_controller_lease_activity", lambda *a, **k: None)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
 
-    class FakeCandidate:
-        number = 1
-        kind = "issue"
-        linked_issue = None
-        conflicted = False
-
-    assert controller.assign_candidate(FakeCandidate(), "99") is False
-    assert controller.assign_candidate(FakeCandidate(), "1") is True
+    candidate = controller.Candidate("issue", 1, 3, 0, "")
+    assert controller.assign_candidate(candidate, "99") is False
+    assert controller.assign_candidate(candidate, "1") is True
 
 
 def test_issue_intake_rechecks_outside_agent_wip_under_the_lease_lock(
@@ -668,7 +663,8 @@ def test_issue_intake_rechecks_outside_agent_wip_under_the_lease_lock(
     monkeypatch.setattr(
         controller,
         "acquire_lease",
-        lambda *_args, external_wip_seen=None: seen.append(external_wip_seen),
+        lambda *_args, external_wip_seen=None, urgent_reserve_targets=():
+            seen.append((external_wip_seen, urgent_reserve_targets)),
     )
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda w: False)
     monkeypatch.setattr(controller, "target_still_unowned", lambda n: True)
@@ -676,20 +672,11 @@ def test_issue_intake_rechecks_outside_agent_wip_under_the_lease_lock(
     monkeypatch.setattr(controller, "EXTERNAL_WIP_SEEN", 2)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
 
-    class Issue:
-        number = 1
-        kind = "issue"
-        linked_issue = None
-        conflicted = False
-        stage = None
-
-    class Pr(Issue):
-        kind = "pr"
-        stage = "factory:review"
-
-    assert controller.assign_candidate(Issue(), "1") is False
-    assert controller.assign_candidate(Pr(), "1") is False
-    assert seen == [2, None]
+    issue = controller.Candidate("issue", 1, 3, 0, "", urgent_reserve_targets=(1, 2))
+    pr = controller.Candidate("pr", 3, 3, 0, "", stage="factory:review")
+    assert controller.assign_candidate(issue, "1") is False
+    assert controller.assign_candidate(pr, "1") is False
+    assert seen == [(2, (1, 2)), (None, ())]
 
 
 def test_selective_conflict_recovery_canonical_pr_plus_stray_issue(

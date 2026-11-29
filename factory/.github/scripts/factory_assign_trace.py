@@ -33,7 +33,7 @@ def summary(limit: int = 8) -> str:
     return "; ".join(parts) + (f"; and {hidden} more" if hidden > 0 else "")
 
 
-def store_conflict(repo: str, worker: str, numbers: list[int]) -> str:
+def store_conflict(repo: str, worker: str, numbers: list[int], *, urgent: bool = False) -> str:
     """Name the store claim that refused a lease, or the capacity checks when none holds a key."""
     from factory_state_ledger import target_lease, worker_claim
 
@@ -52,4 +52,7 @@ def store_conflict(repo: str, worker: str, numbers: list[int]) -> str:
         return f"store refused the lease (holder unreadable: {type(exc).__name__})"
     if held:
         return "store lease held: " + ", ".join(held)
-    return "store refused the lease (provider budget, daily cap or worker eligibility)"
+    gates = "provider budget, daily cap or worker eligibility"
+    if urgent:
+        gates += ", or urgent reserve occupied"
+    return f"store refused the lease ({gates})"

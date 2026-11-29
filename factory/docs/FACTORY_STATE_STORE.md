@@ -73,6 +73,14 @@ projection reconciliation and compression transport are deleted. The REST shim
 only adapts CLI response shapes and reads this job's explicit inventory; generic
 API calls and all individual targets/checks/reviews/mutations remain live.
 
+When review backlog pressure admits an urgent overflow issue, the worker and
+external claim paths share one transactional reserve per repository. The
+acquisition checks for an existing overflow claim and leases on observed urgent
+issues. The claim marker lives on the lease anchor. After handoff, the open
+urgent PR occupies the reserve in queue policy, including drafts and partial PRs.
+Targeted issue dispatch reads the repository issue inventory so it sees the
+same reserve as scheduled dispatch.
+
 ## Storage mapping
 
 | Responsibility | Store table | Notes |

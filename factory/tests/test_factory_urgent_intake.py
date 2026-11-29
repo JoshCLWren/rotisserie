@@ -118,3 +118,12 @@ def test_portable_gate_only_waives_pure_backpressure(reasons, expected):
     assert verdicts == {
         901: expected, 902: (False, ("backpressure",)), 903: (False, ("backpressure",)),
     }
+
+
+def test_rank_marks_only_the_saturated_overflow_candidate_for_transactional_fencing():
+    issues = [urgent(901), urgent(902), issue(903, "factory:override")]
+    queue = policy.build_candidates(issues, [pr(801, 800)], review_backlog_limit=1)
+    assert {c.number: c.urgent_reserve_targets for c in queue if c.kind == "issue"} == {
+        901: (901, 902), 903: (),
+    }
+    assert not any(c.urgent_reserve_targets for c in policy.build_candidates(issues, []))

@@ -42,18 +42,21 @@ def _external_args(repo: str, number: int, actor: str) -> tuple[Any, ...]:
     return (_reserve_external, repo, number, actor)
 
 
-def _reserve_external(repo: str, number: int, actor: str) -> str | None:
+def _reserve_external(
+    repo: str, number: int, actor: str, urgent_targets: tuple[int, ...] = ()
+) -> str | None:
     result = external.reserve_external(
         repo,
         actor,
         "cli",
         [number],
         target=f"issue:{number}",
-        action="review",
+        action="implement" if urgent_targets else "review",
         head=None,
         observed_wip=0,
         wip_limit=10,
         offer_at=datetime.now(UTC).isoformat(),
+        urgent_reserve_targets=urgent_targets,
     )
     return result.get("claim_id") if result["status"] == "reserved" else None
 
@@ -220,3 +223,37 @@ def test_duplicate_completion_counts_metrics_and_events_once(env) -> None:
         "SELECT attempts, completed FROM factory_worker_metrics WHERE repo = :r", {"r": repo}
     )
     assert rows == [{"attempts": 1, "completed": 1}]
+
+
+def _reserve_worker(
+    repo: str, worker: str, number: int, urgent_targets: tuple[int, ...]
+) -> str | None:
+    return leases.acquire_lease(repo, worker, [number], urgent_reserve_targets=urgent_targets)
+
+
+def test_overflow_races_across_distinct_worker_and_external_snapshots(env) -> None:
+    environment, db, repo = env
+    workers = support.uncapped_workers(4)
+    calls = [
+        (_reserve_worker, repo, worker, TARGET + i, (TARGET + i,))
+        for i, worker in enumerate(workers)
+    ]
+    calls += [
+        (_reserve_external, repo, TARGET + i, f"agent{i}", (TARGET + i,))
+        for i in range(4, 8)
+    ]
+    assert sum(bool(token) for token in _race(environment, calls)) == 1
+    assert support.count(
+        db, "SELECT count(*) AS n FROM factory_lease WHERE repo = :r AND kind = 'target'", r=repo
+    ) == 1
+
+
+def test_overflow_respects_preexisting_urgent_lease_and_reopens_after_release(env) -> None:
+    _, _, repo = env
+    first, second = support.uncapped_workers(2)
+    token = leases.acquire_lease(repo, first, [TARGET])
+    assert token
+    assert not _reserve_worker(repo, second, TARGET + 1, (TARGET, TARGET + 1))
+    assert not _reserve_external(repo, TARGET + 1, "agent", (TARGET, TARGET + 1))
+    assert leases.release_lease(repo, first, token, "test-release")
+    assert _reserve_worker(repo, second, TARGET + 1, (TARGET, TARGET + 1))
