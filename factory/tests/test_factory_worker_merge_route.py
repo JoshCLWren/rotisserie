@@ -77,12 +77,12 @@ else:
 
 GH_BODY = """#!/usr/bin/env bash
 printf 'gh %s\\n' "$*" >> "${CALL_LOG:?}"
+if [[ "${1:-} ${2:-}" == "api repos/owner/repo/pulls/4085" ]]; then printf '%s\\n' '{"head":{"sha":"b65ac536217a64c10071ff8e8371571491d153b8"},"title":"Correct Roll behavior","body":"Closes #4081."}'; exit 0; fi
 if [[ "${1:-} ${2:-}" == "pr merge" ]]; then
   exit "${FAKE_MERGE_EXIT:-0}"
 fi
 exit 0
 """
-
 
 def _write_exe(path: Path, body: str) -> None:
     path.write_text(body, encoding="utf-8")
@@ -350,7 +350,7 @@ def test_passing_gates_merge_one_exact_head_and_use_trusted_closure(tmp_path: Pa
     assert fields["closure_status"] == "closed"
     merges = _merge_calls(fields["calls"])
     assert merges == [
-        f"gh pr merge {PR} --merge --match-head-commit {HEAD} --delete-branch"
+        f"gh pr merge {PR} --squash --match-head-commit {HEAD} --delete-branch --subject Correct Roll behavior (#{PR}) --body Correct Roll behavior"
     ]
     closures = _closure_calls(fields["calls"])
     assert len(closures) == 1
@@ -509,7 +509,7 @@ def test_worker_call_site_merges_then_closes_through_trusted_policy(tmp_path: Pa
     """The worker merges through exact-head gates and trusted closure."""
     calls, _ = _run_call_site(tmp_path)
     assert _merge_calls(calls) == [
-        f"gh pr merge {PR} --merge --match-head-commit {HEAD} --delete-branch"
+        f"gh pr merge {PR} --squash --match-head-commit {HEAD} --delete-branch --subject Correct Roll behavior (#{PR}) --body Correct Roll behavior"
     ]
     assert len(_closure_calls(calls)) == 1
     assert not [call for call in calls if call.startswith("gh issue close")]
@@ -647,7 +647,7 @@ def test_legacy_worker_merges_and_closes_through_trusted_policy(
     """Passing gates merge once and close through the trusted closure policy."""
     calls, _ = _run_legacy_call_site(tmp_path, worker_path)
     assert _merge_calls(calls) == [
-        f"gh pr merge {PR} --merge --match-head-commit {HEAD} --delete-branch"
+        f"gh pr merge {PR} --squash --match-head-commit {HEAD} --delete-branch --subject Correct Roll behavior (#{PR}) --body Correct Roll behavior"
     ]
     assert len(_closure_calls(calls)) == 1
     assert not [c for c in calls if c.startswith("gh issue close")]

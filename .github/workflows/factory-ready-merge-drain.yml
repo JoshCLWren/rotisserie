@@ -367,6 +367,7 @@ jobs:
           closure_script='.github/scripts/factory_post_merge_closure.py'
           main_health='.github/scripts/factory_main_health.py'
           # shellcheck source=/dev/null
+          source .github/scripts/factory-canonical-merge-route.sh
           source .github/scripts/factory-dispatch-production-deploy.sh
           # GITHUB_TOKEN merges fire no push event, so dispatch Deploy
           # Production after this run's merge (EXIT trap so a later failure
@@ -456,6 +457,10 @@ jobs:
                 ;;
             esac
 
+            if ! factory_prepare_merge_message "$pr" "$expected_head"; then
+              echo "PR #${pr} lacks a descriptive title or current-head metadata; leaving it open" >&2
+              continue
+            fi
             # Re-check main and take the exclusive merge claim on its exact SHA.
             # Reuses this run's main snapshot and the listing's labels; only
             # main's SHA is re-read before the claim.
@@ -473,7 +478,7 @@ jobs:
 
             echo "Merging semantically authorized ready PR #${pr} at ${expected_head} onto main ${main_before} ($(jq -r '.lane' <<< "$serial") lane)"
             if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" \
-              --merge --match-head-commit "$expected_head"; then
+              --squash --match-head-commit "$expected_head" --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
               echo "Merged ready PR #${pr}"
               finish_merge "$pr" "$main_before"
               exit 0
@@ -491,7 +496,7 @@ jobs:
             # the REST merge either merges this exact head or returns why not.
             refusal="$RUNNER_TEMP/factory-merge-refusal-${pr}.json"
             if gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
-              -f sha="$expected_head" -f merge_method=merge > "$refusal" 2>&1; then
+              -f sha="$expected_head" -f merge_method=squash -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
               echo "Merged ready PR #${pr} through the REST merge"
               finish_merge "$pr" "$main_before"
               exit 0
@@ -503,7 +508,7 @@ jobs:
             # with the operator token, at the same exact head.
             if [[ "$reason" == *'without `workflows` permission'* && -n "${WORKFLOW_MERGE_TOKEN:-}" ]]; then
               if GH_TOKEN="$WORKFLOW_MERGE_TOKEN" gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
-                -f sha="$expected_head" -f merge_method=merge > "$refusal" 2>&1; then
+                -f sha="$expected_head" -f merge_method=squash -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
                 echo "Merged ready PR #${pr} with the workflow-capable token"
                 finish_merge "$pr" "$main_before"
                 exit 0
