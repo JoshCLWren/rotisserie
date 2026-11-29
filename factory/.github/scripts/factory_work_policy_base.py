@@ -176,7 +176,8 @@ def linked_issue_from_pr(pr: dict[str, Any]) -> int | None:
     labeled local Cursor/fix delivery PRs still suppress duplicate issue
     intake. Closing references are honored regardless of author or branch
     naming: a manually opened ``local/*`` PR that explicitly owns an issue must
-    suppress fresh factory implementation (#2164).
+    suppress fresh factory implementation (#2164). A factory-enrolled PR's
+    leading `Implements #N:` declaration also identifies work, not closure.
     """
     linked = linked_issue_from_branch(str(pr.get('headRefName') or ''))
     if linked is not None:
@@ -184,6 +185,16 @@ def linked_issue_from_pr(pr: dict[str, Any]) -> int | None:
     closed = issue_explicitly_closed_by_pr(pr)
     if closed is not None:
         return closed
+    # Explicitly enrolled implementation PRs may intentionally omit a closing
+    # keyword (for example, a delivery handoff written as `Implements #N:`).
+    # Preserve issue identity without turning that declaration into closure.
+    if 'factory' in labels_of(pr):
+        implementation = re.match(
+            r'(?i)\A[ \t\r\n]*implements[ \t]+#([1-9]\d*)(?=[:.]?(?:\s|$)|:)',
+            str(pr.get('body') or ''),
+        )
+        if implementation:
+            return int(implementation.group(1))
     title = str(pr.get('title') or '')
     match = TITLE_ISSUE_RE.search(title)
     return int(match.group(1)) if match else None
