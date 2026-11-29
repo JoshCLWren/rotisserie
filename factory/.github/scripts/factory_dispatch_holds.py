@@ -2,6 +2,9 @@
 
 Each held candidate gets its reason in the assignment trace, so the dispatcher's
 ``none`` summary names it. Targeted and operator-forced passes skip this step.
+``exact-head review retries cooling`` reads the same trusted retry markers the
+controller already parsed, so repeated failed claims on one unchanged head cool
+down without touching unrelated PRs or models.
 """
 
 from __future__ import annotations
@@ -9,22 +12,131 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import factory_assign_trace as trace
 import factory_incident as incident
 from factory_work_policy_backlog import LOOP_HOLD_KEY, LOOP_HOLDS
-from factory_work_policy_base import is_factory_managed_pr, labels_of, stage_of
+from factory_work_policy_base import (
+    FACTORY_NO_DIFF_RETRY_LIMIT,
+    FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
+    FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS,
+    TRANSIENT_REVIEW_FAILURE_REASONS,
+    is_factory_managed_pr,
+    labels_of,
+    stage_of,
+)
 from factory_work_policy_priority import OVERRIDE_LABEL
 
 PARKED_LABEL = "factory:parked"
 # Wakeups dispatch targeted runs with the workflow token; only a person ends a park.
 AUTOMATIC = frozenset({"github-actions[bot]"})
+REVIEW_RETRY_STAGES = frozenset({"factory:review", "factory:changes-requested"})
+# Same ceiling as the store's pre-session churn: retries slow to one per six
+# hours instead of stopping, so a recovered provider reaches the PR without an
+# owner relabeling it or a second retry scheduler.
+REVIEW_RETRY_MAX_COOLDOWN_SECONDS = 6 * 3600
+_EXPONENT_CAP = 16
 
 
-def reasons(repo: str, candidates: list[Any], prs: Iterable[Mapping[str, Any]]) -> dict[int, str]:
+@dataclass(frozen=True)
+class ReviewCooling:
+    """An active exact-head review-retry cooldown and the evidence behind it."""
+
+    count: int
+    last_reason: str
+    until: int
+
+    def text(self, head: str) -> str:
+        short = head[:12] or "unknown head"
+        return (
+            f"exact-head review retries cooling: {self.count} failed claims at "
+            f"{short}; last {self.last_reason}"
+        )
+
+
+def transient_review_cooling(
+    attempts: Iterable[Any] | None,
+    *,
+    pr_number: int,
+    head_sha: str,
+    stage: str | None,
+    now_epoch: int,
+    limit: int = FACTORY_NO_DIFF_RETRY_LIMIT,
+    base_seconds: int = FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS,
+    window_seconds: int = FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
+) -> ReviewCooling | None:
+    """The active cooldown for this exact head and stage; None allows a retry.
+
+    Only trusted markers the caller already parsed count, and only those pinned
+    to ``head_sha`` and ``stage``. A head-change diagnosis therefore applies to
+    the head the worker compared: one recorded at an older head never suppresses
+    the genuinely new one, while one reported at the current head is an
+    infrastructure failure and counts. The cooldown starts at ``base_seconds``
+    and doubles for each further failure up to six hours.
+    """
+    current = head_sha.strip().lower()
+    if not current or not stage or stage not in REVIEW_RETRY_STAGES:
+        return None
+    cutoff = now_epoch - window_seconds
+    matched = [
+        attempt
+        for attempt in attempts or ()
+        if attempt.kind == "pr"
+        and attempt.number == pr_number
+        and attempt.sha == current
+        and attempt.stage == stage
+        and attempt.reason in TRANSIENT_REVIEW_FAILURE_REASONS
+        and cutoff < attempt.epoch <= now_epoch
+    ]
+    if len(matched) < max(limit, 1):
+        return None
+    last = max(matched, key=lambda attempt: (attempt.epoch, attempt.reason))
+    cooldown = min(base_seconds * 2 ** min(len(matched) - limit, _EXPONENT_CAP),
+                   REVIEW_RETRY_MAX_COOLDOWN_SECONDS)
+    until = last.epoch + cooldown
+    return ReviewCooling(len(matched), last.reason, until) if now_epoch < until else None
+
+
+def _review_cooling(
+    candidates: list[Any],
+    prs: Iterable[Mapping[str, Any]],
+    attempts: Iterable[Any] | None,
+    now_epoch: int | None,
+) -> dict[int, str]:
+    """Marker-backed exact-head cooling; store-independent and PR-scoped."""
+    moments = int(time.time()) if now_epoch is None else int(now_epoch)
+    pr_heads = {int(pr["number"]): str(pr.get("headRefOid") or "") for pr in prs}
+    found: dict[int, str] = {}
+    for candidate in candidates:
+        if candidate.kind != "pr":
+            continue
+        head = pr_heads.get(candidate.number, "")
+        cooling = transient_review_cooling(
+            attempts,
+            pr_number=candidate.number,
+            head_sha=head,
+            stage=candidate.stage or "factory:review",
+            now_epoch=moments,
+        )
+        if cooling is not None:
+            found[candidate.number] = cooling.text(head)
+    return found
+
+
+def reasons(
+    repo: str,
+    candidates: list[Any],
+    prs: Iterable[Mapping[str, Any]],
+    *,
+    attempts: Iterable[Any] | None = None,
+    now_epoch: int | None = None,
+) -> dict[int, str]:
     """Why each held candidate is held; a failed store read holds nothing."""
+    prs = list(prs)
     try:
         from factory_state_operations import holds
 
@@ -36,20 +148,31 @@ def reasons(repo: str, candidates: list[Any], prs: Iterable[Mapping[str, Any]]) 
         }
         issues = frozenset(c.number for c in candidates if c.kind == "issue")
         exempt = frozenset(c.number for c in candidates if c.override or c.incident)
-        return dict(holds(repo, heads, issues, exempt))
+        found = dict(holds(repo, heads, issues, exempt))
     except Exception as exc:  # noqa: BLE001 - advisory holds never block the pool
         print(
             f"[factory-controller] store retry read deferred ({type(exc).__name__})",
             file=sys.stderr,
         )
-        return {}
+        found = {}
+    # Trusted marker evidence is independent of the store; apply it either way.
+    # A store park or loop breaker reason is stronger and stays first.
+    for number, why in _review_cooling(candidates, prs, attempts, now_epoch).items():
+        found.setdefault(number, why)
+    return found
 
 
-def reader(repo: str, prs: Iterable[Mapping[str, Any]]) -> Callable[[list[Any]], dict[int, str]]:
+def reader(
+    repo: str,
+    prs: Iterable[Mapping[str, Any]],
+    *,
+    attempts: Iterable[Any] | None = None,
+    now_epoch: int | None = None,
+) -> Callable[[list[Any]], dict[int, str]]:
     """A hold reader for ``factory_ready.pool`` that names each hold in the trace."""
 
     def read(candidates: list[Any]) -> dict[int, str]:
-        found = reasons(repo, candidates, prs)
+        found = reasons(repo, candidates, prs, attempts=attempts, now_epoch=now_epoch)
         for reason in sorted(set(found.values())):
             numbers = sorted(number for number, why in found.items() if why == reason)
             print(f"[factory-controller] {reason}: {numbers}", file=sys.stderr)

@@ -125,6 +125,30 @@ The `attempt-history` log records `source`, `pages_read`, `comments` and
 `full_history_pages`, so real dispatches can demonstrate reduced reads without
 changing quota reserves or inferring savings from elapsed time.
 
+## Exact-head review retry cooling
+
+A semantic review or repair that fails before producing a verdict leaves the PR
+head unchanged. Trusted `factory-claim-released-v3` markers for those transient
+reasons carry the exact head, stage and conflict state, and the dispatcher holds
+the PR once `FACTORY_NO_DIFF_RETRY_LIMIT` of them share the current head and
+stage. The hold starts at `FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS` and doubles
+with each further failure up to six hours, so one unchanged head cannot consume
+an unbounded series of workers and API calls. The first pass after the cooldown
+expires may assign the PR again, so a provider or model that recovers is used
+without an owner relabeling anything. Evidence stops counting after
+`FACTORY_NO_DIFF_RETRY_RESET_SECONDS`.
+
+A genuinely new head never inherits the old evidence. Each marker pins the head
+the worker compared, so a head-change diagnosis recorded at the previous head
+cannot suppress the new one, while the same diagnosis reported against the
+current head is an infrastructure failure and counts like any other transient
+failure. Substantive no-change repairs are separate: they feed no-progress
+retirement, not this cooldown, and never become a semantic strike. The hold is
+reported in the assignment trace and on the dispatcher's stderr as
+`exact-head review retries cooling`, with the failure count and last reason.
+Other PRs and other stages keep their own budgets, so one unhealthy PR never
+throttles the repository.
+
 ## Queue diagnostics
 
 To ask why a specific issue is or is not eligible:

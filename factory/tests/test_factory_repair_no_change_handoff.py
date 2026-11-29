@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVES = ROOT / ".github" / "scripts" / "free-model-factory-worker-primitives.sh"
+GENERATION = ROOT / ".github" / "scripts" / "factory-claim-release-generation.sh"
 
 
 def release_stage(
@@ -117,8 +118,11 @@ def test_primitives_do_not_rewrite_no_diff_exhaustion_as_blocked() -> None:
     assert "quarantining" not in text
     assert "${FACTORY_MARKER_PREFIX:?}-factory-claim-released-v3" in text
     assert "no-persisted-change-handoff" in text
-    assert "pr_no_diff_generation_fields" in text
-    assert "sha=" in text
+    # The pinned head generation moved to a focused sibling the script sources.
+    generation = GENERATION.read_text(encoding="utf-8")
+    assert "pr_no_diff_generation_fields" in generation
+    assert "sha=" in generation
+    assert "factory-claim-release-generation.sh" in text
 
 
 def test_gate_denied_release_forces_blocked_over_stale_live_stage() -> None:
@@ -204,6 +208,67 @@ rm -f \"$marker_file\"
     marker = completed.stdout.strip()
     assert "repair-no-persisted-change-handoff:sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" in marker
     assert ":stage=factory:changes-requested:conflicted=0" in marker
+
+
+def test_head_change_release_pins_the_head_the_review_compared() -> None:
+    """A checkout that later moved must not pin evidence to the new head.
+
+    A genuine head change invalidates the review; its marker must stay scoped
+    to the head the worker compared so the new head gets a fresh review.
+    """
+    assigned = "a" * 40
+    moved = "b" * 40
+    script = f"""
+source <(sed '/^ensure_owner_label$/,$d' \"{PRIMITIVES}\")
+marker_file="$(mktemp)"
+EXPECTED_HEAD='{assigned}'
+current_stage() {{ printf '%s\\n' 'factory:review'; }}
+replace_labels() {{ :; }}
+git() {{ printf '%s\\n' '{moved}'; }}
+gh() {{
+  if [[ \"$1\" == pr && \"$2\" == view ]]; then
+    printf '%s\\n' '{{"headRefOid":"{moved}","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}}'
+    return 0
+  fi
+  if [[ \"$1\" == issue && \"$2\" == comment ]]; then
+    printf '%s\\n' \"$5\" > \"$marker_file\"
+    return 0
+  fi
+  return 0
+}}
+log() {{ :; }}
+release_target 2010 factory:review semantic-review-head-changed pr
+cat \"$marker_file\"
+rm -f \"$marker_file\"
+"""
+    completed = _run_release_script(script)
+    marker = completed.stdout.strip()
+    assert f"semantic-review-head-changed:sha={assigned}:stage=factory:review" in marker
+    assert f"sha={moved}" not in marker
+
+
+def test_head_change_release_without_compared_head_never_counts_against_the_new_head() -> None:
+    """Without the reviewed head the release must not fall back to the live head."""
+    moved = "b" * 40
+    script = f"""
+source <(sed '/^ensure_owner_label$/,$d' \"{PRIMITIVES}\")
+current_stage() {{ printf '%s\\n' 'factory:review'; }}
+replace_labels() {{ printf 'relabeled\\n'; }}
+git() {{ printf '%s\\n' '{moved}'; }}
+gh() {{
+  if [[ \"$1\" == pr && \"$2\" == view ]]; then
+    printf '%s\\n' '{{"headRefOid":"{moved}","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}}'
+    return 0
+  fi
+  return 0
+}}
+log() {{ printf '%s\\n' \"$*\"; }}
+release_target 2010 factory:review semantic-review-head-changed pr || true
+printf 'retain=%s\\n' \"${{FACTORY_RETAIN_LEASE_ON_EXIT:-0}}\"
+"""
+    completed = _run_release_script(script)
+    assert "relabeled" not in completed.stdout
+    assert "retain=1" in completed.stdout
 
 
 def test_pr_no_diff_without_head_sha_retains_lease() -> None:

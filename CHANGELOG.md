@@ -11,6 +11,16 @@ such change must be called out here and in its release notes.
 
 ### Changed
 
+- Repeated transient semantic-review failures now cool down per PR and exact
+  head instead of consuming worker after worker. The dispatcher holds a PR once
+  `FACTORY_NO_DIFF_RETRY_LIMIT` trusted transient failures share its current
+  head and stage, starting at `FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS` and
+  doubling to a six-hour cap before the next automatic retry. A change-diagnosis
+  release now pins the head the review compared, so a genuine new head always
+  gets a fresh review while a false head-change on an unchanged head counts as
+  an infrastructure failure. The hold appears in the assignment trace as
+  `exact-head review retries cooling` with its count and last reason.
+
 - The runtime view (`export_view`) reads only the two newest terminal and
   heartbeat events of each worker, through two new partial indexes (schema
   version 7). On a copy of the live store it read 2,622 rows a call, not 7,391,
