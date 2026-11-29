@@ -122,6 +122,7 @@ include = [
   "/factory/.github/scripts/factory_turso_runtime.py",
   "/factory/.github/scripts/factory_turso_slots.py",
   "/factory/.github/scripts/factory_issue_intake_guard.py",
+  "/factory/.github/scripts/factory_issue_pr_guard.py",
   "/factory/.github/scripts/factory_acceptance_escalation.py",
   "/factory/.github/scripts/factory_work_policy_priority.py",
   "/factory/.github/scripts/factory_rotisserie_adopter.py",
@@ -236,6 +237,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_turso_runtime.py" = "rotisserie/factory_console/factory_runtime/factory_turso_runtime.py"
 "factory/.github/scripts/factory_turso_slots.py" = "rotisserie/factory_console/factory_runtime/factory_turso_slots.py"
 "factory/.github/scripts/factory_issue_intake_guard.py" = "rotisserie/factory_console/factory_runtime/factory_issue_intake_guard.py"
+"factory/.github/scripts/factory_issue_pr_guard.py" = "rotisserie/factory_console/factory_runtime/factory_issue_pr_guard.py"
 "factory/.github/scripts/factory_acceptance_escalation.py" = "rotisserie/factory_console/factory_runtime/factory_acceptance_escalation.py"
 "factory/.github/scripts/factory_work_policy_priority.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_priority.py"
 "factory/.github/scripts/factory_rotisserie_adopter.py" = "rotisserie/factory_console/factory_runtime/factory_rotisserie_adopter.py"

@@ -238,6 +238,33 @@ def _adoptable(github: heal.GitHub, since: datetime) -> dict[str, int]:
     return found
 
 
+def _open_children(github: heal.GitHub, parent: int) -> tuple[dict[str, int], dict[str, int]]:
+    """Open issues that already are children of ``parent``: by marker and by exact title.
+
+    A split run can be repeated: a second plan for a parent whose children
+    already exist (made by an earlier plan the store never recorded, or by
+    another operator path with no marker) must reuse them, not file copies.
+    Returns ``(marker -> number, title -> number)``, oldest issue first.
+    """
+    marked: dict[str, int] = {}
+    titled: dict[str, int] = {}
+    for page in range(1, 11):
+        rows = github.api(f"issues?state=open&labels=factory&sort=created&direction=asc&per_page=100&page={page}")
+        rows = rows if isinstance(rows, list) else []
+        for row in rows:
+            number = int(row["number"])
+            if "pull_request" in row or number == parent:
+                continue
+            first = str(row.get("body") or "").split("\n", 1)[0]
+            if plans.is_child(first):
+                marked.setdefault(first, number)
+            else:
+                titled.setdefault(" ".join(str(row.get("title") or "").split()), number)
+        if len(rows) < 100:
+            break
+    return marked, titled
+
+
 def create_children(
     github: heal.GitHub, store: heal.Store, parent: int, entry: Mapping[str, Any], budget: Any
 ) -> dict[str, Any]:
@@ -245,6 +272,8 @@ def create_children(
     children = plan["children"]
     numbers: dict[int, int] = dict(entry["children"])
     adoptable: dict[str, int] | None = None
+    open_marked: dict[str, int] = {}
+    open_titled: dict[str, int] = {}
     for index in plan["order"]:
         if index in numbers:
             continue
@@ -253,7 +282,10 @@ def create_children(
         plans.check_body(body, {numbers[b] for b in child["blocked_by"]}, plans.body_limit())
         if adoptable is None:
             adoptable = _adoptable(github, entry["at"] - timedelta(minutes=5))
+            open_marked, open_titled = _open_children(github, parent)
         number = adoptable.get(plans.child_marker(parent, index))
+        number = number or open_marked.get(plans.child_marker(parent, index))
+        number = number or open_titled.pop(" ".join(child["title"].split()), None)
         if number is None:
             if budget.dry_run or not budget.take():
                 return {"issue": parent, "status": "would-create", "created": len(numbers)}
