@@ -264,6 +264,9 @@ def test_only_the_serialized_drain_merges_ready_prs() -> None:
     # One snapshot per run: the gate reuses it and the listing's labels.
     assert '--labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json"' in drain
     assert drain.count("ensure-verification") == 1
+    # Both the REST inventory and CLI fallback drain oldest-created PRs first.
+    assert "sort=created&direction=asc" in drain
+    assert "sort_by(.createdAt, .number)" in drain
     assert "FACTORY_MAIN_CI_WORKFLOWS: ${{ vars.FACTORY_MAIN_CI_WORKFLOWS }}" in drain
 
 

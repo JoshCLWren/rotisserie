@@ -44,7 +44,7 @@ import factory_deps
 import factory_dispatch_holds
 import factory_ready
 import factory_issue_intake_guard
-from factory_pr_merge_state import fill_merge_state
+from factory_pr_merge_state import fill_merge_state, ready_conflict_is_live
 REPO = repository()
 GH_TIMEOUT_SECONDS = env_positive_int("FACTORY_GH_TIMEOUT_SECONDS", 120)
 ASSIGNMENT_WRITER_WORKFLOW_PATH = ".github/workflows/fixed-model-factory-dispatch.yml"
@@ -392,7 +392,7 @@ def candidate_is_live_executable(candidate: Candidate) -> bool:
         return not issue_has_open_blocker(candidate.number)
     target = target_json(candidate.number)
     labels = {label['name'] for label in target.get('labels', [])}
-    if 'factory:ready' in labels:
+    if 'factory:ready' in labels and not ready_conflict_is_live(candidate, live_pr_state):
         return False
     outcome = required_checks_outcome(candidate.number)
     if outcome == 'waiting':

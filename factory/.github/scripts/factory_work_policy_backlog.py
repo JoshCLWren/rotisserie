@@ -134,7 +134,7 @@ def factory_review_backlog_count(prs: Iterable[dict[str, Any]]) -> int:
     Owned and unowned review/ci/changes-requested PRs both consume fleet time
     before merge. Counting only unowned PRs under-reported pressure when
     reviewers held leases, so intake kept opening work while promotion stalled
-    (incident #2309). Ready PRs remain excluded: the merge drain owns them.
+    (incident #2309). Clean ready PRs remain excluded: the merge drain owns them.
     """
     return sum(1 for pr in prs if in_completion_backlog(pr))
 
@@ -146,8 +146,10 @@ def in_completion_backlog(pr: dict[str, Any]) -> bool:
     labels = labels_of(pr)
     if not is_factory_managed_pr(pr):
         return False
-    if labels & BLOCKED_LABELS or 'factory:ready' in labels:
+    if labels & BLOCKED_LABELS:
         return False
+    if 'factory:ready' in labels:
+        return pr_is_conflicted(pr)
     return stage_of(labels) in ('factory:review', 'factory:ci', 'factory:changes-requested')
 
 

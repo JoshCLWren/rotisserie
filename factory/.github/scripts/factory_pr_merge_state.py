@@ -40,3 +40,17 @@ def fill_merge_state(
             }
         filled.append(row)
     return filled
+
+
+def ready_conflict_is_live(candidate: Any, read_pr: Callable[[int], dict[str, Any]]) -> bool:
+    """A ready PR is repairable only when both ranked and live state agree."""
+    if candidate.stage != "factory:ready" or not candidate.conflicted:
+        return False
+    try:
+        live = read_pr(candidate.number)
+        return str(live.get("state") or "").lower() == "open" and (
+            live.get("mergeable") is False
+            or str(live.get("mergeable_state") or "").upper() == "DIRTY"
+        )
+    except (RuntimeError, ValueError, TypeError, KeyError):
+        return False
