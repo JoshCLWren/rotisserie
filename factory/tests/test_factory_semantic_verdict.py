@@ -389,6 +389,7 @@ def test_failed_recovery_does_not_reenable_errexit_in_the_worker(tmp_path: Path)
 def test_worker_fails_over_on_zero_exit_provider_account_refusal() -> None:
     """Pollinations credit refusals exit 0; the worker must treat them as failures."""
     text = WORKER.read_text(encoding="utf-8")
+    text += (WORKER.parent / "factory-worker-failover.sh").read_text(encoding="utf-8")
     assert "(does|do)(n.t| not) have enough credits" in text
     loop = text.split('log "agent exit status ${agent_status} for ${MODE} #${NUMBER}"', 1)[1]
     guard = loop.split("if (( agent_status == 0 )); then", 1)[0]
@@ -478,15 +479,12 @@ def test_review_lane_discards_edits_and_restores_the_reviewed_head(
 
 
 def test_worker_discards_review_edits_before_the_repair_push() -> None:
-    """The read-only review guard must run before repair persistence.
-
-    The worker file is at its file-size baseline, so the guard shares the line
-    that closes the checkpoint-adoption block instead of adding lines.
-    """
+    """The read-only review guard must run before repair persistence."""
     worker = WORKER.read_text(encoding="utf-8")
     guard = (
-        "fi; [[ \"$MODE\" != 'pr' || \"${ASSIGNED_PR_STAGE:-}\" != 'factory:review' ]] "
-        "|| factory_discard_review_lane_edits \"$EXPECTED_HEAD\" || true"
+        "if [[ \"$MODE\" == 'pr' && \"${ASSIGNED_PR_STAGE:-}\" == 'factory:review' ]]; then\n"
+        "  factory_discard_review_lane_edits \"$EXPECTED_HEAD\" || true\n"
+        "fi"
     )
     assert guard in worker
     assert worker.index("factory_discard_review_lane_edits") < worker.index(

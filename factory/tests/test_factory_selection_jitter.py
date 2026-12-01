@@ -80,6 +80,7 @@ def test_go_does_not_pin_one_favorite_automatically_but_exact_pin_remains() -> N
 def test_workflow_passes_run_identity_to_all_initial_and_failover_selectors() -> None:
     workflow = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
     worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker += (ROOT / ".github/scripts/factory-worker-failover.sh").read_text()
     step = workflow.split("- name: Select execution candidate at dispatch time", 1)[1]
     step = step.split("- name: Configure selected OmniRoute capacity", 1)[0]
     for selector in (
@@ -95,11 +96,13 @@ def test_workflow_passes_run_identity_to_all_initial_and_failover_selectors() ->
 
 def test_jitter_is_before_attempt_marker_and_skips_pin_and_retry() -> None:
     worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
-    fn = re.search(r"(?ms)^factory_inference_jitter\(\) \{\n.*?^\}", worker)
+    helper = (ROOT / ".github/scripts/factory-worker-failover.sh").read_text()
+    fn = re.search(r"(?ms)^factory_inference_jitter\(\) \{\n.*?^\}", helper)
     assert fn is not None
     assert "record_terminal_outcome" not in fn.group()
     assert "record_model_failover_failure" not in fn.group()
-    assert worker.index("  factory_inference_jitter\n  log \"FACTORY_EXECUTION_CANDIDATE") > fn.end()
+    # The call stays in the worker's loop, immediately before the attempt marker.
+    assert '  factory_inference_jitter\n  log "FACTORY_EXECUTION_CANDIDATE' in worker
     script = (
         fn.group() + "\n"
         + 'log() { echo "$*"; }; sleep() { echo "SLEEP:$1"; }; '

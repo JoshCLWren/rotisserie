@@ -241,6 +241,7 @@ def test_model_scoped_refusal_still_fails_over_to_a_sibling() -> None:
 
 def test_worker_passes_exhausted_accounts_to_the_selector() -> None:
     text = WORKER.read_text(encoding="utf-8")
+    text += (SCRIPTS / "factory-worker-failover.sh").read_text(encoding="utf-8")
     selector = text.split("select_next_eligible_model() {", 1)[1].split("\n}\n", 1)[0]
     assert (
         'for provider in "${exhausted_accounts[@]}"; do '

@@ -11,6 +11,12 @@ such change must be called out here and in its release notes.
 
 ### Changed
 
+- The fixed-model worker's checkpoint, model-failover and provider-refresh
+  helpers moved into `factory-worker-failover.sh`, which the worker sources.
+  `free-model-factory-worker.sh` drops from 1118 to 937 lines and its
+  file-size baseline is lowered with it; only function definitions moved, so
+  no startup or control-plane statement changed order.
+
 - The semantic review lane is now strictly read-only. A reviewer that edits the
   checkout during a review no longer has those edits pushed as "repairs": the
   worker discards the local changes and commits, restores the assigned head, and

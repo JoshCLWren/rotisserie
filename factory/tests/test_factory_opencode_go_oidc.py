@@ -89,6 +89,7 @@ def test_reusable_job_and_entry_explicitly_grant_oidc_only_to_model_job() -> Non
 
 def test_worker_renews_oidc_from_trusted_staged_script() -> None:
     worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker += (ROOT / ".github/scripts/factory-worker-failover.sh").read_text()
     assert 'cp .github/scripts/factory_opencode_go_oidc.sh' in worker
     assert 'source "$helper"' in worker
     assert "factory_opencode_go_refresh" in worker

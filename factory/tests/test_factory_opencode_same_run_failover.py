@@ -12,6 +12,7 @@ SELECTOR = ROOT / ".github/scripts/factory_live_opencode.py"
 def test_catalog_retry_is_bounded_once_per_pair_within_the_lease() -> None:
     """Each eligible pair is attempted at most once per assignment (#5280)."""
     worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker += (ROOT / ".github/scripts/factory-worker-failover.sh").read_text()
     selector = worker.split("select_next_eligible_model() {", 1)[1].split("\n}\n", 1)[0]
     assert 'attempted_pairs+=("$pair")' in selector
     assert 'select_args+=(--attempted-pair "$pair")' in selector

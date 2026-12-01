@@ -28,6 +28,7 @@
 .github/scripts/factory-vm-sampler.sh
 .github/scripts/factory-work-checkpoint.sh
 .github/scripts/factory-work-controller.py
+.github/scripts/factory-worker-failover.sh
 .github/scripts/factory-worker-outcome.sh
 .github/scripts/factory-worker-push-token.sh
 .github/scripts/factory_active_workers.py

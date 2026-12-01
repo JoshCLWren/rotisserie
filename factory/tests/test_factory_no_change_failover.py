@@ -12,7 +12,7 @@ WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 def _eligible(tmp_path: Path, *, mode: str = "pr", stage: str = "factory:changes-requested",
               dirty: str = "", head: str = "base", verdict: str = "", remaining: int = 3000,
               source: str = "nvidia", blocked: str = "") -> bool:
-    text = WORKER.read_text()
+    text = WORKER.read_text() + (ROOT / ".github/scripts/factory-worker-failover.sh").read_text()
     func = re.search(r"^no_change_failover_eligible\(\) \{.*?^\}", text, re.S | re.M)
     assert func
     script = f"""
@@ -43,7 +43,7 @@ def test_real_work_ready_verdicts_and_reviews_keep_the_normal_path(tmp_path: Pat
 
 
 def test_no_change_failover_never_backs_off_the_model() -> None:
-    text = WORKER.read_text()
+    text = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
     start = text.index("if no_change_failover_eligible; then")
     branch = text[start:text.index("    break\n  fi\n", start)]
     assert "FACTORY_NO_CHANGE_FAILOVER" in branch
