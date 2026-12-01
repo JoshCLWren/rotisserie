@@ -177,6 +177,45 @@ factory_recover_semantic_verdict() {
   return "$status"
 }
 
+# Whether a review that produced no usable verdict still deserves the bounded
+# same-session evidence recovery.
+#
+# Recovering only when the line-anchored findings record parsed was inverted: a
+# missing record is exactly the failure recovery exists to repair, so the guard
+# `[[ -n "$line_review_verdict" ]]` skipped every recovery for the one case that
+# needed it and released the PR as `missing-semantic-verdict` forever (the
+# #6028/#6139/#6143/#6152 stall, Nov 30). A review that reached a terminal gate
+# marker reviewed something; a review with neither a record nor a marker
+# produced nothing worth spending recovery budget on.
+factory_review_deserves_verdict_recovery() {
+  local line_review_verdict="$1" log_file="$2" marker
+  [[ -n "$line_review_verdict" ]] && return 0
+  marker="$(factory_terminal_marker "$log_file" || true)"
+  [[ -n "$marker" ]]
+}
+
+# The semantic review lane is read-only: a reviewer must never move the head it
+# reviews. A model that edits during a review used to have those edits pushed by
+# the ordinary repair persistence path, which changed the head out from under
+# its own verdict, invalidated the review snapshot, and burned the run. Discard
+# the edits and restore the assigned head before the verdict is decided.
+# Returns 0 when it discarded work, 1 when the lane left the tree untouched.
+factory_discard_review_lane_edits() {
+  local expected_head="$1" dirty count
+  dirty="$(git status --porcelain 2>/dev/null || true)"
+  if [[ -z "$dirty" ]] && [[ "$(git rev-parse HEAD 2>/dev/null || true)" == "$expected_head" ]]; then
+    return 1
+  fi
+  count="$(printf '%s\n' "$dirty" | grep -c . || true)"
+  git -c advice.detachedHead=false reset --hard "$expected_head" >/dev/null 2>&1 || true
+  # -d only: ignored build caches (node_modules, .venv, target) stay usable.
+  git clean -fd >/dev/null 2>&1 || true
+  if declare -F log >/dev/null; then
+    log "review-lane-read-only: discarded ${count} changed path(s) and restored ${expected_head}"
+  fi
+  return 0
+}
+
 # The review's verdict, decided by its line-anchored findings record against the
 # exact head diff (factory_review_findings.py). Prints approve, repair or reject.
 # Fails (prints nothing) when the record is missing or malformed, or the diff

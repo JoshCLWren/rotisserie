@@ -759,7 +759,7 @@ stop_work_checkpoint
 if ! adopt_persisted_work; then
   record_terminal_outcome control_plane_failure 'persisted ancestry moved; work retained'
   exit 2
-fi
+fi; [[ "$MODE" != 'pr' || "${ASSIGNED_PR_STAGE:-}" != 'factory:review' ]] || factory_discard_review_lane_edits "$EXPECTED_HEAD" || true
 
 if [[ "$MODE" == issue ]] && ! redirect_issue_to_overlapping_pr "$NUMBER"; then
   record_terminal_outcome control_plane_failure 'overlapping PR is owned, unreadable, or needs conflict recovery; no duplicate opened'
@@ -973,7 +973,7 @@ recovery_status=0
 # its own branch here. A missing fork verdict is released for re-dispatch.
 if [[ -z "$verdict" ]] && [[ "$SOURCE" != 'kilo-auto' ]] \
   && [[ "${FACTORY_FORK_STATIC_REVIEW:-0}" != 1 ]] \
-  && [[ -n "$line_review_verdict" ]]; then
+  && factory_review_deserves_verdict_recovery "$line_review_verdict" "$sanitized_review_log"; then
   recovery_attempted=1
   recovery_log="/tmp/opencode-factory-${WORKER}-verdict-recovery.log"
   # Recovery writes a full acceptance report for an already-finished review.
