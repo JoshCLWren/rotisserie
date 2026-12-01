@@ -11,6 +11,20 @@ such change must be called out here and in its release notes.
 
 ### Changed
 
+- The semantic review lane is now strictly read-only. A reviewer that edits the
+  checkout during a review no longer has those edits pushed as "repairs": the
+  worker discards the local changes and commits, restores the assigned head, and
+  decides the verdict against the head the review actually compared. Previously
+  a review could move its own head, invalidate its snapshot, and consume the
+  run.
+
+- A semantic review that reached a terminal gate marker but produced no
+  parseable line-anchored findings record now gets the bounded same-session
+  evidence recovery instead of being released as `missing-semantic-verdict`.
+  Recovery was gated on the findings record having already parsed, so the one
+  failure class recovery exists to repair was the one class it never ran for,
+  and the PR was re-dispatched into the same loop forever.
+
 - Repeated transient semantic-review failures now cool down per PR and exact
   head instead of consuming worker after worker. The dispatcher holds a PR once
   `FACTORY_NO_DIFF_RETRY_LIMIT` trusted transient failures share its current
