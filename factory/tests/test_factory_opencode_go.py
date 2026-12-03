@@ -11,9 +11,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 
-from factory_opencode_go import GoCatalogError, catalog, choose, free_models  # noqa: E402
-from factory_model_failover import ExhaustedCandidatesError, select_next, select_next_fleet  # noqa: E402
 from factory_dispatch_credential_filter import source_requirements  # noqa: E402
+from factory_model_failover import (  # noqa: E402
+    ExhaustedCandidatesError,
+    select_next,
+    select_next_fleet,
+)
+from factory_opencode_go import GoCatalogError, catalog, choose, free_models  # noqa: E402
 
 
 def sample() -> dict:
@@ -48,7 +52,9 @@ def test_go_auto_selection_diversifies_zero_cost_models_by_run():
     assert selected["runtime_model"] == f"opencode-go/{selected['model']}"
 
 
-def test_one_proven_go_model_spreads_consecutive_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_one_proven_go_model_spreads_consecutive_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """One proven model must not take every concurrent OpenCode Go slot."""
     now = datetime.now(UTC).isoformat()
     stats = tmp_path / "go-stats.json"
@@ -90,6 +96,15 @@ def free_model() -> dict:
         "capabilities": {"tools": {"supported": True}},
         "cost": {"text": {"input": {"price": 0, "cache": {}}, "output": {"price": 0}}},
     }
+
+
+def test_big_pickle_is_available_from_the_opencode_provider() -> None:
+    payload = sample()
+    payload["opencode"]["models"]["big-pickle"] = free_model()
+    assert "big-pickle" in free_models(payload)
+    selected = choose(payload, "41", required_model="opencode/big-pickle")
+    assert selected["provider"] == "opencode"
+    assert selected["runtime_model"] == "opencode/big-pickle"
 
 
 def test_opencode_provider_free_models_use_the_same_catalog() -> None:
