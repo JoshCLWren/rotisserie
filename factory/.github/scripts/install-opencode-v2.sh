@@ -55,6 +55,9 @@ cat > "$HOME/.config/opencode/opencode.json" <<'JSON'
           "body": {"safety_identifier": "rotisserie-factory"}
         }
       }
+    },
+    "opencode": {
+      "options": {"apiKey": "{env:OPENCODE_API_KEY}"}
     }
   },
   "permissions": [
@@ -67,7 +70,6 @@ cat > "$HOME/.config/opencode/opencode.json" <<'JSON'
     {"action": "subagent", "resource": "*", "effect": "allow"}
   ],
   "policies": [
-    {"action": "provider.use", "resource": "opencode", "effect": "deny"},
     {"action": "tool.use", "resource": "shell:git push *", "effect": "deny"},
     {"action": "tool.use", "resource": "shell:git commit *", "effect": "deny"},
     {"action": "tool.use", "resource": "shell:git reset --hard *", "effect": "deny"}
