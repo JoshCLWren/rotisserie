@@ -270,6 +270,8 @@ factory_run_fast_checks() {
   if (( openapi_check )); then
     if ! command -v node >/dev/null 2>&1; then
       failures+=('OpenAPI check toolchain (node)')
+    elif ! _factory_fast_check_ensure_pnpm; then
+      failures+=('OpenAPI artifact toolchain (pnpm)')
     elif ! _factory_fast_check_run "$log" 'Generate API artifacts' \
       node scripts/generate_api_artifacts.mjs --ensure; then
       failures+=('API artifact generation')

@@ -31,7 +31,7 @@
   "factory/tests/test_factory_checkpoint_handoff.py": 527,
   "factory/tests/test_factory_dispatch_workflow.py": 750,
   "factory/tests/test_factory_eligibility.py": 515,
-  "factory/tests/test_factory_fast_checks.py": 624,
+  "factory/tests/test_factory_fast_checks.py": 565,
   "factory/tests/test_factory_greptile_outcomes.py": 637,
   "factory/tests/test_factory_implementation_delivery.py": 1567,
   "factory/tests/test_factory_pre_session_release.py": 506,
