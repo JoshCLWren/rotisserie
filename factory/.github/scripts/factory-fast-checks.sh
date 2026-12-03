@@ -264,9 +264,15 @@ factory_run_fast_checks() {
 
   # App changes can break the frontend API contract without changing a single
   # frontend file. Check generated schema freshness before GitHub CI sees it.
+  # The contracts and client schema are gitignored build outputs, so a clean
+  # worker checkout has none of them; generate them first exactly as CI does,
+  # then verify the render is deterministic.
   if (( openapi_check )); then
     if ! command -v node >/dev/null 2>&1; then
       failures+=('OpenAPI check toolchain (node)')
+    elif ! _factory_fast_check_run "$log" 'Generate API artifacts' \
+      node scripts/generate_api_artifacts.mjs --ensure; then
+      failures+=('API artifact generation')
     elif ! _factory_fast_check_run "$log" 'OpenAPI schema freshness' \
       node scripts/export_openapi_schema.mjs --check; then
       failures+=('OpenAPI schema freshness')

@@ -504,11 +504,11 @@ run_agent() {
     return "${status:-0}"
   fi
 
+  # A failing log tee must not hide the model's status.
   timeout --signal=TERM --kill-after=30s "${timeout_seconds}s" \
     opencode run --standalone -m "$RUNTIME_MODEL" --agent build \
     "$prompt" \
-    2>&1 | tee "/tmp/opencode-factory-${WORKER}.log"
-  status=${PIPESTATUS[0]}
+    2>&1 | tee "/tmp/opencode-factory-${WORKER}.log" || status=${PIPESTATUS[0]}
   return "$status"
 }
 
