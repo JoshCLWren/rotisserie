@@ -192,7 +192,6 @@
 .github/scripts/free-model-factory-worker-primitives.sh
 .github/scripts/free-model-factory-worker.sh
 .github/scripts/generate_factory_status_dashboard.py
-.github/scripts/hourly_coderabbit_review.py
 .github/scripts/install-opencode-v2.sh
 .github/scripts/kilo-auto-factory-run.sh
 .github/scripts/local-ollama-review.sh

@@ -1,16 +1,17 @@
-"""CodeRabbit reviews are requested but stay advisory for factory gates and prompts."""
+"""Retired CodeRabbit reviews stay advisory and nothing requests them anymore."""
 
 from __future__ import annotations
 
 import importlib.util
-import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROLLER = ROOT / ".github/scripts/factory-review-controller.py"
-RUNNER = ROOT.parent / ".github/workflows/factory-ready-merge-drain.yml"
-LEGACY_REVIEW = ROOT / ".github/scripts/hourly_coderabbit_review.py"
+REUSABLE = ROOT.parent / ".github/workflows"
+CALLERS = ROOT / "install/callers"
+OVERLAY = ROOT / "install/overlay-paths.txt"
+LEGACY_SCRIPT = "hourly_coderabbit_review.py"
+REQUEST_COMMAND = "@coderabbitai"
 HEAD = "a" * 40
 
 
@@ -48,25 +49,15 @@ def test_retired_bot_rest_comments_do_not_require_graphql() -> None:
     assert gate(human, head=HEAD) is None
 
 
-def test_merge_drain_requests_coderabbit_reviews_without_blocking_merges() -> None:
-    """Review requests run on the drain cadence; failures never block merges.
-
-    Requests were restored after #5209 removed them; findings remain advisory
-    for the factory merge gate (see the tests above).
-    """
-    drain = (ROOT.parent / ".github/workflows/factory-ready-merge-drain.yml").read_text(encoding="utf-8")
-    step_name = "      - name: Ask Jev for CodeRabbit review on the existing drain cadence"
-    assert drain.count(step_name) == 1
-    step = drain.split(step_name, 1)[1].split("\n      - name:", 1)[0]
-    assert "continue-on-error: true" in step
-    assert 'python3 .github/scripts/hourly_coderabbit_review.py \\\n            --repo "$GITHUB_REPOSITORY"' in step
+def test_no_supported_workflow_or_installer_requests_coderabbit() -> None:
+    workflows = sorted((*REUSABLE.glob("*.yml"), *CALLERS.glob("*.yml")))
+    assert workflows
+    for path in workflows:
+        text = path.read_text(encoding="utf-8")
+        assert LEGACY_SCRIPT not in text, path
+        assert REQUEST_COMMAND not in text.lower(), path
+    assert LEGACY_SCRIPT not in OVERLAY.read_text(encoding="utf-8")
 
 
-def test_coderabbit_request_cli_is_live_and_validates_repository() -> None:
-    result = subprocess.run(
-        [sys.executable, str(LEGACY_REVIEW), "--repo", "not a repo"],
-        capture_output=True, text=True, check=False, timeout=10,
-    )
-    assert result.returncode != 0
-    assert "invalid repository name" in result.stderr
-    assert "retired" not in (result.stdout + result.stderr).lower()
+def test_coderabbit_request_script_is_not_installed() -> None:
+    assert not (ROOT / ".github/scripts" / LEGACY_SCRIPT).exists()

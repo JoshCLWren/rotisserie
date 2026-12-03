@@ -13,6 +13,8 @@ on:
       # passes it keeps the store required, so the job fails closed.
       NEON_API_KEY:
         required: false
+      # Accepted but unused until every adopter caller stops passing it. The
+      # drain no longer requests CodeRabbit and needs no Jev key.
       OPENROUTER_JEV_API_KEY:
         required: false
       PR_REBASE_TOKEN:
@@ -60,22 +62,6 @@ jobs:
       - name: Overlay Rotisserie factory runtime
         run: bash .rotisserie/runtime/factory/install/overlay.sh .
 
-      - name: Ask Jev for CodeRabbit review on the existing drain cadence
-        # The dispatcher reliably invokes this workflow; an independent hourly
-        # GitHub cron was starved. Review failures must not block safe merges.
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OPENROUTER_JEV_API_KEY: ${{ secrets.OPENROUTER_JEV_API_KEY }}
-          PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
-        run: |
-          set -Eeuo pipefail
-          # REST-only listing avoids GraphQL 504s from "gh pr list".
-          # The script also inspects recently closed PRs for the 60-minute quota.
-          python3 .github/scripts/hourly_coderabbit_review.py \
-            --repo "$GITHUB_REPOSITORY"
-
       # Outside agents hold store target claims with no GitHub owner label;
       # merge authorization reads them, so the drain needs the same restricted
       # connection as the controller (never exposed to model jobs).
@@ -87,7 +73,6 @@ jobs:
 
       - name: Install factory syntax parsers
         uses: ./.github/actions/factory-syntax
-
 
       - name: Ensure GitHub CLI supports JSON PR checks
         shell: bash
