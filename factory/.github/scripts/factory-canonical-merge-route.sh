@@ -150,9 +150,22 @@ factory_prepare_merge_message() {
   if [[ -n "$issue" ]]; then FACTORY_MERGE_BODY+=$'\n'"Related issue: ${issue}"; fi
 }
 
+# Adopters choose the final commit shape with FACTORY_MERGE_METHOD. Squash is
+# the default and preserves the descriptive final message. Rebase is rejected
+# because it cannot carry that message. The repository setting must allow the
+# configured method; this route never bypasses branch protection.
+factory_merge_method() {
+  local method="${FACTORY_MERGE_METHOD:-squash}"
+  case "$method" in
+    squash | merge) printf '%s\n' "$method" ;;
+    *) return 1 ;;
+  esac
+}
+
 factory_merge_with_canonical_gates() {
   local pr="$1" expected_head="$2"
   local closure_script='' closure_output='' closure_status=0 outcome=''
+  local merge_method='' merge_args=()
   export FACTORY_MERGE_STATE FACTORY_CLOSURE_OUTCOME FACTORY_CLOSURE_STATUS
   FACTORY_MERGE_STATE='denied'
   FACTORY_CLOSURE_OUTCOME=''
@@ -170,6 +183,10 @@ factory_merge_with_canonical_gates() {
 
   if ! factory_prepare_merge_message "$pr" "$expected_head"; then
     FACTORY_MERGE_GATE_REASON='missing descriptive PR title or current-head metadata'
+    return 1
+  fi
+  if ! merge_method="$(factory_merge_method)"; then
+    FACTORY_MERGE_GATE_REASON='unsupported FACTORY_MERGE_METHOD; expected squash or merge'
     return 1
   fi
 
@@ -205,8 +222,11 @@ factory_merge_with_canonical_gates() {
   fi
 
   # --match-head-commit makes GitHub reject the merge when the reviewed head
-  # moved after the gates were evaluated.
-  if gh pr merge "$pr" --squash --match-head-commit "$expected_head" --delete-branch --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
+  # moved after the gates were evaluated. Both supported methods carry the
+  # descriptive final PR title and body.
+  merge_args=("$pr" "--${merge_method}" --match-head-commit "$expected_head" --delete-branch
+    --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY")
+  if gh pr merge "${merge_args[@]}"; then
     factory_dispatch_production_deploy "Factory ${WORKER:-worker} merged PR #${pr}"
     python3 "$main_health" after-merge --repo "$GITHUB_REPOSITORY" --previous "$main_before" >/dev/null || \
       printf '[factory-merge] could not dispatch verification of the resulting main; the drain will\n' >&2

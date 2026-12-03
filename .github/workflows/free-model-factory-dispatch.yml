@@ -41,7 +41,7 @@ jobs:
           # --label 'factory:ready', checks: read, contents: write,
           # current_head_review_blockers, .state == "CHANGES_REQUESTED" and .commit_id == $head,
           # reviewThreads(first:100), gh pr checks "$pr" --repo "$GITHUB_REPOSITORY" --required,
-          # [[ "$head" == "$expected_head" ]], and --merge --match-head-commit "$head".
+          # [[ "$head" == "$expected_head" ]], and --squash --match-head-commit "$head".
           # Its dispatch job is continue-on-error: true and runs before
           # Resolve and dispatch fixed workers; there is no drain-ready job.
           # The canonical runner validates each assignment with
