@@ -81,8 +81,36 @@ def test_message_is_bound_to_exact_head_and_title_is_data() -> None:
     assert result.stdout.splitlines()[0] == title
 
 
-def test_every_drain_fallback_uses_explicit_squash_message() -> None:
+def test_every_drain_fallback_uses_the_configured_descriptive_message() -> None:
     drain = DRAIN.read_text()
-    assert '--squash --match-head-commit "$expected_head" --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"' in drain
-    assert drain.count('-f merge_method=squash -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY"') == 2
-    assert "-f merge_method=merge" not in drain
+    assert 'FACTORY_MERGE_METHOD: ${{ vars.FACTORY_MERGE_METHOD }}' in drain
+    assert '"--${merge_method}" --match-head-commit "$expected_head"' in drain
+    assert '--subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"' in drain
+    assert drain.count('-f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY"') == 2
+
+
+def method(value: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; factory_merge_method',
+            "test",
+            str(ROUTE),
+        ],
+        env={**os.environ, "FACTORY_MERGE_METHOD": value},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def test_squash_is_the_default_and_merge_remains_configurable() -> None:
+    assert method("").stdout == "squash\n"
+    assert method("squash").stdout == "squash\n"
+    assert method("merge").stdout == "merge\n"
+
+
+@pytest.mark.parametrize("value", ["rebase", "fast-forward", "SQUASH", "squash merge"])
+def test_unsupported_merge_methods_fail_closed(value: str) -> None:
+    assert method(value).returncode != 0

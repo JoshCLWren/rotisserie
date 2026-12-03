@@ -1,0 +1,60 @@
+# Merge delivery policy
+
+Factory merges preserve the product change, not the internal checkpoint. The
+final main commit subject is the reviewed pull request title with its number,
+and the body is the concise final-change summary plus PR and issue references.
+Placeholder titles are refused instead of replaced with an invented summary;
+checkpoint assignments, worker names, model names and lease details never enter
+main history.
+
+## Routes
+
+- **Ready-merge drain and worker-direct merge** use the canonical route in
+  `.github/scripts/factory-canonical-merge-route.sh`. The drain's CLI path, its
+  REST fallback and its workflow-capable-token retry all use the same message
+  and configured method.
+- **Adopter-specific automation** that enables native auto-merge (for example a
+  Dependabot or generated-artifact workflow) must request squash. Those routes
+  inherit the repository's squash title and body settings, so they need the
+  repository settings below.
+- **Manual merges** use the repository's squash settings. There is no route
+  that silently falls back to GitHub's default commit message.
+
+## Repository settings
+
+For a squash-only adopter, set:
+
+```text
+allow_squash_merge: true
+allow_merge_commit: false
+allow_rebase_merge: false
+squash_merge_commit_title: PR_TITLE
+squash_merge_commit_message: PR_BODY
+```
+
+Read them back after changing them:
+
+```sh
+gh api repos/OWNER/REPO --jq '{
+  allow_squash_merge,
+  allow_merge_commit,
+  allow_rebase_merge,
+  squash_merge_commit_title,
+  squash_merge_commit_message
+}'
+```
+
+Repository settings protect manual and external routes. They do not replace
+independent review, exact-head CI, trusted authorization, serialized main
+verification or post-merge acceptance.
+
+## Other merge strategies
+
+Squash is the default. An adopter that needs traditional merge commits sets the
+repository variable `FACTORY_MERGE_METHOD=merge` and leaves merge commits
+enabled. The canonical route still supplies the descriptive subject and body.
+Rebase is rejected: it cannot carry one final descriptive message, and a
+rebase-only adopter must use its own documented policy.
+
+The configured method must be allowed by repository settings. The factory fails
+closed when GitHub refuses the merge; it never retries with a different method.

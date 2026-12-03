@@ -28,6 +28,9 @@ env:
   # The store is required wherever the adopter configured one; missing
   # credentials then fail the job instead of running without coordination.
   FACTORY_STATE_REQUIRED: ${{ secrets.FACTORY_TURSO_URL != '' || secrets.NEON_API_KEY != '' }}
+  # Squash preserves the descriptive final PR message and is the default.
+  # Another adopter may set this repository variable to "merge".
+  FACTORY_MERGE_METHOD: ${{ vars.FACTORY_MERGE_METHOD }}
   # Operator settings (rotisserie factory settings) reach every factory script.
   FACTORY_REPO_VARS: >-
     {"FACTORY_SLOTS_PER_PROVIDER": "${{ vars.FACTORY_SLOTS_PER_PROVIDER }}", "FACTORY_PR_WIP_LIMIT": "${{ vars.FACTORY_PR_WIP_LIMIT }}", "FACTORY_REVIEW_BACKLOG_LIMIT": "${{ vars.FACTORY_REVIEW_BACKLOG_LIMIT }}", "FACTORY_OMNIROUTE_FREE_ENTRY_CAP": "${{ vars.FACTORY_OMNIROUTE_FREE_ENTRY_CAP }}", "FACTORY_NO_DIFF_RETRY_LIMIT": "${{ vars.FACTORY_NO_DIFF_RETRY_LIMIT }}", "FACTORY_NO_DIFF_RETRY_RESET_SECONDS": "${{ vars.FACTORY_NO_DIFF_RETRY_RESET_SECONDS }}", "FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS": "${{ vars.FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS }}", "FACTORY_FIXED_LEASE_TTL_SECONDS": "${{ vars.FACTORY_FIXED_LEASE_TTL_SECONDS }}", "FACTORY_LOCAL_LEASE_TTL_SECONDS": "${{ vars.FACTORY_LOCAL_LEASE_TTL_SECONDS }}", "FACTORY_PRIORITY_ORDER": "${{ vars.FACTORY_PRIORITY_ORDER }}", "FACTORY_DISABLED_PROVIDERS": "${{ vars.FACTORY_DISABLED_PROVIDERS }}", "FACTORY_DISABLED_MODELS": "${{ vars.FACTORY_DISABLED_MODELS }}", "FACTORY_INCIDENTS": "${{ vars.FACTORY_INCIDENTS }}"}
@@ -461,6 +464,10 @@ jobs:
               echo "PR #${pr} lacks a descriptive title or current-head metadata; leaving it open" >&2
               continue
             fi
+            if ! merge_method="$(factory_merge_method)"; then
+              echo "Unsupported FACTORY_MERGE_METHOD; expected squash or merge; no merge this run" >&2
+              exit 0
+            fi
             # Re-check main and take the exclusive merge claim on its exact SHA.
             # Reuses this run's main snapshot and the listing's labels; only
             # main's SHA is re-read before the claim.
@@ -490,9 +497,10 @@ jobs:
               echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
             fi
 
-            echo "Merging semantically authorized ready PR #${pr} at ${expected_head} onto main ${main_before} ($(jq -r '.lane' <<< "$serial") lane)"
+            echo "Merging semantically authorized ready PR #${pr} at ${expected_head} onto main ${main_before} ($(jq -r '.lane' <<< "$serial") lane) with ${merge_method}"
             if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" \
-              --squash --match-head-commit "$expected_head" --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
+              "--${merge_method}" --match-head-commit "$expected_head" \
+              --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
               echo "Merged ready PR #${pr}"
               finish_merge "$pr" "$main_before"
               exit 0
@@ -510,7 +518,7 @@ jobs:
             # the REST merge either merges this exact head or returns why not.
             refusal="$RUNNER_TEMP/factory-merge-refusal-${pr}.json"
             if gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
-              -f sha="$expected_head" -f merge_method=squash -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
+              -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
               echo "Merged ready PR #${pr} through the REST merge"
               finish_merge "$pr" "$main_before"
               exit 0
@@ -522,7 +530,7 @@ jobs:
             # with the operator token, at the same exact head.
             if [[ "$reason" == *'without `workflows` permission'* && -n "${WORKFLOW_MERGE_TOKEN:-}" ]]; then
               if GH_TOKEN="$WORKFLOW_MERGE_TOKEN" gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
-                -f sha="$expected_head" -f merge_method=squash -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
+                -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
                 echo "Merged ready PR #${pr} with the workflow-capable token"
                 finish_merge "$pr" "$main_before"
                 exit 0

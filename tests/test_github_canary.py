@@ -41,6 +41,7 @@ def pull(
     fork: bool = False,
     state: str = "open",
     draft: bool = False,
+    title: str = "Add the guarded self-dogfood merge canary",
     body: str = "Closes #9",
     base: str = "main",
     base_repository: str = REPOSITORY,
@@ -49,6 +50,7 @@ def pull(
         {
             "state": state,
             "draft": draft,
+            "title": title,
             "body": body,
             "user": {"login": "producer"},
             "base": {"ref": base, "repo": {"full_name": base_repository}},
@@ -100,10 +102,22 @@ def execute(runner: Runner, **overrides: object) -> None:
     merge_canary(**arguments)  # type: ignore[arg-type]
 
 
-def test_canary_revalidates_and_merges_the_exact_head() -> None:
+def test_canary_revalidates_and_merges_the_exact_head_as_a_descriptive_squash() -> None:
     runner = Runner()
     execute(runner)
-    assert runner.commands[-1][-3:] == ("--match-head-commit", HEAD, "--delete-branch")
+    merge = runner.commands[-1]
+    assert merge[6:] == (
+        "--squash",
+        "--match-head-commit",
+        HEAD,
+        "--delete-branch",
+        "--subject",
+        "Add the guarded self-dogfood merge canary (#12)",
+        "--body",
+        "Add the guarded self-dogfood merge canary\n\nPull request: #12\nRelated issue: #9",
+    )
+    assert "--squash" in merge
+    assert "--merge" not in merge
     assert (
         "gh",
         "pr",
@@ -198,6 +212,42 @@ def test_canary_rejects_wrong_pull_request_identity(candidate: str) -> None:
 def test_canary_rejects_non_closing_body() -> None:
     with pytest.raises(CanaryMergeError, match="does not close"):
         execute(Runner(pulls=[pull(body="Related to #9")]))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "",
+        "WIP",
+        "wip: canary",
+        "Merge pull request #12 from rotisserie/canary-9",
+        "factory/work-checkpoints/issue-9",
+        "checkpoint for issue 9",
+    ],
+)
+def test_canary_rejects_empty_or_placeholder_titles(title: str) -> None:
+    runner = Runner(pulls=[pull(title=title), pull(title=title)])
+    with pytest.raises(CanaryMergeError, match="empty or a placeholder"):
+        execute(runner)
+    assert not any(command[:3] == ("gh", "pr", "merge") for command in runner.commands)
+
+
+def test_canary_uses_the_final_summary_and_omits_worker_noise() -> None:
+    body = (
+        "Closes #9\n\n"
+        "## Summary\n\n"
+        "Merge the reviewed canary head only after every exact-head gate passes.\n\n"
+        "Model: some-model\n"
+        "Worker: factory/work-checkpoints/issue-9/example\n"
+    )
+    runner = Runner(pulls=[pull(body=body), pull(body=body)])
+    execute(runner)
+    merge = runner.commands[-1]
+    body_at = merge.index("--body") + 1
+    assert merge[body_at] == (
+        "Merge the reviewed canary head only after every exact-head gate passes."
+        "\n\nPull request: #12\nRelated issue: #9"
+    )
 
 
 def test_canary_rejects_untrusted_marker_author_and_blocking_review() -> None:

@@ -121,6 +121,9 @@ def merge_canary(
     refreshed = _object(run(("gh", "api", f"repos/{repository}/pulls/{pull_request}")))
     if _path(refreshed, "head", "sha") != expected_head:
         raise CanaryMergeError("pull request head changed after gate evaluation")
+    subject, message = _descriptive_merge_message(
+        refreshed, pull_request=pull_request, issue=scope.issue
+    )
 
     run(
         (
@@ -130,10 +133,14 @@ def merge_canary(
             str(pull_request),
             "--repo",
             repository,
-            "--merge",
+            "--squash",
             "--match-head-commit",
             expected_head,
             "--delete-branch",
+            "--subject",
+            subject,
+            "--body",
+            message,
         )
     )
 
@@ -179,6 +186,62 @@ def _path(value: Mapping[str, Any], *keys: str) -> Any:
             return None
         current = current.get(key)
     return current
+
+
+_PLACEHOLDER_TITLES = frozenset({"wip", "update", "fix", "changes", "checkpoint"})
+
+
+def _descriptive_merge_message(
+    pull: Mapping[str, Any], *, pull_request: int, issue: int
+) -> tuple[str, str]:
+    """Build the product-facing squash subject and body for the canary merge."""
+
+    title = pull.get("title")
+    if not isinstance(title, str):
+        raise CanaryMergeError("pull request has no descriptive title")
+    title = title.strip()
+    lowered = title.lower()
+    if (
+        not title
+        or "\n" in title
+        or "\r" in title
+        or lowered in _PLACEHOLDER_TITLES
+        or lowered.startswith(("wip:", "merge pull request", "factory/", "checkpoint for issue"))
+    ):
+        raise CanaryMergeError("pull request title is empty or a placeholder")
+    subject = title if title.endswith(f"(#{pull_request})") else f"{title} (#{pull_request})"
+    body = pull.get("body")
+    summary = _final_summary(body if isinstance(body, str) else "")
+    message = summary or title
+    message += f"\n\nPull request: #{pull_request}\nRelated issue: #{issue}"
+    return subject, message
+
+
+def _final_summary(body: str) -> str:
+    """Keep the reviewed final-change summary, never checkpoint or worker noise."""
+
+    if "factory-checkpoint-handoff:" in body:
+        section = re.search(r"(?ms)^## Final implementation[ \t]*$\n(.*?)(?=^## |\Z)", body)
+        body = section.group(1) if section else ""
+    paragraph: list[str] = []
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            if paragraph:
+                break
+            continue
+        if stripped.startswith(("#", "<!--")) or re.fullmatch(
+            r"(?i)(?:closes|fixes|resolves|part of)\s+#\d+\.?", stripped
+        ):
+            if paragraph:
+                break
+            continue
+        if re.match(r"(?i)^(?:model|worker|source run|validation):", stripped) or (
+            "factory/work-checkpoints/" in stripped
+        ):
+            break
+        paragraph.append(stripped)
+    return " ".join(paragraph)
 
 
 _REVIEW_MARKER = re.compile(

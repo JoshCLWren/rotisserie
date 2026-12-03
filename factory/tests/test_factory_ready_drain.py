@@ -18,7 +18,7 @@ def test_dispatcher_drains_ready_factory_prs_with_exact_head_gates() -> None:
     assert 'reviewThreads(first:100)' in dispatcher
     assert 'gh pr checks "$pr" --repo "$GITHUB_REPOSITORY" --required' in dispatcher
     assert '[[ "$head" == "$expected_head" ]]' in dispatcher
-    assert '--merge --match-head-commit "$head"' in dispatcher
+    assert '--squash --match-head-commit "$head"' in dispatcher
 
 
 def test_ready_drain_reuses_dispatch_runner_without_blocking_dispatch() -> None:
@@ -44,8 +44,8 @@ def test_a_refused_merge_asks_github_why_and_says_so_once_per_head() -> None:
     drain = adopter_view("factory-ready-merge-drain.yml")
     rest = 'gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge"'
     assert rest in drain
-    assert '-f sha="$expected_head" -f merge_method=squash' in drain
-    assert drain.index("--squash --match-head-commit") < drain.index(rest)
+    assert '-f sha="$expected_head" -f merge_method="$merge_method"' in drain
+    assert drain.index('"--${merge_method}" --match-head-commit') < drain.index(rest)
     assert '-f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY"' in drain
     assert "-merge-refused-v1:pr-${pr}:head-${expected_head}" in drain
     assert 'grep -qF "$marker"' in drain
@@ -57,6 +57,6 @@ def test_a_workflow_permission_refusal_retries_once_with_the_operator_token() ->
     assert "WORKFLOW_MERGE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}" in drain
     retry = drain.index('GH_TOKEN="$WORKFLOW_MERGE_TOKEN" gh api --method PUT')
     assert drain.index("without `workflows` permission") < retry
-    assert drain.index('-f sha="$expected_head" -f merge_method=squash', retry) > retry
+    assert drain.index('-f sha="$expected_head" -f merge_method="$merge_method"', retry) > retry
     assert drain.index('-f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY"', retry) > retry
     assert retry < drain.index("-merge-refused-v1:pr-${pr}")
