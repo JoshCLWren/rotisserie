@@ -21,15 +21,18 @@ def sample():
     return {"opencode-go": {"models": {"hy4-flash-free": zero, "another-free": zero}}}
 
 
-def test_exact_model_rejects_others_and_model_cooldown():
+def test_exact_model_rejects_other_provider_and_model_cooldown():
     picked = choose(sample(), "1327811785100",
                     required_model="opencode-go/hy4-flash-free")
     assert picked["runtime_model"] == "opencode-go/hy4-flash-free"
+    assert choose(
+        sample(), "1327811785100", required_model="opencode-go/another-free"
+    )["runtime_model"] == "opencode-go/another-free"
     with pytest.raises(GoCatalogError, match="cooling"):
         choose(sample(), "1327811785100", excluded={"hy4-flash-free"},
                required_model="opencode-go/hy4-flash-free")
     with pytest.raises(GoCatalogError, match="Unsupported"):
-        choose(sample(), "1327811785100", required_model="opencode-go/another-free")
+        choose(sample(), "1327811785100", required_model="opencode/another-free")
 
 
 def test_target_only_claims_eligible_go_worker(monkeypatch):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Existing OpenCode factory lane, authenticated exclusively to the Go workspace."""
+"""OpenCode factory lane, authenticated to the console catalog (Go and Zen)."""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,7 @@ from typing import Any
 
 SOURCE = "opencode-free"  # Keep existing worker IDs, claims and store history.
 PROVIDER = "opencode-go"
+ZEN_PROVIDER = "opencode"
 PREFERRED = "hy4-flash-free"
 CATALOG_URL = "https://opencode.ai/console/api/v1/models"
 
@@ -24,7 +25,7 @@ class GoCatalogError(ValueError):
 
 
 def catalog(env: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """Require a workspace model list that explicitly contains OpenCode Go."""
+    """Require a console catalog that exposes OpenCode Go or the regular provider."""
     key = (os.environ if env is None else env).get("OPENCODE_API_KEY", "")
     if not key:
         raise GoCatalogError("Go account key missing")
@@ -47,8 +48,10 @@ def catalog(env: Mapping[str, str] | None = None) -> dict[str, Any]:
         payload = json.loads(body)
     except (ValueError, UnicodeError) as exc:
         raise GoCatalogError("Go catalog invalid") from exc
-    if not isinstance(payload, dict) or not isinstance(payload.get(PROVIDER), dict):
-        raise GoCatalogError("Credential does not expose a Go subscription")
+    if not isinstance(payload, dict) or not any(
+        isinstance(payload.get(provider), dict) for provider in (PROVIDER, ZEN_PROVIDER)
+    ):
+        raise GoCatalogError("Credential does not expose an OpenCode catalog")
     return payload
 
 
@@ -61,8 +64,8 @@ def _zero(value: object) -> bool:
         return False
 
 
-def free_models(payload: Mapping[str, Any]) -> list[str]:
-    provider = payload.get(PROVIDER)
+def _free_for(payload: Mapping[str, Any], provider_id: str) -> list[str]:
+    provider = payload.get(provider_id)
     models = provider.get("models") if isinstance(provider, dict) else None
     if not isinstance(models, dict):
         return []
@@ -72,7 +75,11 @@ def free_models(payload: Mapping[str, Any]) -> list[str]:
             continue
         capabilities = model.get("capabilities")
         tools = capabilities.get("tools") if isinstance(capabilities, dict) else None
-        if model.get("type") != "chat" or not isinstance(tools, dict) or tools.get("supported") is not True:
+        if (
+            model.get("type") != "chat"
+            or not isinstance(tools, dict)
+            or tools.get("supported") is not True
+        ):
             continue
         costs = model.get("cost")
         text = costs.get("text") if isinstance(costs, dict) else None
@@ -90,22 +97,48 @@ def free_models(payload: Mapping[str, Any]) -> list[str]:
     return sorted(eligible)
 
 
-def choose(payload: Mapping[str, Any], worker: str, rotation: int = 0, excluded: set[str] | None = None, required_model: str | None = None) -> dict[str, str]:
-    available = [model for model in free_models(payload) if model not in (excluded or set())]
+def free_models_with_provider(payload: Mapping[str, Any]) -> dict[str, str]:
+    """Zero-cost chat models from both OpenCode console providers.
+
+    One console token exposes both the Go workspace and the regular `opencode`
+    catalog. The factory may use either; the stored source stays
+    ``opencode-free`` so leases, claims and track-record keys do not split.
+    """
+    found: dict[str, str] = {}
+    for provider_id in (PROVIDER, ZEN_PROVIDER):
+        for model in _free_for(payload, provider_id):
+            found.setdefault(model, provider_id)
+    return found
+
+
+def free_models(payload: Mapping[str, Any]) -> list[str]:
+    return sorted(free_models_with_provider(payload))
+
+
+def choose(
+    payload: Mapping[str, Any],
+    worker: str,
+    rotation: int = 0,
+    excluded: set[str] | None = None,
+    required_model: str | None = None,
+) -> dict[str, str]:
+    catalog = free_models_with_provider(payload)
+    available = [model for model in catalog if model not in (excluded or set())]
     if not available:
-        raise GoCatalogError("No zero-cost Go coding models outside cooldown")
+        raise GoCatalogError("No zero-cost OpenCode coding models outside cooldown")
     if not worker.isdecimal() or int(worker) < 1:
         raise GoCatalogError("Invalid worker")
     if required_model is not None:
         # Exact owner-directed manual invocation, never auto-substitute a
-        # paid Go model, Zen, another free model, or a cooled-down model.
-        if required_model != f"{PROVIDER}/{PREFERRED}":
-            raise GoCatalogError("Unsupported exact Go model")
-        if PREFERRED not in available:
-            raise GoCatalogError("Required free Go model unavailable or cooling")
-        model = PREFERRED
+        # paid model, another free model, or a cooled-down model.
+        provider_id, _, model_id = required_model.partition("/")
+        if provider_id not in (PROVIDER, ZEN_PROVIDER) or catalog.get(model_id) != provider_id:
+            raise GoCatalogError("Unsupported exact OpenCode model")
+        if model_id not in available:
+            raise GoCatalogError("Required free OpenCode model unavailable or cooling")
+        model = model_id
     else:
-        # Spread automatic Go requests across every currently eligible free model.
+        # Spread automatic requests across every currently eligible free model.
         # The run-scoped rotation changes on each Actions run, unlike a worker pin.
         from factory_model_track_record import MIN_TRIALS, pick, records
 
@@ -134,8 +167,9 @@ def choose(payload: Mapping[str, Any], worker: str, rotation: int = 0, excluded:
             why = f"slot spread: {len(ordered)} eligible models; worker slot {slot}"
         else:
             model, why = pick(SOURCE, available, f"{SOURCE}:{worker}:{rotation}")
-    return {"source": SOURCE, "provider": PROVIDER, "model": model,
-            "runtime_model": f"{PROVIDER}/{model}", "reason": "verified-Go-free-model",
+    provider_id = catalog[model]
+    return {"source": SOURCE, "provider": provider_id, "model": model,
+            "runtime_model": f"{provider_id}/{model}", "reason": "verified-free-model",
             **({"selection_reason": why} if required_model is None else {})}
 
 
@@ -146,12 +180,15 @@ def main() -> int:
     parser.add_argument("--exclusions-file", type=Path)
     parser.add_argument("--catalog-json", type=Path)
     parser.add_argument("--catalog-output", type=Path)
-    parser.add_argument("--required-model", choices=(f"{PROVIDER}/{PREFERRED}",))
+    parser.add_argument("--required-model")
     args = parser.parse_args()
     try:
         payload = json.loads(args.catalog_json.read_text()) if args.catalog_json else catalog()
-        if not isinstance(payload, dict) or not isinstance(payload.get(PROVIDER), dict):
-            raise GoCatalogError("Go workspace provider missing")
+        if not isinstance(payload, dict) or not any(
+            isinstance(payload.get(provider), dict)
+            for provider in (PROVIDER, ZEN_PROVIDER)
+        ):
+            raise GoCatalogError("OpenCode catalog missing")
         state = json.loads(args.exclusions_file.read_text()) if args.exclusions_file else {}
         values = state.get(SOURCE, []) if isinstance(state, dict) else None
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
