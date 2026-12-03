@@ -1,7 +1,9 @@
 """Existing OpenCode factory worker uses the Go workspace, not Zen credits."""
 from __future__ import annotations
 
+import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -44,6 +46,42 @@ def test_go_auto_selection_diversifies_zero_cost_models_by_run():
     assert selected == choose(sample(), "41", rotation=5)
     assert selected["source"] == "opencode-free"  # Preserve durable leases.
     assert selected["runtime_model"] == f"opencode-go/{selected['model']}"
+
+
+def test_one_proven_go_model_spreads_consecutive_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One proven model must not take every concurrent OpenCode Go slot."""
+    now = datetime.now(UTC).isoformat()
+    stats = tmp_path / "go-stats.json"
+    stats.write_text(
+        json.dumps(
+            {
+                "generated_at": now,
+                "counts_generated_at": now,
+                "models": [
+                    {
+                        "source": "opencode-free",
+                        "model": "hy4-flash-free",
+                        "windows": {
+                            "7d": {
+                                "completed": 30,
+                                "failed": 10,
+                                "delivered": 30,
+                                "failures": {"work_failure": 10},
+                            }
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FACTORY_TRACK_RECORD_FILE", str(stats))
+    monkeypatch.setenv("FACTORY_ACTION_KIND", "")
+    picks = {
+        choose(sample(), worker)["model"]
+        for worker in ("1000000000041", "1000000000042")
+    }
+    assert picks == {"hy4-flash-free", "other-free"}
 
 
 def test_other_zero_cost_go_models_survive_exact_model_cooldown():

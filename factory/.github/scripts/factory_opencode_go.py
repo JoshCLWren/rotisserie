@@ -107,9 +107,33 @@ def choose(payload: Mapping[str, Any], worker: str, rotation: int = 0, excluded:
     else:
         # Spread automatic Go requests across every currently eligible free model.
         # The run-scoped rotation changes on each Actions run, unlike a worker pin.
-        from factory_model_track_record import pick
+        from factory_model_track_record import MIN_TRIALS, pick, records
 
-        model, why = pick(SOURCE, available, f"{SOURCE}:{worker}:{rotation}")
+        found = records()
+        tried = [
+            model
+            for model in available
+            if (record := found.get((SOURCE, model))) is not None
+            and record.trials >= MIN_TRIALS
+            and record.successes > 0
+        ]
+        untried = []
+        for model in available:
+            if model in tried:
+                continue
+            record = found.get((SOURCE, model))
+            if record is not None and record.proven_bad:
+                continue
+            untried.append(model)
+        if len(tried) == 1 and untried:
+            # Deterministic slot spread: consecutive worker identities must not
+            # all stack on the one model that happens to have a track record.
+            ordered = tried + sorted(untried)
+            slot = int(worker) % 100
+            model = ordered[slot % len(ordered)]
+            why = f"slot spread: {len(ordered)} eligible models; worker slot {slot}"
+        else:
+            model, why = pick(SOURCE, available, f"{SOURCE}:{worker}:{rotation}")
     return {"source": SOURCE, "provider": PROVIDER, "model": model,
             "runtime_model": f"{PROVIDER}/{model}", "reason": "verified-Go-free-model",
             **({"selection_reason": why} if required_model is None else {})}
