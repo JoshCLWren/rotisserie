@@ -11,6 +11,13 @@ such change must be called out here and in its release notes.
 
 ### Changed
 
+- Factory merges now default to a descriptive squash across the ready drain,
+  worker-direct route and their REST fallbacks. The final subject is the
+  reviewed PR title with its number; the body keeps the concise product
+  summary and issue/PR references, and refuses placeholder titles instead of
+  inventing one. Adopters may select `merge` with `FACTORY_MERGE_METHOD`; the
+  self-dogfood canary uses the same descriptive squash policy.
+
 - The semantic review lane is now strictly read-only. A reviewer that edits the
   checkout during a review no longer has those edits pushed as "repairs": the
   worker discards the local changes and commits, restores the assigned head, and
