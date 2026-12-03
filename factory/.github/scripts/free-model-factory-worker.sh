@@ -166,7 +166,7 @@ stage_trusted_checkpoint_helper() {
   cp .github/scripts/factory-work-checkpoint.sh "$TRUSTED_WORK_CHECKPOINT" && cp .github/scripts/factory_crash_trap.sh "$(dirname "$TRUSTED_WORK_CHECKPOINT")/"
   chmod +x "$TRUSTED_WORK_CHECKPOINT"
   TRUSTED_CHECKPOINT_HANDOFF="$(mktemp -d "${RUNNER_TEMP:-/tmp}/factory-checkpoint-handoff.XXXXXXXX")/factory_checkpoint_handoff.py"
-  cp .github/scripts/factory_checkpoint_handoff.py .github/scripts/factory_adopter.py .github/scripts/factory_crash.py "$(dirname "$TRUSTED_CHECKPOINT_HANDOFF")/"
+  cp .github/scripts/factory_checkpoint_handoff.py .github/scripts/factory_adopter.py .github/scripts/factory_crash.py .github/scripts/factory_issue_pr_guard.py "$(dirname "$TRUSTED_CHECKPOINT_HANDOFF")/"
   export TRUSTED_CHECKPOINT_HANDOFF
 }
 

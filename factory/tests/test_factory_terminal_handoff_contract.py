@@ -72,6 +72,26 @@ def test_kilo_run_agent_does_not_reenable_errexit_before_returning_status() -> N
     assert 'return "$status"' in body
 
 
+def test_legacy_run_agent_reports_the_model_status_not_tee() -> None:
+    """A failing log tee must not turn a completed model session into no_work.
+
+    Regression: the legacy runner used a pipefail pipeline ending in
+    ``tee`` and only read ``PIPESTATUS`` after it. When ``tee`` failed
+    (EPIPE or a full /tmp), ``set -e`` aborted first and the caller classified
+    the run as ``no_work`` even though the model had finished.
+    """
+    text = Path('.github/scripts/free-model-factory-worker-primitives.sh').read_text(
+        encoding='utf-8'
+    )
+    start = text.index('run_agent() {')
+    body = text[start:text.index('\n}\n', start)]
+    lines = [line.strip() for line in body.splitlines()]
+
+    assert any(line.endswith('|| status=${PIPESTATUS[0]}') for line in lines)
+    assert 'status=${PIPESTATUS[0]}' not in lines
+    assert 'return "$status"' in body
+
+
 def test_throttle_and_model_missing_remain_distinct() -> None:
     """Rate limiting and model retirement have different health scopes."""
     text = _worker_text()

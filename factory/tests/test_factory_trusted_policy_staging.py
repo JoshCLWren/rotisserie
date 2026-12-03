@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,42 @@ def test_work_policy_sibling_modules_are_staged_with_the_work_policy() -> None:
         assert "scripts/_rotisserie_native.abi3.so" in staging, name
         for sibling in WORK_POLICY_SIBLINGS:
             assert f".github/scripts/{sibling} " in staging, (name, sibling)
+
+
+def test_checkpoint_handoff_stages_every_imported_module(tmp_path: Path) -> None:
+    """The staged checkpoint helper must import only from its own trusted copy.
+
+    Regression: the worker staged ``factory_checkpoint_handoff.py`` with
+    ``factory_adopter`` and ``factory_crash`` only, so every checkpoint attempt
+    died with ``ModuleNotFoundError: factory_issue_pr_guard`` and the model's
+    unpushed work was never saved for the next attempt.
+    """
+    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    staging = worker.split("stage_trusted_checkpoint_helper() {", 1)[1].split("\n}", 1)[0]
+    bundle = (
+        "factory_checkpoint_handoff.py",
+        "factory_adopter.py",
+        "factory_crash.py",
+        "factory_issue_pr_guard.py",
+    )
+    for name in bundle:
+        assert f".github/scripts/{name}" in staging, name
+
+    staged = tmp_path / "trusted"
+    staged.mkdir()
+    for name in bundle:
+        shutil.copy2(ROOT / ".github/scripts" / name, staged / name)
+    check = "import sys; sys.path.insert(0, sys.argv[1]); import factory_checkpoint_handoff"
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", check, str(staged)],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=20,
+        env={**os.environ, "ROTISSERIE_CONFIG": str(ROOT / "tests/fixtures/adopter/config.toml")},
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path) -> None:
