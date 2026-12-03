@@ -116,6 +116,18 @@ def test_model_scoped_daily_quota_stays_on_the_exact_model(tmp_path: Path) -> No
     assert "scope=model pools= accounts=\n" in out
 
 
+def test_opencode_go_daily_quota_stays_on_the_exact_model(tmp_path: Path) -> None:
+    """OpenCode Go limits are per model; one refusal must not cool the account."""
+    out = _trip(
+        tmp_path,
+        "opencode-free",
+        "opencode-go/iceman-contributor-free",
+        "provider_quota",
+        DAILY_REFUSAL,
+    )
+    assert "scope=model pools= accounts=\n" in out
+
+
 def test_credit_pool_keeps_the_234_path(tmp_path: Path) -> None:
     catalog = {"data": [{"id": "synthetic/paid", "pricing": {"prompt": "0.1", "completion": "1"}}]}
     out = _trip(

@@ -78,7 +78,9 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
     "cohere-eval": ResetPolicy(MONTHLY, "account", "inference"),
     "typhoon-free": ResetPolicy(DAILY, "account", "inference"),
     "cloudflare-workers-ai": ResetPolicy(DAILY, "account", "inference"),
-    "opencode-free": DEFAULT_POLICY,
+    # OpenCode Go publishes per-model limits; one model's daily quota must not
+    # cool its siblings for the rest of the UTC day.
+    "opencode-free": ResetPolicy(DAILY, "model", "none"),
     "kilo-auto": DEFAULT_POLICY,
     "omniroute-free": DEFAULT_POLICY,
 }
