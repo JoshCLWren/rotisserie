@@ -92,6 +92,43 @@ jobs:
             echo "::error::Completed check has no trustworthy head SHA"
             exit 1
           fi
+          # A wake is advisory; retry a transient GitHub outage with bounded
+          # backoff, then leave a pending marker for the next check completion
+          # or the hourly watchdog instead of failing this bridge.
+          wake_kind() {
+            local output="${1:-}"
+            if grep -Eqi 'rate limit exceeded|secondary rate limit|abuse detection|HTTP 429' <<<"$output"; then
+              printf 'rate_limit'
+            elif grep -Eqi 'HTTP 40[13]|Bad credentials|Resource not accessible by integration' <<<"$output"; then
+              printf 'auth'
+            elif grep -Eqi 'HTTP 404|HTTP 422|does not have .*workflow_dispatch|unknown workflow' <<<"$output"; then
+              printf 'permanent'
+            else
+              printf 'transient'
+            fi
+          }
+          wake_pr() {
+            local pr="$1" attempt=1 result kind wait
+            while :; do
+              if result="$(gh workflow run fixed-model-factory-dispatch.yml \
+                --repo "$GITHUB_REPOSITORY" --ref main -f "target=pr:${pr}" -f mode=roster 2>&1)"; then
+                return 0
+              fi
+              kind="$(wake_kind "$result")"
+              if [[ "$kind" == permanent || "$kind" == auth || "$kind" == rate_limit ]]; then
+                printf '%s\n' "$result" >&2
+                return 2
+              fi
+              if (( attempt >= 3 )); then
+                printf '%s\n' "$result" >&2
+                return 1
+              fi
+              wait=$(( 5 * (1 << (attempt - 1)) ))
+              echo "::warning::PR #${pr} check wake failed (attempt ${attempt}/3); retrying in ${wait}s"
+              sleep "$wait"
+              attempt=$(( attempt + 1 ))
+            done
+          }
           jq -r '.workflow_run.pull_requests[]?.number | select(type == "number" and . > 0)' "$GITHUB_EVENT_PATH" \
             | sort -nu | head -10 | while read -r pr; do
             current="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}")"
@@ -118,9 +155,12 @@ jobs:
               echo "PR #${pr} still has ${pending} running check(s) on ${sha}; the last completion wakes it"
               continue
             fi
-            gh workflow run fixed-model-factory-dispatch.yml \
-              --repo "$GITHUB_REPOSITORY" --ref main -f "target=pr:${pr}" -f mode=roster
-            echo "Queued targeted factory check wakeup for PR #${pr}"
+            if wake_pr "$pr"; then
+              echo "Queued targeted factory check wakeup for PR #${pr}"
+            else
+              echo "::warning::PR #${pr} check wake pending; a later check completion or the hourly watchdog must recover it"
+              echo "PR #${pr} check wake pending; a later check completion or the hourly watchdog must recover it." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            fi
           done
       - name: Remove the factory store token
         if: always()

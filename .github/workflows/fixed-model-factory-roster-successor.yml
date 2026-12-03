@@ -52,16 +52,42 @@ jobs:
               --repo "$GITHUB_REPOSITORY" --ref main -f mode=roster
           }
 
+          # A missing workflow or bad credential cannot heal while this timer
+          # waits, so classify it and end the chain immediately. Transient
+          # failures keep the existing 65-minute quota-reset retry budget.
+          wake_kind() {
+            local output="${1:-}"
+            if grep -Eqi 'rate limit exceeded|secondary rate limit|abuse detection|HTTP 429' <<<"$output"; then
+              printf 'rate_limit'
+            elif grep -Eqi 'HTTP 40[13]|Bad credentials|Resource not accessible by integration' <<<"$output"; then
+              printf 'auth'
+            elif grep -Eqi 'HTTP 404|HTTP 422|does not have .*workflow_dispatch|unknown workflow' <<<"$output"; then
+              printf 'permanent'
+            else
+              printf 'transient'
+            fi
+          }
+
           echo "Roster successor sleeping ${DELAY_SECONDS}s outside assignment serialization"
           sleep "$DELAY_SECONDS"
           # GitHub 5xx bursts and an exhausted hourly quota both end the chain
           # if this dispatch gives up. Back off fast, then retry every 5 minutes
           # for up to 65 minutes, which spans one quota reset.
           attempt=1 waited=0
-          until dispatch_roster; do
+          while :; do
+            if output="$(dispatch_roster 2>&1)"; then
+              break
+            fi
+            kind="$(wake_kind "$output")"
+            if [[ "$kind" == permanent || "$kind" == auth ]]; then
+              printf '%s\n' "$output" >&2
+              echo "::error::Roster chain ended: dispatch rejected (${kind})" >&2
+              exit 1
+            fi
             wait=300
             (( attempt > 3 )) || wait=$(( 15 * (1 << (attempt - 1)) ))
             if (( waited + wait > 3900 )); then
+              printf '%s\n' "$output" >&2
               echo "::error::Roster chain ended: dispatch failed for ${waited}s" >&2
               exit 1
             fi
