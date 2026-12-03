@@ -25,8 +25,8 @@ def test_crouton_installer_sets_valid_model_scoped_safety_identifier() -> None:
         },
     }
     assert config["permissions"]
-    assert {"action": "provider.use", "resource": "opencode", "effect": "deny"} in config["policies"]
-    assert "opencode" not in config["providers"]
+    assert {"action": "provider.use", "resource": "opencode", "effect": "deny"} not in config["policies"]
+    assert config["providers"]["opencode"]["options"]["apiKey"] == "{env:OPENCODE_API_KEY}"
 
 
 def test_crouton_quota_smoke_is_classified_without_permanent_retirement(tmp_path: Path) -> None:
