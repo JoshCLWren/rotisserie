@@ -91,15 +91,22 @@ def test_proven_model_wins_most_picks(history) -> None:
     assert found.most_common(1)[0][0] == PROVEN
 
 
-def test_untried_model_gets_the_documented_exploration_share(history) -> None:
+def test_untried_model_gets_a_share_when_one_model_dominates(history) -> None:
     history({PROVEN: window(30, 10)})
     found = picks((PROVEN, NEW))
-    assert abs(found[NEW] / 2000 - track.EXPLORE_SHARE) < 0.04
+    # MAX_SHARE caps the sole proven model so concurrent slots do not stack.
+    assert abs(found[NEW] / 2000 - (1 - track.MAX_SHARE)) < 0.04
 
 
 def test_low_sample_model_counts_as_untried(history) -> None:
     history({PROVEN: window(30, 10), NEW: window(0, track.MIN_TRIALS - 1)})
     found = picks((PROVEN, NEW))
+    assert abs(found[NEW] / 2000 - (1 - track.MAX_SHARE)) < 0.04
+
+
+def test_several_tried_models_keep_the_default_exploration_share(history) -> None:
+    history({PROVEN: window(30, 10), WEAK[0]: window(20, 20)})
+    found = picks((PROVEN, WEAK[0], NEW))
     assert abs(found[NEW] / 2000 - track.EXPLORE_SHARE) < 0.04
 
 

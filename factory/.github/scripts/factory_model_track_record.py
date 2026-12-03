@@ -347,7 +347,13 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
         need = "a success" if sampled else f"{MIN_TRIALS}+ trials"
         return legacy, f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}"
     untried = [m for m in models if m not in tried]
-    if untried and _unit(digest[8:16]) < EXPLORE_SHARE:
+    # MAX_SHARE caps one model's pick share so concurrent workers spread.
+    # Apply it even when only one model has a track record; otherwise a single
+    # proven model takes every slot and rate-limits itself.
+    explore = EXPLORE_SHARE
+    if untried and len(tried) == 1:
+        explore = min(1.0, max(EXPLORE_SHARE, 1.0 - setting("MAX_SHARE", MAX_SHARE)))
+    if untried and _unit(digest[8:16]) < explore:
         model = untried[int.from_bytes(digest[24:32], "big") % len(untried)]
         record = found.get((source, model))
         history = (
@@ -357,7 +363,7 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
         )
         return model, (
             f"{skipped}explore: {history} in {WINDOW}; "
-            f"{EXPLORE_SHARE:.0%} of picks try models with little history"
+            f"{explore:.0%} of picks try models with little history"
         )
     prior = fleet_prior(found)
     weights = shares(source, tried, prior)
