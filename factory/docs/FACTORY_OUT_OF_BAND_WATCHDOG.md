@@ -75,6 +75,23 @@ Useful flags: `--repo`, `--stale-minutes`, `--retry-seconds`, `--local-model`,
 - Exit codes: `0` healthy or recovered, `2` heartbeat/repository undetectable,
   `3` dispatch failed without local lane, `4` local lane returned non-zero.
 
+## Wake dispatch retries
+
+Every factory wake treats `gh workflow run` as an advisory dispatch:
+
+- A transient failure (HTTP 5xx, timeout, network error) retries with bounded
+  exponential backoff. The shared helper is
+  `factory/.github/scripts/factory-wake-dispatch.sh`; the credential-minimal
+  signal jobs that cannot install the runtime keep the same classifier inline.
+- HTTP 422/404 (unknown workflow or missing `workflow_dispatch`) and bad
+  credentials are reported once and never retried.
+- A transient failure that exhausts the budget leaves an otherwise successful
+  worker/entry session green but records a warning and a step-summary handoff
+  for the roster successor or hourly watchdog, so the heartbeat never looks
+  successful.
+- `fixed-model-factory-dispatch.yml` retries without sleeping while it holds the
+  assignment lock.
+
 ## What this does not replace
 
 This is a recovery net, not a second factory. The durable fixes stay in the

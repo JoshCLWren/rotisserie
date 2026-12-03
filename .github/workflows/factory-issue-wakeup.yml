@@ -42,6 +42,45 @@ jobs:
             echo "A dispatch for issue #${ISSUE_NUMBER} is already waiting; not sending another"
             exit 0
           fi
-          gh workflow run fixed-model-factory-dispatch.yml \
-            --repo "$GITHUB_REPOSITORY" --ref main \
-            -f target="issue:$ISSUE_NUMBER" -f action=advance
+          # A wake is advisory. Retry a transient GitHub outage with bounded
+          # backoff; record a permanent rejection or exhausted budget as a
+          # pending wake instead of failing the event bridge. A later issue
+          # event or the hourly watchdog recovers it.
+          wake_kind() {
+            local output="${1:-}"
+            if grep -Eqi 'rate limit exceeded|secondary rate limit|abuse detection|HTTP 429' <<<"$output"; then
+              printf 'rate_limit'
+            elif grep -Eqi 'HTTP 40[13]|Bad credentials|Resource not accessible by integration' <<<"$output"; then
+              printf 'auth'
+            elif grep -Eqi 'HTTP 404|HTTP 422|does not have .*workflow_dispatch|unknown workflow' <<<"$output"; then
+              printf 'permanent'
+            else
+              printf 'transient'
+            fi
+          }
+          attempt=1
+          while :; do
+            if result="$(gh workflow run fixed-model-factory-dispatch.yml \
+              --repo "$GITHUB_REPOSITORY" --ref main \
+              -f target="issue:$ISSUE_NUMBER" -f action=advance 2>&1)"; then
+              exit 0
+            fi
+            kind="$(wake_kind "$result")"
+            if [[ "$kind" == permanent || "$kind" == auth ]]; then
+              printf '%s\n' "$result" >&2
+              echo "::warning::Issue #${ISSUE_NUMBER} wake rejected (${kind}); not retrying"
+              echo "Issue #${ISSUE_NUMBER} wake pending: dispatch rejected (${kind}); a later event or the hourly watchdog must recover it." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              exit 0
+            fi
+            if [[ "$kind" == rate_limit || "$attempt" -ge 3 ]]; then
+              printf '%s\n' "$result" >&2
+              reason=dispatch_failed
+              [[ "$kind" != rate_limit ]] || reason=rate_limit
+              echo "::warning::Issue #${ISSUE_NUMBER} wake pending (${reason}); not failing the event bridge"
+              echo "Issue #${ISSUE_NUMBER} wake pending (${reason}); a later event or the hourly watchdog must recover it." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              exit 0
+            fi
+            echo "::warning::Issue #${ISSUE_NUMBER} wake failed (attempt ${attempt}/3); retrying: $(head -n 1 <<<"$result")"
+            sleep $(( 15 * (1 << (attempt - 1)) ))
+            attempt=$(( attempt + 1 ))
+          done

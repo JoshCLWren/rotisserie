@@ -30,18 +30,52 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ -z "$SOURCE_RUN_ID" || "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
-          # A terminal outcome is already persisted by Entry. Installation
-          # quota exhaustion must defer this advisory wake, not manufacture a
-          # failed model or repeatedly retry the same GitHub API request.
-          if result="$(gh workflow run fixed-model-factory-dispatch.yml \
-            --repo "$GITHUB_REPOSITORY" --ref main -f mode=roster \
-            -f source_run_id="$SOURCE_RUN_ID" 2>&1)"; then
-            echo "dispatcher_wakeups=1 source_run_id=${SOURCE_RUN_ID:-manual}"
-          elif grep -Eiq "rate limit exceeded|secondary rate limit|abuse detection" <<< "$result"; then
-            echo "::warning::Installation GitHub API rate-limited; deferring completion wake to roster successor/hourly watchdog"
-            echo "dispatcher_wakeups=0 deferred=github_api_rate_limit source_run_id=${SOURCE_RUN_ID:-manual}"
-            echo "Completion wake deferred by GitHub API rate limit; terminal outcome remains persisted." >> "$GITHUB_STEP_SUMMARY"
-          else
-            printf "%s\n" "$result" >&2
-            exit 1
-          fi
+          # This signal job deliberately installs no runtime, so it keeps a
+          # local classifier. Quota exhaustion defers the wake; a transient
+          # GitHub outage retries a bounded number of times, then records a
+          # pending wake instead of failing the completion bridge. A missing
+          # workflow or bad credential still fails loudly: only a human fixes it.
+          wake_kind() {
+            local output="${1:-}"
+            if grep -Eqi 'rate limit exceeded|secondary rate limit|abuse detection|HTTP 429' <<<"$output"; then
+              printf 'rate_limit'
+            elif grep -Eqi 'HTTP 40[13]|Bad credentials|Resource not accessible by integration' <<<"$output"; then
+              printf 'auth'
+            elif grep -Eqi 'HTTP 404|HTTP 422|does not have .*workflow_dispatch|unknown workflow' <<<"$output"; then
+              printf 'permanent'
+            else
+              printf 'transient'
+            fi
+          }
+          attempt=1
+          while :; do
+            if result="$(gh workflow run fixed-model-factory-dispatch.yml \
+              --repo "$GITHUB_REPOSITORY" --ref main -f mode=roster \
+              -f source_run_id="$SOURCE_RUN_ID" 2>&1)"; then
+              echo "dispatcher_wakeups=1 source_run_id=${SOURCE_RUN_ID:-manual}"
+              exit 0
+            fi
+            kind="$(wake_kind "$result")"
+            # Installation quota exhaustion must defer this advisory wake, not
+            # manufacture a failed model or repeatedly retry the same request.
+            if [[ "$kind" == rate_limit ]]; then
+              echo "::warning::Installation GitHub API rate-limited; deferring completion wake to roster successor/hourly watchdog"
+              echo "dispatcher_wakeups=0 deferred=github_api_rate_limit source_run_id=${SOURCE_RUN_ID:-manual}"
+              echo "Completion wake deferred by GitHub API rate limit; terminal outcome remains persisted." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              exit 0
+            fi
+            if [[ "$kind" == auth || "$kind" == permanent ]]; then
+              printf '%s\n' "$result" >&2
+              exit 1
+            fi
+            if (( attempt >= 3 )); then
+              printf '%s\n' "$result" >&2
+              echo "::warning::Completion wake failed after ${attempt} attempts; a later tick must recover it"
+              echo "dispatcher_wakeups=0 deferred=dispatch_failed source_run_id=${SOURCE_RUN_ID:-manual}"
+              echo "Completion wake is pending after a transient dispatch failure; the roster successor or hourly watchdog must recover it. The terminal outcome remains persisted." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              exit 0
+            fi
+            echo "::warning::Completion wake failed (attempt ${attempt}/3); retrying: $(head -n 1 <<<"$result")"
+            sleep $(( 15 * (1 << (attempt - 1)) ))
+            attempt=$(( attempt + 1 ))
+          done
