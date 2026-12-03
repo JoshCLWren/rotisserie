@@ -236,7 +236,11 @@ def test_go_lane_uses_the_same_rule(history, monkeypatch: pytest.MonkeyPatch) ->
         {"source": "opencode-free", "model": m, "windows": {"7d": c}} for m, c in rows.items()
     ]
     path.write_text(json.dumps(data))
-    monkeypatch.setattr(go, "free_models", lambda payload: ["proven-free", "weak-free"])
+    monkeypatch.setattr(
+        go,
+        "free_models_with_provider",
+        lambda payload: {"proven-free": "opencode-go", "weak-free": "opencode-go"},
+    )
     found = Counter(go.choose({}, "3", rotation)["model"] for rotation in range(1000))
     assert found["proven-free"] > 600
 

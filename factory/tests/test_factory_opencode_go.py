@@ -84,6 +84,33 @@ def test_one_proven_go_model_spreads_consecutive_slots(tmp_path: Path, monkeypat
     assert picks == {"hy4-flash-free", "other-free"}
 
 
+def free_model() -> dict:
+    return {
+        "type": "chat",
+        "capabilities": {"tools": {"supported": True}},
+        "cost": {"text": {"input": {"price": 0, "cache": {}}, "output": {"price": 0}}},
+    }
+
+
+def test_opencode_provider_free_models_use_the_same_catalog() -> None:
+    """One console token exposes both `opencode` and `opencode-go` free models."""
+    payload = sample()
+    payload["opencode"]["models"]["zen-free"] = free_model()
+    assert free_models(payload) == ["hy4-flash-free", "other-free", "zen-free"]
+    picks = {choose(payload, "41", rotation=run)["runtime_model"] for run in range(50)}
+    assert "opencode/zen-free" in picks
+    assert "opencode-go/hy4-flash-free" in picks
+    exact = choose(payload, "41", required_model="opencode/zen-free")
+    assert exact["provider"] == "opencode"
+    assert exact["runtime_model"] == "opencode/zen-free"
+
+
+def test_exact_go_model_pin_still_works() -> None:
+    selected = choose(sample(), "41", required_model="opencode-go/hy4-flash-free")
+    assert selected["provider"] == "opencode-go"
+    assert selected["runtime_model"] == "opencode-go/hy4-flash-free"
+
+
 def test_other_zero_cost_go_models_survive_exact_model_cooldown():
     picked = choose(sample(), "41", excluded={"hy4-flash-free"})
     assert picked["runtime_model"] == "opencode-go/other-free"
@@ -123,7 +150,7 @@ def test_go_first_then_other_provider_if_all_free_go_cooling():
                              {"nvidia"}, proven=set())["source"] == "nvidia"
 
 
-def test_authenticated_catalog_rejects_key_without_go_provider(monkeypatch):
+def test_authenticated_catalog_accepts_opencode_without_go_provider(monkeypatch):
     class Response:
         status = 200
         def __enter__(self): return self
@@ -132,5 +159,17 @@ def test_authenticated_catalog_rejects_key_without_go_provider(monkeypatch):
 
     monkeypatch.setattr("factory_opencode_go.urllib.request.urlopen",
                         lambda *_args, **_kwargs: Response())
-    with pytest.raises(GoCatalogError, match="subscription"):
+    assert catalog({"OPENCODE_API_KEY": "dummy-test-key"}) == {"opencode": {"models": {}}}
+
+
+def test_authenticated_catalog_rejects_a_catalog_without_opencode_or_go(monkeypatch):
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+        def read(self, _): return b'{"other":{"models":{}}}'
+
+    monkeypatch.setattr("factory_opencode_go.urllib.request.urlopen",
+                        lambda *_args, **_kwargs: Response())
+    with pytest.raises(GoCatalogError, match="catalog"):
         catalog({"OPENCODE_API_KEY": "dummy-test-key"})
