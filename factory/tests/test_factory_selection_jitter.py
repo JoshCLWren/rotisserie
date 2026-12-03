@@ -71,7 +71,10 @@ def test_go_does_not_pin_one_favorite_automatically_but_exact_pin_remains() -> N
         "hy4-flash-free": free_model(),
         "other-free": free_model(),
     }}}
-    picks = {go_choose(data, "41", rotation=run)["model"] for run in range(30)}
+    picks = {
+        go_choose(data, worker)["model"]
+        for worker in ("1000000000041", "1000000000042")
+    }
     assert picks == {"hy4-flash-free", "other-free"}
     pinned = go_choose(data, "41", rotation=17, required_model="opencode-go/hy4-flash-free")
     assert pinned["runtime_model"] == "opencode-go/hy4-flash-free"

@@ -138,9 +138,10 @@ def choose(
             raise GoCatalogError("Required free OpenCode model unavailable or cooling")
         model = model_id
     else:
-        # Spread automatic requests across every currently eligible free model.
-        # The run-scoped rotation changes on each Actions run, unlike a worker pin.
-        from factory_model_track_record import MIN_TRIALS, pick, records
+        # One slot per provider+model pair: rank the eligible models by track
+        # record, then give each worker slot its own model. Consecutive slots
+        # must never stack on the same pair.
+        from factory_model_track_record import MIN_TRIALS, records
 
         found = records()
         tried = [
@@ -150,6 +151,12 @@ def choose(
             and record.trials >= MIN_TRIALS
             and record.successes > 0
         ]
+        tried.sort(
+            key=lambda model: (
+                -(found[(SOURCE, model)].successes / found[(SOURCE, model)].trials),
+                model,
+            )
+        )
         untried = []
         for model in available:
             if model in tried:
@@ -158,15 +165,10 @@ def choose(
             if record is not None and record.proven_bad:
                 continue
             untried.append(model)
-        if len(tried) == 1 and untried:
-            # Deterministic slot spread: consecutive worker identities must not
-            # all stack on the one model that happens to have a track record.
-            ordered = tried + sorted(untried)
-            slot = int(worker) % 100
-            model = ordered[slot % len(ordered)]
-            why = f"slot spread: {len(ordered)} eligible models; worker slot {slot}"
-        else:
-            model, why = pick(SOURCE, available, f"{SOURCE}:{worker}:{rotation}")
+        ordered = tried + sorted(untried)
+        slot = int(worker) % 100
+        model = ordered[slot % len(ordered)]
+        why = f"slot spread: {len(ordered)} eligible models; worker slot {slot}"
     provider_id = catalog[model]
     return {"source": SOURCE, "provider": provider_id, "model": model,
             "runtime_model": f"{provider_id}/{model}", "reason": "verified-free-model",

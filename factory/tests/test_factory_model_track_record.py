@@ -228,7 +228,7 @@ def test_reason_names_score_and_sample_size(history) -> None:
     assert reason.startswith("track record: 30 of 40 all runs succeeded in 7d; score 0.75")
 
 
-def test_go_lane_uses_the_same_rule(history, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_go_lane_orders_slots_by_track_record(history, monkeypatch: pytest.MonkeyPatch) -> None:
     rows = {"proven-free": window(30, 10), "weak-free": window(1, 39)}
     path = history({})
     data = json.loads(path.read_text())
@@ -241,8 +241,9 @@ def test_go_lane_uses_the_same_rule(history, monkeypatch: pytest.MonkeyPatch) ->
         "free_models_with_provider",
         lambda payload: {"proven-free": "opencode-go", "weak-free": "opencode-go"},
     )
-    found = Counter(go.choose({}, "3", rotation)["model"] for rotation in range(1000))
-    assert found["proven-free"] > 600
+    # One model per worker slot, ranked by delivered track record.
+    assert go.choose({}, "100", 0)["model"] == "proven-free"
+    assert go.choose({}, "101", 0)["model"] == "weak-free"
 
 
 def test_failover_explores_instead_of_narrowing_to_last_outcome(history) -> None:
