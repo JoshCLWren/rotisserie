@@ -388,6 +388,21 @@ jobs:
             }
           }
 
+          # Record a durable, exact-head blocker when auto-merge cannot be
+          # reconciled, so the PR is actionable instead of silently green.
+          record_auto_merge_blocker() {
+            local pr="$1" expected_head="$2" reason="$3" prefix marker body
+            prefix="$(python3 .github/scripts/factory_adopter.py marker-prefix 2>/dev/null || echo factory)"
+            marker="<!-- ${prefix}-auto-merge-blocked-v1:pr-${pr}:head-${expected_head} -->"
+            if ! gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments?per_page=100" \
+              --jq '.[].body' 2>/dev/null | grep -qF "$marker"; then
+              body="$(printf '%s\n\n**Factory merge drain:** this PR is approved and ready, but the drain could not reconcile its auto-merge request at `%s`: %s.' \
+                "$marker" "${expected_head:0:12}" "$reason")"
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
+                -f body="$body" >/dev/null || true
+            fi
+          }
+
           # One merge per run: release the claim, dispatch product CI on the
           # resulting main, and stop. The next merge waits for that verdict.
           finish_merge() {
@@ -476,6 +491,20 @@ jobs:
             fi
             main_before="$(jq -r '.main.sha' <<< "$serial")"
 
+            # A stale auto-merge request blocks the guarded immediate merge
+            # with a base-branch-policy refusal. Reconcile it at this exact
+            # head before merging so the PR cannot stay stranded.
+            if ! factory_reconcile_auto_merge "$pr" "$expected_head"; then
+              reason="${FACTORY_AUTO_MERGE_REASON:-could not reconcile the attached auto-merge request}"
+              echo "PR #${pr} cannot merge yet: ${reason}" >&2
+              record_auto_merge_blocker "$pr" "$expected_head" "$reason"
+              python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+              exit 1
+            fi
+            if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
+              echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
+            fi
+
             echo "Merging semantically authorized ready PR #${pr} at ${expected_head} onto main ${main_before} ($(jq -r '.lane' <<< "$serial") lane)"
             if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" \
               --squash --match-head-commit "$expected_head" --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
@@ -527,7 +556,8 @@ jobs:
                 -f body="$body" >/dev/null || true
             fi
             python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
-            echo "Unable to merge ready PR #${pr}; it will retry on the next drain" >&2
+            echo "Unable to merge ready PR #${pr} at ${expected_head}; this drain run is not a success" >&2
+            exit 1
           done
 
       - name: Report GitHub CLI request usage

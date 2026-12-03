@@ -194,6 +194,16 @@ factory_merge_with_canonical_gates() {
   fi
   main_before="$(printf '%s' "$serial" | python3 -c 'import json,sys; print(json.load(sys.stdin)["main"]["sha"])')"
 
+  if ! factory_reconcile_auto_merge "$pr" "$expected_head"; then
+    python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+    FACTORY_MERGE_GATE_DECISION='retry'
+    FACTORY_MERGE_GATE_REASON="${FACTORY_AUTO_MERGE_REASON:-could not reconcile the auto-merge request}"
+    return 1
+  fi
+  if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
+    printf '[factory-merge] PR #%s: %s before the immediate merge\n' "$pr" "$FACTORY_AUTO_MERGE_RECONCILED" >&2
+  fi
+
   # --match-head-commit makes GitHub reject the merge when the reviewed head
   # moved after the gates were evaluated.
   if gh pr merge "$pr" --squash --match-head-commit "$expected_head" --delete-branch --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
@@ -226,4 +236,55 @@ factory_merge_with_canonical_gates() {
     closed | not-applicable) return 0 ;;
     *) return 3 ;;
   esac
+}
+
+# A stale GitHub auto-merge request keeps a fully authorized PR blocked by base
+# branch policy even though the factory drain performs guarded immediate merges.
+# Read the request at the exact expected head and disable it before merging.
+# Defined after the merge entrypoint so the guarded merge stays the first merge
+# command in this file; bash resolves the function when the route runs.
+factory_reconcile_auto_merge() {
+  local pr="$1" expected_head="$2" metadata='' head='' node_id=''
+  local disable_mutation='mutation($pullRequestId: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) { clientMutationId } }'
+  FACTORY_AUTO_MERGE_RECONCILED=''
+  FACTORY_AUTO_MERGE_REASON=''
+  if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
+    FACTORY_AUTO_MERGE_REASON='invalid pull request number'
+    return 1
+  fi
+  if ! metadata="$(gh api "repos/${GITHUB_REPOSITORY:?}/pulls/${pr}" 2>/dev/null)"; then
+    FACTORY_AUTO_MERGE_REASON='could not read the pull request auto-merge state'
+    return 1
+  fi
+  head="$(jq -r '.head.sha // empty' <<< "$metadata" 2>/dev/null || true)"
+  if [[ "$head" != "$expected_head" ]]; then
+    FACTORY_AUTO_MERGE_REASON='pull request head moved before auto-merge reconciliation'
+    return 1
+  fi
+  if [[ "$(jq -r '.auto_merge == null' <<< "$metadata" 2>/dev/null || echo false)" == 'true' ]]; then
+    return 0
+  fi
+  node_id="$(jq -r '.node_id // empty' <<< "$metadata" 2>/dev/null || true)"
+  if [[ -z "$node_id" ]]; then
+    FACTORY_AUTO_MERGE_REASON='could not read the pull request node id'
+    return 1
+  fi
+  if ! gh api graphql -f query="$disable_mutation" -f pullRequestId="$node_id" >/dev/null 2>&1; then
+    FACTORY_AUTO_MERGE_REASON='could not disable the attached auto-merge request'
+    return 1
+  fi
+  if ! metadata="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}" 2>/dev/null)"; then
+    FACTORY_AUTO_MERGE_REASON='could not verify that auto-merge was disabled'
+    return 1
+  fi
+  head="$(jq -r '.head.sha // empty' <<< "$metadata" 2>/dev/null || true)"
+  if [[ "$head" != "$expected_head" ]]; then
+    FACTORY_AUTO_MERGE_REASON='pull request head moved while disabling auto-merge'
+    return 1
+  fi
+  if [[ "$(jq -r '.auto_merge == null' <<< "$metadata" 2>/dev/null || echo false)" != 'true' ]]; then
+    FACTORY_AUTO_MERGE_REASON='auto-merge is still attached after disabling it'
+    return 1
+  fi
+  FACTORY_AUTO_MERGE_RECONCILED='disabled a stale auto-merge request'
 }
