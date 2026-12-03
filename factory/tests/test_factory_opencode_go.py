@@ -42,12 +42,15 @@ def sample() -> dict:
     }
 
 
-def test_go_auto_selection_diversifies_zero_cost_models_by_run():
+def test_go_auto_selection_gives_each_worker_slot_its_own_model():
     assert free_models(sample()) == ["hy4-flash-free", "other-free"]
-    picks = {choose(sample(), "41", rotation=run)["model"] for run in range(24)}
+    picks = {
+        choose(sample(), worker)["model"]
+        for worker in ("1000000000041", "1000000000042")
+    }
     assert picks == {"hy4-flash-free", "other-free"}
-    selected = choose(sample(), "41", rotation=5)
-    assert selected == choose(sample(), "41", rotation=5)
+    selected = choose(sample(), "1000000000041")
+    assert selected == choose(sample(), "1000000000041")
     assert selected["source"] == "opencode-free"  # Preserve durable leases.
     assert selected["runtime_model"] == f"opencode-go/{selected['model']}"
 
@@ -112,9 +115,13 @@ def test_opencode_provider_free_models_use_the_same_catalog() -> None:
     payload = sample()
     payload["opencode"]["models"]["zen-free"] = free_model()
     assert free_models(payload) == ["hy4-flash-free", "other-free", "zen-free"]
-    picks = {choose(payload, "41", rotation=run)["runtime_model"] for run in range(50)}
+    picks = {
+        choose(payload, worker)["runtime_model"]
+        for worker in ("1000000000041", "1000000000042", "1000000000043")
+    }
     assert "opencode/zen-free" in picks
     assert "opencode-go/hy4-flash-free" in picks
+    assert "opencode-go/other-free" in picks
     exact = choose(payload, "41", required_model="opencode/zen-free")
     assert exact["provider"] == "opencode"
     assert exact["runtime_model"] == "opencode/zen-free"
