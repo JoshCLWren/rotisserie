@@ -77,8 +77,6 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
     "aion-free": ResetPolicy(DAILY, "account", "inference"),
     "cohere-eval": ResetPolicy(MONTHLY, "account", "inference"),
     "typhoon-free": ResetPolicy(DAILY, "account", "inference"),
-    # SambaNova publishes free-tier requests-per-day and tokens-per-day per model.
-    "sambanova-free": ResetPolicy(DAILY, "model", "inference"),
     # Experiential Free shares one token pool per day, reset at 00:00 UTC.
     "experiential-free": ResetPolicy(DAILY, "account", "inference"),
     # Runcrate's free allowance is weekly (Monday 00:00 UTC); cooling at the

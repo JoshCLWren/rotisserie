@@ -77,8 +77,6 @@ on:
         required: false
       RUNCRATE_API_KEY:
         required: false
-      SAMBANOVA_API_KEY:
-        required: false
       TOKEN_HARBOR_API_KEY:
         required: false
       TYPHOON_API_KEY:
