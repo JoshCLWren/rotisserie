@@ -43,7 +43,7 @@ def validate() -> None:
     assert all(resolve(item.worker, {"FACTORY_SLOTS_PER_PROVIDER": "2"}) == item for item in derived)
     def synthetic_rows(source: str) -> list[dict[str, object]]:
         # A free-route source accepts only the rows its provider marks free.
-        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free") else ""
+        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free", "experiential-free") else ""
         free = {"free_tier": True} if source == "runcrate-free" else {}
         return [
             {"id": f"synthetic/paid-model{suffix}", "pricing": {"prompt": "2", "completion": "4"}, **free},
