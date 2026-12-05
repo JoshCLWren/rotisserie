@@ -161,6 +161,8 @@ Reset policies per source (`RESET_POLICIES`):
   sets the time.
 - `gemini-free`: daily, per model, next midnight in America/Los_Angeles (the
   Gemini rate-limit page; unverified from this repository).
+- `sambanova-free`: daily, per model. SambaNova's free-tier rate-limit page
+  publishes requests-per-day and tokens-per-day per model.
 - `mistral`, `ollama-cloud`, `cohere-eval`: monthly, account.
 - Every other source: no documented reset, so the conservative default is the
   next UTC midnight, account scope.

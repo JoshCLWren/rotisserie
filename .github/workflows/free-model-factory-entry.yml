@@ -73,6 +73,8 @@ on:
         required: false
       ROTISSERIE_FACTORY_INSTALLATION_ID:
         required: false
+      SAMBANOVA_API_KEY:
+        required: false
       TYPHOON_API_KEY:
         required: false
       Z_AI_API_KEY:

@@ -116,5 +116,6 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
       REVIEW_PROVIDER_URL: ${{ secrets.REVIEW_PROVIDER_URL }}
       ROTISSERIE_DEPLOY_KEY: ${{ secrets.ROTISSERIE_DEPLOY_KEY }}
+      SAMBANOVA_API_KEY: ${{ secrets.SAMBANOVA_API_KEY }}
       TYPHOON_API_KEY: ${{ secrets.TYPHOON_API_KEY }}
       Z_AI_API_KEY: ${{ secrets.Z_AI_API_KEY }}
