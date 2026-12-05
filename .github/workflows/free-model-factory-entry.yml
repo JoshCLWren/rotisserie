@@ -19,6 +19,8 @@ on:
         required: false
       AI_GATEWAY_API_KEY:
         required: false
+      CHEAPLLM_API_KEY:
+        required: false
       CLOUDFLARE_API_TOKEN:
         required: false
       COHERE_API_KEY:

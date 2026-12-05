@@ -25,6 +25,10 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
     elif source == "opencode-free":
         parsed = CATALOG.discover(source, "opencode/synthetic-a\nopencode/synthetic-b\n")
         assert {m.model for m in parsed.candidates} == {"synthetic-a", "synthetic-b"}
+    elif source == "cheapllm-free":
+        free = ["deepseek-v4.1-flash-1017"]
+        parsed = CATALOG.discover(source, json.dumps({"data": [{"id": m} for m in free]}))
+        assert {m.model for m in parsed.candidates} == set(free)
     else:
         # A free-route source accepts only the rows its provider marks free.
         suffix = ":free" if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free") else ""

@@ -86,6 +86,7 @@ def test_new_free_api_sources_use_real_provider_models_and_credentials() -> None
         ("tokenharbor-free", "TOKEN_HARBOR_API_KEY"),
         ("routeway-free", "ROUTEWAY_API_KEY"),
         ("requesty-free", "REQUESTY_API_KEY"),
+        ("cheapllm-free", "CHEAPLLM_API_KEY"),
     ):
         assert f'"{source}": ProviderSpec(' in registry
         assert f'"{secret}"' in registry

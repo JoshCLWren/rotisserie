@@ -89,6 +89,8 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
     "routeway-free": ResetPolicy(DAILY, "account", "inference"),
     # Requesty's free tier is 200 requests/day on zero-price models.
     "requesty-free": ResetPolicy(DAILY, "account", "inference"),
+    # CheapLLM is free during its beta, then an hourly per-account free tier.
+    "cheapllm-free": ResetPolicy(DAILY, "account", "inference"),
     "cloudflare-workers-ai": ResetPolicy(DAILY, "account", "inference"),
     # OpenCode Go publishes per-model limits; one model's daily quota must not
     # cool its siblings for the rest of the UTC day.

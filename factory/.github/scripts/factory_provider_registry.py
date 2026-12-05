@@ -49,6 +49,7 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "tokenharbor-free": ProviderSpec("tokenharbor", "TOKEN_HARBOR_API_KEY", "https://tokenharbor.ai/v1", "Token Harbor Free"),
     "routeway-free": ProviderSpec("routeway", "ROUTEWAY_API_KEY", "https://api.routeway.ai/v1", "Routeway Free"),
     "requesty-free": ProviderSpec("requesty", "REQUESTY_API_KEY", "https://router.requesty.ai/v1", "Requesty Free"),
+    "cheapllm-free": ProviderSpec("cheapllm", "CHEAPLLM_API_KEY", "https://cheapllm.shop/v1", "CheapLLM Free", headers=(("User-Agent", "rotisserie-factory/1.0"),)),
 }
 
 MODEL_ID_RE = re.compile(r"^[^\s\x00-\x1f]+$")

@@ -170,6 +170,7 @@ Reset policies per source (`RESET_POLICIES`):
 - `routeway-free`: daily, account. Only `:free` model ids are eligible.
 - `requesty-free`: daily, account. The free tier is 200 requests/day on
   zero-price models.
+- `cheapllm-free`: daily, account. The free beta publishes one model id.
 - `mistral`, `ollama-cloud`, `cohere-eval`: monthly, account.
 - Every other source: no documented reset, so the conservative default is the
   next UTC midnight, account scope.
