@@ -45,6 +45,10 @@
     "requesty-free": {
       "max_dispatches_per_utc_day": 1,
       "account_limits": "Free tier: 200 requests/day on zero-price free models (20 RPM), no card"
+    },
+    "cheapllm-free": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "Free beta: no rate limit during beta; after beta at least 5000 input / 1000 output tokens per hour per account, no card"
     }
   }
 }

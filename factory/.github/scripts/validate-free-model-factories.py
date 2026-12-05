@@ -47,6 +47,8 @@ def validate() -> None:
         free = {"free_tier": True} if source == "runcrate-free" else {}
         if source == "requesty-free":
             free = {"pricing": {"prompt": "0", "completion": "0"}}
+        if source == "cheapllm-free":
+            return [{"id": "deepseek-v4.1-flash-1017"}]
         return [
             {"id": f"synthetic/paid-model{suffix}", "pricing": {"prompt": "2", "completion": "4"}, **free},
             {"id": f"synthetic/unpriced-model{suffix}", **free},

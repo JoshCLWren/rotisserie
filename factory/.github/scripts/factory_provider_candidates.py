@@ -164,6 +164,9 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
         return model.endswith(":free")
     if provider == "requesty-free":
         return model in REQUESTY_FREE_MODELS or _zero_priced(item)
+    if provider == "cheapllm-free":
+        # The free beta publishes exactly one model id.
+        return model == "deepseek-v4.1-flash-1017"
     return True
 
 

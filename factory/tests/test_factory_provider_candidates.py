@@ -37,6 +37,9 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
             row["free_tier"] = True
         elif source == "requesty-free":
             row["pricing"] = {"prompt": "0", "completion": "0"}
+        elif source == "cheapllm-free":
+            model = "deepseek-v4.1-flash-1017"
+            row["id"] = model
         catalog = json.dumps({"data": [row]})
         result = CANDIDATES.discover(source, catalog)
         assert result.status == "available", source
@@ -98,6 +101,15 @@ def test_requesty_free_adapter_uses_zero_price_models() -> None:
     assert {item.model for item in result.candidates} == {
         "vendor/free", "nvidia/nemotron-3-ultra-550b-a55b",
     }
+
+
+def test_cheapllm_free_adapter_requires_free_model() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid-model"},
+        {"id": "deepseek-v4.1-flash-1017"},
+    ]})
+    result = CANDIDATES.discover("cheapllm-free", catalog)
+    assert [item.model for item in result.candidates] == ["deepseek-v4.1-flash-1017"]
 
 
 def test_tokenharbor_free_adapter_uses_published_free_metadata() -> None:

@@ -66,6 +66,8 @@ on:
         required: false
       TYPHOON_API_KEY:
         required: false
+      CHEAPLLM_API_KEY:
+        required: false
       CLOUDFLARE_API_TOKEN:
         required: false
       AI_GATEWAY_API_KEY:
@@ -309,6 +311,7 @@ jobs:
       EXPERIENTIAL_LABS_API_KEY: ${{ secrets.EXPERIENTIAL_LABS_API_KEY }}
       RUNCRATE_API_KEY: ${{ secrets.RUNCRATE_API_KEY }}
       TOKEN_HARBOR_API_KEY: ${{ secrets.TOKEN_HARBOR_API_KEY }}
+      CHEAPLLM_API_KEY: ${{ secrets.CHEAPLLM_API_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}

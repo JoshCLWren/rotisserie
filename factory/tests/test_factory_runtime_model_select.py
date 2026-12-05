@@ -25,6 +25,9 @@ def test_registered_provider_can_choose_new_published_model(source: str) -> None
         row["free_tier"] = True
     elif source == "requesty-free":
         row["pricing"] = {"prompt": "0", "completion": "0"}
+    elif source == "cheapllm-free":
+        model = "deepseek-v4.1-flash-1017"
+        row["id"] = model
     selected = SELECTOR.select(source, "12345678901", {"data": [row]})
     assert selected["model"] == model
     assert selected["runtime_model"] == f"{REGISTRY.PROVIDERS[source].provider}/{model}"
