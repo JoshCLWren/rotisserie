@@ -82,6 +82,9 @@ def test_new_free_api_sources_use_real_provider_models_and_credentials() -> None
         ("cohere-eval", "COHERE_API_KEY"),
         ("typhoon-free", "TYPHOON_API_KEY"),
         ("sambanova-free", "SAMBANOVA_API_KEY"),
+        ("experiential-free", "EXPERIENTIAL_LABS_API_KEY"),
+        ("runcrate-free", "RUNCRATE_API_KEY"),
+        ("tokenharbor-free", "TOKEN_HARBOR_API_KEY"),
     ):
         assert f'"{source}": ProviderSpec(' in registry
         assert f'"{secret}"' in registry

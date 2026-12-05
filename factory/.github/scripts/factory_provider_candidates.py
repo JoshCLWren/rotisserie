@@ -111,6 +111,33 @@ def _non_chat_model(model: str, item: dict[str, Any]) -> bool:
     return item.get("type") is None and bool(_NON_CHAT_ID.search(model))
 
 
+def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bool:
+    """True when a provider publishes this model on its free route.
+
+    Free routes are provider metadata, not a price guess: OpenRouter and
+    Token Harbor mark some ids ``:free``, Runcrate sets ``free_tier``, and a
+    provider with no free route accepts every published model.
+    """
+    if provider == "openrouter-free":
+        return model.endswith(":free")
+    if provider == "runcrate-free":
+        return item.get("free_tier") is True
+    if provider == "tokenharbor-free":
+        pricing = item.get("pricing")
+        zero_price = isinstance(pricing, dict) and all(
+            str(pricing.get(key)) in {"0", "0.0", "0.00"}
+            for key in ("prompt", "completion")
+        )
+        return (
+            model.endswith(":free")
+            or item.get("free_tier") is True
+            or item.get("free") is True
+            or item.get("tier") == "free"
+            or zero_price
+        )
+    return True
+
+
 class OpenAICompatibleAdapter:
     """Discover live provider models, not an approved price/ID roster."""
 
@@ -135,8 +162,9 @@ class OpenAICompatibleAdapter:
                 continue
             if configured is not None and model not in configured:
                 continue
-            # OpenRouter's free-account endpoint type, not a static model list.
-            if self.provider == "openrouter-free" and not model.endswith(":free"):
+            # Free-account routes are published by the provider, not inferred
+            # from a price or a static model list.
+            if not _published_free_route(self.provider, model, item):
                 continue
             supported = item.get("supported_parameters")
             if isinstance(supported, list) and "tools" not in supported:

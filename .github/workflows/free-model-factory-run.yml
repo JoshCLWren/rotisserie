@@ -56,6 +56,12 @@ on:
         required: false
       COHERE_API_KEY:
         required: false
+      EXPERIENTIAL_LABS_API_KEY:
+        required: false
+      RUNCRATE_API_KEY:
+        required: false
+      TOKEN_HARBOR_API_KEY:
+        required: false
       SAMBANOVA_API_KEY:
         required: false
       TYPHOON_API_KEY:
@@ -299,6 +305,9 @@ jobs:
       AION_API_KEY: ${{ secrets.AION_API_KEY }}
       COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
       TYPHOON_API_KEY: ${{ secrets.TYPHOON_API_KEY }}
+      EXPERIENTIAL_LABS_API_KEY: ${{ secrets.EXPERIENTIAL_LABS_API_KEY }}
+      RUNCRATE_API_KEY: ${{ secrets.RUNCRATE_API_KEY }}
+      TOKEN_HARBOR_API_KEY: ${{ secrets.TOKEN_HARBOR_API_KEY }}
       SAMBANOVA_API_KEY: ${{ secrets.SAMBANOVA_API_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

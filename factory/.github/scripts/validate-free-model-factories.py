@@ -41,16 +41,21 @@ def validate() -> None:
     assert {item.source for item in derived} == set(source_names)
     assert all("model" not in item.as_record() for item in derived)
     assert all(resolve(item.worker, {"FACTORY_SLOTS_PER_PROVIDER": "2"}) == item for item in derived)
-    synthetic = {"data": [
-        {"id": "synthetic/paid-model", "pricing": {"prompt": "2", "completion": "4"}},
-        {"id": "synthetic/unpriced-model"},
-    ]}
+    def synthetic_rows(source: str) -> list[dict[str, object]]:
+        # A free-route source accepts only the rows its provider marks free.
+        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free") else ""
+        free = {"free_tier": True} if source == "runcrate-free" else {}
+        return [
+            {"id": f"synthetic/paid-model{suffix}", "pricing": {"prompt": "2", "completion": "4"}, **free},
+            {"id": f"synthetic/unpriced-model{suffix}", **free},
+        ]
+
     for source in PROVIDERS:
-        result = discover(source, json.dumps(synthetic))
+        rows = synthetic_rows(source)
+        expected = {row["id"] for row in rows}
+        result = discover(source, json.dumps({"data": rows}))
         assert result.status == "available", source
-        assert {row.model for row in result.candidates} == {
-            "synthetic/paid-model", "synthetic/unpriced-model",
-        }, source
+        assert {row.model for row in result.candidates} == expected, source
         provider = PROVIDERS[source].provider
         assert all(
             candidate.runtime_model == f"{provider}/{candidate.model}"

@@ -79,6 +79,14 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
     "typhoon-free": ResetPolicy(DAILY, "account", "inference"),
     # SambaNova publishes free-tier requests-per-day and tokens-per-day per model.
     "sambanova-free": ResetPolicy(DAILY, "model", "inference"),
+    # Experiential Free shares one token pool per day, reset at 00:00 UTC.
+    "experiential-free": ResetPolicy(DAILY, "account", "inference"),
+    # Runcrate's free allowance is weekly (Monday 00:00 UTC); cooling at the
+    # next UTC midnight is conservative.
+    "runcrate-free": ResetPolicy(DAILY, "account", "inference"),
+    # Token Harbor's free allowance is a rolling 7-day window; the same
+    # conservative daily cooling applies.
+    "tokenharbor-free": ResetPolicy(DAILY, "account", "inference"),
     "cloudflare-workers-ai": ResetPolicy(DAILY, "account", "inference"),
     # OpenCode Go publishes per-model limits; one model's daily quota must not
     # cool its siblings for the rest of the UTC day.
