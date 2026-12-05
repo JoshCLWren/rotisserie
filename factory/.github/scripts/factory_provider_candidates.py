@@ -122,6 +122,8 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
         return model.endswith(":free")
     if provider == "runcrate-free":
         return item.get("free_tier") is True
+    if provider == "experiential-free":
+        return model.endswith(":free")
     if provider == "tokenharbor-free":
         pricing = item.get("pricing")
         zero_price = isinstance(pricing, dict) and all(

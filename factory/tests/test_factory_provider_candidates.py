@@ -30,7 +30,7 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
     for source in PROVIDERS:
         model = "example/new-upstream-model"
         row: dict[str, object] = {"id": model}
-        if source in ("openrouter-free", "tokenharbor-free"):
+        if source in ("openrouter-free", "tokenharbor-free", "experiential-free"):
             model = f"{model}:free"
             row["id"] = model
         elif source == "runcrate-free":
@@ -66,6 +66,15 @@ def test_runcrate_free_adapter_requires_published_free_tier() -> None:
     ]})
     result = CANDIDATES.discover("runcrate-free", catalog)
     assert [item.model for item in result.candidates] == ["vendor/free"]
+
+
+def test_experiential_free_adapter_requires_free_lane() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "vendor/paid"},
+        {"id": "vendor/free:free"},
+    ]})
+    result = CANDIDATES.discover("experiential-free", catalog)
+    assert [item.model for item in result.candidates] == ["vendor/free:free"]
 
 
 def test_tokenharbor_free_adapter_uses_published_free_metadata() -> None:

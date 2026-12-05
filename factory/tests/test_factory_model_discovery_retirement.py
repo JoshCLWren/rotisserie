@@ -27,7 +27,7 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
         assert {m.model for m in parsed.candidates} == {"synthetic-a", "synthetic-b"}
     else:
         # A free-route source accepts only the rows its provider marks free.
-        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free") else ""
+        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free", "experiential-free") else ""
         free = {"free_tier": True} if source == "runcrate-free" else {}
         payload = json.dumps({"data": [
             {"id": f"synthetic/a{suffix}", "pricing": {"input": 9, "output": 2}, **free},
