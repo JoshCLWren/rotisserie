@@ -44,7 +44,6 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "cohere-eval": ProviderSpec("cohere", "COHERE_API_KEY", "https://api.cohere.ai/compatibility/v1", "Cohere Evaluation Key"),
     "typhoon-free": ProviderSpec("typhoon", "TYPHOON_API_KEY", "https://api.opentyphoon.ai/v1", "Typhoon Free API"),
     "cloudflare-workers-ai": ProviderSpec("cloudflare-workers-ai", "CLOUDFLARE_API_TOKEN", "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1", "Cloudflare Workers AI Free", additional_credentials=("CLOUDFLARE_ACCOUNT_ID",)),
-    "sambanova-free": ProviderSpec("sambanova", "SAMBANOVA_API_KEY", "https://api.sambanova.ai/v1", "SambaNova Cloud Free"),
     "experiential-free": ProviderSpec("experiential", "EXPERIENTIAL_LABS_API_KEY", "https://api.experientiallabs.ai/v1", "Experiential Labs Free"),
     "runcrate-free": ProviderSpec("runcrate", "RUNCRATE_API_KEY", "https://api.runcrate.ai/v1", "Runcrate Free"),
     "tokenharbor-free": ProviderSpec("tokenharbor", "TOKEN_HARBOR_API_KEY", "https://tokenharbor.ai/v1", "Token Harbor Free"),

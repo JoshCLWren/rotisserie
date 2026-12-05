@@ -81,7 +81,6 @@ def test_new_free_api_sources_use_real_provider_models_and_credentials() -> None
         ("aion-free", "AION_API_KEY"),
         ("cohere-eval", "COHERE_API_KEY"),
         ("typhoon-free", "TYPHOON_API_KEY"),
-        ("sambanova-free", "SAMBANOVA_API_KEY"),
         ("experiential-free", "EXPERIENTIAL_LABS_API_KEY"),
         ("runcrate-free", "RUNCRATE_API_KEY"),
         ("tokenharbor-free", "TOKEN_HARBOR_API_KEY"),

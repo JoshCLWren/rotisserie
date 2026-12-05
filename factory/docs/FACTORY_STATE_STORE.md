@@ -161,8 +161,6 @@ Reset policies per source (`RESET_POLICIES`):
   sets the time.
 - `gemini-free`: daily, per model, next midnight in America/Los_Angeles (the
   Gemini rate-limit page; unverified from this repository).
-- `sambanova-free`: daily, per model. SambaNova's free-tier rate-limit page
-  publishes requests-per-day and tokens-per-day per model.
 - `experiential-free`: daily, account. Experiential Free shares one
   1M-token daily pool across its core models, reset at 00:00 UTC.
 - `runcrate-free`: daily, account. The free weekly allowance resets Monday
