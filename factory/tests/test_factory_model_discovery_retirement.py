@@ -26,11 +26,12 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
         parsed = CATALOG.discover(source, "opencode/synthetic-a\nopencode/synthetic-b\n")
         assert {m.model for m in parsed.candidates} == {"synthetic-a", "synthetic-b"}
     else:
-        # OpenRouter's free endpoint type is the ":free" variant, not a price.
-        suffix = ":free" if source == "openrouter-free" else ""
+        # A free-route source accepts only the rows its provider marks free.
+        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free") else ""
+        free = {"free_tier": True} if source == "runcrate-free" else {}
         payload = json.dumps({"data": [
-            {"id": f"synthetic/a{suffix}", "pricing": {"input": 9, "output": 2}},
-            {"id": f"synthetic/b{suffix}"},
+            {"id": f"synthetic/a{suffix}", "pricing": {"input": 9, "output": 2}, **free},
+            {"id": f"synthetic/b{suffix}", **free},
         ]})
         parsed = CATALOG.discover(source, payload)
         assert {m.model for m in parsed.candidates} == {

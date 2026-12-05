@@ -23,6 +23,8 @@ on:
         required: false
       COHERE_API_KEY:
         required: false
+      EXPERIENTIAL_LABS_API_KEY:
+        required: false
       FACTORY_READER_APP_ID:
         required: false
       FACTORY_READER_APP_PRIVATE_KEY:
@@ -72,6 +74,12 @@ on:
       ROTISSERIE_FACTORY_APP_PRIVATE_KEY:
         required: false
       ROTISSERIE_FACTORY_INSTALLATION_ID:
+        required: false
+      RUNCRATE_API_KEY:
+        required: false
+      SAMBANOVA_API_KEY:
+        required: false
+      TOKEN_HARBOR_API_KEY:
         required: false
       TYPHOON_API_KEY:
         required: false

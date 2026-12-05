@@ -16,12 +16,16 @@ REGISTRY = importlib.import_module("factory_provider_registry")
 
 @pytest.mark.parametrize("source", sorted(REGISTRY.PROVIDERS))
 def test_registered_provider_can_choose_new_published_model(source: str) -> None:
-    catalog = {"data": [{"id": "sample/newly-published-model", "pricing": {
-        "prompt": "3", "completion": "5",
-    }}]}
-    selected = SELECTOR.select(source, "12345678901", catalog)
-    assert selected["model"] == "sample/newly-published-model"
-    assert selected["runtime_model"] == f"{REGISTRY.PROVIDERS[source].provider}/sample/newly-published-model"
+    model = "sample/newly-published-model"
+    row: dict[str, object] = {"id": model, "pricing": {"prompt": "3", "completion": "5"}}
+    if source in ("openrouter-free", "tokenharbor-free"):
+        model = f"{model}:free"
+        row["id"] = model
+    elif source == "runcrate-free":
+        row["free_tier"] = True
+    selected = SELECTOR.select(source, "12345678901", {"data": [row]})
+    assert selected["model"] == model
+    assert selected["runtime_model"] == f"{REGISTRY.PROVIDERS[source].provider}/{model}"
     assert selected["catalog_listed"] is True
 
 

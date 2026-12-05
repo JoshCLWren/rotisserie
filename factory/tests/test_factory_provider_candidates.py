@@ -28,10 +28,17 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
     from factory_provider_registry import PROVIDERS
 
     for source in PROVIDERS:
-        catalog = json.dumps({"data": [{"id": "example/new-upstream-model"}]})
+        model = "example/new-upstream-model"
+        row: dict[str, object] = {"id": model}
+        if source in ("openrouter-free", "tokenharbor-free"):
+            model = f"{model}:free"
+            row["id"] = model
+        elif source == "runcrate-free":
+            row["free_tier"] = True
+        catalog = json.dumps({"data": [row]})
         result = CANDIDATES.discover(source, catalog)
         assert result.status == "available", source
-        assert [item.model for item in result.candidates] == ["example/new-upstream-model"]
+        assert [candidate.model for candidate in result.candidates] == [model]
 
 
 def test_openrouter_free_adapter_requires_published_free_endpoint() -> None:
@@ -49,6 +56,29 @@ def test_openrouter_free_adapter_requires_published_free_endpoint() -> None:
     generic = CANDIDATES.discover("orcarouter", catalog)
     assert {item.model for item in generic.candidates} == {
         "example/free:free", "example/paid", "example/unpriced",
+    }
+
+
+def test_runcrate_free_adapter_requires_published_free_tier() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "vendor/paid"},
+        {"id": "vendor/free", "free_tier": True},
+    ]})
+    result = CANDIDATES.discover("runcrate-free", catalog)
+    assert [item.model for item in result.candidates] == ["vendor/free"]
+
+
+def test_tokenharbor_free_adapter_uses_published_free_metadata() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "vendor/paid"},
+        {"id": "vendor/suffix:free"},
+        {"id": "vendor/tiered", "tier": "free"},
+        {"id": "vendor/flagged", "free": True},
+        {"id": "vendor/zero", "pricing": {"prompt": "0", "completion": "0.0"}},
+    ]})
+    result = CANDIDATES.discover("tokenharbor-free", catalog)
+    assert {item.model for item in result.candidates} == {
+        "vendor/suffix:free", "vendor/tiered", "vendor/flagged", "vendor/zero",
     }
 
 
