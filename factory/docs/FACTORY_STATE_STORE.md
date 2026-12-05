@@ -167,6 +167,9 @@ Reset policies per source (`RESET_POLICIES`):
   00:00 UTC; cooling at the next UTC midnight is conservative.
 - `tokenharbor-free`: daily, account. The free allowance is a rolling 7-day
   window; the factory cools at the next UTC midnight.
+- `routeway-free`: daily, account. Only `:free` model ids are eligible.
+- `requesty-free`: daily, account. The free tier is 200 requests/day on
+  zero-price models.
 - `mistral`, `ollama-cloud`, `cohere-eval`: monthly, account.
 - Every other source: no documented reset, so the conservative default is the
   next UTC midnight, account scope.

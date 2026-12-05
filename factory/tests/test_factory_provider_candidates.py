@@ -30,11 +30,13 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
     for source in PROVIDERS:
         model = "example/new-upstream-model"
         row: dict[str, object] = {"id": model}
-        if source in ("openrouter-free", "tokenharbor-free", "experiential-free"):
+        if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free"):
             model = f"{model}:free"
             row["id"] = model
         elif source == "runcrate-free":
             row["free_tier"] = True
+        elif source == "requesty-free":
+            row["pricing"] = {"prompt": "0", "completion": "0"}
         catalog = json.dumps({"data": [row]})
         result = CANDIDATES.discover(source, catalog)
         assert result.status == "available", source
@@ -75,6 +77,27 @@ def test_experiential_free_adapter_requires_free_lane() -> None:
     ]})
     result = CANDIDATES.discover("experiential-free", catalog)
     assert [item.model for item in result.candidates] == ["vendor/free:free"]
+
+
+def test_routeway_free_adapter_requires_free_ids() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid-model"},
+        {"id": "gemma-4-26b-a4b-it-chimerax:free"},
+    ]})
+    result = CANDIDATES.discover("routeway-free", catalog)
+    assert [item.model for item in result.candidates] == ["gemma-4-26b-a4b-it-chimerax:free"]
+
+
+def test_requesty_free_adapter_uses_zero_price_models() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "vendor/paid", "pricing": {"prompt": "1", "completion": "2"}},
+        {"id": "vendor/free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "nvidia/nemotron-3-ultra-550b-a55b"},
+    ]})
+    result = CANDIDATES.discover("requesty-free", catalog)
+    assert {item.model for item in result.candidates} == {
+        "vendor/free", "nvidia/nemotron-3-ultra-550b-a55b",
+    }
 
 
 def test_tokenharbor_free_adapter_uses_published_free_metadata() -> None:

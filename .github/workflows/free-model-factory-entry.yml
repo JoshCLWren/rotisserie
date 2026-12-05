@@ -69,6 +69,8 @@ on:
         required: false
       REQUESTY_API_KEY:
         required: false
+      ROUTEWAY_API_KEY:
+        required: false
       ROTISSERIE_FACTORY_APP_ID:
         required: false
       ROTISSERIE_FACTORY_APP_PRIVATE_KEY:

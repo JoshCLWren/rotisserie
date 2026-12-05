@@ -85,6 +85,10 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
     # Token Harbor's free allowance is a rolling 7-day window; the same
     # conservative daily cooling applies.
     "tokenharbor-free": ResetPolicy(DAILY, "account", "inference"),
+    # Routeway publishes only :free ids as free; no daily cap is published.
+    "routeway-free": ResetPolicy(DAILY, "account", "inference"),
+    # Requesty's free tier is 200 requests/day on zero-price models.
+    "requesty-free": ResetPolicy(DAILY, "account", "inference"),
     "cloudflare-workers-ai": ResetPolicy(DAILY, "account", "inference"),
     # OpenCode Go publishes per-model limits; one model's daily quota must not
     # cool its siblings for the rest of the UTC day.

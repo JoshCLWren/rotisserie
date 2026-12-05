@@ -111,6 +111,34 @@ def _non_chat_model(model: str, item: dict[str, Any]) -> bool:
     return item.get("type") is None and bool(_NON_CHAT_ID.search(model))
 
 
+_ZERO_PRICES = frozenset({"0", "0.0", "0.00"})
+# Requesty's free catalog is the zero-price set published by the provider.
+# The tool's live check currently surfaces these ids; the pricing fallback
+# below keeps working if Requesty adds or removes a free model.
+REQUESTY_FREE_MODELS = frozenset({
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "google/gemma-4-31b-it",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "nvidia/nemotron-3-nano-30b-a3b",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "mistral/leanstral-1-5",
+    "novita/ling-3.1-flash",
+    "nvidia/muse-glimmer-30b",
+})
+
+
+def _zero_priced(item: dict[str, Any]) -> bool:
+    pricing = item.get("pricing")
+    if isinstance(pricing, dict) and all(
+        str(pricing.get(key)) in _ZERO_PRICES for key in ("prompt", "completion")
+    ):
+        return True
+    return (
+        str(item.get("input_price")) in _ZERO_PRICES
+        and str(item.get("output_price")) in _ZERO_PRICES
+    )
+
+
 def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bool:
     """True when a provider publishes this model on its free route.
 
@@ -125,18 +153,17 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     if provider == "experiential-free":
         return model.endswith(":free")
     if provider == "tokenharbor-free":
-        pricing = item.get("pricing")
-        zero_price = isinstance(pricing, dict) and all(
-            str(pricing.get(key)) in {"0", "0.0", "0.00"}
-            for key in ("prompt", "completion")
-        )
         return (
             model.endswith(":free")
             or item.get("free_tier") is True
             or item.get("free") is True
             or item.get("tier") == "free"
-            or zero_price
+            or _zero_priced(item)
         )
+    if provider == "routeway-free":
+        return model.endswith(":free")
+    if provider == "requesty-free":
+        return model in REQUESTY_FREE_MODELS or _zero_priced(item)
     return True
 
 
