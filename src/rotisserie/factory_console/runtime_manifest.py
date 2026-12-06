@@ -41,6 +41,7 @@ RUNTIME_DEPENDENCIES = (
     "classify_fixed_model_patterns",
     "factory_crash",
     "factory_crash_store",
+    "factory_review_blockers",
     "factory_discovery",
     "factory_duplicate_context",
     "factory_forced_model",

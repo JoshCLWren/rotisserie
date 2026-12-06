@@ -117,7 +117,7 @@ def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
     assert "The final line must be exactly one bare verdict marker" in helper
     assert "pull request #${pr} at exact head ${head}" in helper
     assert '"$NUMBER" "$EXPECTED_HEAD" "$acceptance_mission"' in worker
-    assert "factory_append_recovered_acceptance_report" in worker
+    assert "factory_append_recovered_acceptance_report" in helper
     assert 'factory_review_has_conflicting_terminal_markers "$sanitized_recovery_log"' in worker
     assert 'factory_sanitize_review_log "$recovery_log" "$sanitized_recovery_log"' in worker
     assert '"$sanitized_review_log" "$sanitized_recovery_log"' in worker
@@ -348,7 +348,7 @@ def test_worker_checks_full_mission_before_recovered_ready() -> None:
     assert worker.count(mission) == 1
     assert worker.index(mission) < worker.index('if [[ "$verdict" == \'approve\' ]]')
     assert 'factory_has_acceptance_report "$sanitized_review_log" "$acceptance_policy" "$acceptance_mission"' in worker
-    assert '"$EXPECTED_HEAD" "$acceptance_mission"; then' in worker
+    assert '"$acceptance_policy" "$head" "$acceptance_mission"' in helper
     assert "policy.report_matches_mission(recovered, sys.argv[5])" in helper
     assert "A bare JSON object" in helper
     assert "recovery_timeout=600" in worker

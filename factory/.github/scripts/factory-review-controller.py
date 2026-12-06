@@ -2043,7 +2043,7 @@ def handle_review(
                 head=reviewed_head, producer=producer,
             )
         verdict = line.verdict
-        if line.review.blocking:
+        if line.review.blocking or line.review.blockers:
             excerpt = redact_review_text(line.handoff)
 
     # For approval, require evidence of diff / PR inspection. Failed attempts must

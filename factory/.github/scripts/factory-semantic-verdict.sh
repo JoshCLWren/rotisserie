@@ -161,11 +161,69 @@ with primary_path.open("a", encoding="utf-8") as target:
 PY
 }
 
+factory_append_recovered_review_record() {
+  local primary_log="$1" recovery_log="$2" expected_head="$3" policy="$4"
+  python3 - "$policy" "$primary_log" "$recovery_log" "$expected_head" <<'PY'
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+policy_path, primary_path, recovery_path, head = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("factory_review_findings", policy_path)
+if spec is None or spec.loader is None:
+    raise SystemExit(1)
+policy = importlib.util.module_from_spec(spec)
+sys.modules["factory_review_findings"] = policy
+spec.loader.exec_module(policy)
+primary = Path(primary_path).read_text(encoding="utf-8")
+recovery = Path(recovery_path).read_text(encoding="utf-8")
+record, _error = policy.parse_record(recovery, head=head)
+if record is None:
+    raise SystemExit(1)
+# Only fill a blank slot. An existing record is authoritative; a malformed
+# record is not a blank slot and must fail closed instead of being overwritten.
+existing, _ = policy.parse_record(primary, head=head)
+if existing is not None:
+    raise SystemExit(1)
+if any(line.startswith(policy.PREFIX) for line in primary.splitlines()):
+    raise SystemExit(1)
+payload = {
+    "head": record.head,
+    "findings": list(record.items),
+    "blockers": list(record.blockers),
+}
+line = policy.PREFIX + json.dumps(payload, separators=(",", ":"))
+with Path(primary_path).open("a", encoding="utf-8") as target:
+    target.write("\n" + line + "\n")
+PY
+}
+
+factory_recovery_verdict() {
+  local primary_log="$1" recovery_log="$2" pr="$3" head="$4" controller="$5"
+  local acceptance_policy="$6" acceptance_mission="$7" verdict
+  verdict="$(factory_line_review_verdict "$recovery_log" "$pr" "$head" || true)"
+  case "$verdict" in
+    repair|reject)
+      factory_append_recovered_review_record "$primary_log" "$recovery_log" "$head" \
+        "$(dirname "$controller")/factory_review_findings.py" || return 1
+      ;;
+    approve)
+      factory_append_recovered_acceptance_report "$primary_log" "$recovery_log" \
+        "$acceptance_policy" "$head" "$acceptance_mission" || return 1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  printf '%s\n' "$verdict"
+}
+
 factory_recover_semantic_verdict() {
   local runtime_model="$1" workspace="$2" timeout_seconds="$3" recovery_log="$4"
   local pr="$5" head="$6" acceptance_mission="$7" status=0 prompt
   [[ "$pr" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 2
-  prompt="Perform a fresh bounded, independent semantic review of pull request #${pr} at exact head ${head}. Do not inspect or approve a different PR/head. Inspect the diff, issue, code and tests; do not edit code or push. Use gh pr view ${pr} --json ... for PR details, never gh pr status <number>. Review every Greptile (greptile-apps[bot]) finding, including unresolved review threads and the PR-body summary. Approve only if EVERY Greptile finding was either fixed in code or independently rebutted with concrete evidence; otherwise the verdict must be FACTORY_GATE_BLOCKED and never FACTORY_GATE_READY. PR-Agent advice is not independent approval. ${acceptance_mission} For READY, give the complete single-line FACTORY_ACCEPTANCE_V1 JSON record independently grounded in the changed files and observed checks, followed by the final bare line FACTORY_GATE_READY. If the report cannot be substantiated or any criterion is missing, do not invent evidence: finish with FACTORY_GATE_BLOCKED. OUTPUT EXACTLY ONE acceptance record as a single line beginning with the literal FACTORY_ACCEPTANCE_V1= at column zero. A bare JSON object, an A1-only report when the mission has more criteria, or a template containing unverified placeholders is NOT an acceptance report. Count every A1..An against the issued mission before returning READY. The final line must be exactly one bare verdict marker."
+  prompt="Perform a fresh bounded, independent semantic review of pull request #${pr} at exact head ${head}. Do not inspect or approve a different PR/head. Inspect the diff, issue, code and tests; do not edit code or push. Use gh pr view ${pr} --json ... for PR details, never gh pr status <number>. Review every Greptile (greptile-apps[bot]) finding, including unresolved review threads and the PR-body summary. Approve only if EVERY Greptile finding was either fixed in code or independently rebutted with concrete evidence; otherwise the verdict must be FACTORY_GATE_BLOCKED and never FACTORY_GATE_READY. PR-Agent advice is not independent approval. ${acceptance_mission} For READY, give the complete single-line FACTORY_ACCEPTANCE_V1 JSON record independently grounded in the changed files and observed checks, followed by the final bare line FACTORY_GATE_READY. If the report cannot be substantiated or any criterion is missing, do not invent evidence: finish with FACTORY_GATE_BLOCKED. If the verdict is not READY, print exactly one line beginning with FACTORY_REVIEW_FINDINGS_V1= followed by the compact JSON record; put a blocker that has no line on the changed diff in its optional blockers list (reason, body, fix, optional path). OUTPUT EXACTLY ONE acceptance record as a single line beginning with the literal FACTORY_ACCEPTANCE_V1= at column zero. A bare JSON object, an A1-only report when the mission has more criteria, or a template containing unverified placeholders is NOT an acceptance report. Count every A1..An against the issued mission before returning READY. The final line must be exactly one bare verdict marker."
   # Never toggle errexit here: a trailing `set -e` re-enabled it inside the
   # caller's `set +e` window, so a timed-out recovery (124) killed the whole
   # worker before it could release the PR or record its outcome (run 44071823893).

@@ -9,6 +9,16 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Semantic reviews can now return a terminal `repair`/`reject` for a blocker
+  that has no line on the changed diff. The `FACTORY_REVIEW_FINDINGS_V1` record
+  accepts an optional `blockers` list (scope, missing artifact, test-only diff,
+  wrong branch, unmet acceptance item, missing evidence). A valid blocker
+  requests changes through the trusted controller and a durable summary review
+  instead of failing the run as `review-findings-missing`; recovery accepts a
+  structured blocker record and no longer discards a correct non-approval.
+
 ### Changed
 
 - Factory merges now default to a descriptive squash across the ready drain,
