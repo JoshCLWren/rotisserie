@@ -23,15 +23,58 @@ factory_normalize_terminal_line() {
   printf '%s\n' "$line"
 }
 
-factory_terminal_marker() {
+factory_terminal_markers() {
   local log_file="$1"
   [[ -f "$log_file" ]] || return 1
-  factory_strip_ansi < "$log_file" \
-    | awk 'BEGIN { fenced=0 } /^[[:space:]]*(```|~~~)/ { fenced = !fenced; next } !fenced { print }' \
-    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
-    | sed -E 's/^(\*\*|__|`)//; s/(\*\*|__|`)$//' \
-    | grep -E '^FACTORY_GATE_(READY|BLOCKED|NOT_READY|REJECT)$' \
-    | tail -n 1
+  python3 - "$log_file" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+FENCE = re.compile(r"^\s*(```+|~~~+)")
+MARKER = re.compile(
+    r"^(?:\*\*|__|`)?FACTORY_GATE_(READY|BLOCKED|NOT_READY|REJECT)(?:\*\*|__|`)?$"
+)
+lines = [
+    ANSI.sub("", line).strip()
+    for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
+]
+# Pair fences first. An unpaired fence is literal text, not a block opener, so
+# it must not hide a later terminal marker.
+paired = [False] * len(lines)
+stack: list[tuple[str, int]] = []
+for index, line in enumerate(lines):
+    match = FENCE.match(line)
+    if match is None:
+        continue
+    mark = match.group(1)[0]
+    if stack and stack[-1][0] == mark:
+        start = stack.pop()[1]
+        for position in range(start, index + 1):
+            paired[position] = True
+    elif not any(mark == item[0] for item in stack):
+        stack.append((mark, index))
+for index, line in enumerate(lines):
+    if paired[index]:
+        continue
+    stripped = line.strip("*_`").strip()
+    if MARKER.fullmatch(stripped):
+        print(stripped)
+PY
+}
+
+factory_terminal_marker() {
+  local log_file="$1" markers
+  markers="$(factory_terminal_markers "$log_file" || true)"
+  [[ -n "$markers" ]] || return 1
+  tail -n 1 <<< "$markers"
+}
+
+factory_review_has_conflicting_terminal_markers() {
+  local log_file="$1" markers
+  markers="$(factory_terminal_markers "$log_file" | sort -u || true)"
+  [[ "$(wc -l <<< "$markers" | tr -d ' ')" -gt 1 ]]
 }
 
 factory_verdict_from_marker() {
@@ -49,18 +92,6 @@ factory_extract_semantic_verdict() {
   marker="$(factory_terminal_marker "$log_file" || true)"
   [[ -n "$marker" ]] || return 1
   factory_verdict_from_marker "$marker"
-}
-
-factory_review_has_conflicting_terminal_markers() {
-  local log_file="$1" markers
-  [[ -f "$log_file" ]] || return 1
-  markers="$(factory_strip_ansi < "$log_file" \
-    | awk 'BEGIN { fenced=0 } /^[[:space:]]*(```|~~~)/ { fenced = !fenced; next } !fenced { print }' \
-    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
-    | sed -E 's/^(\*\*|__|`)//; s/(\*\*|__|`)$//' \
-    | grep -E '^FACTORY_GATE_(READY|BLOCKED|NOT_READY|REJECT)$' \
-    | sort -u || true)"
-  [[ "$(wc -l <<< "$markers" | tr -d ' ')" -gt 1 ]]
 }
 
 factory_review_is_substantive() {

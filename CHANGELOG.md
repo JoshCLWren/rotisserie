@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- Review terminal markers survive an unpaired code fence. The extractor pairs
+  fences before deciding whether a marker is inside a block and treats an
+  unmatched fence as literal text, so a diff's stray closing fence no longer
+  hides the final `FACTORY_GATE_*` line and the bounded recovery can still run.
+
 - Semantic reviews can now return a terminal `repair`/`reject` for a blocker
   that has no line on the changed diff. The `FACTORY_REVIEW_FINDINGS_V1` record
   accepts an optional `blockers` list (scope, missing artifact, test-only diff,
