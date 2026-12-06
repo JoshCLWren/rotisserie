@@ -67,3 +67,13 @@ def test_executor_uses_the_trusted_reservation_and_fails_closed_without_one() ->
     assert "reserved_pairs=$(jq -c '.pairs'" in text
     assert "reserved_exact=true" in text
     assert "no provider/model pair was reserved by trusted preparation" in text
+
+
+def test_reserve_step_passes_json_outputs_via_env_not_shell_interpolation() -> None:
+    text = WORKFLOW.read_text()
+    assert '"${{ steps.prepare.outputs.exclusions }}"' not in text
+    assert '"${{ steps.prepare.outputs.fleet_sources }}"' not in text
+    assert '"${{ steps.prepare.outputs.review_authors' not in text
+    assert "EXCLUSIONS_JSON: ${{ steps.prepare.outputs.exclusions }}" in text
+    assert "FLEET_SOURCES_JSON: ${{ steps.prepare.outputs.fleet_sources }}" in text
+    assert "REVIEW_AUTHORS_JSON: ${{ steps.prepare.outputs.review_authors" in text
