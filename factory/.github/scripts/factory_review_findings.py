@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import factory_review_blockers as review_blockers  # noqa: E402
 from factory_adopter import MARKER_PREFIX  # noqa: E402
 
 PREFIX = "FACTORY_REVIEW_FINDINGS_V1="
@@ -41,7 +42,7 @@ FINDING_MARKER_RE = re.compile(
 SUMMARY_MARKER_RE = re.compile(
     rf"^<!-- {re.escape(SUMMARY_MARKER)}:pr-(?P<pr>\d+):head-(?P<head>[0-9a-f]{{40}}):"
     rf"verdict-(?P<verdict>[a-z]+):blocking-(?P<blocking>\d+):valid-(?P<valid>\d+):"
-    rf"dropped-(?P<dropped>\d+) -->"
+    rf"dropped-(?P<dropped>\d+)(?::blockers-(?P<blockers>\d+))? -->"
 )
 RANKS = {APPROVE: 0, REPAIR: 1, REJECT: 2}
 
@@ -77,6 +78,7 @@ class Review:
     parsed: bool
     error: str = ""
     valid: tuple[Finding, ...] = ()
+    blockers: tuple[review_blockers.Blocker, ...] = ()
     dropped: tuple[Dropped, ...] = ()
 
     @property
@@ -86,6 +88,7 @@ class Review:
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["blocking"] = len(self.blocking)
+        data["blockers"] = len(self.blockers)
         return data
 
 
@@ -93,6 +96,7 @@ class Review:
 class Record:
     head: str
     items: tuple[object, ...] = field(default=())
+    blockers: tuple[object, ...] = field(default=())
 
 
 def _record_texts(text: str) -> list[str]:
@@ -143,7 +147,10 @@ def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:
     items = data.get("findings")
     if not isinstance(items, list):
         return None, "findings record has no findings list"
-    return Record(head=head, items=tuple(items)), ""
+    blockers = data.get("blockers", [])
+    if not isinstance(blockers, list):
+        return None, "findings record has no blockers list"
+    return Record(head=head, items=tuple(items), blockers=tuple(blockers)), ""
 
 
 def right_lines(patch: str) -> list[range]:
@@ -239,14 +246,24 @@ def validate(record: Record | None, error: str, files: Iterable[Mapping[str, Any
             dropped.append(Dropped(number, where, reason))
         elif finding not in valid:
             valid.append(finding)
-    return Review(parsed=True, valid=tuple(valid), dropped=tuple(dropped))
+    valid_blockers, blocker_drops = review_blockers.parse(record.blockers)
+    dropped += [
+        Dropped(len(record.items) + number, where, reason)
+        for number, (where, reason) in enumerate(blocker_drops, start=1)
+    ]
+    return Review(
+        parsed=True,
+        valid=tuple(valid),
+        blockers=tuple(valid_blockers),
+        dropped=tuple(dropped),
+    )
 
 
 def decide(review: Review, *, rejects: bool = False) -> str:
     """The mechanical verdict. The reviewer's own approve or reject prose never decides."""
     if not review.parsed:
         return FAILED
-    if not review.blocking:
+    if not review.blocking and not review.blockers:
         return APPROVE
     return REJECT if rejects else REPAIR
 
@@ -266,7 +283,7 @@ def summary_marker(*, pr: int, head: str, verdict: str, review: Review) -> str:
     return (
         f"<!-- {SUMMARY_MARKER}:pr-{pr}:head-{head}:verdict-{verdict}:"
         f"blocking-{len(review.blocking)}:valid-{len(review.valid)}:"
-        f"dropped-{len(review.dropped)} -->"
+        f"dropped-{len(review.dropped)}:blockers-{len(review.blockers)} -->"
     )
 
 
@@ -281,6 +298,7 @@ def summary_body(*, pr: int, head: str, reviewer: str, verdict: str, review: Rev
         f"{len(review.valid) - len(review.blocking)} non-blocking, "
         f"{len(review.dropped)} dropped (not on a changed line of this head).",
     ]
+    lines += review_blockers.summary_lines(review.blockers)
     if review.valid:
         lines.append("")
         lines += [f"- **{item.severity}** `{item.location()}`" for item in review.valid]
@@ -327,11 +345,12 @@ def unanchored(
 
 
 def handoff_text(review: Review) -> str:
-    """The repair task: every valid finding with its file, line and fix."""
-    if not review.valid:
-        return ""
+    """The repair task: every valid finding and blocker with its fix."""
     rows = [f"- [{item.severity}] {item.location()}: {item.body}" for item in review.valid]
-    return "Line-anchored review findings to fix:\n" + "\n".join(rows)
+    rows += review_blockers.handoff_lines(review.blockers)
+    if not rows:
+        return ""
+    return "Review findings to fix:\n" + "\n".join(rows)
 
 
 def thread_finding(thread: Mapping[str, Any], *, pr: int) -> dict[str, str] | None:
@@ -406,9 +425,10 @@ def mission(head: str) -> str:
         "the head version of that file and must fall inside one diff hunk of this PR. "
         "severity is blocking (must change before merge) or non-blocking (advice). "
         "Use an empty findings list when nothing blocks. The factory decides the verdict from "
-        "these findings alone: zero blocking findings approves, any blocking finding requests "
-        "changes, and findings off the diff are dropped. A missing or malformed record fails "
-        "this review run."
+        "these findings and blockers alone: zero blocking findings and zero blockers "
+        "approves, any blocking finding or blocker requests changes, and findings off the "
+        "diff are dropped. A missing or malformed record fails this review run. "
+        + review_blockers.mission()
     )
 
 

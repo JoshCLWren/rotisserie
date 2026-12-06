@@ -28,10 +28,15 @@ FILES = [
 ]
 
 
-def record(*items: dict[str, object], head: str = REVIEWED_HEAD) -> str:
-    return (
-        "the review prose\n" + findings.PREFIX + json.dumps({"head": head, "findings": list(items)})
-    )
+def record(
+    *items: dict[str, object],
+    blockers: list[dict[str, object]] | None = None,
+    head: str = REVIEWED_HEAD,
+) -> str:
+    payload: dict[str, object] = {"head": head, "findings": list(items)}
+    if blockers is not None:
+        payload["blockers"] = blockers
+    return "the review prose\n" + findings.PREFIX + json.dumps(payload)
 
 
 def item(

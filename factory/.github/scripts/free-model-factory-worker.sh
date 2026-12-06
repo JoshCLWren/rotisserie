@@ -141,7 +141,7 @@ stage_trusted_review_controller() {
   cp .github/scripts/factory_review_policy.py "$trusted_dir/factory_review_policy.py"
   cp .github/scripts/factory_issue_acceptance.py .github/scripts/factory_acceptance_criteria.py .github/scripts/factory_acceptance_escalation.py .github/scripts/factory_crash.py "$trusted_dir/"
   cp .github/scripts/factory_implementation_delivery.py "$trusted_dir/factory_implementation_delivery.py"
-  cp .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_outside_approval.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py "$trusted_dir/"
+  cp .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_blockers.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_outside_approval.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py "$trusted_dir/"
   cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py"
   # Bind model provenance to a trusted main checkout snapshot, not PR data.
   cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"
@@ -1008,20 +1008,15 @@ if [[ -z "$verdict" ]] && [[ "$SOURCE" != 'kilo-auto' ]] \
         recovered_verdict=''
         log "${FACTORY_SEMANTIC_STATUS_RECOVERY_FAILED}: recovery returned contradictory terminal markers"
       else
-        recovered_verdict="$(factory_extract_semantic_verdict "$sanitized_recovery_log" || true)"
-      fi
-      if [[ "$recovered_verdict" == 'repair' || "$recovered_verdict" == 'reject' ]]; then
-        log "${FACTORY_SEMANTIC_STATUS_RECOVERY_FAILED}: recovery prose cannot request changes; only line findings decide"
-      elif [[ "$recovered_verdict" == 'approve' ]]; then
-        if factory_append_recovered_acceptance_report \
-          "$sanitized_review_log" "$sanitized_recovery_log" "$acceptance_policy" "$EXPECTED_HEAD" "$acceptance_mission"; then
-          verdict='approve'
-          log "${FACTORY_SEMANTIC_STATUS_RECOVERED}: recovered approval with acceptance evidence for PR #${NUMBER}"
+        recovered_verdict="$(factory_recovery_verdict \
+          "$sanitized_review_log" "$sanitized_recovery_log" "$NUMBER" "$EXPECTED_HEAD" \
+          "$TRUSTED_REVIEW_CONTROLLER" "$acceptance_policy" "$acceptance_mission" || true)"
+        if [[ -n "$recovered_verdict" ]]; then
+          verdict="$recovered_verdict"
+          log "${FACTORY_SEMANTIC_STATUS_RECOVERED}: recovered ${recovered_verdict} from a structured current-head record for PR #${NUMBER}"
         else
-          log "${FACTORY_SEMANTIC_STATUS_RECOVERY_FAILED}: recovery approval lacks a unique current-head acceptance report"
+          log "${FACTORY_SEMANTIC_STATUS_RECOVERY_FAILED}: recovery did not produce a structured current-head verdict"
         fi
-      else
-        log "${FACTORY_SEMANTIC_STATUS_RECOVERY_FAILED}: recovery remained ambiguous or contradicted the primary review"
       fi
     else
       log "${FACTORY_SEMANTIC_STATUS_RECOVERY_FAILED}: same-session recovery exited ${recovery_status}"
