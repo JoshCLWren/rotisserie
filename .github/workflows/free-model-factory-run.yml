@@ -236,6 +236,9 @@ jobs:
           FACTORY_WORKER: ${{ inputs.worker }}
           FACTORY_ASSIGNMENT: ${{ inputs.assignment }}
           FACTORY_CANDIDATE_HEALTH: ${{ steps.prepare.outputs.candidate_health }}
+          EXCLUSIONS_JSON: ${{ steps.prepare.outputs.exclusions }}
+          FLEET_SOURCES_JSON: ${{ steps.prepare.outputs.fleet_sources }}
+          REVIEW_AUTHORS_JSON: ${{ steps.prepare.outputs.review_authors || '[]' }}
           REQUESTED_MODEL: ${{ inputs.model || 'auto' }}
           REQUESTED_PROVIDER: ${{ inputs.provider || 'auto' }}
           OPENCODE_GO_CLIENT_ID: ${{ secrets.OPENCODE_GO_CLIENT_ID }}
@@ -268,16 +271,16 @@ jobs:
           source .github/scripts/factory_opencode_go_oidc.sh
           factory_opencode_go_oidc || true
           exclusions_file="$RUNNER_TEMP/factory-trusted-model-exclusions.json"
-          printf '%s\n' "${{ steps.prepare.outputs.exclusions }}" > "$exclusions_file"
+          printf '%s\n' "$EXCLUSIONS_JSON" > "$exclusions_file"
           fleet_file="$RUNNER_TEMP/factory-fleet-sources.json"
-          printf '%s\n' "${{ steps.prepare.outputs.fleet_sources }}" > "$fleet_file"
+          printf '%s\n' "$FLEET_SOURCES_JSON" > "$fleet_file"
           claim_id="$(jq -r '.claim_id // empty' <<< "$FACTORY_ASSIGNMENT")"
           [[ -n "$claim_id" ]] || { echo '::error::assignment has no claim id' >&2; exit 1; }
           if ! pairs="$(python3 .github/scripts/factory_model_reservation.py \
               --repo "$GITHUB_REPOSITORY" --worker "$FACTORY_WORKER" --claim-id "$claim_id" \
               --source auto --fleet-sources-file "$fleet_file" \
               --exclusions-file "$exclusions_file" \
-              --review-authors "${{ steps.prepare.outputs.review_authors || '[]' }}" \
+              --review-authors "$REVIEW_AUTHORS_JSON" \
               --requested-model "$REQUESTED_MODEL" --requested-provider "$REQUESTED_PROVIDER" \
               --count 2 --rotation "${GITHUB_RUN_ID:-0}" \
               --catalog-cache "$RUNNER_TEMP/factory-fleet-catalogs.json")"; then
