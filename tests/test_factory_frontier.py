@@ -398,3 +398,12 @@ def test_a_dedicated_branch_hold_is_operator_readable() -> None:
     assert rows[0].code == "dedicated-branch"
     assert "automation/route-regeneration/current" in rows[0].text
     assert CATEGORY_WORDS["dedicated-branch"] == "wait for their dedicated branch"
+
+
+def test_dedicated_branch_hints_do_not_offer_a_fake_limit() -> None:
+    from rotisserie.factory_console.commands.why import _why_hints
+
+    verdict = queue.Verdict("not-eligible", (queue.Reason("dedicated-branch", "held"),))
+    rows = _why_hints(verdict, 6307)
+    assert any("dedicated branch" in row.lower() for row in rows)
+    assert not any("Raise the limit" in row for row in rows)

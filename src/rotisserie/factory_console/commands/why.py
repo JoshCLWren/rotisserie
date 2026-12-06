@@ -138,6 +138,11 @@ def _why_hints(found: queue.Verdict, number: int) -> list[str]:
         ]
     if found.category == "has-pr":
         return ["The pull request moves on through review, checks and repair."]
+    if found.category == "dedicated-branch":
+        return [
+            "The dedicated branch's own automation owns the PR; the ordinary lane is held.",
+            "Remove the marker or label only if an ordinary implementation PR is now correct.",
+        ]
     setting = found.reasons[0].setting if found.reasons else None
     if setting:
         return [

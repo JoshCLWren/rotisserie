@@ -305,7 +305,6 @@ def _reason_lines(
                 "dedicated-branch",
                 f"Its deliverable must land through the dedicated {branch} branch; the "
                 "ordinary implementation lane is held.",
-                setting="factory:dedicated-branch",
             )
         ]
     return [Reason("other", reason)]
