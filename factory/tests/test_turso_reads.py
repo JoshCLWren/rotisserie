@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -189,3 +190,53 @@ def test_operator_provider_limits_hold_inside_the_acquisition(env) -> None:
         ]
     )
     assert leases.acquire_lease(repo, third, [TARGET + 2]) is None
+
+
+def test_daily_usage_and_loop_parks_use_bounded_ranges(env, monkeypatch) -> None:
+    db, repo = env
+    loops = importlib.import_module("factory_turso_loops")
+    other = support.repo_name()
+    insert = (
+        "INSERT INTO factory_state_events"
+        " (repo, origin, event_type, source, created_at, detail)"
+        " VALUES (:repo, 'github-actions', :event, :source, :at, :detail)"
+    )
+    now = int(datetime.now(UTC).timestamp())
+    midnight = now - now % 86400
+    rows = [
+        (repo, "worker_assigned", "alpha", midnight - 1, {}),
+        (repo, "worker_assigned", "alpha", midnight, {}),
+        (repo, "worker_assigned", "beta", midnight, {}),
+        (repo, "worker_started", "alpha", midnight, {}),
+        (other, "worker_assigned", "alpha", midnight, {}),
+        (repo, "factory_self_heal", None, now, {"kind": "loop-parked", "pr": 10}),
+        (repo, "factory_self_heal", None, now, {"kind": "loop-released", "pr": 11}),
+        (repo, "factory_self_heal", None, now, {"kind": "other", "pr": 12}),
+        (repo, "factory_self_heal", None, now - 31 * 86400, {"kind": "loop-parked", "pr": 13}),
+        (other, "factory_self_heal", None, now, {"kind": "loop-parked", "pr": 14}),
+    ]
+    db.batch([
+        (insert, {"repo": r, "event": e, "source": s, "at": t, "detail": json.dumps(d)})
+        for r, e, s, t, d in rows
+    ])
+    calls = []
+    original = db.read
+
+    def capture(sql, params=None):
+        calls.append((sql, params))
+        return original(sql, params)
+
+    monkeypatch.setattr(db, "read", capture)
+    try:
+        assert operations.daily_usage(repo, ["alpha", "beta", "none"]) == {
+            "alpha": 1, "beta": 1, "none": 0,
+        }
+        daily_sql, daily_params = calls[-1]
+        plan = " ".join(r["detail"] for r in original("EXPLAIN QUERY PLAN " + daily_sql, daily_params))
+        assert "idx_factory_events_type_time" in plan and "created_at>?" in plan, plan
+        park_sql, park_params = loops.parks_statement(repo)
+        assert {row["pr"] for row in original(park_sql, park_params)} == {10, 11}
+        plan = " ".join(r["detail"] for r in original("EXPLAIN QUERY PLAN " + park_sql, park_params))
+        assert "idx_factory_events_loop_parks" in plan and "created_at>?" in plan, plan
+    finally:
+        support.cleanup(db, other)
