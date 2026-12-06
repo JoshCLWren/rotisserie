@@ -179,7 +179,8 @@ def daily_usage(repo: str, sources: list[str]) -> dict[str, int] | None:
     if not core.enabled():
         return None
     rows = core.store().read(
-        "SELECT source, count(*) AS n FROM factory_state_events WHERE repo = :repo"
+        "SELECT source, count(*) AS n FROM factory_state_events"
+        " INDEXED BY idx_factory_events_type_time WHERE repo = :repo"
         " AND event_type = 'worker_assigned' AND created_at >= unixepoch('now', 'start of day')"
         " GROUP BY source",
         {"repo": repo},
