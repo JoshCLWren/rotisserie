@@ -460,6 +460,12 @@ def explain_issue_report(
         'open_canonical_prs': owning_prs,
         'dynamic_gates': gates,
     }
+    dedicated = intake_guard.dedicated_branch(payload)
+    if dedicated:
+        report['eligible'] = False
+        report['reasons'] = [
+            reason for reason in report['reasons'] if not reason.startswith('eligible: ')
+        ] + [f"issue requires the dedicated branch {dedicated}"]
     if verdict.eligible and open_blocker:
         report['eligible'] = False
         report['reasons'] = [

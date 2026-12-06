@@ -10,6 +10,7 @@ import pytest
 
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import frontier, queue
+from rotisserie.factory_console.service.category_words import CATEGORY_WORDS
 
 REPO = "acme/widgets"
 NOW = datetime(2026, 11, 22, 21, 0, tzinfo=UTC)
@@ -389,3 +390,11 @@ def test_retry_history_uses_the_controllers_trusted_marker_parser() -> None:
     assert records is not None
     assert [(r.kind, r.number) for r in records] == [("issue", 7)]
     assert asked[0].startswith(f"repos/{REPO}/issues/comments?since=")
+
+
+def test_a_dedicated_branch_hold_is_operator_readable() -> None:
+    reason = "issue requires the dedicated branch automation/route-regeneration/current"
+    rows = queue._reason_lines(reason, cast(Any, None), cast(Any, None), "")
+    assert rows[0].code == "dedicated-branch"
+    assert "automation/route-regeneration/current" in rows[0].text
+    assert CATEGORY_WORDS["dedicated-branch"] == "wait for their dedicated branch"

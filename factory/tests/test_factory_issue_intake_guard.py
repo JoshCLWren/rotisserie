@@ -78,6 +78,49 @@ def test_the_size_limit_keeps_every_merged_issue_and_holds_the_epic() -> None:
     assert issue_numbers(issues, []) == {5695}
 
 
+def test_a_dedicated_branch_issue_is_held() -> None:
+    marked = issue(
+        6307,
+        "Refresh the artifacts.\n\n"
+        "<!-- factory:dedicated-branch:automation/route-regeneration/current -->",
+    )
+    labelled = issue(6307, "Refresh the artifacts.", guard.DEDICATED_BRANCH_LABEL)
+    assert issue_numbers([marked], []) == set()
+    assert issue_numbers([labelled], []) == set()
+    assert guard.dedicated_branch(marked) == "automation/route-regeneration/current"
+    assert guard.dedicated_branch(labelled) == guard.DEDICATED_BRANCH_LABEL
+    override = issue(
+        6307,
+        "<!-- factory:dedicated-branch:automation/route-regeneration/current -->",
+        "factory:override",
+    )
+    assert issue_numbers([override], []) == {6307}
+
+
+def test_the_explanation_names_the_dedicated_branch_hold() -> None:
+    from factory_work_policy import explain_issue_report
+
+    marked = issue(
+        6307,
+        "Refresh the artifacts.\n\n"
+        "<!-- factory:dedicated-branch:automation/route-regeneration/current -->",
+    )
+    report = explain_issue_report(
+        6307,
+        marked,
+        issues=[marked],
+        prs=[],
+        no_diff_attempts={},
+        intake=None,
+        open_blocker=None,
+    )
+    assert report["eligible"] is False
+    assert (
+        "issue requires the dedicated branch automation/route-regeneration/current"
+        in report["reasons"]
+    )
+
+
 def test_an_epic_umbrella_or_tracking_label_holds_the_issue() -> None:
     for label in ("epic", "Umbrella", "tracking"):
         assert issue_numbers([issue(4400, "Small body.", label)], []) == set()
