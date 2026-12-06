@@ -17,17 +17,18 @@ sys.modules[SPEC.name] = controller
 SPEC.loader.exec_module(controller)
 
 
-def test_completion_claims_stop_at_omniroute_free_entry_cap():
+def test_completion_claims_stop_at_entry_capacity_cap():
     """The dispatcher (assign) is the only assignment-capable path; completion
-    drain signals it and stops at the OmniRoute free-entry cap before assigning."""
+    drain signals it and stops at the Entry capacity cap before assigning."""
     controller_path = (
         Path(__file__).resolve().parents[1] / ".github" / "scripts" / "factory-work-controller.py"
     )
     text = controller_path.read_text(encoding="utf-8")
-    assert "omniroute_free_entry_has_capacity" in text
-    assert "OmniRoute free-entry cap reached" in text
+    assert "entry_has_capacity" in text
+    assert "Entry capacity reached" in text
+    assert "OmniRoute free-entry cap" not in text
     # The cap check precedes any assignment in the dispatcher lane.
-    assert text.index("omniroute_free_entry_has_capacity") < text.index(
+    assert text.index("entry_has_capacity") < text.index(
         "def assign(worker"
     )
 

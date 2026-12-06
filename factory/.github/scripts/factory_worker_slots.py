@@ -12,13 +12,21 @@ import functools
 import hashlib
 import json
 import os
-from dataclasses import dataclass
 from collections.abc import Mapping
+from dataclasses import dataclass
+
+try:
+    from factory_capacity_policy import omniroute_enabled as _omniroute_enabled
+except ImportError:  # trusted staged copies may carry only this module
+    def _omniroute_enabled(raw: str | None = None) -> bool:
+        value = raw if raw is not None else os.environ.get("FACTORY_OMNIROUTE_ENABLED", "off")
+        return value.strip().lower() in {"1", "on", "true", "yes"}
 
 from factory_provider_registry import PROVIDERS
 
 # These are OpenCode-native execution integrations rather than OpenAI-compatible
 # endpoints. They are not model identifiers or a list of permitted models.
+# ``omniroute-free`` is offered only while its explicit enable gate is on.
 NATIVE_SOURCES = ("opencode-free", "openrouter-free", "kilo-auto", "omniroute-free")
 IDENTITY_NAMESPACE = 1_000_000_000_000
 IDENTITY_MULTIPLIER = 100
@@ -45,6 +53,20 @@ class WorkerSlot:
 def sources() -> tuple[str, ...]:
     """Discover integrated providers, not models or a curated worker inventory."""
     return tuple(sorted({*PROVIDERS, *NATIVE_SOURCES}))
+
+
+def offered_sources(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """Return sources that may consume offer and rotation capacity now.
+
+    A source behind an explicit enable gate stays out of the offer while it is
+    off, so it never displaces a live source's slot. Resolution and identity
+    stay available for explicit operator requests and historical leases.
+    """
+    values = os.environ if env is None else env
+    names = set(sources())
+    if not _omniroute_enabled(values.get("FACTORY_OMNIROUTE_ENABLED", "off")):
+        names.discard("omniroute-free")
+    return tuple(sorted(names))
 
 
 def slot_count(env: Mapping[str, str] | None = None) -> int:
@@ -132,7 +154,7 @@ def resolve(worker: str, env: Mapping[str, str] | None = None) -> WorkerSlot:
 def offer(tick: int, env: Mapping[str, str] | None = None) -> list[str]:
     """Rotate by source, then slot; capability and health filters run afterward."""
     count = slot_count(env)
-    source_names = sources()
+    source_names = offered_sources(env)
     rotated = source_names[tick % len(source_names):] + source_names[:tick % len(source_names)]
     offset = (tick // len(source_names)) % count
     return [

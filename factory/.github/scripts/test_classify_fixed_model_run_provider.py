@@ -282,7 +282,7 @@ class ClassifierProviderTests(ClassifierCase):
         result = classify(
             self.BASE
             + "Configure selected OmniRoute capacity\n"
-            + 'OmniRoute free-entry capacity: {"remaining": 2}\n'
+            + 'Entry capacity: {"remaining": 2}\n'
             + "Smoke exact pinned model through OpenCode\n"
             + "Error: unexpected provider response\n"
         )

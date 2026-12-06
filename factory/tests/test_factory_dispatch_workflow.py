@@ -96,7 +96,7 @@ def test_roster_tick_defaults_to_twelve_workers_with_source_diverse_seed() -> No
     assert 'python3 "$controller" capacity' in workflow
     assert "python3 .github/scripts/factory-work-controller.py stale" in workflow
     assert 'jq -c --argjson n "$remaining" \'.[0:$n]\'' in workflow
-    assert "OmniRoute free-entry cap is exhausted" in workflow
+    assert "Entry capacity is exhausted" in workflow
     assert workflow.index("Review aged PRs with Jev without discarding code") < workflow.index(
         "Resolve and dispatch fixed workers"
     )
@@ -138,8 +138,8 @@ def test_dispatch_step_emits_dispatched_count_and_dispatch_failed_outputs() -> N
 def test_capacity_exhausted_early_exit_is_trustworthy_zero() -> None:
     workflow = adopter_view(WORKFLOW.name)
 
-    assert "OmniRoute free-entry cap is exhausted" in workflow
-    cap_branch = workflow.split("OmniRoute free-entry cap is exhausted", 1)[1][:400]
+    assert "Entry capacity is exhausted" in workflow
+    cap_branch = workflow.split("Entry capacity is exhausted", 1)[1][:400]
     assert 'echo "dispatched_count=0" >> "$GITHUB_OUTPUT"' in cap_branch
     assert 'echo "dispatch_failed=false" >> "$GITHUB_OUTPUT"' in cap_branch
 

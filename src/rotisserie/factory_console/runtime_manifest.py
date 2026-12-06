@@ -39,6 +39,7 @@ RUNTIME_MODULES = (
 # Siblings the modules above import, at load or inside functions; never loaded by name.
 RUNTIME_DEPENDENCIES = (
     "classify_fixed_model_patterns",
+    "factory_capacity_policy",
     "factory_crash",
     "factory_crash_store",
     "factory_review_blockers",

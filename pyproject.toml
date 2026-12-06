@@ -47,6 +47,7 @@ include = [
   "/hatch_build.py",
   "/factory/.github/scripts/factory_provider_registry.py",
   "/factory/.github/scripts/factory_worker_slots.py",
+  "/factory/.github/scripts/factory_capacity_policy.py",
   "/factory/.github/scripts/factory_manual_model.py",
   "/factory/.github/scripts/factory_settings.py",
   "/factory/.github/scripts/factory_dispatch_credential_filter.py",
@@ -163,6 +164,7 @@ packages = ["src/rotisserie"]
 "src/_rotisserie_native.pyi" = "_rotisserie_native.pyi"
 "factory/.github/scripts/factory_provider_registry.py" = "rotisserie/factory_console/factory_runtime/factory_provider_registry.py"
 "factory/.github/scripts/factory_worker_slots.py" = "rotisserie/factory_console/factory_runtime/factory_worker_slots.py"
+"factory/.github/scripts/factory_capacity_policy.py" = "rotisserie/factory_console/factory_runtime/factory_capacity_policy.py"
 "factory/.github/scripts/factory_manual_model.py" = "rotisserie/factory_console/factory_runtime/factory_manual_model.py"
 "factory/.github/scripts/factory_settings.py" = "rotisserie/factory_console/factory_runtime/factory_settings.py"
 "factory/.github/scripts/factory_dispatch_credential_filter.py" = "rotisserie/factory_console/factory_runtime/factory_dispatch_credential_filter.py"

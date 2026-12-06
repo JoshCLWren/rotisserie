@@ -3,26 +3,41 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
+
+from factory_settings import integer as setting_integer
 
 # OmniRoute's shared free coding pool 429s when many Entry smokes overlap.
 # Three concurrent Entry/lease units is the working ceiling that still lets
 # light-load Sessions start; dispatcher, assignment, and drain must share it.
+# This cap applies only while the OmniRoute source is explicitly enabled.
 DEFAULT_OMNIROUTE_FREE_ENTRY_CAP = 3
-# While OmniRoute is disabled, Entry uses independent multi-provider capacity
-# so nvidia/opencode/openrouter/kilo can restore service.
-DEFAULT_MULTI_PROVIDER_ENTRY_CAP = 12
+# Vendor-neutral Entry capacity for every other source. Operators change it
+# through FACTORY_ENTRY_CAP; the default keeps prior multi-provider behavior.
+DEFAULT_ENTRY_CAP = 12
 
 
 def omniroute_enabled(raw: str | None = None) -> bool:
     """Return whether OmniRoute (including auto/*) may execute.
 
-    Defaults to disabled for the 2026-09-06 incident. When false, multi-provider
-    Entry still has capacity via ``DEFAULT_MULTI_PROVIDER_ENTRY_CAP``. Explicit
-    on/true/1 re-enables OmniRoute; missing/empty/off/false/0 keep it dark.
+    Defaults to disabled for the 2026-09-06 incident. When false, every
+    non-OmniRoute source shares ``FACTORY_ENTRY_CAP``. Explicit on/true/1
+    re-enables OmniRoute; missing/empty/off/false/0 keep it dark.
     """
     value = (raw if raw is not None else os.environ.get("FACTORY_OMNIROUTE_ENABLED", "off"))
     return value.strip().lower() in {"1", "on", "true", "yes"}
+
+
+def entry_cap(env: Mapping[str, str] | None = None) -> int:
+    """Return the operator-configured, vendor-neutral Entry concurrency cap.
+
+    The value comes from ``FACTORY_ENTRY_CAP`` in process environment, then
+    the adopter repository variable, then ``DEFAULT_ENTRY_CAP``. It is the
+    single gate shared by dispatch, assignment, and completion drain whenever
+    OmniRoute is not explicitly enabled.
+    """
+    return setting_integer("FACTORY_ENTRY_CAP", DEFAULT_ENTRY_CAP, env)
 
 
 
@@ -51,22 +66,24 @@ class FleetDemand:
         return self.completion / self.total
 
 
-def remaining_omniroute_free_entry_slots(
+def remaining_entry_slots(
     in_flight: int,
     *,
-    cap: int = DEFAULT_OMNIROUTE_FREE_ENTRY_CAP,
+    cap: int | None = None,
     enabled: bool | None = None,
 ) -> int:
-    """Return how many new OmniRoute free Entry sessions may start.
+    """Return how many new Entry sessions may start.
 
     Args:
         in_flight: Occupied Entry runs plus equivalent fixed-model leases.
-        cap: Maximum concurrent OmniRoute free-entry units.
+        cap: Maximum concurrent Entry units. When omitted, the OmniRoute free
+            pool cap applies while that source is enabled and ``FACTORY_ENTRY_CAP``
+            applies otherwise.
         enabled: Optional override for the OmniRoute enable gate. When omitted,
             reads ``FACTORY_OMNIROUTE_ENABLED`` (default off).
 
     Returns:
-        Non-negative remaining slots. When OmniRoute is disabled, uses the multi-provider Entry budget so service can continue without OmniRoute.
+        Non-negative remaining slots under the effective capacity policy.
 
     Raises:
         ValueError: If ``in_flight`` or ``cap`` is negative.
@@ -75,33 +92,33 @@ def remaining_omniroute_free_entry_slots(
         enabled = omniroute_enabled()
     if in_flight < 0:
         raise ValueError("in-flight factory entry count cannot be negative")
+    if cap is None:
+        cap = DEFAULT_OMNIROUTE_FREE_ENTRY_CAP if enabled else entry_cap()
     if cap < 0:
-        raise ValueError("omniroute free entry cap cannot be negative")
-    if not enabled:
-        # OmniRoute dark: always use the multi-provider Entry budget.
-        # Callers that need a custom budget pass enabled=True with their cap.
-        return max(0, DEFAULT_MULTI_PROVIDER_ENTRY_CAP - in_flight)
+        raise ValueError("entry cap cannot be negative")
     return max(0, cap - in_flight)
 
 
-def apply_omniroute_free_entry_cap(
+def apply_entry_cap(
     demand: FleetDemand,
     in_flight: int,
     *,
-    cap: int = DEFAULT_OMNIROUTE_FREE_ENTRY_CAP,
+    cap: int | None = None,
 ) -> FleetDemand:
-    """Bound idle workers to remaining OmniRoute free-entry slots.
+    """Bound idle workers to remaining Entry slots.
 
     Args:
         demand: Uncapped completion/production demand and idle fleet size.
         in_flight: Occupied Entry runs plus equivalent fixed-model leases.
-        cap: Maximum concurrent OmniRoute free-entry units.
+        cap: Maximum concurrent Entry units. When omitted, the effective
+            capacity policy selects the OmniRoute free-pool cap or
+            ``FACTORY_ENTRY_CAP``.
 
     Returns:
         The original demand when idle workers already fit the remaining
         slots; otherwise a copy whose idle count equals remaining slots.
     """
-    remaining = remaining_omniroute_free_entry_slots(in_flight, cap=cap)
+    remaining = remaining_entry_slots(in_flight, cap=cap)
     if remaining >= demand.idle_workers:
         return demand
     return FleetDemand(

@@ -1469,6 +1469,22 @@ the next run without a commit. `settings NAME --reset` restores the default.
 Priority order (`FACTORY_PRIORITY_ORDER`) decides which kind of work is
 picked first. `prioritize issue:N` raises one item within its kind.
 
+### Entry concurrency
+
+`FACTORY_ENTRY_CAP` (default 12) bounds how many Entry sessions the
+dispatcher, assignment and completion drain may run at once. It is the
+vendor-neutral capacity setting: every provider except an explicitly enabled
+OmniRoute source shares it. With OmniRoute off, the dispatch log reports the
+effective value as `Entry capacity: {"enabled": 0, "in_flight": ..., "cap":
+..., "remaining": ...}` and truncates the eligible worker list to `remaining`.
+
+OmniRoute keeps its own smaller free-pool ceiling,
+`FACTORY_OMNIROUTE_FREE_ENTRY_CAP` (default 3), and only takes effect while
+`FACTORY_OMNIROUTE_ENABLED` is on. While it is off, `omniroute-free` is not
+offered or rotated, so it does not consume capacity from the other sources.
+The OmniRoute route selection, worker, status probes and observability code
+remain source-specific and are not load-bearing for any other provider.
+
 ## Turning providers and models off
 
 ```sh

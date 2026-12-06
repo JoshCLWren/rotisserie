@@ -39,11 +39,11 @@ class AcceptanceCriteriaTests(unittest.TestCase):
         """Preserve current OmniRoute-off/multi-provider capacity rules."""
         from factory_capacity_policy import (
             omniroute_enabled,
-            DEFAULT_MULTI_PROVIDER_ENTRY_CAP,
+            DEFAULT_ENTRY_CAP,
             DEFAULT_OMNIROUTE_FREE_ENTRY_CAP,
         )
         self.assertFalse(omniroute_enabled())
-        self.assertEqual(DEFAULT_MULTI_PROVIDER_ENTRY_CAP, 12)
+        self.assertEqual(DEFAULT_ENTRY_CAP, 12)
         self.assertEqual(DEFAULT_OMNIROUTE_FREE_ENTRY_CAP, 3)
 
     def test_signal_completion_mode_signature(self) -> None:

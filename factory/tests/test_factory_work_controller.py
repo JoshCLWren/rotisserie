@@ -1436,7 +1436,7 @@ def test_real_assign_uses_jev_when_confident_and_canonical_when_absent(
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda _w: False)
     monkeypatch.setattr(controller, "budget_block_reason", lambda _w: None)
     monkeypatch.setattr(
-        controller, "omniroute_free_entry_capacity",
+        controller, "entry_capacity",
         lambda: {"remaining": 3},
     )
     monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
@@ -1494,7 +1494,7 @@ def test_real_assign_falls_back_when_jev_file_is_invalid(
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda _w: False)
     monkeypatch.setattr(controller, "budget_block_reason", lambda _w: None)
     monkeypatch.setattr(
-        controller, "omniroute_free_entry_capacity",
+        controller, "entry_capacity",
         lambda: {"remaining": 3},
     )
     monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
@@ -1561,7 +1561,7 @@ def _completion_assign_env(
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda _w: False)
     monkeypatch.setattr(controller, "budget_block_reason", lambda _w: None)
     monkeypatch.setattr(
-        controller, "omniroute_free_entry_capacity", lambda: {"remaining": 3}
+        controller, "entry_capacity", lambda: {"remaining": 3}
     )
     monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
     monkeypatch.setattr(controller, "reconcile_contradictory_labels", lambda: [])
