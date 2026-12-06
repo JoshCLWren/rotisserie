@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Two issue-intake holds on the dispatcher's pool pass, and the context an implement run gets.
+"""Issue-intake holds on the dispatcher's pool pass, and the context an implement run gets.
 
 * An issue with an open PR that delivers part of it (a ``Part of #N.`` line or a
   ``factory/work-checkpoints/issue-N/`` branch) gets no new implement run. A
   closing PR already suppresses its issue (``pr_suppresses_issue_candidate``).
   Merged slices do not hold the issue: the remaining work is real, so the
   implement run gets the merged PRs as context instead.
+* An issue whose deliverable must land on a dedicated branch (a
+  ``<!-- factory:dedicated-branch:BRANCH -->`` marker or a
+  ``factory:dedicated-branch`` label) gets no ordinary implement run. The
+  branch's own automation owns the PR, so an ordinary work-checkpoint PR would
+  only be rejected by its scope gate.
 * An issue whose body is over ``BODY_LIMIT`` characters, or that carries an
   epic, umbrella or tracking label, is not one task. The factory posts one
   comment and labels it ``factory:needs-split``; the self-heal sweep then splits
@@ -31,6 +36,10 @@ SPLIT_LABELS = frozenset({"epic", "umbrella", "tracking"})
 NEEDS_SPLIT = "factory:needs-split"
 NEEDS_SPLIT_DEFINITION = ("d93f0b", "Too large for one factory task; the factory splits it")
 BYPASS = frozenset({"factory:override", "factory:claimed"})
+DEDICATED_BRANCH_LABEL = "factory:dedicated-branch"
+DEDICATED_BRANCH_RE = re.compile(
+    r"<!--\s*factory:dedicated-branch(?::\s*(?P<branch>[A-Za-z0-9._/-]+))?\s*-->"
+)
 MARKER = "factory-split-request-v1"
 PART_OF_RE = re.compile(r"(?im)^[ \t]*part[ \t]+of[ \t]+#(?P<issue>\d+)\b")
 _ASKED: set[int] = set()
@@ -85,10 +94,29 @@ def split_reason(issue: Mapping[str, Any], limit: int | None = None) -> str | No
     return None
 
 
+def dedicated_branch(issue: Mapping[str, Any]) -> str | None:
+    """The branch this issue's deliverable must land on, or None.
+
+    The marker may name the branch; a bare ``factory:dedicated-branch`` label
+    holds the issue without naming one. Ordinary implementation must not open a
+    work-checkpoint PR that the branch's own automation can never accept.
+    """
+    match = DEDICATED_BRANCH_RE.search(str(issue.get("body") or ""))
+    if match:
+        return match.group("branch") or DEDICATED_BRANCH_LABEL
+    if DEDICATED_BRANCH_LABEL in _labels(issue):
+        return DEDICATED_BRANCH_LABEL
+    return None
+
+
 def held(issue: Mapping[str, Any], open_slices: set[int], *, limit: int | None = None) -> bool:
     if BYPASS & _labels(issue):
         return False
-    return int(issue["number"]) in open_slices or split_reason(issue, limit) is not None
+    return (
+        int(issue["number"]) in open_slices
+        or split_reason(issue, limit) is not None
+        or dedicated_branch(issue) is not None
+    )
 
 
 def split_comment(number: int, reason: str) -> str:

@@ -298,6 +298,16 @@ def _reason_lines(
         text = (blocker_detail or "GitHub lists an open blocking issue") + "."
         numbers = tuple(int(n) for n in re.findall(r"#(\d+)", blocker_detail))
         return [Reason("dependency", text, issues=numbers)]
+    if reason.startswith("issue requires the dedicated branch "):
+        branch = reason.removeprefix("issue requires the dedicated branch ")
+        return [
+            Reason(
+                "dedicated-branch",
+                f"Its deliverable must land through the dedicated {branch} branch; the "
+                "ordinary implementation lane is held.",
+                setting="factory:dedicated-branch",
+            )
+        ]
     return [Reason("other", reason)]
 
 
@@ -366,26 +376,6 @@ def _limit_lines(explanation: runtime.Explanation) -> list[Reason]:
             )
         )
     return held
-
-
-CATEGORY_WORDS = {
-    "has-pr": "already have a pull request",
-    "held": "are being worked on",
-    "dependency": "wait on another issue",
-    "blocked": "are labeled blocked",
-    "manual-only": "are marked manual-only",
-    "parent": "are epics or parent work",
-    "finished": "are already finished",
-    "excluded": "are on the do-not-execute list",
-    "backpressure": "wait while open pull requests finish (intake backpressure)",
-    "intake": "were held back by Rotisserie intake",
-    "wip-limit": "wait for the open-PR limit",
-    "review-limit": "wait for the review backlog to drain",
-    "parked-limit": "wait for the owner to handle parked PRs (baste recap)",
-    "incident": "wait for an open incident to end",
-    "closed": "are closed",
-    "other": "for other reasons",
-}
 
 
 def sweep(github: GitHub, board: Board) -> list[tuple[Obj, Verdict]]:

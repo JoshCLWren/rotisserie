@@ -8,6 +8,7 @@ from rotisserie.factory_console.commands.settings import _variables
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import bridge, claimops, frontier, queue
 from rotisserie.factory_console.service import ready as ready_service
+from rotisserie.factory_console.service.category_words import CATEGORY_WORDS
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 from rotisserie.factory_console.ui import Console
 
@@ -167,7 +168,7 @@ def _show_queue(console: Console, summary: queue.QueueSummary) -> None:
         console.line()
         console.line("Not starting:")
         for category, count in held.most_common():
-            console.line(f"  {count:>4}  {queue.CATEGORY_WORDS.get(category, category)}")
+            console.line(f"  {count:>4}  {CATEGORY_WORDS.get(category, category)}")
     if summary.board.intake_problem:
         console.line()
         console.warn(f"Rotisserie intake admits nothing: {summary.board.intake_problem}")

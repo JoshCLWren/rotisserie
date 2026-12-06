@@ -11,6 +11,12 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- Issues that declare a dedicated branch
+  (`<!-- factory:dedicated-branch:BRANCH -->` or `factory:dedicated-branch`) are
+  held from ordinary implementation. The branch's own automation owns the PR, so
+  the factory no longer opens a work-checkpoint PR that the scope gate can only
+  reject; `baste why` names the hold.
+
 - Review terminal markers survive an unpaired code fence. The extractor pairs
   fences before deciding whether a marker is inside a block and treats an
   unmatched fence as literal text, so a diff's stray closing fence no longer
