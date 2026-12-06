@@ -89,9 +89,11 @@ def test_one_overview_load_reads_each_github_resource_once(
     monkeypatch.setenv("ROTISSERIE_CACHE_DIR", str(tmp_path / "empty"))
     cold = page_load(fake, "--max-age", "60")
     warm = page_load(fake, "--max-age", "60")
-    # Recorded on this fake factory: 95 calls (30 distinct) before, 34 cold, 1 on a reload.
+    # Recorded on this fake factory: 95 calls (30 distinct) before, 35 cold, 1 on a reload.
+    # The extra cold read is the published runtime snapshot that `baste status`
+    # joins to show the actual provider/model pair.
     assert len(before) >= 90
-    assert len(cold) <= 40 and len(cold) <= len(unique) + 5
+    assert len(cold) <= 41 and len(cold) <= len(unique) + 6
     assert len(warm) <= 3
     assert all(call[:2] == ["secret", "list"] or "workflow" in call for call in warm), warm
 

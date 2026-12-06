@@ -79,6 +79,7 @@ source <(sed '/^ensure_owner_label$/,$d' .github/scripts/free-model-factory-work
 source .github/scripts/factory-semantic-verdict.sh
 source .github/scripts/factory-fork-worker.sh
 source .github/scripts/factory-worker-outcome.sh && source .github/scripts/factory_crash_trap.sh
+source .github/scripts/factory-kilo-stage.sh
 
 TERMINAL_OUTCOME_FILE="${RUNNER_TEMP:-/tmp}/factory-discovery-outcome"
 
@@ -109,19 +110,6 @@ fi
 # runner from trusted main before any checkout so cross-worker takeover never
 # executes a missing or stale branch copy, mirroring the trusted guard model.
 # Stage on every lane: same-run failover can move another provider's run into Kilo.
-stage_trusted_kilo_helper() {
-  TRUSTED_KILO_HELPER="${TRUSTED_KILO_HELPER:-}"
-  if [[ -z "$TRUSTED_KILO_HELPER" ]]; then
-    TRUSTED_KILO_HELPER="$(mktemp /tmp/factory-kilo-auto-run.XXXXXX.sh)"
-  fi
-  if [[ -z "${KILO_SERVED_MODELS_FILE:-}" ]]; then
-    KILO_SERVED_MODELS_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/kilo-served-models.XXXXXX")"
-    export KILO_SERVED_MODELS_FILE
-  fi
-  cp .github/scripts/kilo-auto-factory-run.sh "$TRUSTED_KILO_HELPER"
-  chmod +x "$TRUSTED_KILO_HELPER"
-}
-
 # Semantic state transitions are more privileged than the reviewed branch.
 # Copy the controller and its pure policy module from trusted main before any
 # checkout_target switch so a stale or contaminated PR cannot replace the
@@ -542,6 +530,7 @@ select_next_eligible_model() {
     return 1
   fi
   local next_json next_source next_model next_runtime candidate_status pair provider
+  local reserved_index="${FACTORY_RESERVED_INDEX:-1}" reserved_json
   local -a select_args=(--source "$ORIGINAL_SOURCE" --worker "$WORKER" \
     --rotation "${GITHUB_RUN_ID:-0}" \
     --exclusions-file "$RUNNER_TEMP/factory-trusted-model-exclusions.json" \
@@ -553,19 +542,27 @@ select_next_eligible_model() {
   for provider in "${exhausted_accounts[@]}"; do select_args+=(--exhausted-account "$provider"); done
   while :; do
     (( $(remaining) > 540 )) || return 1
-    if [[ -n "${OPENCODE_GO_CLIENT_ID:-}" ]]; then
-      if ! factory_opencode_go_refresh; then
-        # Scoped to this one lease. An identity-exchange outage is not
-        # evidence that free models or the provider's paid pool are exhausted.
-        unset OPENCODE_API_KEY
-        blocked_providers+=(opencode-free)
-        select_args+=(--blocked-provider opencode-free)
-        log 'Go OIDC refresh unavailable; trying other admitted sources' >&2
+    if [[ "${FACTORY_RESERVED_MODE:-none}" == exact ]]; then
+      reserved_json="$(jq -c --argjson i "$reserved_index" '.[$i] // empty' <<< "${FACTORY_RESERVED_PAIRS:-[]}")"
+      reserved_index=$((reserved_index + 1)); export FACTORY_RESERVED_INDEX="$reserved_index"
+      [[ -n "$reserved_json" ]] || { log "No further reserved provider/model pairs"; return 1; }
+      [[ "$(jq -r '.mode' <<< "$reserved_json")" == exact ]] || continue
+      next_json="$reserved_json"
+    else
+      if [[ -n "${OPENCODE_GO_CLIENT_ID:-}" ]]; then
+        if ! factory_opencode_go_refresh; then
+          # Scoped to this one lease. An identity-exchange outage is not
+          # evidence that free models or the provider's paid pool are exhausted.
+          unset OPENCODE_API_KEY
+          blocked_providers+=(opencode-free)
+          select_args+=(--blocked-provider opencode-free)
+          log 'Go OIDC refresh unavailable; trying other admitted sources' >&2
+        fi
       fi
-    fi
-    if ! next_json="$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/factory_model_failover.py" "${select_args[@]}")"; then
-      log "No further currently eligible fleet provider/model candidates"
-      return 1
+      if ! next_json="$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/factory_model_failover.py" "${select_args[@]}")"; then
+        log "No further currently eligible fleet provider/model candidates"
+        return 1
+      fi
     fi
     next_source="$(jq -er '.source' <<< "$next_json")" || return 1
     next_model="$(jq -er '.model' <<< "$next_json")" || return 1

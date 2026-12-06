@@ -18,6 +18,7 @@ import pytest
 from tests import turso_support as support
 
 leases = importlib.import_module("factory_turso_leases")
+models = importlib.import_module("factory_turso_model_reservations")
 slots = importlib.import_module("factory_turso_slots")
 external = importlib.import_module("factory_turso_external")
 events = importlib.import_module("factory_turso_events")
@@ -42,6 +43,12 @@ def _external_args(repo: str, number: int, actor: str) -> tuple[Any, ...]:
     return (_reserve_external, repo, number, actor)
 
 
+def _reserve_model(
+    repo: str, worker: str, claim: str, source: str, model: str, ttl: int,
+) -> bool:
+    return models.reserve(repo, worker, claim, source, model, ttl)
+
+
 def _reserve_external(
     repo: str, number: int, actor: str, urgent_targets: tuple[int, ...] = ()
 ) -> str | None:
@@ -59,6 +66,26 @@ def _reserve_external(
         urgent_reserve_targets=urgent_targets,
     )
     return result.get("claim_id") if result["status"] == "reserved" else None
+
+
+def test_two_workers_cannot_reserve_the_same_model_pair(env) -> None:
+    environment, db, repo = env
+    workers = support.uncapped_workers(RACERS)
+    calls = [
+        (_reserve_model, repo, worker, f"claim-{worker}", "nvidia", "shared", 600)
+        for worker in workers
+    ]
+    won = _race(environment, calls)
+    assert sum(1 for value in won if value) == 1
+    assert (
+        support.count(
+            db,
+            "SELECT count(*) AS n FROM factory_model_reservation"
+            " WHERE repo = :r AND source = 'nvidia' AND model = 'shared'",
+            r=repo,
+        )
+        == 1
+    )
 
 
 def test_two_workers_claim_the_same_target_exactly_one_wins(env) -> None:

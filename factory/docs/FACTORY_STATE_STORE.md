@@ -50,6 +50,22 @@ completion-demand scan are removed. The canonical hourly dispatcher watchdog
 recovers missed events; productive roster cycles retain their bounded successor.
 Migration-lane reconciliation retains its dedicated event workflow.
 
+## One worker per provider/model pair
+
+Trusted preparation reserves the provider/model pairs a worker may run before
+the model job starts (`factory_model_reservation`). The row is keyed by
+`(repo, source, model)`, tied to the claim UUID and renewed/released with the
+claim. The model job receives the ordered list as a job output; it never reads
+or writes the store and may run only those pairs. In-lease failover consumes
+the next reserved pair and then ends.
+
+Selection prefers the worker's assigned source. OpenCode is no longer a
+universal default for every worker: `opencode-free` remains the OpenCode Go
+free-model lane and is a fallback, not a first choice for OpenRouter, Z.AI,
+NVIDIA, or Kilo. When the trusted job cannot read a source catalog it reserves
+a source-wide slot (`model = '*'`), which serializes that source and therefore
+still satisfies the pair invariant.
+
 ## Discovery is per job
 
 `factory_discovery.py` stores only the current trusted job's scheduling memory
@@ -91,6 +107,7 @@ same reserve as scheduled dispatch.
 | Model health and retirement | `factory_model_health` | |
 | Operator provider limits | `factory_provider_budget` | Only `concurrency_limit` and `daily_limit`; the daily cap counts today's `worker_assigned` events |
 | Provider capacity | `factory_provider_reservation` | Written in the same batch as the claim |
+| Provider/model pair reservations | `factory_model_reservation` | Trusted preparation reserves an ordered pair list before the model job starts; tied to the claim, renewed and released with it. `model = '*'` serializes a source whose catalog the trusted job cannot read |
 | Exact-head PR retry | `factory_pr_stage_retry` | A new SHA is immediately eligible |
 | Delivery ranking counters | `factory_worker_metrics` | |
 | Runtime projection idempotence | `factory_runtime_event_keys` | A duplicate completion changes nothing |

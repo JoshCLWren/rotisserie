@@ -159,17 +159,22 @@ def test_zen_key_is_not_go_key_and_worker_requires_named_go_secret():
     assert "secrets.OPENCODE_API_KEY" not in workflow
 
 
-def test_go_first_then_other_provider_if_all_free_go_cooling():
+def test_assigned_source_precedes_opencode_and_opencode_still_falls_back():
     pools = {"opencode-free": sample(), "nvidia": {"data": [{"id": "sample/backup"}]}}
+    # The worker's assigned source gets the first chance. It is not overridden
+    # by the OpenCode Go free lane.
     picked = select_next_fleet("41", "nvidia", set(), set(), {}, pools,
                                set(pools), proven=set())
-    assert picked["runtime_model"] in {"opencode-go/hy4-flash-free", "opencode-go/other-free"}
-    picked = select_next_fleet("41", "nvidia", {("opencode-free", "hy4-flash-free")},
-                               set(), {"opencode-free": ["other-free"]},
-                               pools, set(pools), proven=set())
     assert picked["source"] == "nvidia"
+    assert picked["model"] == "sample/backup"
+    # OpenCode remains a real fallback when the assigned source is blocked.
+    picked = select_next_fleet("41", "nvidia", set(), {"nvidia"}, {}, pools,
+                               set(pools), proven=set())
+    assert picked["source"] == "opencode-free"
+    assert picked["runtime_model"] in {"opencode-go/hy4-flash-free", "opencode-go/other-free"}
+    # And it is still selected when it is the only admitted source.
     assert select_next_fleet("41", "nvidia", set(), set(), {}, pools,
-                             {"nvidia"}, proven=set())["source"] == "nvidia"
+                             {"opencode-free"}, proven=set())["source"] == "opencode-free"
 
 
 def test_authenticated_catalog_accepts_opencode_without_go_provider(monkeypatch):

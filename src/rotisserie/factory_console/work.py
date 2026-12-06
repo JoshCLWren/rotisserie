@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -47,6 +50,11 @@ class Item:
     url: str
     owner: str = ""  # worker identity holding it, if any
     run: WorkerRun | None = None
+    # Last runtime pair the published status snapshot reported for this worker.
+    # It can lag a running job, but it is the actual model the worker ran, not
+    # the provider slot it was leased from.
+    runtime_source: str = ""
+    runtime_model: str = ""
 
     @property
     def ref(self) -> str:
@@ -56,16 +64,22 @@ class Item:
     def provider(self) -> str:
         if not self.owner:
             return ""
+        if self.runtime_source:
+            return runtime.provider_for_source(self.runtime_source)
         found = runtime.provider_for_worker(self.owner)
-        return found.name if found else "local or unknown worker"
+        if found:
+            return found.name
+        return f"worker {self.owner} (source not in the current slot map)"
 
     @property
     def model(self) -> str:
         """The worker's model in operator words; empty when nothing is running."""
+        if self.runtime_model:
+            return self.runtime_model
         if self.run is None:
             return ""
         if self.run.model == "auto":
-            return "picked by the worker"
+            return "auto (not yet reported)"
         return self.run.model or "not recorded (older run)"
 
 
@@ -135,13 +149,46 @@ def active_worker_runs(github: GitHub) -> dict[str, WorkerRun]:
     return runs
 
 
+def published_worker_models(github: GitHub) -> dict[str, tuple[str, str]]:
+    """The last runtime source/model each worker reported in the published snapshot.
+
+    The status page is written by the trusted status job, not the model job, so
+    this read is safe from the operator console. A missing or unreadable
+    snapshot degrades to the configured slot label instead of failing status.
+    """
+    try:
+        row = github.repo_api("contents/factory-status-snapshot.json?ref=factory-status-live")
+        if not isinstance(row, dict):
+            return {}
+        encoded = string(row, "content")
+        if not encoded:
+            return {}
+        payload = json.loads(base64.b64decode(encoded))
+    except GitHubError, ValueError, binascii.Error, json.JSONDecodeError:
+        return {}
+    workers = payload.get("workers") if isinstance(payload, dict) else None
+    if not isinstance(workers, list):
+        return {}
+    found: dict[str, tuple[str, str]] = {}
+    for worker in workers:
+        if not isinstance(worker, dict):
+            continue
+        identity = str(worker.get("worker") or "")
+        source = str(worker.get("runtime_source") or "")
+        if identity and source:
+            found[identity] = (source, str(worker.get("runtime_model") or ""))
+    return found
+
+
 def current_work(github: GitHub, *, with_session: bool = True) -> list[Item]:
     """Every open item a worker holds, with its live worker run when there is one."""
     held = [item for item in open_items(github) if item.owner]
     runs = active_worker_runs(github)
+    reported = published_worker_models(github)
     tracker = Tracker(github)
     for item in held:
         item.run = runs.get(item.owner)
+        item.runtime_source, item.runtime_model = reported.get(item.owner, ("", ""))
         if item.run is not None and with_session:
             try:
                 item.run.coding_since = session_started(tracker.jobs(item.run.run_id))
@@ -167,6 +214,9 @@ def lookup(github: GitHub, kind: str, number: int) -> Item:
     )
     if item.owner:
         item.run = active_worker_runs(github).get(item.owner)
+        item.runtime_source, item.runtime_model = published_worker_models(github).get(
+            item.owner, ("", "")
+        )
     return item
 
 

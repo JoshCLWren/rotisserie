@@ -86,7 +86,9 @@ test('a text-only run still fails the real-session telemetry gate', () => {
 
 test('PR takeover retains the adapter staged from trusted main', () => {
   const worker = readFileSync('.github/scripts/free-model-factory-worker.sh', 'utf8');
-  const stage = worker.match(/^stage_trusted_kilo_helper\(\) \{\n.*?^\}/ms)[0];
+  const helper = readFileSync('.github/scripts/factory-kilo-stage.sh', 'utf8');
+  const stage = helper.match(/^stage_trusted_kilo_helper\(\) \{\n.*?^\}/ms)[0];
+  assert.match(worker, /source \.github\/scripts\/factory-kilo-stage\.sh/);
   assert.ok(worker.indexOf('\nstage_trusted_kilo_helper\n') < worker.indexOf('checkout_target "$MODE"'));
   assert.match(worker, /bash "\$TRUSTED_KILO_HELPER"/);
   const dir = mkdtempSync(join(tmpdir(), 'factory-kilo-stage-'));
@@ -108,8 +110,8 @@ test('PR takeover retains the adapter staged from trusted main', () => {
 });
 
 test('a run that starts on another provider can fail over into Kilo', () => {
-  const worker = readFileSync('.github/scripts/free-model-factory-worker.sh', 'utf8');
-  const stage = worker.match(/^stage_trusted_kilo_helper\(\) \{\n.*?^\}/ms)[0];
+  const helper = readFileSync('.github/scripts/factory-kilo-stage.sh', 'utf8');
+  const stage = helper.match(/^stage_trusted_kilo_helper\(\) \{\n.*?^\}/ms)[0];
   const dir = mkdtempSync(join(tmpdir(), 'factory-kilo-failover-'));
   try {
     mkdirSync(join(dir, '.github/scripts'), { recursive: true });

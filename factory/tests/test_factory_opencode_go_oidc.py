@@ -73,12 +73,14 @@ def test_missing_oidc_context_never_uses_stale_zen_token(fake_curl: Path) -> Non
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_reusable_job_and_entry_explicitly_grant_oidc_only_to_model_job() -> None:
+def test_reusable_jobs_grant_oidc_only_to_trusted_selection_and_model_jobs() -> None:
     entry = yaml.safe_load(ENTRY.read_text())
     runner = yaml.safe_load(RUNNER.read_text())
     assert entry["permissions"]["id-token"] == "write"
     assert runner["jobs"]["factory"]["permissions"]["id-token"] == "write"
-    assert runner["jobs"]["validate_assignment"]["permissions"].get("id-token") is None
+    # Trusted preparation mints the Go catalog for reservation selection; the
+    # token stays in that job and is never an output or a model-job env value.
+    assert runner["jobs"]["validate_assignment"]["permissions"]["id-token"] == "write"
     assert "OPENCODE_GO_API_KEY" not in RUNNER.read_text()
     assert "secrets.OPENCODE_GO_CLIENT_ID" in RUNNER.read_text()
     assert 'factory_opencode_go_oidc.sh' in RUNNER.read_text()

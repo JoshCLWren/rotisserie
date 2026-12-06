@@ -62,6 +62,26 @@ CREATE TABLE IF NOT EXISTS factory_provider_reservation (
 CREATE INDEX IF NOT EXISTS idx_factory_provider_reservation_active
     ON factory_provider_reservation (repo, source, expires_at);
 
+-- One active provider/model pair per claim. Trusted preparation selects and
+-- reserves pairs before the model job starts; the model job never writes this
+-- table. ``model = '*'`` is a source-wide reservation used only when the
+-- trusted job has no usable catalog for that source.
+CREATE TABLE IF NOT EXISTS factory_model_reservation (
+    reservation_key TEXT PRIMARY KEY,
+    repo TEXT NOT NULL,
+    source TEXT NOT NULL,
+    model TEXT NOT NULL,
+    runtime_model TEXT NOT NULL DEFAULT '',
+    claim_id TEXT NOT NULL,
+    worker TEXT NOT NULL,
+    acquired_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_factory_model_reservation_claim
+    ON factory_model_reservation (claim_id);
+CREATE INDEX IF NOT EXISTS idx_factory_model_reservation_active
+    ON factory_model_reservation (repo, source, expires_at);
+
 -- Operator-set provider limits. No row means no limit beyond the checked-in
 -- source budget; acquisition enforces both inside its write statement.
 CREATE TABLE IF NOT EXISTS factory_provider_budget (
@@ -287,3 +307,4 @@ INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (5, unixepoch
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (6, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (7, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (8, unixepoch());
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (9, unixepoch());
