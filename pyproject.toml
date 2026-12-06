@@ -75,6 +75,7 @@ include = [
   "/factory/.github/scripts/factory_libsql.py",
   "/factory/.github/scripts/factory_memory.py",
   "/factory/.github/scripts/factory_model_attempt_events.py",
+  "/factory/.github/scripts/factory_model_reservation.py",
   "/factory/.github/scripts/factory_model_failover.py",
   "/factory/.github/scripts/factory_model_track_record.py",
   "/factory/.github/scripts/factory_no_progress_retirement.py",
@@ -118,6 +119,7 @@ include = [
   "/factory/.github/scripts/factory_turso_external.py",
   "/factory/.github/scripts/factory_turso_leases.py",
   "/factory/.github/scripts/factory_turso_loops.py",
+  "/factory/.github/scripts/factory_turso_model_reservations.py",
   "/factory/.github/scripts/factory_turso_model_reset.py",
   "/factory/.github/scripts/factory_turso_operations.py",
   "/factory/.github/scripts/factory_turso_runtime.py",
@@ -128,6 +130,7 @@ include = [
   "/factory/.github/scripts/factory_work_policy_priority.py",
   "/factory/.github/scripts/factory_rotisserie_adopter.py",
   "/factory/.github/scripts/factory_review_policy.py",
+  "/factory/.github/scripts/factory_review_model_guard.py",
   "/factory/.github/scripts/factory_self_heal_rules.py",
   "/factory/.github/scripts/factory_review_exclusion.py",
   "/factory/.github/scripts/factory_self_review_allowance.py",
@@ -192,6 +195,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_libsql.py" = "rotisserie/factory_console/factory_runtime/factory_libsql.py"
 "factory/.github/scripts/factory_memory.py" = "rotisserie/factory_console/factory_runtime/factory_memory.py"
 "factory/.github/scripts/factory_model_attempt_events.py" = "rotisserie/factory_console/factory_runtime/factory_model_attempt_events.py"
+"factory/.github/scripts/factory_model_reservation.py" = "rotisserie/factory_console/factory_runtime/factory_model_reservation.py"
 "factory/.github/scripts/factory_model_failover.py" = "rotisserie/factory_console/factory_runtime/factory_model_failover.py"
 "factory/.github/scripts/factory_model_track_record.py" = "rotisserie/factory_console/factory_runtime/factory_model_track_record.py"
 "factory/.github/scripts/factory_no_progress_retirement.py" = "rotisserie/factory_console/factory_runtime/factory_no_progress_retirement.py"
@@ -235,6 +239,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_turso_external.py" = "rotisserie/factory_console/factory_runtime/factory_turso_external.py"
 "factory/.github/scripts/factory_turso_leases.py" = "rotisserie/factory_console/factory_runtime/factory_turso_leases.py"
 "factory/.github/scripts/factory_turso_loops.py" = "rotisserie/factory_console/factory_runtime/factory_turso_loops.py"
+"factory/.github/scripts/factory_turso_model_reservations.py" = "rotisserie/factory_console/factory_runtime/factory_turso_model_reservations.py"
 "factory/.github/scripts/factory_turso_model_reset.py" = "rotisserie/factory_console/factory_runtime/factory_turso_model_reset.py"
 "factory/.github/scripts/factory_turso_operations.py" = "rotisserie/factory_console/factory_runtime/factory_turso_operations.py"
 "factory/.github/scripts/factory_turso_runtime.py" = "rotisserie/factory_console/factory_runtime/factory_turso_runtime.py"
@@ -245,6 +250,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_work_policy_priority.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_priority.py"
 "factory/.github/scripts/factory_rotisserie_adopter.py" = "rotisserie/factory_console/factory_runtime/factory_rotisserie_adopter.py"
 "factory/.github/scripts/factory_review_policy.py" = "rotisserie/factory_console/factory_runtime/factory_review_policy.py"
+"factory/.github/scripts/factory_review_model_guard.py" = "rotisserie/factory_console/factory_runtime/factory_review_model_guard.py"
 "factory/.github/scripts/factory_self_heal_rules.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_rules.py"
 "factory/.github/scripts/factory_review_exclusion.py" = "rotisserie/factory_console/factory_runtime/factory_review_exclusion.py"
 "factory/.github/scripts/factory_self_review_allowance.py" = "rotisserie/factory_console/factory_runtime/factory_self_review_allowance.py"

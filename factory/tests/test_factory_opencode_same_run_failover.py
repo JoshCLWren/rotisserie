@@ -50,3 +50,20 @@ def test_selector_supports_per_run_exclusions_without_paid_fallback() -> None:
     assert 'parser.add_argument("--attempted", action="append", default=[])' in source
     assert 'and model not in (attempted or set())' in source
     assert 'attempted=set(args.attempted)' in source
+
+
+def test_reserved_exact_pairs_are_consumed_without_unreserved_failover() -> None:
+    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    selector = worker.split("select_next_eligible_model() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'FACTORY_RESERVED_MODE' in selector
+    assert "No further reserved provider/model pairs" in selector
+    reserved = selector.split('FACTORY_RESERVED_MODE:-none', 1)[1].split("else", 1)[0]
+    assert "factory_model_failover.py" not in reserved
+
+
+def test_executor_uses_the_trusted_reservation_and_fails_closed_without_one() -> None:
+    text = WORKFLOW.read_text()
+    assert "FACTORY_RESERVED_PAIRS" in text
+    assert "reserved_pairs=$(jq -c '.pairs'" in text
+    assert "reserved_exact=true" in text
+    assert "no provider/model pair was reserved by trusted preparation" in text

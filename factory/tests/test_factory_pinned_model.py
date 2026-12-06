@@ -109,6 +109,10 @@ def _run(tmp_path: Path, *, exact: bool = False, pick: str = "meta/muse-glow-70b
         "FACTORY_ASSIGNMENT": json.dumps(assignment),
         "FACTORY_MODEL_EXCLUSIONS": "{}",
         "FACTORY_FLEET_SOURCES": '["nvidia"]',
+        "FACTORY_RESERVED_PAIRS": json.dumps(
+            [{"mode": "source", "source": "nvidia", "model": "*", "runtime_model": ""}]
+        ),
+        "FACTORY_RESERVED_MODE": "source",
         **env,
     }
     result = subprocess.run(

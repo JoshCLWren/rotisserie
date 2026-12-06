@@ -38,7 +38,9 @@ def cmd_status(context: Context, arguments: argparse.Namespace) -> Outcome:
                 "ref": item.ref,
                 "title": item.title,
                 "provider": item.provider,
-                "model": item.run.model if item.run and item.run.model else None,
+                "model": item.model or None,
+                "runtime_source": item.runtime_source or None,
+                "runtime_model": item.runtime_model or None,
                 "worker": item.owner,
                 "run_url": item.run.url if item.run else None,
                 "running_since": item.run.started.isoformat()

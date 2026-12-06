@@ -18,6 +18,7 @@
 .github/scripts/factory-fork-worker.sh
 .github/scripts/factory-gh-meter.sh
 .github/scripts/factory-gh-rest-shim.sh
+.github/scripts/factory-kilo-stage.sh
 .github/scripts/factory-outside-verdict.cjs
 .github/scripts/factory-quota-observer.py
 .github/scripts/factory-review-controller.py
@@ -86,6 +87,7 @@
 .github/scripts/factory_model_catalog.py
 .github/scripts/factory_model_attempt_events.py
 .github/scripts/factory_model_failover.py
+.github/scripts/factory_model_reservation.py
 .github/scripts/factory_model_track_record.py
 .github/scripts/factory_ready.py
 .github/scripts/factory_outside_approval.py
@@ -163,6 +165,7 @@
 .github/scripts/factory_turso_external.py
 .github/scripts/factory_turso_leases.py
 .github/scripts/factory_turso_loops.py
+.github/scripts/factory_turso_model_reservations.py
 .github/scripts/factory_turso_model_reset.py
 .github/scripts/factory_turso_operations.py
 .github/scripts/factory_urgent_intake.py

@@ -113,7 +113,7 @@ def test_run_workflow_reads_authors_once_and_reselects_without_more_calls() -> N
     selector = selector.split("\n      - name:", 1)[0]
     assert "factory_review_model_guard.py check" in selector
     assert "--attempted-pair" in selector
-    assert 'if [[ "$effective_model" == auto ]]; then' in selector
+    assert 'if [[ "$effective_model" == auto && "$reserved_exact" != true ]]; then' in selector
     # The guard runs before the selection is published to later steps.
     assert selector.index("factory_review_model_guard.py check") < selector.index(
         'echo "runtime_model=$runtime_model"'
@@ -126,7 +126,9 @@ def test_provider_pinned_reviewer_repick_stays_on_that_provider() -> None:
         "- name: Select execution candidate at dispatch time", 1
     )[1].split("\n      - name:", 1)[0]
     guard_block = selector.split("factory_review_model_guard.py check", 1)[1].split("done", 1)[0]
-    pinned = guard_block.split('if [[ "$REQUESTED_PROVIDER" == auto ]]; then', 1)[1]
+    pinned = guard_block.split(
+        'if [[ "$REQUESTED_PROVIDER" == auto && "$source_wide" != true ]]; then', 1
+    )[1]
     fleet, own = pinned.split("else", 1)
     assert "--eligible-sources-file" in fleet
     own_branch = own.split("fi", 1)[0]

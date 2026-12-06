@@ -11,13 +11,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
-from pathlib import Path
-from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
 import shutil
 import subprocess
+import sys
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
 
 
 class ExhaustedCandidatesError(ValueError):
@@ -59,7 +59,8 @@ def _catalog_ids(
 ) -> tuple[set[str], Mapping[str, Any] | None]:
     """Return every published model id for one provider snapshot."""
     if source == "opencode-free":
-        from factory_opencode_go import catalog as go_catalog, free_models
+        from factory_opencode_go import catalog as go_catalog
+        from factory_opencode_go import free_models
         snapshot = catalog_json if catalog_json is not None else go_catalog()
         return set(free_models(snapshot)), snapshot
     if source == "kilo-auto":
@@ -187,36 +188,33 @@ def select_next_fleet(
         sources.remove(original_source)
         sources.insert(0, original_source)
     proven_pairs = proven_models() if proven is None else proven
-    # Go is the first choice when admitted and independently eligible.
-    # This does not change any worker lease or model-scoped cooldown.
-    if "opencode-free" in sources and isinstance(catalogs["opencode-free"], Mapping):
-        attempted_go = {model for src, model in attempted if src == "opencode-free"}
-        try:
-            return select_next(
-                "opencode-free", worker, attempted_go, exclusions,
-                catalog_json=catalogs["opencode-free"], rotation=rotation,
-                proven=proven_pairs,
-            )
-        except ExhaustedCandidatesError:
-            sources.remove("opencode-free")
-    # First pass: a proven model on any eligible provider beats an unproven
-    # model on the original provider. Second pass: today's order.
-    for proven_only in (True, False):
-        for source in sources:
-            catalog = catalogs[source]
-            excluded = {model for provider, model in attempted if provider == source}
-            try:
-                candidate = select_next(
-                    source, worker, excluded, exclusions,
-                    catalog_text=catalog if isinstance(catalog, str) else None,
-                    catalog_json=catalog if isinstance(catalog, Mapping) else None,
-                    rotation=rotation, proven=proven_pairs, proven_only=proven_only,
-                )
-            except ExhaustedCandidatesError:
-                continue
-            if (candidate["source"], candidate["model"]) in attempted:
-                raise ValueError("selector returned an attempted canonical pair")
-            return candidate
+    # The worker's assigned source leads. Another source is a fallback, not a
+    # universal default: OpenCode is no longer tried before every other lane.
+    # Try a proven model at the assigned source, then any eligible model there,
+    # before considering another source at all.
+    groups: list[list[str]] = []
+    if original_source in sources:
+        groups.append([original_source])
+    others = [source for source in sources if source != original_source]
+    if others:
+        groups.append(others)
+    for group in groups:
+        for proven_only in (True, False):
+            for source in group:
+                catalog = catalogs[source]
+                excluded = {model for provider, model in attempted if provider == source}
+                try:
+                    candidate = select_next(
+                        source, worker, excluded, exclusions,
+                        catalog_text=catalog if isinstance(catalog, str) else None,
+                        catalog_json=catalog if isinstance(catalog, Mapping) else None,
+                        rotation=rotation, proven=proven_pairs, proven_only=proven_only,
+                    )
+                except ExhaustedCandidatesError:
+                    continue
+                if (candidate["source"], candidate["model"]) in attempted:
+                    raise ValueError("selector returned an attempted canonical pair")
+                return candidate
     raise ExhaustedCandidatesError("no eligible provider/model combination remains")
 
 

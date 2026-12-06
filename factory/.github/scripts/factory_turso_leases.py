@@ -16,6 +16,7 @@ from typing import Any
 import factory_turso_core as core
 from factory_state_ledger_core import LEASE_PREFIX, WORKER_RE, _keys, _target_key
 from factory_state_ledger_operations import OPERATION_LEASE_TTL_SECONDS, _operation_request
+from factory_turso_model_reservations import release_statement as release_model_statement
 from factory_work_policy import FIXED_LEASE_TTL_SECONDS
 
 ORIGIN = "github-actions"
@@ -239,6 +240,7 @@ def release_lease(repo: str, worker: str, token: str, reason: str) -> bool:
             "DELETE FROM factory_provider_reservation WHERE claim_id = :token",
             {"token": token},
         ),
+        release_model_statement(token),
     ]
     result = core.reconciled_batch(db, statements, lambda: core.event_exists(db, event_id))
     return bool(result[0]) if result is not None else True
@@ -303,7 +305,13 @@ def bind_run_statements(repo: str, claim_id: str, run_id: str, ttl: int) -> list
 def _extend(claims: str, params: dict[str, Any]) -> list[core.Statement]:
     return [
         (
-            "UPDATE factory_provider_reservation SET expires_at = max(expires_at, unixepoch() + :ttl)"
+            "UPDATE factory_provider_reservation"
+            " SET expires_at = max(expires_at, unixepoch() + :ttl)"
+            f" WHERE claim_id IN {claims}",
+            params,
+        ),
+        (
+            "UPDATE factory_model_reservation SET expires_at = max(expires_at, unixepoch() + :ttl)"
             f" WHERE claim_id IN {claims}",
             params,
         ),
@@ -322,7 +330,7 @@ def renew_verified_workers(repo: str, workers: list[str]) -> int:
         return 0
     if any(not WORKER_RE.fullmatch(worker) for worker in workers):
         raise ValueError("invalid verified worker ID")
-    _, leases = core.store().batch(renewal_statements(repo, workers, FIXED_LEASE_TTL_SECONDS))
+    _, _, leases = core.store().batch(renewal_statements(repo, workers, FIXED_LEASE_TTL_SECONDS))
     return sum(1 for row in leases if row["kind"] == "worker")
 
 
@@ -331,7 +339,7 @@ def renew_owned_claims(repo: str, claim_ids: list[str]) -> int:
     if not core.enabled() or not claim_ids:
         return 0
     statements = claim_renewal_statements(repo, claim_ids, FIXED_LEASE_TTL_SECONDS)
-    _, leases = core.store().batch(statements)
+    _, _, leases = core.store().batch(statements)
     return sum(1 for row in leases if row["kind"] == "worker")
 
 

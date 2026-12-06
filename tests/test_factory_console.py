@@ -1328,14 +1328,14 @@ def test_status_shows_each_workers_model_from_its_run_name(fake: FakeGitHub) -> 
     assert code == 0
     assert "Model" in out
     assert "opencode-go/hy4-flash-free" in out
-    assert "picked by the worker" in out
+    assert "auto (not yet reported)" in out
     assert "not recorded (older run)" in out
     code, out = invoke(["--json", "status"])
     models = {item["ref"]: item["model"] for item in json.loads(out)["working"]}
     assert models == {
         "issue:11": "opencode-go/hy4-flash-free",
-        "issue:12": "auto",
-        "issue:13": None,
+        "issue:12": "auto (not yet reported)",
+        "issue:13": "not recorded (older run)",
     }
 
 

@@ -12,6 +12,7 @@ TABLES = {
     "_schema_version",
     "_schema_upgrade",
     "factory_lease",
+    "factory_model_reservation",
     "factory_provider_reservation",
     "factory_provider_budget",
     "factory_backoff",
@@ -47,7 +48,7 @@ def test_schema_is_idempotent_strict_and_versioned() -> None:
     assert set(found) == TABLES
     assert all(found.values())
     assert conn.execute("SELECT version FROM _schema_version").fetchall() == [
-        (version,) for version in range(1, 9)
+        (version,) for version in range(1, 10)
     ]
 
 

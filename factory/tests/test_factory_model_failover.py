@@ -97,7 +97,8 @@ def test_intermediate_model_outcomes_preserve_exact_failure_type() -> None:
     names = [f"generated/model-{i}" for i in range(3)]
     failures = [
         {"source": "nvidia", "model": names[0], "outcome": "provider_quota", "scope": "account"},
-        {"source": "orcarouter", "model": names[1], "outcome": "provider_throttle", "scope": "model"},
+        {"source": "orcarouter", "model": names[1], "outcome": "provider_throttle",
+         "scope": "model"},
         {"source": "nvidia", "model": names[2], "outcome": "model_unavailable", "scope": "model"},
     ]
     assert validate_intermediate_model_failures(failures, "nvidia") == [
@@ -295,7 +296,7 @@ def test_proven_model_is_preferred_but_never_overrides_cooldown() -> None:
                     proven=proven, proven_only=True)
 
 
-def test_fleet_prefers_proven_model_on_another_provider() -> None:
+def test_fleet_tries_assigned_source_before_a_proven_model_elsewhere() -> None:
     from factory_model_failover import select_next_fleet
 
     catalogs = {"nvidia": _catalog("generated/a", "generated/b"),
@@ -304,10 +305,15 @@ def test_fleet_prefers_proven_model_on_another_provider() -> None:
         "9", "nvidia", set(), set(), {}, catalogs, set(catalogs),
         proven={("pollinations", "generated/c")},
     )
-    assert (picked["source"], picked["model"]) == ("pollinations", "generated/c")
-    # Without proven evidence the original provider still goes first.
-    plain = select_next_fleet("9", "nvidia", set(), set(), {}, catalogs, set(catalogs), proven=set())
-    assert plain["source"] == "nvidia"
+    # The assigned source gets the first chance even when another provider has
+    # proven history. A proven model is a fallback, not a universal default.
+    assert (picked["source"], picked["model"]) == ("nvidia", "generated/a")
+    fallback = select_next_fleet(
+        "9", "nvidia", {("nvidia", "generated/a"), ("nvidia", "generated/b")},
+        set(), {}, catalogs, set(catalogs),
+        proven={("pollinations", "generated/c")},
+    )
+    assert (fallback["source"], fallback["model"]) == ("pollinations", "generated/c")
 
 
 def test_failover_into_opencode_reports_source() -> None:
@@ -345,8 +351,8 @@ def test_proven_models_reads_only_real_work_outcomes() -> None:
 
 
 def test_opencode_v2_fleet_discovery_and_selection(tmp_path, monkeypatch):
-    from factory_model_failover import discover_fleet_catalogs, select_next_fleet
     import factory_opencode_go
+    from factory_model_failover import discover_fleet_catalogs, select_next_fleet
 
     called = []
     def fake_go_catalog(env):
@@ -378,3 +384,40 @@ def test_worker_never_blocks_provider_for_model_credit_error():
     assert "failure_scope=model" in trip
     assert "failure_scope=account" not in trip
     assert 'blocked_providers+=("$SOURCE")' not in clause + trip
+
+
+def _go_catalog(*models: str) -> dict:
+    return {
+        "opencode-go": {
+            "models": {
+                model: {
+                    "type": "chat",
+                    "capabilities": {"tools": {"supported": True}},
+                    "cost": {"text": {"input": {"price": 0, "cache": {}},
+                                      "output": {"price": 0}}},
+                }
+                for model in models
+            }
+        }
+    }
+
+
+def test_assigned_openrouter_source_is_not_overridden_by_opencode() -> None:
+    from factory_model_failover import select_next_fleet
+
+    catalogs = {
+        "openrouter-free": _catalog("sample/free-a:free", "sample/free-b:free"),
+        "opencode-free": _go_catalog("go-free"),
+    }
+    selected = select_next_fleet(
+        "77", "openrouter-free", set(), set(), {}, catalogs, set(catalogs),
+        proven=set(),
+    )
+    assert selected["source"] == "openrouter-free"
+    assert selected["model"].endswith(":free")
+    # OpenCode is still a real fallback, never a universal default.
+    selected = select_next_fleet(
+        "77", "openrouter-free", set(), {"openrouter-free"}, {}, catalogs,
+        set(catalogs), proven=set(),
+    )
+    assert selected["source"] == "opencode-free"

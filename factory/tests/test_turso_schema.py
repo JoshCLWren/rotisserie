@@ -97,7 +97,7 @@ def test_a_version_2_store_gains_the_cursor_table_beside_the_upgrade_record(
     )
     report = schema.status(store)
     assert report["stored_version"] == 2 and report["missing"] == ["factory_cursor"]
-    assert libsql.SCHEMA_VERSION == 8
+    assert libsql.SCHEMA_VERSION == 9
     assert libsql.ensure_schema(store) is True
     after = schema.status(store)
     assert after["status"] == "ok" and after["stored_version"] == libsql.SCHEMA_VERSION
@@ -241,5 +241,19 @@ def test_a_version_7_store_gains_the_loop_park_index(tmp_path: Path) -> None:
     assert schema.status(store)["stored_version"] == 7
     assert libsql.ensure_schema(store) is True
     after = schema.status(store)
-    assert after["status"] == "ok" and after["stored_version"] == 8
+    assert after["status"] == "ok" and after["stored_version"] == libsql.SCHEMA_VERSION
     assert after["last_upgrade"]["created"] == ["idx_factory_events_loop_parks"]
+
+
+def test_a_version_8_store_gains_the_model_reservation_table(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _sql(
+        tmp_path / "store.db",
+        "DROP TABLE factory_model_reservation",
+        "DELETE FROM _schema_version WHERE version > 8",
+    )
+    assert schema.status(store)["stored_version"] == 8
+    assert libsql.ensure_schema(store) is True
+    after = schema.status(store)
+    assert after["status"] == "ok" and after["stored_version"] == libsql.SCHEMA_VERSION
+    assert "factory_model_reservation" in after["last_upgrade"]["created"]

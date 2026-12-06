@@ -19,6 +19,7 @@ import factory_libsql as libsql
 PAGE = 500
 TABLES = {
     "factory_lease": ("lease_key",),
+    "factory_model_reservation": ("reservation_key",),
     "factory_provider_reservation": ("claim_id",),
     "factory_provider_budget": ("repo", "source"),
     "factory_backoff": ("backoff_key",),
