@@ -59,7 +59,7 @@ def parks_statement(repo: str) -> tuple[str, dict[str, Any]]:
     return (
         "SELECT created_at, detail ->> 'pr' AS pr, detail ->> 'head' AS head,"
         " detail ->> 'stage' AS stage, detail ->> 'kind' AS kind FROM factory_state_events"
-        " WHERE repo = :repo AND event_type = 'factory_self_heal'"
+        " INDEXED BY idx_factory_events_loop_parks WHERE repo = :repo AND event_type = 'factory_self_heal'"
         " AND detail ->> 'kind' IN (:kind, :release) AND created_at > unixepoch() - :lookback",
         {
             "repo": repo,
