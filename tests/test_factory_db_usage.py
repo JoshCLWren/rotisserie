@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import urllib.error
+import urllib.parse
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -60,12 +61,14 @@ def fake_api(
         "/organizations/acme/plans": plans
         if plans is not None
         else {"plans": [{"name": "free", "quotas": FREE}]},
-        "/organizations/acme/databases/rotisserie-factory/usage/queries?from=2026-11-15T00%3A00%3A00Z": [],
     }
 
     def fetch(path: str, what: str) -> object:
         calls.append(path)
-        return answers[path] if "/usage/queries?" not in path else []
+        if path.startswith("/organizations/acme/databases/rotisserie-factory/usage/queries?"):
+            assert set(urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)) == {"from"}
+            return []
+        return answers[path]
 
     return fetch, calls
 
@@ -86,6 +89,10 @@ def test_an_empty_database_is_ok_and_in_use() -> None:
     assert report["reset_hour_verified"] is False
     assert report["days_left"] == 15.0
     assert calls[0] == "/organizations/acme"
+    assert calls[-1] == (
+        "/organizations/acme/databases/rotisserie-factory/usage/queries?"
+        "from=2026-11-15T00%3A00%3A00Z"
+    )
     assert "secret-token" not in json.dumps(report) and "acme" not in json.dumps(report)
 
 
