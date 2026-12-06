@@ -60,12 +60,12 @@ def fake_api(
         "/organizations/acme/plans": plans
         if plans is not None
         else {"plans": [{"name": "free", "quotas": FREE}]},
-        "/organizations/acme/databases/rotisserie-factory/stats": {"top_queries": []},
+        "/organizations/acme/databases/rotisserie-factory/usage/queries?from=2026-11-15T00%3A00%3A00Z": [],
     }
 
     def fetch(path: str, what: str) -> object:
         calls.append(path)
-        return answers[path]
+        return answers[path] if "/usage/queries?" not in path else []
 
     return fetch, calls
 
@@ -333,7 +333,7 @@ def test_workflows_publish_usage_and_scope_the_token() -> None:
 
 def test_top_queries_are_published_scrubbed_and_a_stats_failure_never_fails_the_report() -> None:
     fetch, _calls = fake_api(counts(10, 2, 3, 0))
-    stats = "/organizations/acme/databases/rotisserie-factory/stats"
+    stats = "/organizations/acme/databases/rotisserie-factory/usage/queries?from=2026-11-15T00%3A00%3A00Z"
     heavy = {
         "query": "SELECT * FROM factory_state_events WHERE repo = 'acme/widgets' AND n > 42",
         "rows_read": 900,
@@ -342,7 +342,7 @@ def test_top_queries_are_published_scrubbed_and_a_stats_failure_never_fails_the_
     light = {"query": "SELECT 1", "rows_read": 5, "rows_written": 1}
 
     def answering(path: str, what: str) -> object:
-        return {"top_queries": [light, heavy]} if path == stats else fetch(path, what)
+        return [light, heavy] if path == stats else fetch(path, what)
 
     report = read(answering)
     assert report["top_queries"] == [
