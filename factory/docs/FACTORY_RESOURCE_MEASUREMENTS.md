@@ -12,7 +12,7 @@ pass's processes, to the Actions job summary. No measurement artifact is
 uploaded.
 
 The Status Pages job also publishes `db_usage.top_queries`: the database's top
-queries from the Turso Platform API (`/databases/{db}/stats`), with every
+queries from the Turso Platform API (`/databases/{db}/usage/queries?from=...`, previous 24 hours), with every
 string and number literal replaced by `?`. That list covers every job that uses
 the store, not only the dispatcher. Normal scheduled/event cycles leave measurement off. A
 diagnostic file failure never changes the query result or lease behavior.
