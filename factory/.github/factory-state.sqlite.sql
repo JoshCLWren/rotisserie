@@ -195,6 +195,11 @@ CREATE INDEX IF NOT EXISTS idx_factory_events_assigned
     ON factory_state_events (repo, source, created_at)
     WHERE event_type = 'worker_assigned';
 
+-- Bound loop park reconstruction to the requested event subtypes and time range.
+CREATE INDEX IF NOT EXISTS idx_factory_events_loop_parks
+    ON factory_state_events (repo, (detail ->> 'kind'), created_at)
+    WHERE event_type = 'factory_self_heal';
+
 -- Raw model attempts older than the retention window, counted per UTC day.
 CREATE TABLE IF NOT EXISTS factory_model_attempt_daily (
     repo TEXT NOT NULL,
@@ -281,3 +286,4 @@ INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (4, unixepoch
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (5, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (6, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (7, unixepoch());
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (8, unixepoch());

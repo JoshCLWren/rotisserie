@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 API = "https://api.turso.tech/v1"
@@ -263,7 +263,7 @@ def scrub_query(text: str) -> str:
 
 def top_queries(stats: Any) -> list[dict[str, Any]]:
     """The database's top queries from the Platform API stats answer, scrubbed, most rows read first."""
-    rows = (stats or {}).get("top_queries") if isinstance(stats, dict) else None
+    rows = stats if isinstance(stats, list) else None
     if not isinstance(rows, list):
         raise UsageError("Turso database stats have an unexpected response shape")
     found = [
@@ -318,9 +318,9 @@ def _read_usage(
     )
     report = {**report, "organization_source": organization_source}
     try:
-        stats = fetch(
-            f"{base}/databases/{urllib.parse.quote(database, safe='')}/stats", "database stats"
-        )
+        since = (now.astimezone(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        query_path = f"{base}/databases/{urllib.parse.quote(database, safe='')}/usage/queries"
+        stats = fetch(f"{query_path}?{urllib.parse.urlencode({'from': since})}", "database stats")
         report["top_queries"] = top_queries(stats)
     except UsageError as exc:
         report["top_queries"], report["top_queries_error"] = [], str(exc)
