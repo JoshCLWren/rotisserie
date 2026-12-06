@@ -100,7 +100,7 @@ def test_multiple_assignments_read_fifteen_history_pages_once_and_honor_new_atte
     monkeypatch.setattr(CONTROLLER, "runtime_quota_block_reason", lambda worker: None)
     monkeypatch.setattr(CONTROLLER, "worker_has_active_lease", lambda worker: False)
     monkeypatch.setattr(CONTROLLER, "budget_block_reason", lambda worker: None)
-    monkeypatch.setattr(CONTROLLER, "omniroute_free_entry_capacity", lambda: {"remaining": 3})
+    monkeypatch.setattr(CONTROLLER, "entry_capacity", lambda: {"remaining": 3})
     monkeypatch.setattr(CONTROLLER, "reconcile_stale_leases", lambda: [])
     monkeypatch.setattr(CONTROLLER, "reconcile_contradictory_labels", lambda: [])
     monkeypatch.setattr(CONTROLLER, "list_issues", lambda: [])

@@ -37,7 +37,7 @@ class SignalCompletionTests(unittest.TestCase):
         policy = policy_patch.start().return_value
         controller.list_issues.return_value = []
         controller.list_prs.return_value = []
-        controller.omniroute_free_entry_capacity.return_value = {
+        controller.entry_capacity.return_value = {
             "enabled": True, "remaining": 0,
         }
         policy.factory_review_backlog_count.return_value = 0

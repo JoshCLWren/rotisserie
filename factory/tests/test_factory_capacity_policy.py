@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github" / "scripts" / "factory_capacity_policy.py"
+sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location("factory_capacity_policy", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 policy = importlib.util.module_from_spec(SPEC)
@@ -56,19 +57,19 @@ def test_targets_are_bounded_by_real_queue_depth_and_capacity():
     assert policy.completion_worker_target(demand(0, 50, 10)) == 0
 
 
-def test_omniroute_free_entry_cap_default_is_three_concurrent_units(monkeypatch):
+def test_enabled_omniroute_free_entry_cap_default_is_three_concurrent_units(monkeypatch):
     _enable_omniroute(monkeypatch)
     assert policy.DEFAULT_OMNIROUTE_FREE_ENTRY_CAP == 3
-    assert policy.remaining_omniroute_free_entry_slots(0) == 3
-    assert policy.remaining_omniroute_free_entry_slots(2) == 1
-    assert policy.remaining_omniroute_free_entry_slots(3) == 0
-    assert policy.remaining_omniroute_free_entry_slots(12) == 0
+    assert policy.remaining_entry_slots(0) == 3
+    assert policy.remaining_entry_slots(2) == 1
+    assert policy.remaining_entry_slots(3) == 0
+    assert policy.remaining_entry_slots(12) == 0
 
 
-def test_omniroute_free_entry_cap_bounds_idle_workers_without_erasing_demand(monkeypatch):
+def test_enabled_omniroute_free_entry_cap_bounds_idle_workers_without_erasing_demand(monkeypatch):
     _enable_omniroute(monkeypatch)
     current = demand(completion=35, production=10, idle=30)
-    capped = policy.apply_omniroute_free_entry_cap(current, in_flight=1)
+    capped = policy.apply_entry_cap(current, in_flight=1)
 
     assert capped.completion == 35
     assert capped.production == 10
@@ -77,49 +78,69 @@ def test_omniroute_free_entry_cap_bounds_idle_workers_without_erasing_demand(mon
     assert policy.production_worker_target(capped) == 0
 
 
-def test_omniroute_free_entry_cap_leaves_idle_unchanged_when_already_inside_budget(monkeypatch):
+def test_enabled_omniroute_cap_leaves_idle_unchanged_inside_budget(monkeypatch):
     _enable_omniroute(monkeypatch)
     current = demand(completion=2, production=1, idle=2)
-    assert policy.apply_omniroute_free_entry_cap(current, in_flight=0) is current
+    assert policy.apply_entry_cap(current, in_flight=0) is current
 
 
-def test_exhausted_omniroute_free_entry_cap_allocates_no_workers(monkeypatch):
+def test_exhausted_enabled_omniroute_free_entry_cap_allocates_no_workers(monkeypatch):
     _enable_omniroute(monkeypatch)
-    current = policy.apply_omniroute_free_entry_cap(demand(20, 20, 20), in_flight=3)
+    current = policy.apply_entry_cap(demand(20, 20, 20), in_flight=3)
     assert current.idle_workers == 0
     assert policy.completion_worker_target(current) == 0
     assert policy.production_worker_target(current) == 0
 
 
-def test_omniroute_free_entry_slot_counts_reject_negative_inputs(monkeypatch):
+def test_entry_slot_counts_reject_negative_inputs(monkeypatch):
     _enable_omniroute(monkeypatch)
     try:
-        policy.remaining_omniroute_free_entry_slots(-1)
+        policy.remaining_entry_slots(-1)
     except ValueError as exc:
         assert "in-flight" in str(exc)
     else:
         raise AssertionError("negative in-flight must fail closed")
     try:
-        policy.remaining_omniroute_free_entry_slots(0, cap=-1)
+        policy.remaining_entry_slots(0, cap=-1)
     except ValueError as exc:
         assert "cap" in str(exc)
     else:
         raise AssertionError("negative cap must fail closed")
 
 
-def test_omniroute_disabled_uses_multi_provider_entry_budget(monkeypatch):
+def test_omniroute_disabled_uses_operator_entry_cap(monkeypatch):
     monkeypatch.delenv("FACTORY_OMNIROUTE_ENABLED", raising=False)
+    monkeypatch.delenv("FACTORY_ENTRY_CAP", raising=False)
     assert policy.omniroute_enabled() is False
-    assert policy.remaining_omniroute_free_entry_slots(0) == policy.DEFAULT_MULTI_PROVIDER_ENTRY_CAP
-    assert policy.remaining_omniroute_free_entry_slots(3) == policy.DEFAULT_MULTI_PROVIDER_ENTRY_CAP - 3
-    capped = policy.apply_omniroute_free_entry_cap(demand(20, 20, 20), in_flight=0)
-    assert capped.idle_workers == policy.DEFAULT_MULTI_PROVIDER_ENTRY_CAP
+    assert policy.entry_cap() == policy.DEFAULT_ENTRY_CAP == 12
+    assert policy.remaining_entry_slots(0) == policy.DEFAULT_ENTRY_CAP
+    assert policy.remaining_entry_slots(3) == policy.DEFAULT_ENTRY_CAP - 3
+    capped = policy.apply_entry_cap(demand(20, 20, 20), in_flight=0)
+    assert capped.idle_workers == policy.DEFAULT_ENTRY_CAP
+
+
+def test_operator_entry_cap_changes_flag_off_capacity(monkeypatch):
+    """The flag-off cap is an operator setting, not a hardcoded vendor budget."""
+    monkeypatch.delenv("FACTORY_OMNIROUTE_ENABLED", raising=False)
+    monkeypatch.setenv("FACTORY_ENTRY_CAP", "7")
+    assert policy.entry_cap() == 7
+    assert policy.remaining_entry_slots(2) == 5
+    capped = policy.apply_entry_cap(demand(20, 20, 20), in_flight=0)
+    assert capped.idle_workers == 7
+
+
+def test_operator_entry_cap_reads_the_delivered_repository_variable(monkeypatch):
+    monkeypatch.delenv("FACTORY_OMNIROUTE_ENABLED", raising=False)
+    monkeypatch.delenv("FACTORY_ENTRY_CAP", raising=False)
+    monkeypatch.setenv("FACTORY_REPO_VARS", '{"FACTORY_ENTRY_CAP": "9"}')
+    assert policy.entry_cap() == 9
 
 
 def test_omniroute_reenable_restores_free_entry_capacity(monkeypatch):
     monkeypatch.setenv("FACTORY_OMNIROUTE_ENABLED", "on")
+    monkeypatch.setenv("FACTORY_ENTRY_CAP", "7")
     assert policy.omniroute_enabled() is True
-    assert policy.remaining_omniroute_free_entry_slots(0) == policy.DEFAULT_OMNIROUTE_FREE_ENTRY_CAP
+    assert policy.remaining_entry_slots(0) == policy.DEFAULT_OMNIROUTE_FREE_ENTRY_CAP
 
 
 def test_backlogged_completion_beats_unbounded_fresh_issue_intake():

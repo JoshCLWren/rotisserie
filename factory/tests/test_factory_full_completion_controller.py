@@ -161,13 +161,26 @@ def test_current_demand_caps_idle_workers_to_remaining_omniroute_slots():
         _assert_current_demand_caps()
 
 
-def test_current_demand_uses_multi_provider_budget_when_omniroute_dark():
+def test_current_demand_uses_operator_entry_cap_when_omniroute_dark():
     from unittest.mock import patch
 
     env = dict(__import__("os").environ)
     env.pop("FACTORY_OMNIROUTE_ENABLED", None)
+    env.pop("FACTORY_ENTRY_CAP", None)
+    env.pop("FACTORY_REPO_VARS", None)
     with patch.dict("os.environ", env, clear=True):
         _assert_current_demand_multi_provider()
+
+
+def test_current_demand_honors_operator_entry_cap_when_omniroute_dark():
+    from unittest.mock import patch
+
+    env = dict(__import__("os").environ)
+    env.pop("FACTORY_OMNIROUTE_ENABLED", None)
+    env.pop("FACTORY_REPO_VARS", None)
+    env["FACTORY_ENTRY_CAP"] = "10"
+    with patch.dict("os.environ", env, clear=True):
+        _assert_current_demand_multi_provider(expected_idle=8)
 
 
 def _assert_current_demand_caps():
@@ -178,7 +191,7 @@ def _assert_current_demand_caps():
         def list_prs(self):
             return [{"number": 44, "headRefName": "factory/44-44", "labels": []}]
 
-        def in_flight_omniroute_free_entries(self):
+        def in_flight_entry_units(self):
             return 2
 
     class FakePolicy:
@@ -230,7 +243,7 @@ def _assert_current_demand_caps():
     assert capacity["executable_slot_capacity"] == 10
 
 
-def _assert_current_demand_multi_provider():
+def _assert_current_demand_multi_provider(*, expected_idle: int = 10):
     class FakeWork:
         def list_issues(self):
             return []
@@ -238,7 +251,7 @@ def _assert_current_demand_multi_provider():
         def list_prs(self):
             return [{"number": 44, "headRefName": "factory/44-44", "labels": []}]
 
-        def in_flight_omniroute_free_entries(self):
+        def in_flight_entry_units(self):
             return 2
 
     class FakePolicy:
@@ -283,7 +296,7 @@ def _assert_current_demand_multi_provider():
             return True
 
     measured, capacity = full.current_demand(FakeCompletion(), now_epoch=1)
-    assert measured.idle_workers == 10
+    assert measured.idle_workers == expected_idle
     assert measured.completion == 1
     assert measured.production == 0
     assert full.completion_worker_target(measured) == 1
@@ -331,7 +344,7 @@ def test_zero_completion_demand_never_reads_registry_or_inflight_capacity():
     completion.durable_factory_state.side_effect = AssertionError("unnecessary health scan")
     completion.load_manifest_candidates.side_effect = AssertionError("unnecessary manifest")
     completion.owned_worker_ids.side_effect = AssertionError("unnecessary owners")
-    work.in_flight_omniroute_free_entries.side_effect = AssertionError("unnecessary inflight scan")
+    work.in_flight_entry_units.side_effect = AssertionError("unnecessary inflight scan")
 
     demand, capacity = full.current_demand(completion, now_epoch=1)
     assert demand.completion == 0
@@ -342,4 +355,4 @@ def test_zero_completion_demand_never_reads_registry_or_inflight_capacity():
     assert full.signal_dispatch(completion, demand, capacity)["selected_workers"] == []
     completion.durable_factory_state.assert_not_called()
     completion.owned_worker_ids.assert_not_called()
-    work.in_flight_omniroute_free_entries.assert_not_called()
+    work.in_flight_entry_units.assert_not_called()

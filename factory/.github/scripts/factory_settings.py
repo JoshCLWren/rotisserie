@@ -72,6 +72,11 @@ SETTINGS: tuple[Setting, ...] = (
         group="capacity",
     ),
     Setting(
+        "FACTORY_ENTRY_CAP", 12, "Entry concurrency limit",
+        "How many Entry sessions may run at once while OmniRoute is off.",
+        group="capacity",
+    ),
+    Setting(
         "FACTORY_OMNIROUTE_FREE_ENTRY_CAP", 3, "OmniRoute worker limit",
         "How many workers may share the OmniRoute free pool at once.",
         group="capacity",

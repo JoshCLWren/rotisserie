@@ -12,7 +12,7 @@ from pathlib import Path
 
 from factory_capacity_policy import (
     FleetDemand,
-    apply_omniroute_free_entry_cap,
+    apply_entry_cap,
     completion_worker_target,
 )
 
@@ -105,9 +105,9 @@ def current_demand(controller, *, now_epoch: int | None = None) -> tuple[FleetDe
         )
         for candidate in candidates
     )
-    demand = apply_omniroute_free_entry_cap(
+    demand = apply_entry_cap(
         FleetDemand(completion=completion, production=production, idle_workers=idle),
-        work_controller.in_flight_omniroute_free_entries(),
+        work_controller.in_flight_entry_units(),
     )
     return demand, capacity
 

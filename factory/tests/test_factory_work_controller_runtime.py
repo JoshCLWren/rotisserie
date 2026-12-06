@@ -376,7 +376,7 @@ def test_assign_never_caps_pr_retries_after_failed_models(
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda worker: False)
     monkeypatch.setattr(
         controller,
-        "omniroute_free_entry_capacity",
+        "entry_capacity",
         lambda: {"in_flight": 0, "cap": 3, "remaining": 3},
     )
     monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
@@ -464,7 +464,7 @@ def test_assign_skips_a_head_the_requesting_worker_contributed_to(
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda worker: False)
     monkeypatch.setattr(
         controller,
-        "omniroute_free_entry_capacity",
+        "entry_capacity",
         lambda: {"in_flight": 0, "cap": 3, "remaining": 3},
     )
     monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
@@ -516,7 +516,7 @@ def test_assign_wakes_exhausted_pr_after_new_head(
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda worker: False)
     monkeypatch.setattr(
         controller,
-        "omniroute_free_entry_capacity",
+        "entry_capacity",
         lambda: {"in_flight": 0, "cap": 3, "remaining": 3},
     )
     monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
@@ -780,14 +780,14 @@ def test_busy_fixed_worker_is_not_given_a_second_assignment(
     assert controller.assign("13") is None
 
 
-def test_assign_skips_when_omniroute_free_entry_cap_is_exhausted(
+def test_assign_skips_when_entry_capacity_is_exhausted(
     controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A full OmniRoute free pool must not lease more Entry sessions."""
+    """A full Entry pool must not lease more Entry sessions."""
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda worker: False)
     monkeypatch.setattr(
         controller,
-        "omniroute_free_entry_capacity",
+        "entry_capacity",
         lambda: {"in_flight": 3, "cap": 3, "remaining": 0},
     )
     monkeypatch.setattr(
@@ -802,7 +802,7 @@ def test_assign_skips_when_omniroute_free_entry_cap_is_exhausted(
 def test_in_flight_units_union_active_runs_and_leases(
     controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Leases and Entry runs occupy the same OmniRoute free-entry budget."""
+    """Leases and Entry runs occupy the same Entry capacity budget."""
     monkeypatch.setenv("FACTORY_OMNIROUTE_ENABLED", "on")
     monkeypatch.setattr(
         controller,
@@ -815,8 +815,8 @@ def test_in_flight_units_union_active_runs_and_leases(
         lambda: [(2201, "factory:58"), (2202, "factory:60")],
     )
 
-    assert controller.in_flight_omniroute_free_entries() == 3
-    assert controller.omniroute_free_entry_capacity() == {
+    assert controller.in_flight_entry_units() == 3
+    assert controller.entry_capacity() == {
         "enabled": 1,
         "in_flight": 3,
         "cap": 3,
@@ -827,7 +827,7 @@ def test_in_flight_units_union_active_runs_and_leases(
 def test_unresolved_run_listing_fails_closed_at_the_free_entry_cap(
     controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Unknown Entry occupancy must not start additional OmniRoute smokes."""
+    """Unknown Entry occupancy must not start additional Entry sessions."""
     monkeypatch.setattr(
         controller,
         "active_fixed_workers",
@@ -838,10 +838,10 @@ def test_unresolved_run_listing_fails_closed_at_the_free_entry_cap(
     )
     monkeypatch.setattr(controller, "owned_targets", lambda: [])
 
-    assert controller.in_flight_omniroute_free_entries() == (
-        controller.DEFAULT_MULTI_PROVIDER_ENTRY_CAP
+    assert controller.in_flight_entry_units() == (
+        controller.DEFAULT_ENTRY_CAP
     )
-    assert controller.omniroute_free_entry_has_capacity() is False
+    assert controller.entry_has_capacity() is False
 
 
 def test_one_dispatch_batch_plans_distinct_targets(controller: types.ModuleType) -> None:
@@ -1118,7 +1118,7 @@ def test_manual_advance_selects_only_linked_pr_and_preserves_review_independence
     monkeypatch.setattr(controller, "quota_pause_for", lambda worker: None)
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda worker: False)
     monkeypatch.setattr(controller, "budget_block_reason", lambda worker: None)
-    monkeypatch.setattr(controller, "omniroute_free_entry_capacity", lambda: {"remaining": 3})
+    monkeypatch.setattr(controller, "entry_capacity", lambda: {"remaining": 3})
     monkeypatch.setattr(controller, "list_issues", lambda: [])
     monkeypatch.setattr(controller, "list_prs", lambda: [{"number": pr_number, "headRefOid": head}])
     monkeypatch.setattr(controller, "linked_issue_from_pr", lambda pr: issue_number)
@@ -1239,7 +1239,7 @@ def test_batch_assignment_omits_redundant_reconciliation(
     monkeypatch.setattr(controller, "runtime_quota_block_reason", lambda _worker: None)
     monkeypatch.setattr(controller, "worker_has_active_lease", lambda _worker: False)
     monkeypatch.setattr(controller, "budget_block_reason", lambda _worker: None)
-    monkeypatch.setattr(controller, "omniroute_free_entry_capacity", lambda: {"remaining": 1})
+    monkeypatch.setattr(controller, "entry_capacity", lambda: {"remaining": 1})
     monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: sweeps.append("stale"))
     monkeypatch.setattr(controller, "reconcile_contradictory_labels", lambda: sweeps.append("labels"))
     monkeypatch.setattr(controller, "list_issues", lambda: [])

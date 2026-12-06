@@ -43,8 +43,9 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\[[0-9;]*m")
 STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[0-9:.]+Z ")
 ELIGIBLE = re.compile(r"(?:dispatch|batch): (\d+) eligible workers")
 NO_WORKERS = "No executable workers in this roster tick"
-CAP_EXHAUSTED = "free-entry cap is exhausted"
-CAPACITY = re.compile(r"free-entry capacity: (\{.*\})")
+# Historical dispatcher logs named OmniRoute; current logs stay vendor-neutral.
+CAP_EXHAUSTED = ("free-entry cap is exhausted", "Entry capacity is exhausted")
+CAPACITY = re.compile(r"(?:free-entry|Entry) capacity: (\{.*\})")
 ASSIGNED = re.compile(r"^Factory \d+ assignment: ")
 NONE = re.compile(r"^Factory \d+: no executable control-plane assignment(?P<tail>.*)$")
 UNAVAILABLE = re.compile(r"^Factory \d+: unavailable this tick")
@@ -112,7 +113,7 @@ def parse_pass(log: str) -> DispatcherPass:
             found.eligible = int(match.group(1))
         elif line.startswith(NO_WORKERS):
             found.eligible = 0
-        elif CAP_EXHAUSTED in line and not line.startswith("echo"):
+        elif any(marker in line for marker in CAP_EXHAUSTED) and not line.startswith("echo"):
             found.cap_exhausted = True
         elif match := CAPACITY.search(line):
             try:

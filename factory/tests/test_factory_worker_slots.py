@@ -35,7 +35,30 @@ def test_source_diverse_offer_and_rotation() -> None:
     first, second = SLOTS.offer(0, env), SLOTS.offer(1, env)
     assert set(first) == set(second)
     assert first != second
-    assert len({SLOTS.resolve(worker, env).source for worker in first[:len(SLOTS.sources())]}) == len(SLOTS.sources())
+    offered = SLOTS.offered_sources(env)
+    sources = {SLOTS.resolve(worker, env).source for worker in first[:len(offered)]}
+    assert len(sources) == len(offered)
+
+
+def test_disabled_native_source_does_not_consume_offer_or_rotation(monkeypatch) -> None:
+    """An explicitly gated source stays out of the offer while it is off."""
+    monkeypatch.delenv("FACTORY_OMNIROUTE_ENABLED", raising=False)
+    env = {"FACTORY_SLOTS_PER_PROVIDER": "2"}
+    assert "omniroute-free" not in SLOTS.offered_sources(env)
+    offered = SLOTS.offer(0, env)
+    assert offered
+    assert all(SLOTS.resolve(worker, env).source != "omniroute-free" for worker in offered)
+
+
+def test_enabled_native_source_keeps_its_offer_and_rotation(monkeypatch) -> None:
+    """Explicitly enabling OmniRoute restores its source slots unchanged."""
+    env = {
+        "FACTORY_SLOTS_PER_PROVIDER": "2",
+        "FACTORY_OMNIROUTE_ENABLED": "on",
+    }
+    assert "omniroute-free" in SLOTS.offered_sources(env)
+    offered = SLOTS.offer(0, env)
+    assert any(SLOTS.resolve(worker, env).source == "omniroute-free" for worker in offered)
 
 
 def test_invalid_slots_do_not_resolve() -> None:

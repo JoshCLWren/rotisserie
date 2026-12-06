@@ -585,7 +585,7 @@ def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]
             "backlog": backlog,
             "selected_workers": [],
             "signal": "idle",
-            "capacity": controller.omniroute_free_entry_capacity(),
+            "capacity": controller.entry_capacity(),
             "completion_target": 0,
             "assignments": [],
         }
@@ -614,7 +614,7 @@ def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]
         "backlog": backlog,
         "selected_workers": selected,
         "signal": "completion",
-        "capacity": controller.omniroute_free_entry_capacity(),
+        "capacity": controller.entry_capacity(),
         "completion_target": len(selected),
         "assignments": [],
     }

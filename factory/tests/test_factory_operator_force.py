@@ -49,7 +49,7 @@ def test_force_skips_every_self_imposed_worker_limit(monkeypatch):
                         lambda _w: pytest.fail('remembered cooldown must not apply'))
     monkeypatch.setattr(controller, 'budget_block_reason',
                         lambda _w: pytest.fail('daily budget must not apply'))
-    monkeypatch.setattr(controller, 'omniroute_free_entry_capacity',
+    monkeypatch.setattr(controller, 'entry_capacity',
                         lambda: pytest.fail('shared entry cap must not apply'))
     monkeypatch.setattr(controller, 'worker_sources', lambda: {'7': 'opencode-free'})
     monkeypatch.setattr(controller, 'worker_has_active_lease', lambda _w: False)

@@ -14,12 +14,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 sys.path.insert(0, os.path.dirname(__file__))
-# OmniRoute enable gate: FACTORY_OMNIROUTE_ENABLED (default off).
+# OmniRoute enable gate: FACTORY_OMNIROUTE_ENABLED (default off). The
+# vendor-neutral Entry cap comes from FACTORY_ENTRY_CAP in factory_settings.
 from factory_capacity_policy import (
-    DEFAULT_MULTI_PROVIDER_ENTRY_CAP,
+    DEFAULT_ENTRY_CAP,
     DEFAULT_OMNIROUTE_FREE_ENTRY_CAP,
+    entry_cap,
     omniroute_enabled,
-    remaining_omniroute_free_entry_slots,
+    remaining_entry_slots,
 )
 from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RETRY_LIMIT, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, FACTORY_PR_WIP_LIMIT, FACTORY_REVIEW_BACKLOG_LIMIT, FIXED_LEASE_TTL_SECONDS, LOCAL_LEASE_TTL_SECONDS, FIXED_OWNER_RE, NoDiffAttempt, NON_EXECUTABLE_ISSUES, OWNER_RE, REQUIRED_CHECK_FAILURE_STATES, STAGE_LABELS, STAGE_PRECEDENCE, Candidate, build_candidates, comment_is_trusted, completion_action_for, eligibility, explain_issue_report, provenance_lane, env_positive_int, factory_pr_wip_count, factory_review_backlog_count, is_manual_only, item_is_unowned, issue_bypasses_wip_limit, issue_explicitly_closed_by_pr, labels_of, lease_is_stale, linked_issue_from_branch, linked_issue_from_pr, order_candidates_for_worker, owner_of, parse_no_diff_attempts_from_comments, plan_distinct_assignments, pr_suppresses_issue_candidate, stage_of)
 from factory_jev_shadow import apply_completion_ranking, apply_jev_ranking
@@ -1083,26 +1085,24 @@ def worker_has_active_lease(worker: str) -> bool:
     return bool(rows)
 
 
-def omniroute_free_entry_cap() -> int:
-    """Return the configured OmniRoute free-entry concurrency cap."""
-    return env_positive_int('FACTORY_OMNIROUTE_FREE_ENTRY_CAP', DEFAULT_OMNIROUTE_FREE_ENTRY_CAP)
+def entry_unit_cap() -> int:
+    """Return the effective Entry cap: enabled OmniRoute's free pool, else
+    the operator-configured ``FACTORY_ENTRY_CAP`` setting.
+    """
+    if omniroute_enabled():
+        return env_positive_int('FACTORY_OMNIROUTE_FREE_ENTRY_CAP', DEFAULT_OMNIROUTE_FREE_ENTRY_CAP)
+    return entry_cap()
 
 
-def in_flight_omniroute_free_entries() -> int:
+def in_flight_entry_units() -> int:
     """Count Entry runs and equivalent leases occupying Entry capacity.
 
-    Occupied units are the unique set of workers with a queued/in-progress
-    Fixed Model Factory Entry or an active fixed-model lease. Unresolved
-    numeric run identities each consume one extra unit. A failed run listing
-    or non-numeric unresolved identity fails closed at the effective Entry
-    cap (OmniRoute or multi-provider) so assignment cannot start additional
-    sessions while occupancy is unknown.
+    Occupied units are workers with a queued/in-progress Fixed Model Factory
+    Entry or an active fixed-model lease. Unresolved numeric run identities
+    each consume one extra unit; an unprovable run listing fails closed at
+    the effective Entry cap.
     """
-    cap = (
-        omniroute_free_entry_cap()
-        if omniroute_enabled()
-        else DEFAULT_MULTI_PROVIDER_ENTRY_CAP
-    )
+    cap = entry_unit_cap()
     active_result = active_fixed_workers()
     workers, unresolved = active_result[0], active_result[1]
     if any(not item.isdigit() for item in unresolved):
@@ -1115,21 +1115,20 @@ def in_flight_omniroute_free_entries() -> int:
     return len(set(workers) | leased) + len(unresolved)
 
 
-def omniroute_free_entry_capacity() -> dict[str, int]:
-    """Return Entry occupancy for dispatch budgeting.
+def entry_capacity() -> dict[str, int]:
+    """Return the vendor-neutral Entry occupancy snapshot for dispatch.
 
-    OmniRoute enabled: OmniRoute free-pool cap.
-    OmniRoute disabled (incident): multi-provider Entry budget so
-    nvidia/opencode/openrouter/kilo can restore service.
+    ``cap`` is OmniRoute's free pool while that source is enabled and
+    ``FACTORY_ENTRY_CAP`` otherwise.
     """
     enabled = omniroute_enabled()
-    in_flight = in_flight_omniroute_free_entries()
-    cap = omniroute_free_entry_cap() if enabled else DEFAULT_MULTI_PROVIDER_ENTRY_CAP
+    in_flight = in_flight_entry_units()
+    cap = entry_unit_cap()
     return {
         'enabled': int(enabled),
         'in_flight': in_flight,
         'cap': cap,
-        'remaining': remaining_omniroute_free_entry_slots(
+        'remaining': remaining_entry_slots(
             in_flight,
             cap=cap,
             enabled=enabled,
@@ -1137,9 +1136,9 @@ def omniroute_free_entry_capacity() -> dict[str, int]:
     }
 
 
-def omniroute_free_entry_has_capacity() -> bool:
-    """Return whether a new OmniRoute free Entry may start."""
-    return omniroute_free_entry_capacity()['remaining'] > 0
+def entry_has_capacity() -> bool:
+    """Return whether a new Entry session may start."""
+    return entry_capacity()['remaining'] > 0
 
 
 def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]:
@@ -1155,7 +1154,7 @@ def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]
     prs = list_prs()
     from factory_work_policy import factory_review_backlog_count
     backlog = factory_review_backlog_count(prs)
-    snapshot = omniroute_free_entry_capacity()
+    snapshot = entry_capacity()
     from factory_capacity_policy import completion_worker_target, FleetDemand
     demand = FleetDemand(
         completion=sum(
@@ -1188,7 +1187,7 @@ def signal_roster_mode(*, now_epoch: int | None = None) -> dict[str, object]:
     """
     now_epoch = int(time.time()) if now_epoch is None else now_epoch
     reconcile_stale_leases(now_epoch=now_epoch)
-    snapshot = omniroute_free_entry_capacity()
+    snapshot = entry_capacity()
     return {
         "signal": "roster",
         "capacity": {
@@ -1274,10 +1273,10 @@ def worker_skip_reason(worker: str, *, operator_force: bool = False, named: bool
     budget_reason = budget_block_reason(worker)
     if budget_reason is not None:
         return budget_reason
-    snapshot = omniroute_free_entry_capacity()
+    snapshot = entry_capacity()
     if snapshot['remaining'] <= 0:
         return (
-            'OmniRoute free-entry cap reached '
+            'Entry capacity reached '
             f'(in_flight={snapshot["in_flight"]} cap={snapshot["cap"]})'
         )
     return None
@@ -2655,7 +2654,7 @@ def main() -> int:
         print(json.dumps(factory_ready.report(REPO, ready_inputs, args.limit, args.publish and ledger_enabled())))
         return 0
     if args.command == 'capacity':
-        print(json.dumps(omniroute_free_entry_capacity()))
+        print(json.dumps(entry_capacity()))
         return 0
     if args.command == 'stale':
         print(json.dumps(check_stale_prs(dry_run=args.dry_run)))
