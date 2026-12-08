@@ -322,7 +322,7 @@ def _file_patches(diff_text: str) -> dict[str, str]:
     return patches
 
 
-def _child_files(body: str | None) -> list[str]:
+def declared_split_files(body: str | None) -> list[str]:
     """A split child's ``## Files`` list, parsed here: the trusted review stage copies this module alone."""
     text = str(body or "")
     if "-factory-split-child-v1:" not in text.split("\n", 1)[0] or "\n## Files\n" not in text:
@@ -343,7 +343,7 @@ def pr_delivers_implementation(
     """
     if not is_implementation_issue(issue_body):
         return True, "explicit non-implementation issue type; documentation allowed"
-    candidates = substantive_changed_files(changed_files, _child_files(issue_body))
+    candidates = substantive_changed_files(changed_files, declared_split_files(issue_body))
     if not candidates:
         return False, "implementation issue has no changed production source files"
     if diff_text is None:
@@ -479,7 +479,7 @@ def complete_pr_diff(
     ]))
     records = [record for page in files for record in page]
     paths = [record["filename"] for record in records]
-    candidates = set(substantive_changed_files(paths, _child_files(issue_body)))
+    candidates = set(substantive_changed_files(paths, declared_split_files(issue_body)))
     patches: list[str] = []
     for record in records:
         path = record["filename"]

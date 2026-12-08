@@ -51,17 +51,24 @@ class PlanError(ValueError):
     """The record is not a usable split plan."""
 
 
+def valid_path(path: object) -> bool:
+    """Accept relative files/globs, never traversal or empty path segments."""
+    return (
+        isinstance(path, str)
+        and FILE_RE.fullmatch(path) is not None
+        and all(part not in {"", ".", ".."} for part in path.split("/"))
+    )
+
+
 def child_marker(parent: int, index: int) -> str:
     return f"<!-- {MARKER_PREFIX}-{CHILD_MARKER}:parent-{parent}:index-{index} -->"
 
 
 def declared_files(body: str | None) -> list[str]:
     """The ``## Files`` list of a split child that ``compose`` wrote; nothing for other issues."""
-    text = str(body or "")
-    if not is_child(text) or "\n## Files\n" not in text:
-        return []
-    section = text.split("\n## Files\n", 1)[1].split("\n## ", 1)[0].split("\nBlocked by:", 1)[0]
-    return re.findall(r"(?m)^- `([^`]+)`\s*$", section)
+    from factory_implementation_delivery import declared_split_files
+
+    return declared_split_files(body)
 
 
 def is_child(body: str | None) -> bool:
@@ -161,7 +168,7 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
         files = row.get("files")
         if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
             raise PlanError(f"child {position} needs 1 to {MAX_FILES} files")
-        if not all(isinstance(path, str) and FILE_RE.fullmatch(path) for path in files):
+        if not all(valid_path(path) for path in files):
             raise PlanError(f"child {position} names a file path the factory cannot accept")
         blocked = row.get("blocked_by", [])
         if not isinstance(blocked, list) or not all(
@@ -185,6 +192,9 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
         numbers = {blocker: PLACEHOLDER - blocker for blocker in child["blocked_by"]}
         body = compose(parent, index, child, numbers)
         check_body(body, set(numbers.values()), cap - 64)
+        # The delivery stage is the authority: do not let the model shadow its Files section.
+        if declared_files(body) != child["files"]:
+            raise PlanError(f"child {index} has an ambiguous Files contract")
     return {"parent": parent, "children": children, "order": order}
 
 
