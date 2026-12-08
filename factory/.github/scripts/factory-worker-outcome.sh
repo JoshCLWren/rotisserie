@@ -51,10 +51,12 @@ record_agent_failure_outcome() {
       :
     else
       # Missing trusted evidence must not promote raw tool output to a refusal.
-      echo "warning: provider error extraction unavailable; ignoring capacity claims" >&2
+      echo "warning: provider error extraction unavailable; ignoring provider and environment claims" >&2
       provider_log=""
     fi
   fi
+  # All log-based classifications require diagnostic evidence; raw agent text
+  # may contain examples of infrastructure, policy and provider failures.
   if grep -Eqi 'budget[ _]exhausted|api key budget (limit )?exceeded|payment required|HTTP[^0-9]*402|(monthly|daily|weekly|free) usage limit|reached your [a-z ]*usage limit|insufficient[ _](credits|balance|quota)|out of credits|add credits to keep going|please recharge|balance is too low|exceeded your current quota|quota[ _](exceeded|exhausted)|free-models-per-day|rate limit exceeded: free-models-per-day|add usage credits or subscribe|account (credits|balance) (depleted|exhausted)|(does|do)(n.t| not) have enough credits' <<< "$provider_log"; then
     record_terminal_outcome provider_quota "pinned provider/model account quota or budget is exhausted (agent exit ${status})"
   elif grep -Eqi '(^|[^0-9A-Za-z_])(429|413)([^0-9]|$)|too many requests|request too large|rate.?limit|\bquota\b|throttl|capacity[^\n]*(exceeded|exhausted|unavailable)|(exceeded|exhausted|unavailable)[^\n]*capacity|tokens per minute|\btpm\b' <<< "$provider_log"; then
@@ -66,13 +68,13 @@ record_agent_failure_outcome() {
     record_terminal_outcome model_retired_410 "pinned model has been permanently retired by the provider (agent exit ${status})"
   elif grep -Eqi 'model[^[:alnum:]]+(not found|unavailable|does not exist)|unknown model|invalid model|free tier users do not have access to this model|HTTP[^0-9]*404|404 Not Found|function id [^ ]+ version [^ ]+: specified function [^\n]*not found' <<< "$provider_log"; then
     record_terminal_outcome model_unavailable "pinned model became unavailable during execution (agent exit ${status})"
-  elif [[ -f "$log_file" ]] && grep -Eqi 'model[^\n]*(policy|guard)[^\n]*(blocked|rejected|denied)|model[^\n]*(blocked|rejected|denied)[^\n]*(policy|guard)' "$log_file"; then
+  elif grep -Eqi 'model.*(policy|guard).*(blocked|rejected|denied)|model.*(blocked|rejected|denied).*(policy|guard)' <<< "$provider_log"; then
     record_terminal_outcome model_policy_violation "pinned model was rejected by provider/model policy (agent exit ${status})"
-  elif [[ -f "$log_file" ]] && grep -Eqi 'checkout failed|dependency install failed|disk full|no space left|docker daemon|runner environment|tool installation failed' "$log_file"; then
+  elif grep -Eqi 'checkout failed|dependency install failed|disk full|no space left|docker daemon|runner environment|tool installation failed' <<< "$provider_log"; then
     record_terminal_outcome environment_failure "worker environment failed during assigned execution (agent exit ${status})"
   elif (( status == 137 || status == 143 )); then
     record_terminal_outcome provider_failure "pinned provider/model session timed out or was interrupted after smoke succeeded (agent exit ${status})"
-  elif [[ -f "$log_file" ]] && grep -Eqi 'provider[^\n]*(error|unavailable|failed)|service unavailable|bad gateway|gateway timeout|stream[^\n]*(timeout|readiness)|STREAM_READINESS_TIMEOUT|HTTP[^0-9]*(502|503|504)|ECONNRESET|ETIMEDOUT|connection reset|upstream[^\n]*(error|failed)' "$log_file"; then
+  elif grep -Eqi 'provider.*(error|unavailable|failed)|service unavailable|bad gateway|gateway timeout|stream.*(timeout|readiness)|STREAM_READINESS_TIMEOUT|HTTP[^0-9]*(502|503|504)|ECONNRESET|ETIMEDOUT|connection reset|upstream.*(error|failed)' <<< "$provider_log"; then
     record_terminal_outcome provider_failure "pinned provider/model execution failed after smoke succeeded (agent exit ${status})"
   else
     record_terminal_outcome unknown_failure "agent exited ${status} without enough evidence for a narrower failure class"
