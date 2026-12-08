@@ -13,10 +13,6 @@ on:
       # passes it keeps the store required, so the job fails closed.
       NEON_API_KEY:
         required: false
-      # Accepted but unused until every adopter caller stops passing it. The
-      # drain no longer requests CodeRabbit and needs no Jev key.
-      OPENROUTER_JEV_API_KEY:
-        required: false
       PR_REBASE_TOKEN:
         required: false
       FACTORY_READER_APP_ID:
