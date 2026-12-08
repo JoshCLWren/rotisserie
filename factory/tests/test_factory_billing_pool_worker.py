@@ -66,6 +66,8 @@ def _classify(tmp_path: Path, text: str, status: int = 1) -> str:
         ),
         ("insufficient balance or no resource package. please recharge", "provider_quota"),
         ("HTTP 429 Too Many Requests", "provider_throttle"),
+        ("! retrying (attempt 3): HTTP 429 Too Many Requests", "provider_throttle"),
+        ("! retrying (attempt 3): HTTP 429 Too Many Requests\n$ git status\ntests failed", "unknown_failure"),
         ("HTTP 401 Unauthorized: invalid api key", "unknown_failure"),
         ("HTTP 410 Gone", "model_retired_410"),
         ("Error: unknown model synthetic/paid", "model_unavailable"),

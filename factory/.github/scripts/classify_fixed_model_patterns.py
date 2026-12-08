@@ -204,8 +204,8 @@ def provider_error_evidence(log: str) -> str:
     return "\n".join(kept)
 
 
-def provider_retry_outcome(text: str) -> str | None:
-    """Throttle or quota when the session ended on an HTTP 429 retry.
+def terminal_provider_retry_message(text: str) -> str | None:
+    """Return the provider message when the session ended on an HTTP 429 retry.
 
     OpenCode retries a 429 and often recovers. Any model output after the
     last retry, before the worker's next own line, proves the retry succeeded.
@@ -220,11 +220,22 @@ def provider_retry_outcome(text: str) -> str | None:
             break
         if line and not _RETRY_TAIL.match(line):
             return None
-    return "provider_quota" if QUOTA_RE.search(retries[-1]["message"]) else "provider_throttle"
+    return retries[-1]["message"]
+
+
+def provider_retry_outcome(text: str) -> str | None:
+    """Classify an attested terminal provider retry, if any."""
+    message = terminal_provider_retry_message(text)
+    if message is None:
+        return None
+    return "provider_quota" if QUOTA_RE.search(message) else "provider_throttle"
 
 
 if __name__ == "__main__":
     with __import__("contextlib").suppress(ImportError):
         __import__("factory_crash").install()
     # Invoked from the staged trusted worker scripts, not the editable worktree.
-    print(provider_error_evidence(Path(sys.argv[1]).read_text(errors="replace")))
+    log = Path(sys.argv[1]).read_text(errors="replace")
+    print(provider_error_evidence(log))
+    if message := terminal_provider_retry_message(log):
+        print(message)
