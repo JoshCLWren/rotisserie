@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import factory_review_blockers
+
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / ".github/scripts/factory-semantic-verdict.sh"
 RECOVERY_HEAD = "a" * 40
@@ -44,6 +46,9 @@ def test_recovery_prompt_gives_the_exact_findings_schema(tmp_path: Path) -> None
     assert set(record) == {"head", "findings", "blockers"}
     assert record["head"] == RECOVERY_HEAD
     assert set(record["blockers"][0]) == {"reason", "body", "fix"}
+    assert record["blockers"][0]["reason"] in factory_review_blockers.REASONS
+    for reason in factory_review_blockers.REASONS:
+        assert reason in result.stdout
 
 
 def test_recovery_prompt_tolerates_a_missing_first_pass_log(tmp_path: Path) -> None:
