@@ -17,6 +17,7 @@ Factory health alerts: the signals that catch a stalled factory within one check
   factory state      baste turning says Slowing or Burning (not Slowing from loops alone)
   no review verdict  none in 90 minutes while PRs wait in review or ready
   no merge           none in 150 minutes while PRs wait in review or ready
+  startup failure    any workflow run that GitHub refused to start in 120 minutes
 
 Without --follow it prints the current alerts and exits 0 when there are none,
 or 4 when there are some. --follow N checks every N minutes (default 10) and
