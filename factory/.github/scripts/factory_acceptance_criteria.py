@@ -254,3 +254,25 @@ def deferred_note(body: str) -> str:
         "\n\nVerify after merge (does not block approval; the issue stays open"
         f" until each box is checked):\n{lines}"
     )
+
+
+CHANGED_PATH_LIMIT = 150
+
+
+def changed_files_block(changed_paths: Iterable[str]) -> str:
+    """The exact PR file list a criterion's ``file`` must come from."""
+    paths = sorted({path for path in changed_paths if isinstance(path, str) and path.strip()})
+    if not paths:
+        return ""
+    shown = paths[:CHANGED_PATH_LIMIT]
+    more = len(paths) - len(shown)
+    tail = f"(and {more} more changed files not listed)\n" if more > 0 else ""
+    return (
+        "FILE CITATION RULE: each passing criterion's `file` must be ONE path"
+        " copied exactly from CHANGED FILES below (or several separated by"
+        " commas, optionally with a :line suffix). Issue or docs files the PR"
+        " does not change, commit SHAs, URLs, and phrases such as `all slice"
+        " files` are rejected by the gate. Pick the changed file that best"
+        " implements that criterion.\n"
+        "CHANGED FILES (this PR's exact diff):\n" + "\n".join(shown) + "\n" + tail
+    )

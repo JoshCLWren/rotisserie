@@ -12,6 +12,8 @@ from typing import Any
 # Callers load this module by file path, so its directory may not be on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from factory_acceptance_criteria import (  # noqa: E402, F401
+    CHANGED_PATH_LIMIT,
+    changed_files_block,
     BULLET,
     CONTEXT_HEADINGS,
     HEADING,
@@ -285,28 +287,6 @@ def owner_exempt(pr: Mapping[str, Any], repo: str) -> bool:
     branch, body = str(pr.get("headRefName") or ""), str(pr.get("body") or "")
     is_owner = bool(login) and login.lower() == repo.split("/")[0].lower()
     return is_owner and linked_issue(branch, body) is None
-
-
-CHANGED_PATH_LIMIT = 150
-
-
-def changed_files_block(changed_paths: Iterable[str]) -> str:
-    """The exact PR file list a criterion's ``file`` must come from."""
-    paths = sorted({path for path in changed_paths if isinstance(path, str) and path.strip()})
-    if not paths:
-        return ""
-    shown = paths[:CHANGED_PATH_LIMIT]
-    more = len(paths) - len(shown)
-    tail = f"(and {more} more changed files not listed)\n" if more > 0 else ""
-    return (
-        "FILE CITATION RULE: each passing criterion's `file` must be ONE path"
-        " copied exactly from CHANGED FILES below (or several separated by"
-        " commas, optionally with a :line suffix). Issue or docs files the PR"
-        " does not change, commit SHAs, URLs, and phrases such as `all slice"
-        " files` are rejected by the gate. Pick the changed file that best"
-        " implements that criterion.\n"
-        "CHANGED FILES (this PR's exact diff):\n" + "\n".join(shown) + "\n" + tail
-    )
 
 
 def mission(
