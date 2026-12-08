@@ -970,7 +970,7 @@ recovery_status=0
 # its own branch here. A missing fork verdict is released for re-dispatch.
 if [[ -z "$verdict" ]] && [[ "$SOURCE" != 'kilo-auto' ]] \
   && [[ "${FACTORY_FORK_STATIC_REVIEW:-0}" != 1 ]] \
-  && factory_review_deserves_verdict_recovery "$line_review_verdict" "$sanitized_review_log"; then
+  && factory_review_deserves_verdict_recovery "$line_review_verdict" "$sanitized_review_log" "$NUMBER" "$EXPECTED_HEAD"; then
   recovery_attempted=1
   recovery_log="/tmp/opencode-factory-${WORKER}-verdict-recovery.log"
   # Recovery is records-only over the first pass's output (no second review),

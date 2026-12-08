@@ -21,7 +21,12 @@ import factory_review_findings as findings  # noqa: E402
 
 LINE_VERDICTS = frozenset({findings.APPROVE, findings.REPAIR, findings.REJECT})
 FAILURE_STATUSES = frozenset(
-    {"review-findings-missing", "review-diff-unavailable", "review-findings-post-failed"}
+    {
+        "review-findings-missing",
+        "review-diff-unavailable",
+        "review-findings-post-failed",
+        "review-findings-dropped-blocking",
+    }
 )
 THREADS = (
     "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
@@ -142,6 +147,17 @@ def run(
     decided = findings.decide(review, rejects=verdict == findings.REJECT)
     if verdict == findings.REPAIR:
         decided = findings.stricter(findings.REPAIR, decided)
+    if decided == findings.FAILED:
+        # Blocking content was dropped with no explanation: never post an outcome
+        # with a blank status, and never approve.
+        return Outcome(
+            findings.FAILED,
+            review=review,
+            status="review-findings-dropped-blocking",
+            note="Review run failed: blocking content was dropped as unparseable or "
+            f"unexplained ({'; '.join(f'{d.location}: {d.reason}' for d in review.dropped if d.blocking)[:300]}). "
+            "The head returns to review.",
+        )
     try:
         stale = superseded(ctl, pr=pr, head=head, verdict=decided)
         problem = post(ctl, pr=pr, head=head, reviewer=worker, verdict=decided, review=review)

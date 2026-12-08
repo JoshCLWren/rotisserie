@@ -65,10 +65,10 @@ def test_blocker_path_is_optional_context_not_a_line_anchor() -> None:
     assert findings.decide(reviewed) == findings.REPAIR
 
 
-def test_empty_blocker_path_is_dropped() -> None:
+def test_empty_blocker_path_is_kept_without_the_path() -> None:
     reviewed = check_blockers(blocked_record(blocker(path="")))
-    assert reviewed.blockers == ()
-    assert [drop.reason for drop in reviewed.dropped] == ["path must be a non-empty string"]
+    assert [item.path for item in reviewed.blockers] == [None]
+    assert findings.decide(reviewed) == findings.REPAIR
 
 
 def test_blocker_with_a_changed_path_is_valid() -> None:

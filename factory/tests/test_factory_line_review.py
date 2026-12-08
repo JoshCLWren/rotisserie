@@ -76,11 +76,8 @@ def test_finding_off_the_head_diff_is_dropped_and_counted(
     assert review.valid == ()
     assert [drop.reason for drop in review.dropped] == [reason]
     # A dropped blocking claim never approves: explained -> kept as a blocker
-    # (repair), unexplained -> fail closed. Only non-blocking drops approve.
-    expected = {
-        "severity must be blocking or non-blocking": findings.APPROVE,
-        "no explanation": findings.FAILED,
-    }.get(reason, findings.REPAIR)
+    # (repair), unexplained -> fail closed. An unknown severity counts as blocking.
+    expected = findings.FAILED if reason == "no explanation" else findings.REPAIR
     assert findings.decide(review) == expected
 
 
@@ -335,6 +332,18 @@ def test_replay_of_5674_empty_verdict_is_a_failed_run(monkeypatch: MonkeyPatch) 
     assert github.posted == []
 
 
+def test_unexplained_dropped_blocking_content_is_a_named_failed_run(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    github = FakeGitHub()
+    module, transitions, posted = wire(monkeypatch, record(item(11, body="", fix="")), github)
+    result = review(module, "approve")
+    assert result["status"] == "review-findings-dropped-blocking"
+    assert all(row.get("pr_stage") != "factory:ready" for row in transitions)
+    assert github.posted == []
+    assert posted[-1]["verdict"] != "approve"
+
+
 @pytest.mark.parametrize(
     ("github", "status"),
     [
@@ -487,3 +496,16 @@ def test_review_stage_mission_delivers_the_contract(tmp_path: Path, stage: str, 
     assert result.returncode == 0, result.stderr
     assert (findings.PREFIX in result.stdout and REVIEWED_HEAD in result.stdout) is delivered
     assert "CONTRACT UNAVAILABLE" not in result.stdout
+
+
+def test_recovery_is_skipped_when_a_parsed_record_decided_failed(tmp_path: Path) -> None:
+    log = tmp_path / "review.log"
+    call = f"factory_review_deserves_verdict_recovery '' {log} 7 {REVIEWED_HEAD}"
+    log.write_text(record(item(11, body="", fix="")) + "\nFACTORY_GATE_READY\n")
+    assert run_shell(call, tmp_path, FILES).returncode == 1
+    # No parseable record is still the case recovery exists to repair.
+    log.write_text("no record\nFACTORY_GATE_READY\n")
+    assert run_shell(call, tmp_path, FILES).returncode == 0
+    # A parsed record that decided repair/approve is not blocked by this gate.
+    log.write_text(record(item(11)) + "\nFACTORY_GATE_BLOCKED\n")
+    assert run_shell(call.replace("''", "repair", 1), tmp_path, FILES).returncode == 0

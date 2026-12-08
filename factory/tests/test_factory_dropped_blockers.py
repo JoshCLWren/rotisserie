@@ -111,8 +111,64 @@ def test_review_record_append_is_atomic_rename(tmp_path: Any) -> None:
 
 
 @pytest.mark.parametrize("recovery", [f"{CLEAN}\nFACTORY_GATE_BLOCKED\n", "FACTORY_GATE_BLOCKED\n"])
-def test_blocked_marker_with_empty_findings_never_approves(tmp_path: Any, recovery: str) -> None:
+def test_recovery_blocked_with_empty_findings_changes_nothing(tmp_path: Any, recovery: str) -> None:
     primary = f"first pass\n{READY}\n"
     result, after = recover(tmp_path, primary, recovery)
-    assert result.stdout.strip() != "approve"
-    assert findings.decide(check(after)) != findings.REJECT or result.returncode == 0
+    assert result.returncode != 0
+    assert result.stdout.strip() == ""
+    assert after == primary
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name.startswith("primary.log.")]
+    leftovers += [p.name for p in tmp_path.iterdir() if ".recovery." in p.name]
+    assert leftovers == []
+
+
+@pytest.mark.parametrize("severity", ["critical", "Blocking", "major", None])
+def test_unknown_severity_with_explanation_repairs(severity: object) -> None:
+    reviewed = check(record(item(1, severity=severity)))
+    assert findings.decide(reviewed) == findings.REPAIR
+    assert [b.reason for b in reviewed.blockers] == ["other"]
+
+
+@pytest.mark.parametrize("severity", ["critical", "Blocking"])
+def test_unknown_severity_without_explanation_fails_closed(severity: str) -> None:
+    reviewed = check(record(item(1, severity=severity, body="", fix="")))
+    assert findings.decide(reviewed) == findings.FAILED
+
+
+def test_bare_string_finding_fails_closed() -> None:
+    reviewed = check(record("this PR is broken"))
+    assert reviewed.dropped
+    assert findings.decide(reviewed) == findings.FAILED
+
+
+@pytest.mark.parametrize("path", ["", 7, ["a"]])
+def test_blocker_with_unusable_path_is_kept_without_it(path: object) -> None:
+    reviewed = check(record(blockers=[{"reason": "other", "body": "needs work", "path": path}]))
+    assert [(b.reason, b.path) for b in reviewed.blockers] == [("other", None)]
+    assert findings.decide(reviewed) == findings.REPAIR
+
+
+def test_acceptance_report_append_is_atomic_rename(tmp_path: Any) -> None:
+    """The acceptance append goes through a same-dir temp file renamed into place."""
+    import json
+    import subprocess
+
+    from tests.test_factory_ready_recovery import HELPER, ROOT, SCRIPTS
+    from tests.test_factory_semantic_verdict import RECOVERY_HEAD, recovery_report
+
+    primary, recovery = tmp_path / "primary.log", tmp_path / "recovery.log"
+    primary.write_text("first pass\n", encoding="utf-8")
+    recovery.write_text(
+        "FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report()) + "\nFACTORY_GATE_READY\n",
+        encoding="utf-8",
+    )
+    inode = primary.stat().st_ino
+    call = (
+        f"source {HELPER!s}; factory_append_recovered_acceptance_report {primary} {recovery} "
+        f"{SCRIPTS}/factory_issue_acceptance.py {RECOVERY_HEAD}"
+    )
+    result = subprocess.run(["bash", "-c", call], cwd=ROOT, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert primary.read_text().count("FACTORY_ACCEPTANCE_V1=") == 1
+    assert primary.stat().st_ino != inode
+    assert [p.name for p in tmp_path.iterdir() if ".write." in p.name] == []

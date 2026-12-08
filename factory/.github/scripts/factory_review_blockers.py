@@ -81,22 +81,23 @@ def parse(items: Sequence[object]) -> tuple[list[Blocker], list[tuple[str, str]]
             dropped.append((where, "no explanation"))
             continue
         path = item.get("path")
-        if path is not None and (not isinstance(path, str) or not path):
-            dropped.append((where, "path must be a non-empty string"))
-            continue
+        # An unusable path loses only its location, never the explained blocker.
+        path = path if isinstance(path, str) and path else None
         blocker = Blocker(
             reason=reason,
             body=clean(body_text or fix_text),
             fix=clean(fix_text),
-            path=path if isinstance(path, str) else None,
+            path=path,
         )
         if blocker not in valid:
             valid.append(blocker)
     return valid, dropped
 
 
-def from_finding(item: Mapping[str, Any]) -> Blocker | None:
+def from_finding(item: object) -> Blocker | None:
     """An un-anchorable blocking line finding kept as a non-line blocker, or None."""
+    if not isinstance(item, Mapping):
+        return None
     path = item.get("path")
     explained = {"body": item.get("body"), "fix": item.get("fix"), "reason": "other"}
     parsed, _ = parse([{**explained, "path": path if isinstance(path, str) and path else None}])

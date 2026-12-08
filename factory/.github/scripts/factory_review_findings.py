@@ -4,7 +4,9 @@
 The owner's rule (2026-11-25): a review is its findings. The reviewer prints one
 ``FACTORY_REVIEW_FINDINGS_V1=`` record. Each finding names a path and a line (or
 range) on the right side of the PR's exact-head diff, a severity and the fix.
-Findings outside the diff are dropped and counted. Zero valid blocking findings
+A blocking finding outside the diff is not dropped: it becomes a blocker that
+requires repair (problems in code the PR does not change must be marked
+non-blocking). Zero blocking findings and blockers
 approves; one or more requests changes; no parseable record is a failed run.
 Nothing here reads the network.
 """
@@ -266,7 +268,8 @@ def validate(record: Record | None, error: str, files: Iterable[Mapping[str, Any
     dropped: list[Dropped] = []
     converted_blockers: list[review_blockers.Blocker] = []
     for number, item in enumerate(record.items, start=1):
-        claims = isinstance(item, Mapping) and item.get("severity") == BLOCKING
+        # Fail closed: only an explicit non-blocking severity is advice.
+        claims = not isinstance(item, Mapping) or item.get("severity") != NON_BLOCKING
         if number > MAX_FINDINGS:
             dropped.append(Dropped(number, "?", f"more than {MAX_FINDINGS} findings", claims))
             continue
@@ -460,8 +463,9 @@ def mission(head: str) -> str:
         "severity is blocking (must change before merge) or non-blocking (advice). "
         "Use an empty findings list when nothing blocks. The factory decides the verdict from "
         "these findings and blockers alone: zero blocking findings and zero blockers "
-        "approves, any blocking finding or blocker requests changes, and findings off the "
-        "diff are dropped. A missing or malformed record fails this review run. "
+        "approves, any blocking finding or blocker requests changes, and a blocking finding "
+        "off the diff becomes a blocker that requires repair, so mark problems in code this PR "
+        "does not change as non-blocking. A missing or malformed record fails this review run. "
         + review_blockers.mission()
     )
 
