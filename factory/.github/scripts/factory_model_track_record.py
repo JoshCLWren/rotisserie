@@ -18,7 +18,11 @@ Rule, per provider, over the models that are already eligible:
   models get tried.
 * A model with ``PROVEN_BAD_TRIALS`` or more trials and a success rate under
   ``PROVEN_BAD_RATE`` is proven bad and is skipped for that action. The rule
-  is absolute: a provider with few models does not lift a bad one. When every
+  is absolute: a provider with few models does not lift a bad one. So is a
+  model with ``NEVER_RAN_TRIALS`` or more trials, no completed run in the window
+  and only failures in ``NEVER_RAN_FAILURES``: it never started a coding session
+  (NVIDIA lists translation, PII and small chat models beside coding ones; each
+  burned 3-6 runs a week before the ten-trial rule caught it). When every
   eligible model is proven bad, the pick fails so the caller moves on to
   another provider. An owner-pinned provider (``REQUESTED_PROVIDER``) keeps
   every model, because the owner asked for that provider.
@@ -66,6 +70,8 @@ PRIOR_TRIALS = 2.0
 EVIDENCE_CAP = 50
 PROVEN_BAD_TRIALS = 10
 PROVEN_BAD_RATE = 0.05
+NEVER_RAN_TRIALS = 4
+NEVER_RAN_FAILURES = frozenset({"unknown_failure", "model_unavailable"})
 DRAWS = 400
 MAX_AGE_SECONDS = 2 * 24 * 3600
 NON_MODEL_FAILURES = frozenset(
@@ -89,9 +95,13 @@ class Record:
     successes: int
     trials: int
     basis: str
+    # Trials over every action when none of them ever started a session, else 0.
+    never_ran: int = 0
 
     @property
     def proven_bad(self) -> bool:
+        if self.never_ran >= NEVER_RAN_TRIALS:
+            return True
         return self.trials >= PROVEN_BAD_TRIALS and self.successes < PROVEN_BAD_RATE * self.trials
 
 
@@ -154,6 +164,15 @@ def _trial(window: Mapping[str, Any], kind: str) -> tuple[int, int]:
     return min(success, trials), trials
 
 
+def _never_ran(window: Mapping[str, Any]) -> int:
+    """All-action trials when none completed and every failure preceded the model run."""
+    failures = window.get("failures")
+    if window.get("completed") or not isinstance(failures, Mapping):
+        return 0
+    counted = {k: v for k, v in failures.items() if k not in NON_MODEL_FAILURES and isinstance(v, int) and v > 0}
+    return sum(counted.values()) if counted and set(counted) <= NEVER_RAN_FAILURES else 0
+
+
 def _fresh(stats: Mapping[str, Any], now: datetime) -> bool:
     stamp = stats.get("counts_generated_at") or stats.get("generated_at")
     if not isinstance(stamp, str):
@@ -185,16 +204,17 @@ def parse(stats: object, kind: str, now: datetime) -> dict[tuple[str, str], Reco
             or not isinstance(window, Mapping)
         ):
             continue
+        never_ran = _never_ran(window)
         kinds = window.get("kinds")
         same = kinds.get(kind) if kind and isinstance(kinds, Mapping) else None
         if isinstance(same, Mapping):
             successes, trials = _trial(same, kind)
             if trials >= MIN_TRIALS:
-                found[(source, model)] = Record(successes, trials, kind)
+                found[(source, model)] = Record(successes, trials, kind, never_ran)
                 continue
         successes, trials = _trial(window, kind)
         if trials:
-            found[(source, model)] = Record(successes, trials, "all")
+            found[(source, model)] = Record(successes, trials, "all", never_ran)
     return found
 
 

@@ -246,9 +246,9 @@ class ModelToolTests(unittest.TestCase):
                   exit 0
                 fi
                 if [[ "$model" == "provider/active" ]]; then
-                  for _ in 1 2 3 4; do
-                    printf '{"type":"progress"}\n'
-                    sleep 0.6
+                  for sweep in 1 2 3 4; do  # talk until the watchdog deletes 4 stale sentinels
+                    touch -d @0 "$SCOUT_HB_DIR/sentinel-$sweep.hb"
+                    while [[ -e "$SCOUT_HB_DIR/sentinel-$sweep.hb" ]]; do printf '{"type":"progress"}\n'; sleep 0.1; done
                   done
                   printf '{"type":"tool_use","part":{"tool":"bash","state":{"status":"completed","output":"TOOL_OK_1234"}}}\n'
                   exit 0
@@ -342,8 +342,8 @@ class ModelToolTests(unittest.TestCase):
 
     def test_active_probe_is_not_killed_by_silence_timeout(self) -> None:
         """Allow a probe that emits progress to outlive the silence timeout."""
-        _, env = self.install_fake_opencode()
         state = self.root / "state"
+        env = {**self.install_fake_opencode()[1], "SCOUT_HB_DIR": str(state / "scout-heartbeats")}
 
         result = self.run_command(
             str(self.scripts / "opencode-model-scout.sh"),
@@ -352,11 +352,11 @@ class ModelToolTests(unittest.TestCase):
             "--parallel",
             "1",
             "--timeout",
-            "1",
+            "2",
             "--state-dir",
             str(state),
             env=env,
-            timeout=8,
+            timeout=30,
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)

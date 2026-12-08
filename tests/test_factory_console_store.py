@@ -122,6 +122,15 @@ def test_decrypt_with_the_wrong_key_leaves_no_file(tmp_path: Path) -> None:
     assert not out.exists()
 
 
+def test_decrypt_rejects_output_that_is_not_sqlite(tmp_path: Path) -> None:
+    """A wrong key passes CBC padding about 1 time in 256: openssl exits 0 with garbage."""
+    encrypted = _encrypt(b"\x8f\x02not a database", tmp_path, "s3cret")
+    out = tmp_path / "backup.sqlite"
+    with pytest.raises(bridge.BridgeError, match="FACTORY_EXPORT_KEY"):
+        store.decrypt(encrypted, out, "s3cret")
+    assert not out.exists()
+
+
 def test_download_needs_the_export_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("FACTORY_EXPORT_KEY", raising=False)
     with pytest.raises(bridge.BridgeError, match="FACTORY_EXPORT_KEY"):

@@ -417,3 +417,42 @@ def test_an_owner_pinned_provider_keeps_its_proven_bad_models(
     monkeypatch.setenv(track.PINNED_ENV, SOURCE)
     chosen = select(SOURCE, "7", catalog("lab/free", "lab/other"), rotation=1)
     assert chosen["model"] in {"lab/free", "lab/other"}
+
+
+def never_ran(failed: int, **failures: int) -> dict:
+    counts = window(0, failed)
+    counts["failures"] = failures or {"unknown_failure": failed}
+    return counts
+
+
+def test_a_model_that_never_started_a_session_is_skipped_after_four_trials(history) -> None:
+    """NVIDIA's riva-translate / gliner2-pii / gemma-3-4b each burned runs a week."""
+    history({"lab/translate": never_ran(4), "lab/pii": never_ran(5, model_unavailable=2, unknown_failure=3)})
+    found = picks(("lab/translate", "lab/pii", NEW), runs=300)
+    assert set(found) == {NEW}
+
+
+def test_three_never_ran_trials_still_explore(history) -> None:
+    history({"lab/translate": never_ran(3)})
+    assert picks(("lab/translate", NEW), runs=300)["lab/translate"] > 0
+
+
+def test_never_ran_trials_count_across_action_kinds(history) -> None:
+    """fastino/gliner2-pii: 6 pre-session failures, only 3 of them reviews."""
+    counts = never_ran(6)
+    counts["kinds"] = {"review": never_ran(3), "implement": never_ran(3)}
+    history({"lab/pii": counts}, kind="review")
+    assert set(picks(("lab/pii", NEW), runs=300)) == {NEW}
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [
+        window(1, 6),  # it has completed a run
+        never_ran(6, unknown_failure=5, work_failure=1),  # it ran and did the work badly
+        never_ran(6, provider_throttle=6),  # the provider, not the model
+    ],
+)
+def test_only_pure_pre_session_failures_bench_a_model_early(history, counts: dict) -> None:
+    history({"lab/model": counts})
+    assert picks(("lab/model", NEW), runs=300)["lab/model"] > 0
