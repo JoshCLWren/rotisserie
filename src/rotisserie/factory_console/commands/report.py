@@ -26,7 +26,7 @@ from rotisserie.factory_console.github import (
     string,
     timestamp,
 )
-from rotisserie.factory_console.service import reliability
+from rotisserie.factory_console.service import live_health, reliability
 from rotisserie.factory_console.service import report as shared
 from rotisserie.factory_console.service.failures import runs_since
 from rotisserie.factory_console.tracker import (
@@ -205,6 +205,9 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
         )
         return Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], {})
     generated = timestamp(stats, "generated_at")
+    current = live_health.read_current(context.github, context.clock)
+    now = context.clock.now()
+    observed = timestamp(current, "generated_at") if current is not None else None
     window = arguments.window
     words = {"24h": "last 24 hours", "7d": "last 7 days"}[window]
     console.heading(f"Reliability, {words}")
@@ -218,6 +221,11 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
     )
     console.line()
     console.line(console.bold("Models"))
+    console.note(
+        f"Current cooldown evidence observed {since(observed, now)} ago"
+        if observed is not None
+        else "Current health unavailable; historical counts are not live health."
+    )
     rows = []
     models = []
     for entry in items(stats, "models"):
@@ -226,8 +234,8 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
             continue
         counts = _window(entry, window)
         runs = _count(counts, "runs")
-        health = obj(entry.get("health"))
-        status = reliability.health_status(health, context.clock.now())
+        health, kept_hot = live_health.model_health(current, source, string(entry, "model"), now)
+        status = reliability.health_status(health, now)
         if not runs and status not in ("paused", "retired"):
             continue
         failures = obj(counts.get("failures"))
@@ -247,8 +255,8 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
                 str(_count(counts, "failed")),
                 OUTCOME_WORDS.get(top, top.replace("_", " ")),
                 ", ".join(f"{kind} {done}/{runs}" for kind, done, runs in by_action),
-                _health_word(health, context.clock.now())
-                + (", kept hot" if entry.get("kept_hot") else ""),
+                (_health_word(health, now) or "unavailable")
+                + (", kept hot" if kept_hot else ""),
             ]
         )
         models.append(
@@ -260,7 +268,7 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
                 "failed": _count(counts, "failed"),
                 "top_failure": top or None,
                 "health": status or None,
-                "kept_hot": bool(entry.get("kept_hot")),
+                "kept_hot": kept_hot,
                 "by_action": [
                     {"action": kind, "succeeded": done, "runs": runs}
                     for kind, done, runs in by_action
@@ -281,5 +289,7 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
             "window": window,
             "generated_at": generated.isoformat() if generated else None,
             "models": models,
+            "health_source": "live" if current is not None else "unavailable",
+            "health_observed_at": observed.isoformat() if observed else None,
         },
     )

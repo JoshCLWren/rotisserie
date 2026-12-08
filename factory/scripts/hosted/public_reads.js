@@ -141,11 +141,11 @@ function asFindings(s) {
 }
 function reliability(stats, window) {
   if (window !== "7d" && window !== "24h") throw Error("Invalid reliability window.");
-  return {models: stats.models.map(x => {
+  return {generated_at: stats.generated_at, health_source: "unavailable", models: stats.models.map(x => {
     const w = (x.windows || {})[window] || {};
     const fail = Object.entries(w.failures || {}).sort((a, b) => b[1] - a[1])[0];
     return {
-      model: x.model, health: x.health?.status || "unverified",
+      model: x.model, health: "unknown",
       runs: w.runs || 0, delivered: w.delivered || 0,
       failed: w.failed || 0, top_failure: fail ? fail[0] : ""
     };

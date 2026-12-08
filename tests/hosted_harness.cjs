@@ -38,7 +38,7 @@ function environment(service) {
         return json(200, {generated_at: new Date().toISOString(), workers: []});
       }
       return json(200, {
-        models: [{source: "opencode-free", model: "old-model", windows: {}}],
+        models: [{source: "opencode-free", model: "old-model", health: {status: "cooling"}, windows: {"7d": {runs: 1}}}],
         db_usage: {status: "warn", label: "not in use yet", reasons: ["rows_read projected at 80%"]}
       });
     }
@@ -143,6 +143,7 @@ function answer(read) {
       {model: "off-model", offered: true, disabled: true}, {model: "gone", offered: false},
       {model: "cold-model", offered: true, excluded: "the worker excludes it right now (cooldown or backoff)"}]};
   }
+  if (read.name === "stats") return {exit_code: 0, health_source: "live", models: [{model: "old-model", health: "no active cooldown"}]};
   if (read.name === "leases") return {exit_code: 0, source: "neon", rows: [{target: "pr:4"}]};
   return {exit_code: 0, ready: [], issues: [{issue: 7}]};
 }
@@ -161,6 +162,7 @@ async function main() {
   out.signedOutModels = await settle(request("/api/models?provider=opencode-go"));
   out.signedOutWrite = await settle(request("/api/command", {operation: "unstick"}));
   out.signedOutDbUsage = await settle(request("/api/db-usage"));
+  out.signedOutStats = await settle(request("/api/stats"));
   out.signedOutDoctor = await settle(request("/api/doctor"));
   out.signedOutIdentity = env.elements["github-identity"].textContent;
   out.signedOutViewer = env.context.window.hostedViewer();
@@ -191,6 +193,7 @@ async function main() {
   out.estimateDone = await settle(hosted("/api/estimate?target=issue%3A5&run=77"));
   out.estimateReadRuns = service.dispatched.length - before;
   out.unknownOperation = await settle(hosted("/api/command", {operation: "shell"}));
+  out.signedInStats = await settle(hosted("/api/stats"));
 
   service = fakeService();
   env = environment(service);

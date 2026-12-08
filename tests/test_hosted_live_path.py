@@ -202,3 +202,13 @@ def test_a_legacy_shell_reload_lands_inside_a_comment() -> None:
     assert shell.rindex("<!--", 0, meta) > shell.rfind("-->", 0, meta)
     assert shell.index("-->", meta) < shell.index("<meta", shell.index("-->", meta))
     assert page.count("</head>") == 2
+
+
+def test_stats_use_live_health_only_for_signed_in_viewers(results: dict[str, Any]) -> None:
+    public = results["signedOutStats"]["value"]
+    assert public["health_source"] == "unavailable"
+    assert public["models"][0]["health"] == "unknown"
+    live = results["signedInStats"]["value"]
+    assert live["health_source"] == "live"
+    assert live["models"][0]["health"] == "no active cooldown"
+    assert live["_source"]["kind"] == "live"
