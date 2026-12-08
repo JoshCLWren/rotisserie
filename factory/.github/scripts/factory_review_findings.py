@@ -4,8 +4,9 @@
 The owner's rule (2026-11-25): a review is its findings. The reviewer prints one
 ``FACTORY_REVIEW_FINDINGS_V1=`` record. Each finding names a path and a line (or
 range) on the right side of the PR's exact-head diff, a severity and the fix.
-Findings outside the diff are dropped and counted. Zero valid blocking findings
-approves; one or more requests changes; no parseable record is a failed run.
+A blocking finding outside the diff is not dropped: it becomes a blocker that
+requires repair (mark problems in unchanged code non-blocking). Zero blocking
+findings and blockers approves; any requests changes; no record is a failed run.
 Nothing here reads the network.
 """
 
@@ -95,6 +96,7 @@ class Dropped:
     index: int
     location: str
     reason: str
+    blocking: bool = False  # claimed blocking and nothing replaced it
 
 
 @dataclass(frozen=True)
@@ -263,24 +265,30 @@ def validate(record: Record | None, error: str, files: Iterable[Mapping[str, Any
     index = diff_index(files)
     valid: list[Finding] = []
     dropped: list[Dropped] = []
+    converted_blockers: list[review_blockers.Blocker] = []
     for number, item in enumerate(record.items, start=1):
+        claims = not isinstance(item, Mapping) or item.get("severity") != NON_BLOCKING
         if number > MAX_FINDINGS:
-            dropped.append(Dropped(number, "?", f"more than {MAX_FINDINGS} findings"))
+            dropped.append(Dropped(number, "?", f"more than {MAX_FINDINGS} findings", claims))
             continue
         finding, where, reason = _finding(item, index)
         if finding is None:
-            dropped.append(Dropped(number, where, reason))
+            # Blocking intent never vanishes: keep an explained one as a non-line blocker.
+            converted = claims and review_blockers.from_finding(item)
+            if converted:
+                converted_blockers.append(converted)
+            dropped.append(Dropped(number, where, reason, bool(claims and not converted)))
         elif finding not in valid:
             valid.append(finding)
     valid_blockers, blocker_drops = review_blockers.parse(record.blockers)
     dropped += [
-        Dropped(len(record.items) + number, where, reason)
+        Dropped(len(record.items) + number, where, reason, True)
         for number, (where, reason) in enumerate(blocker_drops, start=1)
     ]
     return Review(
         parsed=True,
         valid=tuple(valid),
-        blockers=tuple(valid_blockers),
+        blockers=tuple(dict.fromkeys([*valid_blockers, *converted_blockers])),
         dropped=tuple(dropped),
     )
 
@@ -289,9 +297,10 @@ def decide(review: Review, *, rejects: bool = False) -> str:
     """The mechanical verdict. The reviewer's own approve or reject prose never decides."""
     if not review.parsed:
         return FAILED
-    if not review.blocking and not review.blockers:
-        return APPROVE
-    return REJECT if rejects else REPAIR
+    if review.blocking or review.blockers:
+        return REJECT if rejects else REPAIR
+    # Dropped blocking content must never read as nothing to fix.
+    return FAILED if any(item.blocking for item in review.dropped) else APPROVE
 
 
 def stricter(first: str, second: str) -> str:
@@ -452,8 +461,9 @@ def mission(head: str) -> str:
         "severity is blocking (must change before merge) or non-blocking (advice). "
         "Use an empty findings list when nothing blocks. The factory decides the verdict from "
         "these findings and blockers alone: zero blocking findings and zero blockers "
-        "approves, any blocking finding or blocker requests changes, and findings off the "
-        "diff are dropped. A missing or malformed record fails this review run. "
+        "approves, any blocking finding or blocker requests changes, and a blocking finding "
+        "off the diff becomes a blocker that requires repair, so mark problems in code this PR "
+        "does not change as non-blocking. A missing or malformed record fails this review run. "
         + review_blockers.mission()
     )
 

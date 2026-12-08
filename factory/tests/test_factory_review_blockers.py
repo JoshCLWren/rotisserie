@@ -65,10 +65,10 @@ def test_blocker_path_is_optional_context_not_a_line_anchor() -> None:
     assert findings.decide(reviewed) == findings.REPAIR
 
 
-def test_empty_blocker_path_is_dropped() -> None:
+def test_empty_blocker_path_is_kept_without_the_path() -> None:
     reviewed = check_blockers(blocked_record(blocker(path="")))
-    assert reviewed.blockers == ()
-    assert [drop.reason for drop in reviewed.dropped] == ["path must be a non-empty string"]
+    assert [item.path for item in reviewed.blockers] == [None]
+    assert findings.decide(reviewed) == findings.REPAIR
 
 
 def test_blocker_with_a_changed_path_is_valid() -> None:
@@ -77,10 +77,11 @@ def test_blocker_with_a_changed_path_is_valid() -> None:
 
 
 @pytest.mark.parametrize("reason", [None, 42, ["scope-mismatch"]])
-def test_non_string_blocker_reason_is_dropped(reason: object) -> None:
+def test_non_string_blocker_reason_with_explanation_is_other(reason: object) -> None:
+    """Was fail-open: the explained blocker was dropped and the record decided approve."""
     reviewed = check_blockers(blocked_record(blocker(reason=reason)))
-    assert reviewed.blockers == ()
-    assert reviewed.dropped
+    assert [item.reason for item in reviewed.blockers] == ["other"]
+    assert findings.decide(reviewed) == findings.REPAIR
 
 
 def test_free_text_blocker_reason_still_requests_changes() -> None:

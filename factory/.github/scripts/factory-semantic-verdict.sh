@@ -124,8 +124,25 @@ factory_has_acceptance_report() {
   local review_log="$1" acceptance_script="$2" mission_text="${3:-}"
   python3 - "$review_log" "$acceptance_script" "$mission_text" <<'PY'
 import importlib.util
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+
+def atomic_write(path: Path, content: str) -> None:
+    """Same-directory temp file, fsync, then rename, keeping the mode."""
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".write.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+            tmp.write(content)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.chmod(tmp_name, path.stat().st_mode & 0o7777)
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 spec = importlib.util.spec_from_file_location("factory_issue_acceptance", sys.argv[2])
 if spec is None or spec.loader is None:
@@ -143,7 +160,7 @@ if sys.argv[3]:
     report = policy.normalize_report(report, sys.argv[3])
     if not policy.report_matches_mission(report, sys.argv[3]):
         raise SystemExit(1)
-    log_path.write_text(policy.replace_report_line(text, report), encoding="utf-8")
+    atomic_write(log_path, policy.replace_report_line(text, report))
 PY
 }
 
@@ -153,8 +170,25 @@ factory_append_recovered_acceptance_report() {
   python3 - "$primary_log" "$recovery_log" "$acceptance_script" "$expected_head" "$mission_text" <<'PY'
 import importlib.util
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+
+def atomic_write(path: Path, content: str) -> None:
+    """Same-directory temp file, fsync, then rename, keeping the mode."""
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".write.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+            tmp.write(content)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.chmod(tmp_name, path.stat().st_mode & 0o7777)
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 primary_path, recovery_path = Path(sys.argv[1]), Path(sys.argv[2])
 spec = importlib.util.spec_from_file_location("factory_issue_acceptance", sys.argv[3])
@@ -172,7 +206,7 @@ if existing is not None:
         existing = policy.normalize_report(existing, sys.argv[5])
         if not policy.report_matches_mission(existing, sys.argv[5]):
             raise SystemExit(1)
-        primary_path.write_text(policy.replace_report_line(primary, existing), encoding="utf-8")
+        atomic_write(primary_path, policy.replace_report_line(primary, existing))
     raise SystemExit(0)
 if any(line.startswith(policy.PREFIX) for line in primary.splitlines()):
     # Malformed/multiple primary reports are not a blank slot for replacement.
@@ -187,8 +221,10 @@ if sys.argv[5] and not policy.report_matches_mission(recovered, sys.argv[5]):
     raise SystemExit(1)
 # This is only independent model evidence. The trusted controller still
 # validates issue revision, criteria, changed files, checks, and provenance.
-with primary_path.open("a", encoding="utf-8") as target:
-    target.write("\n" + policy.PREFIX + json.dumps(recovered, separators=(",", ":")) + "\n")
+atomic_write(
+    primary_path,
+    primary + "\n" + policy.PREFIX + json.dumps(recovered, separators=(",", ":")) + "\n",
+)
 PY
 }
 
@@ -197,7 +233,9 @@ factory_append_recovered_review_record() {
   python3 - "$policy" "$primary_log" "$recovery_log" "$expected_head" <<'PY'
 import importlib.util
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 policy_path, primary_path, recovery_path, head = sys.argv[1:5]
@@ -225,8 +263,20 @@ payload = {
     "blockers": list(record.blockers),
 }
 line = policy.PREFIX + json.dumps(payload, separators=(",", ":"))
-with Path(primary_path).open("a", encoding="utf-8") as target:
-    target.write("\n" + line + "\n")
+# Atomic: write a sibling temp file and rename it over the log, so a partial
+# write can never be read as a complete record.
+target_path = Path(primary_path)
+fd, tmp_name = tempfile.mkstemp(dir=target_path.parent, prefix=target_path.name + ".append.")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+        tmp.write(primary + "\n" + line + "\n")
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.chmod(tmp_name, target_path.stat().st_mode & 0o7777)
+    os.replace(tmp_name, target_path)
+except BaseException:
+    Path(tmp_name).unlink(missing_ok=True)
+    raise
 PY
 }
 
@@ -249,16 +299,25 @@ factory_recovery_verdict() {
       # exit 3 when only the acceptance report was copied over).
       [[ "$(factory_terminal_marker "$primary_log" || true)" == FACTORY_GATE_READY ]] || return 1
       [[ "$(factory_terminal_marker "$recovery_log" || true)" == FACTORY_GATE_READY ]] || return 1
+      # Stage both appends on a copy and move it into place only when the whole
+      # approve path succeeds, so a failed acceptance append leaves the
+      # first-pass log byte-identical instead of holding a clean findings record.
+      local staged
+      staged="$(mktemp "${primary_log}.recovery.XXXXXX")" || return 1
+      cp -p "$primary_log" "$staged" || { rm -f "$staged"; return 1; }
       if [[ "$primary_verdict" != approve ]]; then
         # Blank findings slot: the recovery's own record must decide approve.
-        [[ "$verdict" == approve ]] || return 1
-        factory_append_recovered_review_record "$primary_log" "$recovery_log" "$head" \
-          "$findings_policy" || return 1
+        [[ "$verdict" == approve ]] || { rm -f "$staged"; return 1; }
+        factory_append_recovered_review_record "$staged" "$recovery_log" "$head" \
+          "$findings_policy" || { rm -f "$staged"; return 1; }
       fi
-      factory_append_recovered_acceptance_report "$primary_log" "$recovery_log" \
-        "$acceptance_policy" "$head" "$acceptance_mission" || return 1
-      verdict="$(factory_line_review_verdict "$primary_log" "$pr" "$head" || true)"
-      [[ "$verdict" == approve ]] || return 1
+      factory_append_recovered_acceptance_report "$staged" "$recovery_log" \
+        "$acceptance_policy" "$head" "$acceptance_mission" || { rm -f "$staged"; return 1; }
+      verdict="$(factory_line_review_verdict "$staged" "$pr" "$head" || true)"
+      [[ "$verdict" == approve ]] || { rm -f "$staged"; return 1; }
+      python3 -c 'import os,sys; fd=os.open(sys.argv[1], os.O_RDONLY); os.fsync(fd); os.close(fd)' "$staged" \
+        || { rm -f "$staged"; return 1; }
+      mv -f "$staged" "$primary_log" || { rm -f "$staged"; return 1; }
       ;;
     *)
       return 1
@@ -314,7 +373,12 @@ factory_recover_semantic_verdict() {
 # marker reviewed something; a review with neither a record nor a marker
 # produced nothing worth spending recovery budget on.
 factory_review_deserves_verdict_recovery() {
-  local line_review_verdict="$1" log_file="$2" marker
+  local line_review_verdict="$1" log_file="$2" pr="${3:-}" head="${4:-}" marker
+  # A parsed record that decided "failed" (blocking content dropped) can never
+  # be repaired by records-only recovery: recovery only fills a blank slot.
+  if [[ -n "$pr" && -n "$head" && "$(factory_line_review_decision "$log_file" "$pr" "$head" || true)" == failed ]]; then
+    return 1
+  fi
   [[ -n "$line_review_verdict" ]] && return 0
   marker="$(factory_terminal_marker "$log_file" || true)"
   [[ -n "$marker" ]]
@@ -346,7 +410,7 @@ factory_discard_review_lane_edits() {
 # exact head diff (factory_review_findings.py). Prints approve, repair or reject.
 # Fails (prints nothing) when the record is missing or malformed, or the diff
 # cannot be read: a failed review run, never an approval.
-factory_line_review_verdict() {
+factory_line_review_decision() {
   local log_file="$1" pr="$2" head="$3" files result rejects=()
   local policy
   policy="$(dirname "${TRUSTED_REVIEW_CONTROLLER:?}")/factory_review_findings.py"
@@ -362,5 +426,12 @@ factory_line_review_verdict() {
     return 1
   }
   rm -f "$files"
-  jq -er '.verdict | select(. == "approve" or . == "repair" or . == "reject")' <<< "$result"
+  jq -er '.verdict' <<< "$result"
+}
+
+factory_line_review_verdict() {
+  local decision
+  decision="$(factory_line_review_decision "$@")" || return 1
+  [[ "$decision" == approve || "$decision" == repair || "$decision" == reject ]] || return 1
+  printf '%s\n' "$decision"
 }

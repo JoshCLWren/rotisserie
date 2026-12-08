@@ -75,7 +75,10 @@ def test_finding_off_the_head_diff_is_dropped_and_counted(
     review = check(record(finding))
     assert review.valid == ()
     assert [drop.reason for drop in review.dropped] == [reason]
-    assert findings.decide(review) == findings.APPROVE
+    # A dropped blocking claim never approves: explained -> kept as a blocker
+    # (repair), unexplained -> fail closed. An unknown severity counts as blocking.
+    expected = findings.FAILED if reason == "no explanation" else findings.REPAIR
+    assert findings.decide(review) == expected
 
 
 def test_range_inside_one_hunk_is_valid() -> None:
@@ -296,7 +299,7 @@ def test_blocking_findings_request_changes_and_post_inline(monkeypatch: MonkeyPa
 
 
 def test_zero_blocking_findings_approve_despite_reject_prose(monkeypatch: MonkeyPatch) -> None:
-    log = "This PR is wrong.\nFACTORY_GATE_NOT_READY\n" + record(item(30))
+    log = "This PR is wrong.\nFACTORY_GATE_NOT_READY\n" + record(item(30, severity="non-blocking"))
     github = FakeGitHub(threads=[factory_thread(REVIEWED_HEAD)])
     module, transitions, _posted = wire(monkeypatch, log, github)
     result = review(module, "approve")
@@ -327,6 +330,18 @@ def test_replay_of_5674_empty_verdict_is_a_failed_run(monkeypatch: MonkeyPatch) 
     assert all(row.get("pr_stage") != "factory:changes-requested" for row in transitions)
     assert posted[-1]["verdict"] == "not-ready"
     assert github.posted == []
+
+
+def test_unexplained_dropped_blocking_content_is_a_named_failed_run(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    github = FakeGitHub()
+    module, transitions, posted = wire(monkeypatch, record(item(11, body="", fix="")), github)
+    result = review(module, "approve")
+    assert result["status"] == "review-findings-dropped-blocking"
+    assert all(row.get("pr_stage") != "factory:ready" for row in transitions)
+    assert github.posted == []
+    assert posted[-1]["verdict"] != "approve"
 
 
 @pytest.mark.parametrize(
@@ -369,7 +384,9 @@ def test_worker_verdict_comes_from_findings_not_markers(tmp_path: Path) -> None:
     log.write_text(record(item(11)) + "\nFACTORY_GATE_READY\n")
     call = f'factory_line_review_verdict "{log}" 7 {REVIEWED_HEAD}'
     assert run_shell(call, tmp_path, FILES).stdout.strip() == "repair"
-    log.write_text(record(item(30)) + "\nFACTORY_GATE_NOT_READY\n")
+    log.write_text(record(item(30)) + "\nFACTORY_GATE_READY\n")
+    assert run_shell(call, tmp_path, FILES).stdout.strip() == "repair"
+    log.write_text(record(item(30, severity="non-blocking")) + "\nFACTORY_GATE_NOT_READY\n")
     assert run_shell(call, tmp_path, FILES).stdout.strip() == "approve"
     log.write_text(FIXTURE_5674.read_text())
     result = run_shell(call, tmp_path, FILES)
