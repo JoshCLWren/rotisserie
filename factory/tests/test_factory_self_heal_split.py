@@ -347,3 +347,29 @@ def test_a_resent_split_goes_to_another_proven_provider(
     later = now + timedelta(seconds=split.START_SECONDS + 60)
     split.advance_splits(hub, store, [], heal_budget(), now=later)
     assert provider(hub) == "opencode-free"
+
+
+
+def test_invalid_later_child_is_rejected_before_any_writes(env) -> None:
+    _, repo = env
+    plan = plans.validate(raw(), PARENT)
+    plan["children"][2]["files"] = ["app/../bad.py"]
+    assert ledger.record_events(repo, [plans.plan_event(plan, "1")]) == 1
+    hub = Hub(repo)
+    found = sweep(repo, hub)
+    assert found[0]["status"] == "invalid stored split plan"
+    assert "file path" in found[0]["reason"]
+    assert hub.created == [] and hub.writes == []
+    assert split.state(repo)[PARENT]["children"] == {}
+
+
+def test_invalid_recorded_child_ids_are_rejected_before_resume(env) -> None:
+    _, repo = env
+    plan = record_plan(repo)
+    hub = Hub(repo)
+    result = split.create_children(
+        hub, heal.LedgerStore(repo), PARENT,
+        {"plan": plan, "children": {1: PARENT}, "at": datetime.now(UTC)}, heal_budget(),
+    )
+    assert result["status"] == "invalid stored split plan"
+    assert hub.created == [] and hub.writes == []

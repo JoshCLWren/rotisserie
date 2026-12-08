@@ -268,9 +268,34 @@ def _open_children(github: heal.GitHub, parent: int) -> tuple[dict[str, int], di
 def create_children(
     github: heal.GitHub, store: heal.Store, parent: int, entry: Mapping[str, Any], budget: Any
 ) -> dict[str, Any]:
-    plan = entry["plan"]
+    # Revalidate the entire stored plan before any GitHub or ledger writes.
+    # Checking one child at a time leaves partial plans on a deterministic
+    # validation error; transport failures still use the normal resume path.
+    try:
+        if entry["plan"].get("parent") != parent:
+            raise plans.PlanError("stored plan parent does not match")
+        plan = plans.validate(entry["plan"], parent)
+        numbers: dict[int, int] = dict(entry["children"])
+        if (
+            not numbers.keys() <= set(plan["order"])
+            or any(type(n) is not int or n <= 0 or n == parent for n in numbers.values())
+            or len(set(numbers.values())) != len(numbers)
+        ):
+            raise plans.PlanError("invalid recorded child identities")
+        # Validate known sibling numbers too; reserve distinct placeholders
+        # for children not yet created without mutating the recorded mapping.
+        proposed = dict(numbers)
+        placeholder = max([plans.PLACEHOLDER, parent, *numbers.values()]) + 1
+        for index in plan["order"]:
+            if index not in proposed:
+                proposed[index] = placeholder
+                placeholder += 1
+        for index, child in enumerate(plan["children"], start=1):
+            body = plans.compose(parent, index, child, proposed)
+            plans.check_body(body, {proposed[b] for b in child["blocked_by"]}, plans.body_limit())
+    except plans.PlanError as exc:
+        return {"issue": parent, "status": "invalid stored split plan", "reason": str(exc)}
     children = plan["children"]
-    numbers: dict[int, int] = dict(entry["children"])
     adoptable: dict[str, int] | None = None
     open_marked: dict[str, int] = {}
     open_titled: dict[str, int] = {}
