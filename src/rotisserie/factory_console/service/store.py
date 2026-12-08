@@ -38,6 +38,7 @@ KEY_VARIABLE = "FACTORY_EXPORT_KEY"
 # Must match the encrypt step in .github/workflows/factory-state-export.yml.
 CIPHER = ("-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-md", "sha256")
 TIMEOUT = 1800.0
+SQLITE_HEADER = b"SQLite format 3\x00"
 
 
 def _mode(mode: str) -> str:
@@ -125,9 +126,16 @@ def decrypt(encrypted: Path, destination: Path, key: str) -> None:
     except OSError as exc:
         destination.unlink(missing_ok=True)
         raise bridge.BridgeError(f"openssl could not run: {exc}") from exc
-    if result.returncode != 0:
+    # CBC padding passes for about 1 in 256 wrong keys, so openssl can exit 0
+    # with garbage. A real export is always a SQLite file.
+    if result.returncode != 0 or not _is_sqlite(destination):
         destination.unlink(missing_ok=True)
         raise bridge.BridgeError("the export could not be decrypted: check FACTORY_EXPORT_KEY")
+
+
+def _is_sqlite(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return handle.read(len(SQLITE_HEADER)) == SQLITE_HEADER
 
 
 def download(github: GitHub, run_id: int, destination: Path, *, key: str | None = None) -> Path:
