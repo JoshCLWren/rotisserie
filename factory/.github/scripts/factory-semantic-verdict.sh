@@ -232,16 +232,33 @@ PY
 
 factory_recovery_verdict() {
   local primary_log="$1" recovery_log="$2" pr="$3" head="$4" controller="$5"
-  local acceptance_policy="$6" acceptance_mission="$7" verdict
+  local acceptance_policy="$6" acceptance_mission="$7" verdict primary_verdict findings_policy
+  findings_policy="$(dirname "$controller")/factory_review_findings.py"
   verdict="$(factory_line_review_verdict "$recovery_log" "$pr" "$head" || true)"
+  primary_verdict="$(factory_line_review_verdict "$primary_log" "$pr" "$head" || true)"
   case "$verdict" in
     repair|reject)
       factory_append_recovered_review_record "$primary_log" "$recovery_log" "$head" \
-        "$(dirname "$controller")/factory_review_findings.py" || return 1
+        "$findings_policy" || return 1
       ;;
-    approve)
+    approve|'')
+      # Recovery can only certify what the first pass itself concluded: its own
+      # terminal marker must be exactly READY, and the recovery must agree. The
+      # trusted controller reads the FIRST-PASS log, so the findings record and
+      # the acceptance report must both end up there (run 48059443399 reached
+      # exit 3 when only the acceptance report was copied over).
+      [[ "$(factory_terminal_marker "$primary_log" || true)" == FACTORY_GATE_READY ]] || return 1
+      [[ "$(factory_terminal_marker "$recovery_log" || true)" == FACTORY_GATE_READY ]] || return 1
+      if [[ "$primary_verdict" != approve ]]; then
+        # Blank findings slot: the recovery's own record must decide approve.
+        [[ "$verdict" == approve ]] || return 1
+        factory_append_recovered_review_record "$primary_log" "$recovery_log" "$head" \
+          "$findings_policy" || return 1
+      fi
       factory_append_recovered_acceptance_report "$primary_log" "$recovery_log" \
         "$acceptance_policy" "$head" "$acceptance_mission" || return 1
+      verdict="$(factory_line_review_verdict "$primary_log" "$pr" "$head" || true)"
+      [[ "$verdict" == approve ]] || return 1
       ;;
     *)
       return 1
@@ -259,7 +276,7 @@ factory_semantic_recovery_prompt() {
   if [[ -n "$primary_log" && -f "$primary_log" ]]; then
     prior="$(tail -c 16000 "$primary_log" 2>/dev/null || true)"
   fi
-  printf '%s' "Records-only recovery for pull request #${pr} at exact head ${head}. A first review pass already finished; its output is below between the BEGIN/END lines. Do NOT redo the review: do not explore the repository, do not run tests, do not re-derive findings. Use at most a few quick gh/git reads only to confirm a file path or line number named in that output (gh pr view ${pr} --json ..., never gh pr status <number>); do not edit code or push. Convert the first pass's own conclusions into machine records. If the first pass reached FACTORY_GATE_READY, print the single-line FACTORY_ACCEPTANCE_V1= JSON record at column zero (a bare JSON object or a template with unverified placeholders is NOT a report; count every A1..An of the mission) then the final bare line FACTORY_GATE_READY. If it found blockers, was not READY, or an acceptance criterion cannot be substantiated from that output, do not invent evidence: print exactly one line beginning with FACTORY_REVIEW_FINDINGS_V1= followed by the compact JSON record (a blocker with no line on the changed diff goes in the optional blockers list with reason, body, fix, optional path; reason is exactly one of scope-mismatch, missing-artifact, test-only-diff, wrong-branch, acceptance-unmet, evidence-missing, other) and finish with FACTORY_GATE_BLOCKED. The findings record has ONLY the keys head, findings and blockers, for example FACTORY_REVIEW_FINDINGS_V1={\"head\":\"${head}\",\"findings\":[],\"blockers\":[{\"reason\":\"acceptance-unmet\",\"body\":\"what is missing or wrong\",\"fix\":\"what the author must change\"}]}. Never put issue, issue_digest or items (the acceptance fields) in it. Greptile (greptile-apps[bot]) findings must be fixed or rebutted in the first pass output for READY; PR-Agent advice is not independent approval. ${acceptance_mission} The final line must be exactly one bare verdict marker.
+  printf '%s' "Records-only recovery for pull request #${pr} at exact head ${head}. A first review pass already finished; its output is below between the BEGIN/END lines. Do NOT redo the review: do not explore the repository, do not run tests, do not re-derive findings. Use at most a few quick gh/git reads only to confirm a file path or line number named in that output (gh pr view ${pr} --json ..., never gh pr status <number>); do not edit code or push. Convert the first pass's own conclusions into machine records. If the first pass reached FACTORY_GATE_READY, print the line FACTORY_REVIEW_FINDINGS_V1={\"head\":\"${head}\",\"findings\":[],\"blockers\":[]} (READY means no findings), then the single-line FACTORY_ACCEPTANCE_V1= JSON record at column zero (a bare JSON object or a template with unverified placeholders is NOT a report; count every A1..An of the mission) then the final bare line FACTORY_GATE_READY. If it found blockers, was not READY, or an acceptance criterion cannot be substantiated from that output, do not invent evidence: print exactly one line beginning with FACTORY_REVIEW_FINDINGS_V1= followed by the compact JSON record (a blocker with no line on the changed diff goes in the optional blockers list with reason, body, fix, optional path; reason is exactly one of scope-mismatch, missing-artifact, test-only-diff, wrong-branch, acceptance-unmet, evidence-missing, other) and finish with FACTORY_GATE_BLOCKED. The findings record has ONLY the keys head, findings and blockers, for example FACTORY_REVIEW_FINDINGS_V1={\"head\":\"${head}\",\"findings\":[],\"blockers\":[{\"reason\":\"acceptance-unmet\",\"body\":\"what is missing or wrong\",\"fix\":\"what the author must change\"}]}. Never put issue, issue_digest or items (the acceptance fields) in it. Greptile (greptile-apps[bot]) findings must be fixed or rebutted in the first pass output for READY; PR-Agent advice is not independent approval. ${acceptance_mission} The final line must be exactly one bare verdict marker.
 BEGIN FIRST PASS OUTPUT
 ${prior}
 END FIRST PASS OUTPUT"

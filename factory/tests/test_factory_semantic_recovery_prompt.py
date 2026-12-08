@@ -40,9 +40,14 @@ def test_recovery_prompt_is_records_only_and_embeds_the_first_pass(tmp_path: Pat
 def test_recovery_prompt_gives_the_exact_findings_schema(tmp_path: Path) -> None:
     """Run 47949388478 printed an acceptance-shaped findings record that can never parse."""
     result = run_bash(f"factory_semantic_recovery_prompt 7 {RECOVERY_HEAD} m {tmp_path / 'x.log'}")
-    match = re.search(r"FACTORY_REVIEW_FINDINGS_V1=(\{.*?\}\]\})", result.stdout)
-    assert match, result.stdout
-    record = json.loads(match.group(1))
+    examples = [
+        json.JSONDecoder().raw_decode(result.stdout, match.end())[0]
+        for match in re.finditer(r"FACTORY_REVIEW_FINDINGS_V1=", result.stdout)
+        if result.stdout[match.end()] == "{"
+    ]
+    assert all(set(example) == {"head", "findings", "blockers"} for example in examples)
+    assert (examples[0]["findings"], examples[0]["blockers"]) == ([], [])  # the READY record
+    record = examples[-1]
     assert set(record) == {"head", "findings", "blockers"}
     assert record["head"] == RECOVERY_HEAD
     assert set(record["blockers"][0]) == {"reason", "body", "fix"}
