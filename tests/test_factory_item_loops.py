@@ -250,3 +250,26 @@ def test_a_run_that_handed_off_a_pr_counts_as_delivered_in_the_console() -> None
     assert found is not None and found[1].delivered and not found[1].wasted
     plain = loops.read_run(Tracker({1: row}), run)  # type: ignore[arg-type]
     assert plain is not None and not plain[1].delivered and plain[1].wasted
+
+
+def test_the_console_reads_the_infrastructure_review_flag_the_breaker_reads() -> None:
+    class Infra(Tracker):
+        def log(self, job_id: int, *, final: bool = False) -> str:
+            line = {
+                "class": "work_failure",
+                "model": "m",
+                "target": "pr:7",
+                "kind": "review",
+                "infra": True,
+                "head": "d" * 40,
+            }
+            return f"2026-11-25T00:00:00Z [factory-outcome-class] {json.dumps(line)}\n"
+
+    run = {"id": 1, "status": "completed", "updated_at": "2026-11-25T00:00:00Z", "html_url": ""}
+    found = loops.read_run(Infra({1: {}}), run)  # type: ignore[arg-type]
+    assert found is not None
+    item = found[1]
+    assert item.infra_review_failure and item.head == "d" * 40 and not item.counted
+    row = {"outcome": "work_failure", "model": "m", "target": "pr:7", "kind": "review"}
+    plain = loops.read_run(Tracker({1: row}), run)  # type: ignore[arg-type]
+    assert plain is not None and plain[1].counted and not plain[1].infra_review_failure

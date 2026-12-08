@@ -92,6 +92,8 @@ def read_run(tracker: Tracker, run: Obj) -> tuple[str, Any] | None:
         outcome=found["class"],
         url=string(run, "html_url"),
         delivered=verdict is not None and verdict.result == Result.DELIVERED,
+        infra_review_failure=found.get("infra") == "1",
+        head=found.get("head", ""),
     )
     return target, item
 

@@ -25,6 +25,7 @@ from factory_work_policy_base import (
     FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
     FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS,
     INFRASTRUCTURE_REVIEW_FAILURE_REASONS,
+    REVIEW_RETRY_STAGES,
     TRANSIENT_REVIEW_FAILURE_REASONS,
     is_factory_managed_pr,
     labels_of,
@@ -35,7 +36,6 @@ from factory_work_policy_priority import OVERRIDE_LABEL
 PARKED_LABEL = "factory:parked"
 # Wakeups dispatch targeted runs with the workflow token; only a person ends a park.
 AUTOMATIC = frozenset({"github-actions[bot]"})
-REVIEW_RETRY_STAGES = frozenset({"factory:review", "factory:changes-requested"})
 # Same ceiling as the store's pre-session churn: retries slow to one per six
 # hours instead of stopping, so a recovered provider reaches the PR without an
 # owner relabeling it or a second retry scheduler.

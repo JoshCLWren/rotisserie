@@ -234,7 +234,8 @@ def record_runtime_outcome(
             "no_reviewer_pr": int(number) if number.isdecimal() else None,
         }
     if job_log is not None and review_infra_failure(outcome, job_log):
-        entries[0]["review_infra_failure"] = True
+        head = str(outcome.get("assigned_head") or "")
+        entries[0] |= {"review_infra_failure": True, "review_head": head if HEAD_RE.fullmatch(head) else ""}
     entries.extend(checkpoint_evidence(run_id, worker, outcome))
     if job_log is not None:
         from factory_model_attempt_events import model_attempt_events

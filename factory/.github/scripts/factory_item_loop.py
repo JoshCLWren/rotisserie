@@ -6,10 +6,12 @@ window and at least half of them changed nothing (a failure, or no work done),
 while it is still open and short of ``factory:ready``. A run that never reached
 a model, or failed for a factory, provider or model-catalog reason (control
 plane, runner environment, quota, throttle, a provider crash, an unclassified
-exit), does not count: it says nothing about the item. Neither does a run whose
-reviewer produced no verdict (``infra_review_failure``: a dead review agent, a
-timeout, a missing verdict record); that is the reviewer's failure, not the PR's,
-and the exact-head cooling hold already bounds how often such a head is retried.
+exit), does not count: it says nothing about the item. Neither does a review run
+whose reviewer produced no verdict (``infra_review_failure``: a dead review agent,
+a timeout, a missing verdict record): that is the reviewer's failure, not the PR's.
+Those runs are bounded separately: ``INFRA_BACKSTOP_RUNS`` of them on one head
+inside the window loop the item anyway, so a head that no reviewer can ever finish
+is still parked, only later than a head whose code is what keeps failing.
 A run that delivered work (pushed repairs or opened the PR) counts as progress
 even when its agent then hit the deadline.
 Runs before the item's last park do not count, so an owner's retry starts fresh.
@@ -27,6 +29,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 RUNS = 4
+# Infrastructure review failures on one head inside the window that park the item
+# despite not counting toward RUNS. It equals the exact-head cooling hold's
+# infrastructure budget (3 x 4 failed claims), so the breaker steps in when the
+# hold has had its chance to rotate in another model and the head still fails.
+# The breaker's own window is used (not the hold's 24h reset): the breaker only
+# ever reads runs from that window.
+INFRA_BACKSTOP_RUNS = 12
 WINDOW_SECONDS = 6 * 3600
 RUNS_SETTING = "FACTORY_LOOP_RUNS"
 WINDOW_SETTING = "FACTORY_LOOP_WINDOW_SECONDS"
@@ -60,6 +69,7 @@ class Run:
     url: str = ""
     delivered: bool = False
     infra_review_failure: bool = False
+    head: str = ""
 
     @property
     def wasted(self) -> bool:
@@ -80,6 +90,7 @@ class Run:
             "url": self.url,
             "delivered": self.delivered,
             "infra_review_failure": self.infra_review_failure,
+            "head": self.head,
         }
 
 
@@ -135,6 +146,26 @@ def bypassed(labels: Collection[str]) -> bool:
     return bool(BYPASS_LABELS & set(labels))
 
 
+def _infra_backstop(
+    target: str, runs: Iterable[Run], start: datetime, now: datetime, window_seconds: int
+) -> Loop | None:
+    """The item as looping when one head has INFRA_BACKSTOP_RUNS infrastructure review failures."""
+    infra = [
+        run
+        for run in runs
+        if start < run.at <= now and run.infra_review_failure and not run.delivered
+    ]
+    by_head = Counter(run.head for run in infra)
+    if not by_head:
+        return None
+    head, count = by_head.most_common(1)[0]
+    if count < INFRA_BACKSTOP_RUNS:
+        return None
+    same = tuple(sorted((run for run in infra if run.head == head), key=lambda run: run.at))
+    reason = Counter(run.outcome for run in same).most_common(1)[0][0]
+    return Loop(target, same, len(same), reason, count, window_seconds)
+
+
 def assess(
     target: str,
     runs: Iterable[Run],
@@ -144,6 +175,7 @@ def assess(
     window_seconds: int = WINDOW_SECONDS,
     since: datetime | None = None,
 ) -> Loop | None:
+    runs = tuple(runs)
     start = now - timedelta(seconds=window_seconds)
     if since is not None and since > start:
         start = since
@@ -154,10 +186,10 @@ def assess(
         )
     )
     wasted = [run for run in counted if run.wasted]
-    if len(counted) < max(threshold, 1) or 2 * len(wasted) < len(counted):
-        return None
-    reason, count = Counter(run.outcome for run in wasted).most_common(1)[0]
-    return Loop(target, counted, len(wasted), reason, count, window_seconds)
+    if len(counted) >= max(threshold, 1) and 2 * len(wasted) >= len(counted):
+        reason, count = Counter(run.outcome for run in wasted).most_common(1)[0]
+        return Loop(target, counted, len(wasted), reason, count, window_seconds)
+    return _infra_backstop(target, runs, start, now, window_seconds)
 
 
 def find(

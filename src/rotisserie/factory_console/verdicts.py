@@ -118,7 +118,9 @@ def outcome_class(log: str) -> dict[str, str]:
             found = {
                 key: str(data.get(key) or "") for key in ("class", "source", "model", "target")
             }
-            found |= {key: str(data[key]) for key in ("kind", "selection") if data.get(key)}
+            found |= {key: str(data[key]) for key in ("kind", "selection", "head") if data.get(key)}
+            if data.get("infra") is True:
+                found["infra"] = "1"
     if found.get("class"):
         return found
     verdict = None
