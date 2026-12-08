@@ -573,14 +573,14 @@ factory_issue_acceptance_mission() {
     printf '%s' "$pr_json" | python3 "$acceptance_script" no-issue-mission 2>/dev/null || printf '\nISSUE ACCEPTANCE UNAVAILABLE: no linked issue; do not approve.\n'
     return 0
   fi
-  non_closing="$(printf '%s' "$pr_json" | python3 "$acceptance_script" non-closing 2>/dev/null)" || non_closing=0
-  [[ "$non_closing" == "1" ]] || non_closing=0
+  [[ "$(printf '%s' "$pr_json" | python3 "$acceptance_script" non-closing 2>/dev/null)" == "1" ]] && non_closing=1 || non_closing=0
   issue_json="$(gh api "repos/$repo/issues/$issue" 2>/dev/null)" || issue_json=''
   if [[ -z "$issue_json" ]]; then
     printf '\nISSUE ACCEPTANCE UNAVAILABLE: issue #%s fetch failed; do not approve.\n' "$issue"
     return 0
   fi
-  if ! printf '%s' "$issue_json" | python3 "$acceptance_script" mission "$issue" "$head" "$non_closing"; then
+  if ! printf '%s' "$issue_json" | FACTORY_ACCEPTANCE_CHANGED_PATHS="$(gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[].filename' 2>/dev/null)" \
+    python3 "$acceptance_script" mission "$issue" "$head" "$non_closing"; then
     printf '\nISSUE ACCEPTANCE UNAVAILABLE: rubric failed; do not approve.\n'
   fi
   return 0

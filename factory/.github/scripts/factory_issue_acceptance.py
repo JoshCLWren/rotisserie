@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import sys
 from collections.abc import Iterable, Mapping
@@ -11,6 +12,8 @@ from typing import Any
 # Callers load this module by file path, so its directory may not be on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from factory_acceptance_criteria import (  # noqa: E402, F401
+    CHANGED_PATH_LIMIT,
+    changed_files_block,
     BULLET,
     CONTEXT_HEADINGS,
     HEADING,
@@ -286,7 +289,13 @@ def owner_exempt(pr: Mapping[str, Any], repo: str) -> bool:
     return is_owner and linked_issue(branch, body) is None
 
 
-def mission(issue: int, head: str, body: str, non_closing: bool = False) -> str:
+def mission(
+    issue: int,
+    head: str,
+    body: str,
+    non_closing: bool = False,
+    changed_paths: Iterable[str] = (),
+) -> str:
     """Give the reviewer an exact, complete acceptance schema for this issue."""
     revision = digest(body)
     rubric = criteria(body)
@@ -336,6 +345,7 @@ def mission(issue: int, head: str, body: str, non_closing: bool = False) -> str:
         " criterion is missing, unsafe or unsupported, finish with"
         " FACTORY_GATE_BLOCKED rather than READY.\n"
         f"{template}\n"
+        + changed_files_block(changed_paths)
         + "\n".join(
             f"A{index}{f' [{VERIFY_AFTER_MERGE}]' if item.verify_after_merge else ''}: {item.text}"
             for index, item in enumerate(rubric, 1)
@@ -461,6 +471,7 @@ if __name__ == "__main__":
                     sys.argv[3],
                     data["body"],
                     non_closing=len(sys.argv) == 5 and sys.argv[4] == "1",
+                    changed_paths=os.environ.get("FACTORY_ACCEPTANCE_CHANGED_PATHS", "").splitlines(),
                 )
             )
         else:

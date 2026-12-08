@@ -36,6 +36,7 @@
 .github/scripts/factory_adopter.py
 .github/scripts/factory_app_client_id.py
 .github/scripts/factory_assign_trace.py
+.github/scripts/factory_assignment_scope.py
 .github/scripts/factory_attempt_history.py
 .github/scripts/factory_attempt_history_store.py
 .github/scripts/factory_billing_pool.py
