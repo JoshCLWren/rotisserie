@@ -50,9 +50,9 @@ record_agent_failure_outcome() {
       && provider_log="$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/classify_fixed_model_patterns.py" "$log_file")"; then
       :
     else
-      # An empty evidence string would silently classify as unknown_failure.
-      echo "warning: provider error extraction unavailable; classifying from the raw agent log" >&2
-      provider_log="$(cat "$log_file")"
+      # Missing trusted evidence must not promote raw tool output to a refusal.
+      echo "warning: provider error extraction unavailable; ignoring capacity claims" >&2
+      provider_log=""
     fi
   fi
   if grep -Eqi 'budget[ _]exhausted|api key budget (limit )?exceeded|payment required|HTTP[^0-9]*402|(monthly|daily|weekly|free) usage limit|reached your [a-z ]*usage limit|insufficient[ _](credits|balance|quota)|out of credits|add credits to keep going|please recharge|balance is too low|exceeded your current quota|quota[ _](exceeded|exhausted)|free-models-per-day|rate limit exceeded: free-models-per-day|add usage credits or subscribe|account (credits|balance) (depleted|exhausted)|(does|do)(n.t| not) have enough credits' <<< "$provider_log"; then

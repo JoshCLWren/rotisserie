@@ -219,12 +219,10 @@ def test_real_provider_errors_still_classify(tmp_path: Path, line: str, expected
 
 # --- shell fallback when the trusted helper is unavailable ----------------------
 
-def test_missing_trusted_helper_falls_back_to_raw_log_with_warning(tmp_path: Path) -> None:
-    outcome, stderr = shell_outcome(
-        tmp_path, "! retrying (attempt 3): Rate limit exceeded. Please try again later.\n",
-        failover_dir=False,
-    )
-    assert outcome == "provider_throttle"
+@pytest.mark.parametrize("line", ["README: daily usage limit", "! retrying (attempt 3): Rate limit exceeded."])
+def test_missing_trusted_helper_never_benches_from_raw_log(tmp_path: Path, line: str) -> None:
+    outcome, stderr = shell_outcome(tmp_path, line + "\n", failover_dir=False)
+    assert outcome == "unknown_failure"
     assert "provider error extraction unavailable" in stderr
 
 

@@ -66,9 +66,13 @@ def health(store) -> list[tuple[str, str]]:
     return [(r["model"], r["last_outcome"]) for r in rows]
 
 
-def test_quota_never_grows_a_streak_and_cools_the_account_until_reset(store):
+def test_attested_daily_quota_never_grows_a_streak_and_cools_the_account_until_reset(store):
+    now = datetime.now(UTC)
+    hint = {"source": "nvidia", "model": "vendor/m", "outcome": "provider_quota",
+            "kind": "daily", "reset_at": int(reset.next_daily_reset(now).timestamp()),
+            "reset_source": "policy"}
     for run_id in (11, 12, 13):
-        assert project(store, run_id, outcome(run_id, "provider_quota"))
+        assert project(store, run_id, outcome(run_id, "provider_quota", quota_hints=[hint]))
     assert not backoffs(store, "model")
     assert not backoffs(store, "worker")
     (row,) = backoffs(store, "provider")
@@ -136,8 +140,8 @@ def test_oversized_request_sets_no_cooldown(store):
 )
 def test_openrouter_quota_resets_at_the_next_utc_midnight(observed, expected):
     at = datetime.fromisoformat(observed)
-    assert reset.resolve(
-        "openrouter-free", "provider_quota", None, at
+    assert reset.from_text(
+        "openrouter-free", "provider_quota", "Rate limit exceeded: free-models-per-day", at
     ).until == datetime.fromisoformat(expected)
     assert reset.scope("openrouter-free", "daily") == "account"
 
@@ -412,3 +416,34 @@ def test_no_capacity_is_never_a_worker_failure(store):
     rows = db.read("SELECT failures FROM factory_worker_metrics WHERE repo = :r", {"r": repo})
     assert rows == [{"failures": 0}]
     assert not backoffs(store, "worker")
+
+
+
+@pytest.mark.parametrize("outcome_class", ["provider_quota", "provider_throttle"])
+def test_missing_period_evidence_is_bounded_pair_recheck(outcome_class):
+    expected = OBSERVED + timedelta(seconds=reset.THROTTLE_DEFAULT_SECONDS)
+    for found in (
+        reset.resolve("nvidia", outcome_class, None, OBSERVED),
+        reset.from_text("nvidia", outcome_class, "", OBSERVED),
+        reset.from_text("nvidia", outcome_class, "HTTP 429", OBSERVED),
+    ):
+        assert (found.kind, found.reset_source, found.until) == ("throttle", "fallback", expected)
+        assert reset.scope("nvidia", found.kind) == "model"
+
+
+def test_quota_without_hint_does_not_cool_siblings(store):
+    assert project(store, 14, outcome(14, "provider_quota"))
+    assert not backoffs(store, "provider") and not backoffs(store, "worker")
+    assert health(store) == [("vendor/m", "provider_quota")]
+
+
+def test_quota_reset_ignores_tool_output_and_source_code():
+    log = (
+        "Docs: HTTP 429 daily quota\n"
+        "  Error: Rate limit exceeded: free-models-per-day\n"
+        "ComicVineRateLimitError: HTTP 429 daily quota\n"
+        '{"type":"tool","text":"HTTP 429 daily quota"}\n'
+        "Error: HTTP 429 Too Many Requests\n"
+    )
+    assert reset.refusal_evidence(log) == "Error: HTTP 429 Too Many Requests"
+    assert reset.account_kind("nvidia", "provider_quota", log) == ""
