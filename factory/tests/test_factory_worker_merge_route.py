@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
-import uuid
 from pathlib import Path
 
 import pytest
@@ -425,9 +424,8 @@ def _worker_merge_call_site() -> str:
 def _run_call_site(tmp_path: Path, **env_overrides: str) -> tuple[list[str], str]:
     _, env = _fixture(tmp_path)
     env.update(env_overrides)
-    worker = f"mergeroute-{uuid.uuid4().hex}"
+    worker = f"mergeroute-{os.urandom(16).hex()}"
     worker_log = Path("/tmp") / f"opencode-factory-{worker}.log"
-    worker_log.write_text("FACTORY_GATE_READY\n", encoding="utf-8")
     block = _worker_merge_call_site().replace(
         'current="$(git rev-parse HEAD)"', 'current="$EXPECTED_HEAD"', 1
     )
@@ -455,6 +453,7 @@ printf 'after-block\\n' >> "$CALL_LOG"
 printf 'skip %s\\n' "${{SKIP_PRS[*]:-}}" >> "$CALL_LOG"
 """
     try:
+        worker_log.write_text("FACTORY_GATE_READY\n", encoding="utf-8")
         result = subprocess.run(
             ["bash", "-c", script],
             cwd=tmp_path,
@@ -565,9 +564,8 @@ def _run_legacy_call_site(
     _, env = _fixture(tmp_path)
     env.update(env_overrides)
     branch_suffix = worker_path.stem.split("-")[0]
-    worker = f"legacy-{uuid.uuid4().hex}"
+    worker = f"legacy-{os.urandom(16).hex()}"
     worker_log = Path("/tmp") / f"opencode-factory-{worker}.log"
-    worker_log.write_text("FACTORY_GATE_READY\n", encoding="utf-8")
     block = _legacy_worker_merge_block(worker_path).replace(
         'current="$(git rev-parse HEAD)"', 'current="$EXPECTED_HEAD"', 1
     )
@@ -595,6 +593,7 @@ printf 'after-block\\n' >> "$CALL_LOG"
 printf 'skip %s\\n' "${{SKIP_PRS[*]:-}}" >> "$CALL_LOG"
 """
     try:
+        worker_log.write_text("FACTORY_GATE_READY\n", encoding="utf-8")
         result = subprocess.run(
             ["bash", "-c", script],
             cwd=tmp_path,

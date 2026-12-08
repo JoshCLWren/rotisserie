@@ -1,4 +1,6 @@
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -26,7 +28,9 @@ os.environ["FACTORY_MARKER_PREFIX"] = factory_adopter.marker_prefix()
 # the developer's stored gh login.
 os.environ["GH_TOKEN"] = "invalid-test-token"
 os.environ["GITHUB_TOKEN"] = "invalid-test-token"
-os.environ["GH_CONFIG_DIR"] = tempfile.mkdtemp(prefix="factory-tests-gh-")
+_GH_CONFIG_DIR = tempfile.mkdtemp(prefix="factory-tests-gh-")
+atexit.register(shutil.rmtree, _GH_CONFIG_DIR, ignore_errors=True)
+os.environ["GH_CONFIG_DIR"] = _GH_CONFIG_DIR
 # Transient gh failures still retry, without the production backoff.
 os.environ["FACTORY_GH_RETRY_DELAYS"] = "0"
 os.environ["FACTORY_GH_RATE_LIMIT_DELAY"] = "0"
