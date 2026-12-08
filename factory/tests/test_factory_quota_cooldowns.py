@@ -447,3 +447,10 @@ def test_quota_reset_ignores_tool_output_and_source_code():
     )
     assert reset.refusal_evidence(log) == "Error: HTTP 429 Too Many Requests"
     assert reset.account_kind("nvidia", "provider_quota", log) == ""
+
+
+def test_overlong_diagnostics_do_not_displace_earlier_short_reset_evidence(monkeypatch):
+    short = "Error: Rate limit exceeded: free-models-per-day"
+    monkeypatch.setattr(reset, "provider_error_evidence", lambda _: "\n".join([short] + ["x" * 601] * 20))
+    monkeypatch.setattr(reset, "terminal_provider_retry_message", lambda _: "")
+    assert reset.refusal_evidence("unused") == short

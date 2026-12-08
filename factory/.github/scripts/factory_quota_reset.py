@@ -17,6 +17,8 @@ A hint from the provider (refusal text, a Retry-After or X-RateLimit-Reset
 header, or the OpenRouter key endpoint) wins over the policy default, clamped
 to [now, now + a per-kind ceiling]. An oversized request (input larger than a
 per-minute token limit) is not a quota and sets no cooldown.
+The reset_source describes the reset period, not whether the refusal class
+was attested: fallback means the bounded default period was used.
 """
 
 from __future__ import annotations
@@ -160,7 +162,7 @@ def refusal_evidence(log: str) -> str:
     evidence = provider_error_evidence(log).splitlines()
     if retry := terminal_provider_retry_message(log):
         evidence.append(retry)
-    return "\n".join(line for line in evidence[-20:] if len(line) <= 600)
+    return "\n".join([line for line in evidence if len(line) <= 600][-20:])
 
 
 def wait_seconds(text: str) -> float | None:
