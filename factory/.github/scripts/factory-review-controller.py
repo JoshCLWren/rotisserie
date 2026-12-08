@@ -18,6 +18,7 @@ from typing import Any, Literal, TypedDict, cast
 
 sys.path.insert(0, os.path.dirname(__file__))
 from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
+from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_crash  # noqa: E402
 
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
@@ -1476,12 +1477,8 @@ def interpret_review_threads(
         comment_nodes = comments.get("nodes")
         if not isinstance(comment_nodes, list) or not comment_nodes:
             return gate_result("retry", "unresolved review thread lacked commit metadata")
-        # This reviewer was removed from the factory, so its historical
-        # comments must not hold PRs. Unknown/human reviewer metadata still
-        # follows the normal fail-closed exact-head gate.
-        origin = comment_nodes[0].get("author") if isinstance(comment_nodes[0], dict) else None
-        login = origin.get("login") if isinstance(origin, dict) else None
-        if login in {"coderabbitai", "coderabbitai[bot]"}:
+        # Retired-reviewer and factory non-blocking finding threads never hold a head.
+        if all(isinstance(c, dict) for c in comment_nodes) and advisory_review_thread(comment_nodes):
             continue
         saw_commit = False
         for comment in comment_nodes:
@@ -1568,7 +1565,7 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
                         "query=query($owner:String!,$name:String!,$number:Int!){"
                         "repository(owner:$owner,name:$name){pullRequest(number:$number){"
                         "reviewThreads(first:100){nodes{isResolved comments(first:100){"
-                        "nodes{commit{oid} author{login}} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}"
+                        "nodes{commit{oid} author{login} body} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}"
                     ),
                 ]
             ),
