@@ -207,15 +207,21 @@ def test_dropped_blocker_note_is_sanitized(monkeypatch: Any) -> None:
 def test_token_straddling_the_truncation_point_is_redacted(monkeypatch: Any) -> None:
     from tests.test_factory_line_review import FakeGitHub, review, wire
 
-    token = "ghp_" + "b" * 36
-    reason = "X_TOKEN=" + "p" * 1400 + " filler " * 12
-    reason = reason[: 1497 - 0] + token
+    secret = "ghp_" + "Q1w2E3r4T5y6U7i8O9p0" + "x" * 16
+    pad = "X_TOKEN=" + "a" * 1400 + " "
+    # Land the body cap (MAX_BODY - 3 chars of "blocker <reason>") 18 chars into the
+    # token; the long X_TOKEN value collapses on redaction and pulls that fragment
+    # under the 300-char note slice.
+    keep = 18
+    filler = "b" * (findings.MAX_BODY - 3 - len("blocker ") - len(pad) - 1 - keep)
+    reason = pad + filler + " " + secret
     module, _transitions, posted = wire(
         monkeypatch, record(blockers=[{"reason": reason}]), FakeGitHub()
     )
     result = review(module, "approve")
     assert result["status"] == "review-findings-dropped-blocking"
     text = " ".join(str(v) for row in posted for v in row.values()) + str(result)
+    assert "unexplained (" in text
     assert "ghp_" not in text
 
 
