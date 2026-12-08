@@ -1,0 +1,25 @@
+../static/react/assets/ThreadDetailView-CZTkiHzZ.js              27.08 kB │ gzip:   7.45 kB
+../static/react/assets/ReadingPlanDetailPage-Ta6kqsMr.js         30.96 kB │ gzip:   7.75 kB
+../static/react/assets/CreatorDetailPage-BAEOTz8c.js             32.88 kB │ gzip:   7.70 kB
+../static/react/assets/CreatorComparisonPage-ntEmN-mp.js         33.16 kB │ gzip:   7.01 kB
+../static/react/assets/ContinuityPlannerPage-12A3r2yv.js         36.82 kB │ gzip:   9.41 kB
+../static/react/assets/CblBrowserPage-DkekA1Nm.js                37.26 kB │ gzip:   9.68 kB
+../static/react/assets/CompactIssueCardTrigger-D1QkTJgZ.js       41.67 kB │ gzip:  11.59 kB
+../static/react/assets/CustomCBLBuilder-CKsyMvNw.js              59.39 kB │ gzip:  14.58 kB
+../static/react/assets/QueuePage-DR5AHg8l.js                     71.46 kB │ gzip:  19.71 kB
+../static/react/assets/index-CEI1WO9u.js                         96.82 kB │ gzip:  26.68 kB
+../static/react/assets/CrossoverTags-PuYEJlR6.js                102.28 kB │ gzip:  26.29 kB
+../static/react/assets/RollPage-p3enJkS-.js                     125.52 kB │ gzip:  32.38 kB
+../static/react/assets/vendor-BJBx2qOO.js                       389.95 kB │ gzip: 123.59 kB
+../static/react/assets/three-DexeBNah.js                        531.32 kB │ gzip: 131.35 kB
+
+✓ built in 7.40s
+[33m[PLUGIN_TIMINGS] [0mJavaScript callbacks ran for 6.2s of this 7.2s build (86%).
+1 callback is listed without a time. Its calls overlapped, so the time inside one call includes work from other calls. To find its cost, profile the build with `node --cpu-prof`:
+  - plugin vite:css transform (4 calls)
+See https://rolldown.rs/reference/InputOptions.checks#bundlertimings for more details.
+> build · iceman-contributor-free
+[93m[1m! [0mretrying (attempt 2): Rate limit exceeded. Please try again later.
+[93m[1m! [0mretrying (attempt 3): Rate limit exceeded. Please try again later.
+[93m[1m! [0mretrying (attempt 4): Rate limit exceeded. Please try again later.
+[93m[1m! [0mretrying (attempt 5): Rate limit exceeded. Please try again later.

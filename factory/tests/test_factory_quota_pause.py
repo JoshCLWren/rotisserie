@@ -211,6 +211,7 @@ def test_bare_session_429_records_throttle(tmp_path: Path, source: str) -> None:
         log.write_text('HTTP 429 Too Many Requests\n')
         result = subprocess.run(
             ['bash', '-c', f'SOURCE={source}\nWORKER="$1"\nTERMINAL_OUTCOME_FILE="$2"\n'
+             + f'FACTORY_TRUSTED_FAILOVER_DIR="{SCRIPTS}"\n'
              + functions + '\nrecord_agent_failure_outcome 1\n', '_', worker, str(outcome)],
             capture_output=True, text=True, check=False,
         )

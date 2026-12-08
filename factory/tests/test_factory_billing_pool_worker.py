@@ -40,6 +40,7 @@ def _classify(tmp_path: Path, text: str, status: int = 1) -> str:
                 "bash",
                 "-c",
                 'SOURCE=orcarouter\nWORKER="$1"\nTERMINAL_OUTCOME_FILE="$2"\n'
+                f'FACTORY_TRUSTED_FAILOVER_DIR="{SCRIPTS}"\n'
                 f'source "{OUTCOME}"\nrecord_agent_failure_outcome {status}\n',
                 "_",
                 worker,
@@ -65,10 +66,16 @@ def _classify(tmp_path: Path, text: str, status: int = 1) -> str:
         ),
         ("insufficient balance or no resource package. please recharge", "provider_quota"),
         ("HTTP 429 Too Many Requests", "provider_throttle"),
+        ("! retrying (attempt 3): HTTP 429 Too Many Requests", "provider_throttle"),
+        ("! retrying (attempt 3): HTTP 429 Too Many Requests\n$ git status\ntests failed", "unknown_failure"),
         ("HTTP 401 Unauthorized: invalid api key", "unknown_failure"),
         ("HTTP 410 Gone", "model_retired_410"),
         ("Error: unknown model synthetic/paid", "model_unavailable"),
         ("tests failed: 3 assertions", "unknown_failure"),
+        ("The docs say quota exhausted or HTTP 429; tests failed", "unknown_failure"),
+        ("+ raise RuntimeError('payment required')", "unknown_failure"),
+        ('{"type":"tool","output":"Error: API budget exhausted"}', "unknown_failure"),
+        ('{"type":"error","error":{"message":"API budget exhausted"}}', "provider_quota"),
     ],
 )
 def test_out_of_credits_is_quota_and_other_classes_stay_distinct(

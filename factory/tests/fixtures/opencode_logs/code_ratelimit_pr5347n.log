@@ -1,0 +1,9 @@
+        Returns:
+            Decoded provider payload with cache provenance.
+
+        Raises:
+            ComicVineRateLimitError: When the provider is throttled and no cached response is available.
+        """
+        cache_key = self._cache_key(endpoint, params)
+        cached: dict[str, object] | None = None
+        if not refresh:

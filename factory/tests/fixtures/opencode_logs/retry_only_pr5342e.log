@@ -1,0 +1,25 @@
+  - plugin sitemap-generator writeBundle (14%, 1.7s, 1 call)
+Additional callback time came from the callbacks below and from callbacks under 1s.
+1 callback is listed without a time. Its calls overlapped, so the time inside one call includes work from other calls. To find its cost, profile the build with `node --cpu-prof`:
+  - plugin vite:css transform (4 calls)
+See https://rolldown.rs/reference/InputOptions.checks#bundlertimings for more details.
+
+RC=0
+[0m$ [0mcd /mnt/bigdata/josh-worktrees/comic-pile/pr5342d && pnpm run lint:anti-slop 2>&1 | tail -60; echo "RC=$?" 2>&1
+> comic-pile@0.1.0 lint:anti-slop /mnt/bigdata/josh-worktrees/comic-pile/pr5342d
+> oxlint -c .oxlintrc.json frontend
+
+RC=0
+[0m$ [0mcd /mnt/bigdata/josh-worktrees/comic-pile/pr5342d/frontend && pnpm run lint && pnpm run typecheck 2>&1 | tail -80; echo "RC=$?" 2>&1
+> frontend@0.0.0 lint /mnt/bigdata/josh-worktrees/comic-pile/pr5342d/frontend
+> eslint .
+
+There was a problem loading formatter: /mnt/bigdata/josh-worktrees/comic-pile/i5120/node_modules/.pnpm/eslint@10.15.0_jiti@2.7.0/node_modules/eslint/lib/cli-engine/formatters/stylish.js
+Error: Cannot find module '/mnt/bigdata/josh-worktrees/comic-pile/i5120/node_modules/.pnpm/eslint@10.15.0_jiti@2.7.0/node_modules/eslint/lib/cli-engine/formatters/stylish.js' imported from /mnt/bigdata/josh-worktrees/comic-pile/i5120/node_modules/.pnpm/eslint@10.15.0_jiti@2.7.0/node_modules/eslint/l
+ ELIFECYCLE  Command failed with exit code 2.
+RC=2
+> build · iceman-contributor-free
+[93m[1m! [0mretrying (attempt 2): Rate limit exceeded. Please try again later.
+[93m[1m! [0mretrying (attempt 3): Rate limit exceeded. Please try again later.
+[93m[1m! [0mretrying (attempt 4): Rate limit exceeded. Please try again later.
+[93m[1m! [0mretrying (attempt 5): Rate limit exceeded. Please try again later.

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
+import sys
+from pathlib import Path
 
 CANONICAL_OUTCOME_CLASSES = frozenset(
     {
@@ -157,18 +160,104 @@ PROVIDER_RETRY_RE = re.compile(
 )
 PROVIDER_429_RE = re.compile(r"\b429\b|too many requests", re.I)
 _STAMP_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}T\S+Z\s+")
-_RETRY_TAIL = re.compile(r"(?i)^(?:\S*error\b|error:|provider request failed|.*\b429\b)")
+_RETRY_TAIL = re.compile(
+    r"(?i)^(?:\S*error\b|error:|provider request failed|.*\b429\b|"
+    r".*process completed with exit code)"
+)
 
 
-def provider_retry_outcome(text: str) -> str | None:
-    """Throttle or quota when the session ended on an HTTP 429 retry.
+# OpenCode prints a provider failure through its own error printer: a red
+# "Error: " prefix (ANSI 91 + bold) or, in colour-stripped logs, a plain
+# "Error: ". Only a few provider error class names are trusted by name.
+# Arbitrary "FooError:" lines are code, test and traceback output (for example
+# "ComicVineRateLimitError: ..." or "AssertionError: expected 429") and are
+# never provider evidence. Tool errors printed through the same printer (a
+# webfetch 429, say) cannot be separated from provider errors by regex.
+_RED_ERROR = "\x1b[91m\x1b[1mError: "
+# Markers only OpenCode's own colour printer emits. Command echo in an Actions
+# log also carries ANSI, so "any escape" is not evidence that errors are red.
+_OPENCODE_MARKERS = (_RED_ERROR, "\x1b[0m$ \x1b[0m", "\x1b[0m\u2192 \x1b[0m", "\x1b[93m\x1b[1m! ")
+_ERROR_PREFIX = re.compile(
+    r"^(?:(?-i:Error: )|(?-i:(?:AI_APICallError|APIError)\b)|provider request failed\b|"
+    r"(?:http(?: status)?|status(?: code)?)[ :]+[45]\d\d\b|"
+    r"(?:402 payment required|429 too many requests|413 request too large)\b|"
+    r"rate limit exceeded: free-models-per-day\b|"
+    r"the model is at capacity\s*$|"
+    r"the account behind this API key (?:doesn't|doesn\u2019t|does not) have enough credits\b|"
+    r"(?:you['\u2019]re|you are|account is) out of credits\b|"
+    r"insufficient balance or no resource package\b|"
+    r"request too large.*\bHTTP 413\b)",
+    re.I,
+)
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
-    OpenCode retries a 429 and often recovers. Any model output after the
+
+def json_error_detail(event: object) -> str:
+    """Return the provider message of a JSON error body, or an empty string.
+
+    Accepts a typed ``{"type": "error", ...}`` event or an untyped provider
+    body such as ``{"error": {"message": ..., "code": 429}}``. OpenCode nests
+    the message and status under ``error.data``. Other typed events (tool
+    output, text, timing) are not provider responses.
+    """
+    if not isinstance(event, dict):
+        return ""
+    kind = event.get("type")
+    if kind is not None and kind != "error":
+        return ""
+    detail = event.get("error") if "error" in event else event.get("message")
+    code: object = event.get("statusCode") or event.get("status")
+    if isinstance(detail, dict):
+        data = detail.get("data")
+        source = data if isinstance(data, dict) else detail
+        code = source.get("statusCode") or detail.get("statusCode") or detail.get("code") or code
+        detail = source.get("message") or detail.get("message")
+    if not isinstance(detail, str) or not detail.strip():
+        return ""
+    if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599:
+        detail = f"{detail} (HTTP {code})"
+    return detail
+
+
+def provider_error_evidence(log: str) -> str:
+    """Extract provider error diagnostics before matching capacity phrases."""
+    # When OpenCode coloured its output, its own errors carry the red prefix,
+    # so any plain error-looking line is tool or script output.
+    coloured = any(marker in log for marker in _OPENCODE_MARKERS)
+    kept: list[str] = []
+    for raw in log.splitlines():
+        if "\x1b[36;1m" in raw:
+            continue
+        stamped = _STAMP_PREFIX.sub("", raw)
+        # Indentation marks dumps, source and tool output, so it is kept.
+        line = _ANSI.sub("", stamped).rstrip()
+        if line.lstrip().startswith("{"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if detail := json_error_detail(event):
+                kept.append(detail)
+        elif stamped.startswith(_RED_ERROR):
+            kept.append(line)
+        elif not coloured and _ERROR_PREFIX.match(line):
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def terminal_provider_retry_message(text: str) -> str | None:
+    """Return the provider message when the session ended on a rate-limit retry.
+
+    OpenCode retries a 429 or rate-limit response and often recovers. Any model output after the
     last retry, before the worker's next own line, proves the retry succeeded.
     """
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     retries = list(PROVIDER_RETRY_RE.finditer(text))
-    if not retries or not PROVIDER_429_RE.search(retries[-1]["message"]):
+    if not retries or not (
+        PROVIDER_429_RE.search(retries[-1]["message"])
+        or RATE_LIMIT_RE.search(retries[-1]["message"])
+        or QUOTA_RE.search(retries[-1]["message"])
+    ):
         return None
     for raw in text[retries[-1].end():].splitlines():
         line = _STAMP_PREFIX.sub("", raw).strip()
@@ -176,4 +265,22 @@ def provider_retry_outcome(text: str) -> str | None:
             break
         if line and not _RETRY_TAIL.match(line):
             return None
-    return "provider_quota" if QUOTA_RE.search(retries[-1]["message"]) else "provider_throttle"
+    return retries[-1]["message"]
+
+
+def provider_retry_outcome(text: str) -> str | None:
+    """Classify an attested terminal provider retry, if any."""
+    message = terminal_provider_retry_message(text)
+    if message is None:
+        return None
+    return "provider_quota" if QUOTA_RE.search(message) else "provider_throttle"
+
+
+if __name__ == "__main__":
+    with __import__("contextlib").suppress(ImportError):
+        __import__("factory_crash").install()
+    # Invoked from the staged trusted worker scripts, not the editable worktree.
+    log = Path(sys.argv[1]).read_text(errors="replace")
+    print(provider_error_evidence(log))
+    if message := terminal_provider_retry_message(log):
+        print(message)

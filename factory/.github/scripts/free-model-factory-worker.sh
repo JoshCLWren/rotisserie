@@ -506,7 +506,7 @@ blocked_providers=()
 exhausted_pools=() exhausted_accounts=() exhausted_account_details=()
 ACCOUNT_REFUSAL_RE='out of credits|insufficient balance or no resource package|please recharge|add usage credits or subscribe|api key budget (limit )?exceeded|account (credits|balance) (depleted|exhausted)|billing_api_budget_exhausted|payment required|no resource package|(does|do)(n.t| not) have enough credits'
 account_wide_failure() {
-  grep -Eqi "$ACCOUNT_REFUSAL_RE" "/tmp/opencode-factory-$WORKER.log"
+  grep -Eqi "$ACCOUNT_REFUSAL_RE" <<< "$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/classify_fixed_model_patterns.py" "/tmp/opencode-factory-$WORKER.log")"
 }
 # OpenCode prints some provider account refusals (Pollinations "doesn't have
 # enough credits") and still exits 0. A fast, edit-free zero exit whose log

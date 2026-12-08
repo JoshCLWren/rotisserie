@@ -38,7 +38,10 @@ from classify_fixed_model_patterns import (  # noqa: E402
     TRUSTED_GUARD_RE,
     WORK_FAILURE_RE,
     WORK_SESSION_OK_RE,
+    json_error_detail,
+    provider_error_evidence,
     provider_retry_outcome,
+    terminal_provider_retry_message,
 )
 
 __all__ = ["CANONICAL_OUTCOME_CLASSES", "Result", "classify", "provider_retry_outcome"]
@@ -146,13 +149,11 @@ def _runtime_evidence(log: str) -> str:
                 # response. Real sessions can emit enormous partial tool JSON.
                 continue
             else:
-                if isinstance(event, dict) and isinstance(event.get("type"), str):
-                    if event["type"] == "error":
-                        detail = event.get("error") or event.get("message") or ""
-                        if isinstance(detail, dict):
-                            detail = detail.get("message") or ""
-                        if isinstance(detail, str) and detail.strip():
-                            evidence.append(detail)
+                if isinstance(event, dict) and (
+                    isinstance(event.get("type"), str) or "error" in event
+                ):
+                    if detail := json_error_detail(event):
+                        evidence.append(detail)
                     # The remainder is agent text, tool reads, timing and
                     # session metadata, not provider response evidence.
                     continue
@@ -169,6 +170,10 @@ def classify(log: str) -> Result:
         Result describing worker, model, and terminal outcome.
 
     """
+    provider_log = provider_error_evidence(log)
+    # A session that ended on a rate-limit retry has no Error: line after it.
+    if retry_message := terminal_provider_retry_message(log):
+        provider_log = f"{provider_log}\n{retry_message}".strip()
     log = _runtime_evidence(log)
     lock = LOCK_RE.search(log)
     if not lock:
@@ -232,7 +237,7 @@ def classify(log: str) -> Result:
         )
     # TPM / request-too-large must win over backing-model "not available" noise
     # that OmniRoute emits after a 413 cascade for native intents.
-    if QUOTA_RE.search(log):
+    if QUOTA_RE.search(provider_log):
         return Result(
             **common,
             outcome="PROVIDER QUOTA",
@@ -250,7 +255,7 @@ def classify(log: str) -> Result:
             detail="the trusted worker's agent deadline expired; delivery classified separately",
         )
 
-    if RATE_LIMIT_RE.search(log):
+    if RATE_LIMIT_RE.search(provider_log):
         return Result(
             **common,
             outcome="PROVIDER THROTTLE",
@@ -258,8 +263,9 @@ def classify(log: str) -> Result:
             detail="runtime evidence contains a provider rate-limit, quota, TPM, or capacity response",
         )
 
-    if MODEL_MISSING_RE.search(log):
-        if _backing_unavailable_for_intent(log, values["model"]):
+    # Prose and tool output often mention 404/410 or a missing model.
+    if MODEL_MISSING_RE.search(provider_log):
+        if _backing_unavailable_for_intent(provider_log, values["model"]):
             return Result(
                 **common,
                 outcome="PROVIDER FAILURE",

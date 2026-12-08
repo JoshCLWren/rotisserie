@@ -301,3 +301,24 @@ def test_zero_exit_account_refusal_keeps_quota() -> None:
         "agent exited 0 after a provider account refusal; treating it as a provider failure"
     ))
     assert module.classify(log)["outcome_class"] == "provider_quota"
+
+
+def test_failed_session_does_not_cool_models_for_quota_prose_or_tool_output() -> None:
+    for line in (
+        "The docs say add usage credits or subscribe after quota exhausted.",
+        "+ raise RuntimeError('HTTP 429 Too Many Requests')",
+        '{"type":"tool","output":"Error: please recharge"}',
+    ):
+        result = module.classify(session("generic-gateway", line))
+        assert result["outcome_class"] not in {"provider_quota", "provider_throttle"}
+
+
+def test_successful_session_does_not_inherit_credit_diagnostic() -> None:
+    log = _review_session("10001", "pollinations", "a/b", (
+        "Error: Add usage credits or subscribe\n"
+        "agent exit status 0 for pr #5299\n"
+        "semantic_review_recovery_failed: review model did not produce an authoritative "
+        "terminal verdict for PR #5299"
+    ))
+    result = module.classify(log)
+    assert result["outcome_class"] == "work_failure"

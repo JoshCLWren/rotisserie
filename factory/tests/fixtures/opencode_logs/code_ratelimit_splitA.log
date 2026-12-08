@@ -1,0 +1,5 @@
+
+        Raises:
+            ComicVineRateLimitError: When the endpoint has exhausted its rolling-hour budget.
+        """
+        now = float(self._clock())

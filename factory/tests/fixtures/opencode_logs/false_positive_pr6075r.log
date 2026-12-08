@@ -1,0 +1,15 @@
+8d5c495b8 Fix missing comic cover on the Rate screen (#6103)
+[0m$ [0mgh run list --branch main --workflow native-rust-roll.yml --limit 3
+HTTP 404: workflow native-rust-roll.yml not found on the default branch (https://api.github.com/repos/JoshCLWren/comic-pile/actions/workflows/native-rust-roll.yml)
+[0m$ [0mgh run view 46286290474 --log-failed 2>&1 | grep -nE 'FAILED|panicked|assert|failures:' | head -40
+796:native-rust-roll / Rust tests (shard 1/3)	UNKNOWN STEP	2026-11-29T16:55:39.3119878Z     test a_hung_probe_is_bounded_and_discards_the_physical_connection ... FAILED
+798:native-rust-roll / Rust tests (shard 1/3)	UNKNOWN STEP	2026-11-29T16:55:39.3169913Z     failures:
+800:native-rust-roll / Rust tests (shard 1/3)	UNKNOWN STEP	2026-11-29T16:55:39.3207612Z     failures:
+803:native-rust-roll / Rust tests (shard 1/3)	UNKNOWN STEP	2026-11-29T16:55:39.3236022Z     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.29s
+807:native-rust-roll / Rust tests (shard 1/3)	UNKNOWN STEP	2026-11-29T16:55:39.3279368Z     thread 'a_hung_probe_is_bounded_and_discards_the_physical_connection' (7497) panicked at native/roll-service/tests/pool_recovery.rs:620:10:
+> build · hy4-flash-free
+The worktree is on a `factory/local/pr6075r` branch at a main-ish commit, not the PR head. Let me investigate refs, the full failure, and find the correct workflow name.
+[0m$ [0mgh workflow list 2>&1 | grep -i rust; echo '---'; gh run list --branch main --workflow rust.yml --limit 3 2>&1 | head -5
+---
+HTTP 404: workflow rust.yml not found on the default branch (https://api.github.com/repos/JoshCLWren/comic-pile/actions/workflows/rust.yml)
+[0m$ [0mcd /mnt/bigdata/josh-worktrees/comic-pile/pr6075r && git branch -a | grep -iE 'option-e|6075|pr6075|factory/local/pr6075r' | head -30; echo '--- remote PR ref ---'; git ls-remote origin 'refs/pull/6075/head' 'refs/heads/claude/598

@@ -1,0 +1,6 @@
+[0m$ [0mcd /mnt/bigdata/josh-worktrees/comic-pile/pr5460a/frontend && BASE_URL=http://127.0.0.1:9002 npx playwright test p0-native-issue-verification.spec.ts --project=chromium --workers=1 -g "same rating resubmission" 2>&1 | grep -B3 -A2
+1) [chromium] › src/test/p0-native-issue-verification.spec.ts:198:3 › P0-NATIVE-ISSUE: Rust native issue endpoint verification › verified same rating resubmission uses a fresh idempotency key 
+
+    Error: Fixture registration failed for auth_1795041827651_1_432372: 429 Too Many Requests. Response: {"detail":"Too many requests"}
+
+       at fixtures.ts:93

@@ -235,7 +235,7 @@ def test_session_ending_on_429_after_exit_1_is_throttle() -> None:
 def test_session_ending_on_429_is_throttle_not_work_failure() -> None:
     result = dynamic.classify(_nvidia_session(0, before="2026-11-24T12:41:00Z tests failed\n"))
     assert result["outcome_class"] == "provider_throttle"
-    assert result["detail"] == "the session's last provider retry was an HTTP 429 response"
+    assert result["outcome"] == "PROVIDER THROTTLE"
 
 
 def test_recovery_session_ending_on_429_with_missing_verdict_is_throttle() -> None:

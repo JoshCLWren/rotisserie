@@ -1,0 +1,11 @@
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+················································································
+Failed to submit report: {
+  response: {
+    status: 429,
+    data: {
+      detail: 'Non-admin accounts can submit one GitHub issue per hour. Try again in 42 minute(s), after 2026-10-18 15:04 UTC.'
+    }
+  }
+}
