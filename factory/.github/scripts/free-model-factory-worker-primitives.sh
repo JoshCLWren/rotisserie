@@ -108,7 +108,7 @@ release_target() {
   local stage epoch marker generation="" bounded=0
   case "$reason" in
     no-persisted-change-handoff|repair-no-persisted-change-handoff) bounded=1 ;;
-    transient-model-interruption|review-agent-failed|controller-assignment-read-failed|semantic-review-head-read-failed|missing-semantic-verdict|conflicting-semantic-verdict|authoritative-diff-read-failed|fork-repair-execution-failed|fork-repair-result-invalid|fork-dispatch-failed|semantic-review-head-changed)
+    transient-model-interruption|review-agent-failed|controller-assignment-read-failed|semantic-review-head-read-failed|missing-semantic-verdict|semantic-review-recovery-failed|conflicting-semantic-verdict|authoritative-diff-read-failed|fork-repair-execution-failed|fork-repair-result-invalid|fork-dispatch-failed|semantic-review-head-changed)
       [[ "$target_kind" != pr ]] || bounded=1
       ;;
   esac

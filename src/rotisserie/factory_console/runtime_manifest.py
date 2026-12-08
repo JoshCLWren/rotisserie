@@ -54,6 +54,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_libsql",
     "factory_memory",
     "factory_model_attempt_events",
+    "factory_review_infra",
     "factory_model_reservation",
     "factory_model_failover",
     "factory_model_track_record",

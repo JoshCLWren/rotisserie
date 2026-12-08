@@ -75,6 +75,8 @@ INFRASTRUCTURE_REVIEW_FAILURE_REASONS = frozenset({
     'authoritative-diff-read-failed',
     'semantic-review-recovery-failed',
 })
+# The stages whose failed review claims the exact-head cooling hold counts.
+REVIEW_RETRY_STAGES = frozenset({'factory:review', 'factory:changes-requested'})
 NO_DIFF_ATTEMPT_RE = re.compile(
     rf'<!--\s*{MARKER_PREFIX}-factory-claim-released-v3:'
     r'(?P<kind>issue|pr)-(?P<number>\d+):(?P<worker>[^:>\s]+):(?P<epoch>\d{10}):'

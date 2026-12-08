@@ -73,7 +73,7 @@ def park_loops(
     if not store.enabled():
         return []
     threshold, window = loop.limits()
-    runs, parks = store.loop_evidence(window)
+    runs, parks = store.loop_evidence(loop.evidence_seconds(window))
     by_target = {f"pr:{_number(row)}": row for row in pulls if _number(row)}
     found = loop.find(
         runs,

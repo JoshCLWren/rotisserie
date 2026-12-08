@@ -29,7 +29,8 @@ def runs_statement(repo: str, seconds: int) -> tuple[str, dict[str, Any]]:
     return (
         "SELECT created_at, detail ->> 'selected_kind' AS kind,"
         " detail ->> 'selected_number' AS number, detail ->> 'action_kind' AS action,"
-        " detail ->> 'delivery_outcome' AS delivery, model, outcome_class"
+        " detail ->> 'delivery_outcome' AS delivery,"
+        " detail ->> 'review_infra_failure' AS infra, detail ->> 'review_head' AS head, model, outcome_class"
         " FROM factory_state_events"
         " WHERE repo = :repo AND event_type IN ('worker_completed', 'worker_idle', 'worker_failed')"
         " AND created_at > unixepoch() - :seconds AND subject_type = 'worker'",
@@ -50,6 +51,8 @@ def runs_by_item(rows: list[dict[str, Any]]) -> dict[str, list[loop.Run]]:
                 model=str(row["model"] or ""),
                 outcome=str(row["outcome_class"] or "unknown_failure"),
                 delivered=row.get("delivery") == "persisted",
+                infra_review_failure=str(row.get("infra") or "").lower() in ("1", "true"),
+                head=str(row.get("head") or ""),
             )
         )
     return found
@@ -134,7 +137,7 @@ def held(
     if not targets:
         return {}
     threshold, window = loop.limits()
-    run_rows, park_rows = db.reads([runs_statement(repo, window), parks_statement(repo)])
+    run_rows, park_rows = db.reads([runs_statement(repo, loop.evidence_seconds(window)), parks_statement(repo)])
     parked = parks(park_rows)
     hold = {
         number: PARKED

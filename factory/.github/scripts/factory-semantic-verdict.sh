@@ -278,6 +278,11 @@ factory_recover_semantic_verdict() {
     opencode run -m "$runtime_model" --agent build --auto \
     --title "PR ${pr} semantic verdict recovery" "$prompt"
   ) 2>&1 | tee "$recovery_log" || status=${PIPESTATUS[0]}
+  # The trusted wrapper, not the model, ends the recovery session in the job log:
+  # factory_review_infra accepts a release line only after the last such line.
+  if declare -F log >/dev/null; then
+    log "recovery exit status ${status} for pr #${pr}"
+  fi
   return "$status"
 }
 

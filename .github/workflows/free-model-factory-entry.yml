@@ -392,8 +392,14 @@ jobs:
           echo "[factory-outcome] $verdict: $message"
           assignment_json="$(jq -c 'objects' <<< "${INPUT_ASSIGNMENT:-}" 2>/dev/null || true)"
           [[ -n "$assignment_json" ]] || assignment_json='{}'
-          jq -rc --argjson assignment "$assignment_json" \
-            '"[factory-outcome-class] " + ({class: .outcome_class, source: (.source // ""),
+          # The same trusted check the store write applies to the log, so the
+          # console and the dispatcher's loop breaker read one fact.
+          infra="$(python3 .github/scripts/factory_review_infra.py \
+            --outcome "$RUNNER_TEMP/worker-outcome-attested.json" \
+            --log "$RUNNER_TEMP/factory-entry.log" 2>/dev/null || echo 0)"
+          jq -rc --argjson assignment "$assignment_json" --arg infra "$infra" \
+            '"[factory-outcome-class] " + ({class: .outcome_class, infra: ($infra == "1"),
+              head: (if $infra == "1" then (.assigned_head // "") else "" end), source: (.source // ""),
               model: (.model // ""), target: (if ($assignment.kind // "") | test("^(issue|pr)$")
               then "\($assignment.kind):\($assignment.number)" else "" end),
               kind: (.action_kind // ""), selection: (.selection_reason // "")} | tojson)' \
