@@ -200,4 +200,34 @@ def test_dropped_blocker_note_is_sanitized(monkeypatch: Any) -> None:
     assert "unexplained (" in text and "REDACTED" in text
     assert "<!--" not in text and "-->" not in text
     assert "@JoshCLWren" not in text
+    assert "@\u200bJoshCLWren" in text  # neutralized, not deleted
     assert "ghp_" + "a" * 36 not in text
+
+
+def test_token_straddling_the_truncation_point_is_redacted(monkeypatch: Any) -> None:
+    from tests.test_factory_line_review import FakeGitHub, review, wire
+
+    token = "ghp_" + "b" * 36
+    reason = "X_TOKEN=" + "p" * 1400 + " filler " * 12
+    reason = reason[: 1497 - 0] + token
+    module, _transitions, posted = wire(
+        monkeypatch, record(blockers=[{"reason": reason}]), FakeGitHub()
+    )
+    result = review(module, "approve")
+    assert result["status"] == "review-findings-dropped-blocking"
+    text = " ".join(str(v) for row in posted for v in row.values()) + str(result)
+    assert "ghp_" not in text
+
+
+def test_redaction_runs_before_truncation(monkeypatch: Any) -> None:
+    """A token cut by the body cap would fall under the redactor's minimum length."""
+    from tests.test_factory_line_review import FakeGitHub, review, wire
+
+    monkeypatch.setattr(findings, "MAX_BODY", 40)
+    reason = "blocker x " + "ghp_" + "c" * 36
+    module, _transitions, posted = wire(
+        monkeypatch, record(blockers=[{"reason": reason}]), FakeGitHub()
+    )
+    result = review(module, "approve")
+    text = " ".join(str(v) for row in posted for v in row.values()) + str(result)
+    assert "unexplained (" in text and "ghp_" not in text

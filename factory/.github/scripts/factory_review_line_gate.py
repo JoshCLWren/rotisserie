@@ -152,7 +152,7 @@ def run(
         # with a blank status, and never approve. Dropped locations carry raw
         # model text, so sanitize before it reaches a factory comment.
         raw = "; ".join(f"{d.location}: {d.reason}" for d in review.dropped if d.blocking)
-        detail = ctl.redact_review_text(findings.clean_body(raw))[:300]
+        detail = findings.clean_body(ctl.redact_review_text(raw))[:300]
         return Outcome(
             findings.FAILED,
             review=review,
