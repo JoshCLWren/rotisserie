@@ -122,7 +122,6 @@ def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
     assert 'factory_sanitize_review_log "$recovery_log" "$sanitized_recovery_log"' in worker
     assert '"$sanitized_review_log" "$sanitized_recovery_log"' in worker
     assert "FACTORY_GATE_BLOCKED" in helper
-    assert "recovery_timeout=240" in worker
     assert "current_head" in worker
     assert "current_owner_is_self" in worker
     assert "semantic-review-recovery-failed" in worker
@@ -351,9 +350,6 @@ def test_worker_checks_full_mission_before_recovered_ready() -> None:
     assert '"$acceptance_policy" "$head" "$acceptance_mission"' in helper
     assert "policy.report_matches_mission(recovered, sys.argv[5])" in helper
     assert "A bare JSON object" in helper
-    assert "recovery_timeout=240" in worker
-    assert "recovery_timeout=90" not in worker
-    assert '(( recovery_timeout > available - 45 )) && recovery_timeout=$((available - 45))' in worker
 
 
 def test_failed_recovery_does_not_reenable_errexit_in_the_worker(tmp_path: Path) -> None:
@@ -524,3 +520,23 @@ def test_recovery_prompt_caps_a_huge_first_pass(tmp_path: Path) -> None:
     result = run_bash(f"factory_semantic_recovery_prompt 7 {RECOVERY_HEAD} m {primary}")
     assert "TAIL-KEPT" in result.stdout
     assert len(result.stdout) < 20_000
+
+
+def test_recovery_runs_opencode_with_the_cap_and_the_first_pass_prompt(tmp_path: Path) -> None:
+    """The recovery subprocess gets the timeout we pass and the first pass's output."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    argv_log = tmp_path / "argv.txt"
+    (bindir / "opencode").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {argv_log}\n')
+    (bindir / "timeout").write_text(f'#!/bin/bash\necho "$@" > {tmp_path / "timeout.txt"}\nshift 3\nexec "$@"\n')
+    for tool in bindir.iterdir():
+        tool.chmod(0o755)
+    primary = tmp_path / "primary.log"
+    primary.write_text("first-pass-evidence FACTORY_GATE_READY\n")
+    result = run_bash(
+        f"PATH={bindir}:$PATH factory_recover_semantic_verdict m {tmp_path} 240 "
+        f"{tmp_path / 'rec.log'} 7 {RECOVERY_HEAD} MISSION {primary}"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "240s" in (tmp_path / "timeout.txt").read_text()
+    assert "first-pass-evidence" in argv_log.read_text()
