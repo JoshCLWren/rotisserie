@@ -73,11 +73,11 @@ READ_ONLY = frozenset(
     )
 )
 # Served on GitHub Pages from the published snapshot without sign-in.
-PUBLIC_READS = frozenset(
-    ("status", "report", "stats", "doctor", "outcomes", "db-usage", "crashes", "ready")
-)
+PUBLIC_READS = frozenset(("status", "report", "doctor", "outcomes", "db-usage", "crashes", "ready"))
 # Need a live evaluation: the hosted page runs them in the read-only workflow.
 LIVE_READS = READ_ONLY - PUBLIC_READS
+# These live reads have a separately labeled published-history fallback.
+HISTORY_FALLBACK_READS = frozenset(("providers", "models", "stats"))
 WRITE_OPERATIONS = frozenset(
     (
         "run",

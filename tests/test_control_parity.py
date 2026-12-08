@@ -166,4 +166,6 @@ def test_hosted_page_routes_every_read_and_write() -> None:
     tables = hosted_tables()
     assert set(tables["public_reads"]) | set(tables["live_reads"]) == contract.READ_ONLY
     assert not set(tables["public_reads"]) & set(tables["live_reads"])
+    assert set(tables["history_fallback_reads"]) == contract.HISTORY_FALLBACK_READS
+    assert contract.HISTORY_FALLBACK_READS <= contract.LIVE_READS
     assert set(tables["write_operations"]) == contract.WRITE_OPERATIONS
