@@ -51,6 +51,7 @@ def contract_tables() -> dict[str, object]:
     return {
         "public_reads": sorted(module.PUBLIC_READS),
         "live_reads": sorted(module.LIVE_READS),
+        "history_fallback_reads": sorted(module.HISTORY_FALLBACK_READS),
         "write_operations": sorted(module.WRITE_OPERATIONS),
         "max_batch": module.MAX_BATCH,
     }

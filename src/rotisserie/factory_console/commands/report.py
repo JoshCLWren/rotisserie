@@ -236,7 +236,7 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
         runs = _count(counts, "runs")
         health, kept_hot = live_health.model_health(current, source, string(entry, "model"), now)
         status = reliability.health_status(health, now)
-        if not runs and status not in ("paused", "retired"):
+        if not runs and status not in ("paused", "retired", "pool limited (eligibility unknown)"):
             continue
         failures = obj(counts.get("failures"))
         top = (

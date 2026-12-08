@@ -18,11 +18,11 @@ function hostedRead(path) {
   if (CONTRACT.public_reads.includes(name)) return publicRead(name, parsed.searchParams);
   if (!CONTRACT.live_reads.includes(name)) return Promise.reject(Error("Unknown read operation."));
   if (!signedIn()) {
-    if (["providers", "models", "stats"].includes(name)) return publicRead(name, parsed.searchParams);
+    if (CONTRACT.history_fallback_reads.includes(name)) return publicRead(name, parsed.searchParams);
     return Promise.reject(Error(SIGN_IN_NEEDED));
   }
   const live = liveRead(name, Object.fromEntries(parsed.searchParams));
-  if (!["providers", "models", "stats"].includes(name)) return live;
+  if (!CONTRACT.history_fallback_reads.includes(name)) return live;
   // An older sign-in service or a missing read caller must not take away the
   // launcher: fall back to labeled history, which is never selectable.
   return live.catch(async error => {
