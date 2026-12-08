@@ -25,6 +25,8 @@ STARTUP_LIMIT = 100
 CONCLUSION = "startup_failure"
 KIND = "startup-failure"
 UNAVAILABLE_KIND = "check-unavailable"
+UNAVAILABLE_KEY = "startup-failure:unavailable"
+KEY_PREFIX = "startup-failure:"
 EXPLANATION = (
     "the error text is visible only on the run page in the web UI (the API exposes just the "
     "conclusion); a startup_failure usually means a workflow file error or a GitHub Actions "
@@ -46,7 +48,7 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def local_time(moment: datetime) -> str:
+def stamp_local(moment: datetime) -> str:
     """Local wall-clock time with the zone, e.g. 'Tue Dec 08, 1:05 PM CST'."""
     return moment.astimezone().strftime("%a %b %d, %I:%M %p %Z").replace(" 0", " ")
 
@@ -58,7 +60,7 @@ def _parse(value: str) -> datetime | None:
         return None
 
 
-def startup_alerts(runs: Sequence[Obj], now: datetime) -> list[Alert]:
+def startup_alerts(runs: Sequence[Obj], now: datetime, total: int = 0) -> list[Alert]:
     """One alert per (workflow, event) with startup_failure runs inside the window."""
     since = now - STARTUP_WINDOW
     groups: dict[tuple[str, str], _Group] = {}
@@ -78,14 +80,20 @@ def startup_alerts(runs: Sequence[Obj], now: datetime) -> list[Alert]:
         if created >= entry.latest:
             entry.latest, entry.url = created, url
     minutes = int(STARTUP_WINDOW.total_seconds() // 60)
+    cut = (
+        f" [read {len(runs)} of {total} runs in the window: counts are lower bounds]"
+        if total > len(runs)
+        else ""
+    )
     ordered = sorted(groups.values(), key=lambda g: (-g.count, g.workflow, g.event))
     return [
         Alert(
             f"startup-failure:{g.workflow}:{g.event}",
             KIND,
-            f"{g.count} startup_failure runs of {g.workflow} on {g.event} in {minutes}m "
-            f"(first {local_time(g.first)}, latest {local_time(g.latest)}): {g.url}; "
-            f"{EXPLANATION}",
+            f"{g.count} startup_failure {'run' if g.count == 1 else 'runs'} of "
+            f"{g.workflow} on {g.event} in {minutes}m "
+            f"(first {stamp_local(g.first)}, latest {stamp_local(g.latest)}): {g.url}; "
+            f"{EXPLANATION}{cut}",
         )
         for g in ordered
     ]
@@ -99,8 +107,10 @@ def check(github: GitHub, now: datetime) -> list[Alert]:
     )
     try:
         data = github.repo_api(path)
-        runs = items(data.get("workflow_runs") if isinstance(data, dict) else None)
+        body = data if isinstance(data, dict) else {}
+        runs = items(body.get("workflow_runs"))
+        total = body.get("total_count")
     except GitHubError as error:
         text = f"startup_failure check unavailable: {str(error)[:200]}"
-        return [Alert("startup-failure:unavailable", UNAVAILABLE_KIND, text)]
-    return startup_alerts(runs, now)
+        return [Alert(UNAVAILABLE_KEY, UNAVAILABLE_KIND, text)]
+    return startup_alerts(runs, now, total if isinstance(total, int) else 0)

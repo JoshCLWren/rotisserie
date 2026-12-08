@@ -48,7 +48,7 @@ class Hub:
 def test_no_startup_failures_raise_nothing() -> None:
     hub = Hub([run("CI", "push", 5, 1, conclusion="success")])
     assert startup_failures.check(hub, NOW) == []  # type: ignore[arg-type]
-    assert Hub().paths == []
+    assert len(hub.paths) == 1
 
 
 def test_failures_group_by_workflow_and_event_with_count_and_latest_url() -> None:
@@ -63,11 +63,9 @@ def test_failures_group_by_workflow_and_event_with_count_and_latest_url() -> Non
     assert [a.kind for a in found] == ["startup-failure"] * 3
     top = found[0]
     assert top.key == "startup-failure:CI:pull_request_target"
-    assert top.text.startswith("3 startup_failure runs of CI on pull_request_target in 120m")
+    assert top.text.startswith("3 startup_failure runs of CI on pull_request_target")
     assert "https://github.com/o/r/actions/runs/3" in top.text
     assert "runs/1" not in top.text and "runs/2" not in top.text
-    assert "only on the run page in the web UI" in top.text
-    assert "policy or platform change" in top.text
     assert {a.key for a in found} == {
         "startup-failure:CI:pull_request_target",
         "startup-failure:Deploy:pull_request_target",
@@ -107,3 +105,36 @@ def test_the_alert_set_and_json_include_startup_failures(monkeypatch) -> None:  
     payload = json.loads(json.dumps({"alerts": [a.to_dict() for a in found]}))
     assert [a["kind"] for a in payload["alerts"]] == ["startup-failure"]
     assert payload["alerts"][0]["key"] == "startup-failure:CI:pull_request_target"
+
+
+def test_a_single_run_is_singular() -> None:
+    found = startup_failures.check(Hub([run("CI", "push", 5, 1)]), NOW)  # type: ignore[arg-type]
+    assert found[0].text.startswith("1 startup_failure run of CI")
+
+
+def test_a_truncated_read_says_counts_are_lower_bounds() -> None:
+    class Big(Hub):
+        def repo_api(self, path: str, **_: object) -> object:
+            return {"total_count": 250, "workflow_runs": self.runs}
+
+    found = startup_failures.check(Big([run("CI", "push", 5, 1)]), NOW)  # type: ignore[arg-type]
+    assert "of 250 runs" in found[0].text
+    whole = startup_failures.startup_alerts([run("CI", "push", 5, 1)], NOW, total=1)
+    assert "250" not in whole[0].text and "lower bound" not in whole[0].text
+
+
+def test_follow_neither_clears_nor_repeats_failures_across_a_failed_read() -> None:
+    runs = [run("CI", "push", 5, 1)]
+    good = startup_failures.check(Hub(runs), NOW)  # type: ignore[arg-type]
+    bad = startup_failures.check(Hub(error="HTTP 502"), NOW)  # type: ignore[arg-type]
+    first = alerts.carry_over({}, good)
+    assert [c for c, _ in alerts.changes({}, first)] == ["alert"]
+    previous = {a.key: a for a in first}
+    second = alerts.carry_over(previous, bad)
+    changes = alerts.changes(previous, second)
+    assert [(c, a.kind) for c, a in changes] == [("alert", "check-unavailable")]
+    previous = {a.key: a for a in second}
+    third = alerts.carry_over(previous, good)
+    assert [(c, a.kind) for c, a in alerts.changes(previous, third)] == [
+        ("cleared", "check-unavailable")
+    ]

@@ -62,7 +62,7 @@ def cmd_alerts(context: Context, arguments: argparse.Namespace) -> Outcome:
         raise UsageError("--follow must be between 1 and 120 minutes")
     previous: dict[str, alerts.Alert] = {}
     while True:
-        found = alerts.check(context.github, clock=context.clock)
+        found = alerts.carry_over(previous, alerts.check(context.github, clock=context.clock))
         moment = local_time(context.clock.now())
         for change, alert in alerts.changes(previous, found):
             word = "ALERT" if change == "alert" else "CLEARED"

@@ -128,3 +128,17 @@ def changes(previous: dict[str, Alert], current: Sequence[Alert]) -> list[tuple[
     started = [("alert", a) for k, a in now.items() if k not in previous]
     cleared = [("cleared", a) for k, a in previous.items() if k not in now]
     return started + cleared
+
+
+def carry_over(previous: dict[str, Alert], current: Sequence[Alert]) -> list[Alert]:
+    """While the startup_failure read is unavailable, last pass's startup failures stand.
+
+    A failed read says nothing about the runs, so a follow pass must neither clear those
+    alerts nor announce them again once the read recovers.
+    """
+    if startup_failures.UNAVAILABLE_KEY not in {alert.key for alert in current}:
+        return list(current)
+    held = {k: a for k, a in previous.items() if k.startswith(startup_failures.KEY_PREFIX)}
+    held.pop(startup_failures.UNAVAILABLE_KEY, None)
+    kept = {alert.key for alert in current}
+    return list(current) + [a for k, a in held.items() if k not in kept]
