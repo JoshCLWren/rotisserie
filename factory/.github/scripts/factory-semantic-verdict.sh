@@ -197,7 +197,9 @@ factory_append_recovered_review_record() {
   python3 - "$policy" "$primary_log" "$recovery_log" "$expected_head" <<'PY'
 import importlib.util
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 policy_path, primary_path, recovery_path, head = sys.argv[1:5]
@@ -225,8 +227,20 @@ payload = {
     "blockers": list(record.blockers),
 }
 line = policy.PREFIX + json.dumps(payload, separators=(",", ":"))
-with Path(primary_path).open("a", encoding="utf-8") as target:
-    target.write("\n" + line + "\n")
+# Atomic: write a sibling temp file and rename it over the log, so a partial
+# write can never be read as a complete record.
+target_path = Path(primary_path)
+fd, tmp_name = tempfile.mkstemp(dir=target_path.parent, prefix=target_path.name + ".append.")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as tmp:
+        tmp.write(primary + "\n" + line + "\n")
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.chmod(tmp_name, target_path.stat().st_mode & 0o7777)
+    os.replace(tmp_name, target_path)
+except BaseException:
+    Path(tmp_name).unlink(missing_ok=True)
+    raise
 PY
 }
 
@@ -249,16 +263,23 @@ factory_recovery_verdict() {
       # exit 3 when only the acceptance report was copied over).
       [[ "$(factory_terminal_marker "$primary_log" || true)" == FACTORY_GATE_READY ]] || return 1
       [[ "$(factory_terminal_marker "$recovery_log" || true)" == FACTORY_GATE_READY ]] || return 1
+      # Stage both appends on a copy and move it into place only when the whole
+      # approve path succeeds, so a failed acceptance append leaves the
+      # first-pass log byte-identical instead of holding a clean findings record.
+      local staged
+      staged="$(mktemp "${primary_log}.recovery.XXXXXX")" || return 1
+      cp -p "$primary_log" "$staged" || { rm -f "$staged"; return 1; }
       if [[ "$primary_verdict" != approve ]]; then
         # Blank findings slot: the recovery's own record must decide approve.
-        [[ "$verdict" == approve ]] || return 1
-        factory_append_recovered_review_record "$primary_log" "$recovery_log" "$head" \
-          "$findings_policy" || return 1
+        [[ "$verdict" == approve ]] || { rm -f "$staged"; return 1; }
+        factory_append_recovered_review_record "$staged" "$recovery_log" "$head" \
+          "$findings_policy" || { rm -f "$staged"; return 1; }
       fi
-      factory_append_recovered_acceptance_report "$primary_log" "$recovery_log" \
-        "$acceptance_policy" "$head" "$acceptance_mission" || return 1
-      verdict="$(factory_line_review_verdict "$primary_log" "$pr" "$head" || true)"
-      [[ "$verdict" == approve ]] || return 1
+      factory_append_recovered_acceptance_report "$staged" "$recovery_log" \
+        "$acceptance_policy" "$head" "$acceptance_mission" || { rm -f "$staged"; return 1; }
+      verdict="$(factory_line_review_verdict "$staged" "$pr" "$head" || true)"
+      [[ "$verdict" == approve ]] || { rm -f "$staged"; return 1; }
+      mv -f "$staged" "$primary_log" || { rm -f "$staged"; return 1; }
       ;;
     *)
       return 1

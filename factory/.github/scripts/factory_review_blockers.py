@@ -63,8 +63,9 @@ def parse(items: Sequence[object]) -> tuple[list[Blocker], list[tuple[str, str]]
         reason = item.get("reason")
         where = f"blocker {reason if isinstance(reason, str) else number}"
         if not isinstance(reason, str):
-            dropped.append((where, "reason must be one of " + ", ".join(REASONS)))
-            continue
+            # A missing or non-string reason is still an explained blocker; the
+            # explanation check below drops it only when nothing explains it.
+            reason = ""
         body = item.get("body")
         fix = item.get("fix")
         body_text = body.strip() if isinstance(body, str) else ""
@@ -92,6 +93,14 @@ def parse(items: Sequence[object]) -> tuple[list[Blocker], list[tuple[str, str]]
         if blocker not in valid:
             valid.append(blocker)
     return valid, dropped
+
+
+def from_finding(item: Mapping[str, Any]) -> Blocker | None:
+    """An un-anchorable blocking line finding kept as a non-line blocker, or None."""
+    path = item.get("path")
+    explained = {"body": item.get("body"), "fix": item.get("fix"), "reason": "other"}
+    parsed, _ = parse([{**explained, "path": path if isinstance(path, str) and path else None}])
+    return parsed[0] if parsed else None
 
 
 def summary_lines(blockers: Sequence[Blocker]) -> list[str]:
