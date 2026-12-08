@@ -149,13 +149,16 @@ def run(
         decided = findings.stricter(findings.REPAIR, decided)
     if decided == findings.FAILED:
         # Blocking content was dropped with no explanation: never post an outcome
-        # with a blank status, and never approve.
+        # with a blank status, and never approve. Dropped locations carry raw
+        # model text, so sanitize before it reaches a factory comment.
+        raw = "; ".join(f"{d.location}: {d.reason}" for d in review.dropped if d.blocking)
+        detail = ctl.redact_review_text(findings.clean_body(raw))[:300]
         return Outcome(
             findings.FAILED,
             review=review,
             status="review-findings-dropped-blocking",
             note="Review run failed: blocking content was dropped as unparseable or "
-            f"unexplained ({'; '.join(f'{d.location}: {d.reason}' for d in review.dropped if d.blocking)[:300]}). "
+            f"unexplained ({detail}). "
             "The head returns to review.",
         )
     try:
