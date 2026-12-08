@@ -6,9 +6,12 @@ window and at least half of them changed nothing (a failure, or no work done),
 while it is still open and short of ``factory:ready``. A run that never reached
 a model, or failed for a factory, provider or model-catalog reason (control
 plane, runner environment, quota, throttle, a provider crash, an unclassified
-exit), does not count: it says nothing about the item. A run that delivered work
-(pushed repairs or opened the PR) counts as progress even when its agent then
-hit the deadline.
+exit), does not count: it says nothing about the item. Neither does a run whose
+reviewer produced no verdict (``infra_review_failure``: a dead review agent, a
+timeout, a missing verdict record); that is the reviewer's failure, not the PR's,
+and the exact-head cooling hold already bounds how often such a head is retried.
+A run that delivered work (pushed repairs or opened the PR) counts as progress
+even when its agent then hit the deadline.
 Runs before the item's last park do not count, so an owner's retry starts fresh.
 
 ``baste turning``, ``baste recap``, ``baste doctor``, both control rooms, the
@@ -56,6 +59,7 @@ class Run:
     outcome: str
     url: str = ""
     delivered: bool = False
+    infra_review_failure: bool = False
 
     @property
     def wasted(self) -> bool:
@@ -63,7 +67,9 @@ class Run:
 
     @property
     def counted(self) -> bool:
-        return self.delivered or self.outcome not in UNCOUNTED
+        if self.delivered:
+            return True
+        return self.outcome not in UNCOUNTED and not self.infra_review_failure
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -73,6 +79,7 @@ class Run:
             "outcome": self.outcome,
             "url": self.url,
             "delivered": self.delivered,
+            "infra_review_failure": self.infra_review_failure,
         }
 
 

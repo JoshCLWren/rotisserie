@@ -14,6 +14,7 @@ from typing import Any
 
 import factory_turso_core as core
 from factory_libsql import placeholders
+from factory_review_infra import review_infra_failure
 from factory_state_ledger_core import WORKER_RE
 from factory_turso_leases import bind_run_statements, renewal_statements
 from factory_work_policy import FIXED_LEASE_TTL_SECONDS
@@ -232,6 +233,8 @@ def record_runtime_outcome(
             "head": head if HEAD_RE.fullmatch(head) else "",
             "no_reviewer_pr": int(number) if number.isdecimal() else None,
         }
+    if job_log is not None and review_infra_failure(outcome, job_log):
+        entries[0]["review_infra_failure"] = True
     entries.extend(checkpoint_evidence(run_id, worker, outcome))
     if job_log is not None:
         from factory_model_attempt_events import model_attempt_events
