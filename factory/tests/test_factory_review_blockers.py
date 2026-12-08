@@ -76,11 +76,25 @@ def test_blocker_with_a_changed_path_is_valid() -> None:
     assert reviewed.blockers[0].path == "app/run.py"
 
 
-@pytest.mark.parametrize("reason", ["", "not-a-reason"])
-def test_invalid_blocker_reason_is_dropped(reason: str) -> None:
+@pytest.mark.parametrize("reason", [None, 42, ["scope-mismatch"]])
+def test_non_string_blocker_reason_is_dropped(reason: object) -> None:
     reviewed = check_blockers(blocked_record(blocker(reason=reason)))
     assert reviewed.blockers == ()
     assert reviewed.dropped
+
+
+def test_free_text_blocker_reason_still_requests_changes() -> None:
+    """Run 48024858184: free-text reasons were dropped and BLOCKED became no verdict."""
+    reviewed = check_blockers(blocked_record(blocker(reason="Frontend validation gates not run")))
+    assert [item.reason for item in reviewed.blockers] == ["other"]
+    assert reviewed.blockers[0].body.startswith("Frontend validation gates not run: ")
+    assert findings.decide(reviewed) == findings.REPAIR
+
+
+def test_empty_blocker_reason_with_explanation_is_other() -> None:
+    reviewed = check_blockers(blocked_record(blocker(reason="")))
+    assert [item.reason for item in reviewed.blockers] == ["other"]
+    assert findings.decide(reviewed) == findings.REPAIR
 
 
 def test_empty_blocker_body_is_dropped() -> None:

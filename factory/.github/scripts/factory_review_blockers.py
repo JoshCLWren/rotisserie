@@ -62,12 +62,19 @@ def parse(items: Sequence[object]) -> tuple[list[Blocker], list[tuple[str, str]]
             continue
         reason = item.get("reason")
         where = f"blocker {reason if isinstance(reason, str) else number}"
-        if not isinstance(reason, str) or reason not in REASONS:
+        if not isinstance(reason, str):
             dropped.append((where, "reason must be one of " + ", ".join(REASONS)))
             continue
         body = item.get("body")
         fix = item.get("fix")
         body_text = body.strip() if isinstance(body, str) else ""
+        if reason not in REASONS:
+            # A free-text reason is still an explained blocker. Dropping it turned
+            # a FACTORY_GATE_BLOCKED record into an approval with nothing to
+            # approve, so every such review ended with no verdict (Dec 8).
+            if reason.strip() and body_text:
+                body_text = f"{reason.strip()}: {body_text}"
+            reason = "other"
         fix_text = fix.strip() if isinstance(fix, str) else ""
         if not body_text and not fix_text:
             dropped.append((where, "no explanation"))
