@@ -250,3 +250,35 @@ def test_indented_status_dump_is_not_evidence_but_a_flush_line_is(tmp_path: Path
 def test_wrapper_lookalikes_are_not_trusted_evidence(tmp_path: Path) -> None:
     for line in ("model invocation failed: HTTP 404", "Pinned OmniRoute model is not currently exposed: x"):
         assert not MISSING & set(all_paths(tmp_path, line).values())
+
+
+@pytest.mark.parametrize("line", [
+    "The docs explain model policy rejected requests.",
+    "Example checkout failed because the runner environment was missing.",
+    "Source fixture: HTTP 503 Service Unavailable",
+    "A tool printed: provider error or gateway timeout",
+    json.dumps({"type": "tool", "output": "Error: HTTP 503 Service Unavailable"}),
+    RED + "No changes to apply\nError: HTTP 503 Service Unavailable",
+])
+def test_shell_noncapacity_prose_does_not_blame_provider_or_environment(tmp_path: Path, line: str) -> None:
+    assert shell_outcome(tmp_path, line)[0] == "unknown_failure"
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    (RED + "HTTP 503 Service Unavailable", "provider_failure"),
+    (RED + "model policy rejected request", "model_policy_violation"),
+    ("Error: no space left on device", "environment_failure"),
+])
+def test_shell_noncapacity_diagnostic_retains_failure_class(tmp_path: Path, line: str, expected: str) -> None:
+    assert shell_outcome(tmp_path, line)[0] == expected
+
+
+@pytest.mark.parametrize("line", [
+    "Error: HTTP 503 Service Unavailable",
+    "Error: model policy rejected request",
+    "Error: checkout failed",
+])
+def test_missing_helper_does_not_classify_noncapacity_from_raw_log(tmp_path: Path, line: str) -> None:
+    outcome, stderr = shell_outcome(tmp_path, line, failover_dir=False)
+    assert outcome == "unknown_failure"
+    assert "provider error extraction unavailable" in stderr
