@@ -224,5 +224,7 @@ def provider_retry_outcome(text: str) -> str | None:
 
 
 if __name__ == "__main__":
+    with __import__("contextlib").suppress(ImportError):
+        __import__("factory_crash").install()
     # Invoked from the staged trusted worker scripts, not the editable worktree.
     print(provider_error_evidence(Path(sys.argv[1]).read_text(errors="replace")))

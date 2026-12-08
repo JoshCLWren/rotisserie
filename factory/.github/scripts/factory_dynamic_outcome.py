@@ -289,7 +289,7 @@ def classify(log: str) -> dict[str, Any]:
         result = replace(result, outcome="WORK FAILURE", outcome_class="work_failure",
                          detail="semantic review ended without an authoritative terminal verdict")
     throttled = canonical.provider_retry_outcome(executed_lines)
-    if (not clean_exit and throttled and result.delivery_outcome == "none"
+    if (throttled and result.delivery_outcome == "none"
             and result.outcome_class in _RETRY_OVERRIDABLE):
         result = replace(result, outcome="PROVIDER THROTTLE" if throttled == "provider_throttle"
                          else "PROVIDER QUOTA", outcome_class=throttled,
