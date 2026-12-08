@@ -1646,16 +1646,17 @@ def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
         context['branch'] = live['head']['ref']
     try:
         if candidate.kind == 'issue':
-            return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number))
+            return factory_verification_controller.dispatch(
+                REPO, context, target_json(candidate.number))
         return factory_state_ledger.attest_assignment(REPO, context)
     except factory_state_ledger.InvalidAssignmentScope as exc:
-        print(f'[factory-controller] skipping {candidate.kind} #{candidate.number} for worker={worker}: {exc}',
-              file=sys.stderr)
+        print(f'[factory-controller] skipping {candidate.kind} #{candidate.number} '
+              f'for worker={worker}: {exc}', file=sys.stderr)
         try:
             release_worker(worker, 'invalid-assignment-scope', expected_claim=str(claim[0]))
         except Exception as release_exc:
-            print(f'[factory-controller] release after invalid scope failed ({type(release_exc).__name__})',
-                  file=sys.stderr)
+            print('[factory-controller] release after invalid scope failed '
+                  f'({type(release_exc).__name__})', file=sys.stderr)
         raise AssignmentSkipped(str(exc)) from None
 
 
