@@ -15,7 +15,7 @@ import { closeSync, openSync, writeSync } from "node:fs"
 // tests/test_opencode_quota_retry_plugin.py fails when they drift.
 export const QUOTA_PATTERNS = {
   credits: String.raw`insufficient balance|no resource package|please recharge|add usage credits|out of credits|balance is too low|credits? (?:depleted|exhausted)`,
-  daily: String.raw`per[ -]day|\(RPD\)|free-models-per-day|daily (?:limit|quota)`,
+  daily: String.raw`per[ -]day|\(RPD\)|free-models-per-day|daily (?:usage )?(?:limit|quota)`,
   monthly: String.raw`monthly (?:usage )?limit|per month`,
 }
 const QUOTA_RES = Object.entries(QUOTA_PATTERNS).map(([kind, source]) => [kind, new RegExp(source, "i")])

@@ -10,12 +10,15 @@ ends when the capacity returns:
 - monthly quota: the first instant of the next UTC month;
 - empty credit balance: a recheck after NEEDS_CREDITS_SECONDS, for the paid
   models of that source only;
-- throttle: the provider's own wait hint, else THROTTLE_DEFAULT_SECONDS.
+- throttle or an unspecified quota: the provider's own wait hint, else a
+  pair-scoped THROTTLE_DEFAULT_SECONDS recheck (never an account-wide reset).
 
 A hint from the provider (refusal text, a Retry-After or X-RateLimit-Reset
 header, or the OpenRouter key endpoint) wins over the policy default, clamped
 to [now, now + a per-kind ceiling]. An oversized request (input larger than a
 per-minute token limit) is not a quota and sets no cooldown.
+The reset_source describes the reset period, not whether the refusal class
+was attested: fallback means the bounded default period was used.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from classify_fixed_model_patterns import provider_error_evidence, terminal_provider_retry_message
+
 DAILY, MONTHLY, NEEDS_CREDITS, THROTTLE, OVERSIZE = (
     "daily",
     "monthly",
@@ -37,7 +42,7 @@ DAILY, MONTHLY, NEEDS_CREDITS, THROTTLE, OVERSIZE = (
 )
 KINDS = frozenset({DAILY, MONTHLY, NEEDS_CREDITS, THROTTLE, OVERSIZE})
 CAPACITY_OUTCOMES = frozenset({"provider_quota", "provider_throttle"})
-RESET_SOURCES = frozenset({"text", "header", "key_endpoint", "policy"})
+RESET_SOURCES = frozenset({"text", "header", "key_endpoint", "policy", "fallback"})
 THROTTLE_DEFAULT_SECONDS = 300
 THROTTLE_MAX_SECONDS = 3600
 NEEDS_CREDITS_SECONDS = 24 * 3600
@@ -108,7 +113,7 @@ OVERSIZE_RE = re.compile(
     r"per minute \((?:ITPM|TPM)\): Limit (\d+), (?:Used \d+, )?Requested (\d+)",
     re.I,
 )
-DAILY_RE = re.compile(r"per[ -]day|\(RPD\)|free-models-per-day|daily (?:limit|quota)", re.I)
+DAILY_RE = re.compile(r"per[ -]day|\(RPD\)|free-models-per-day|daily (?:usage )?(?:limit|quota)", re.I)
 MONTHLY_RE = re.compile(r"monthly (?:usage )?limit|per month", re.I)
 WAIT_RE = re.compile(
     r"(?:try again|retry) in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:(\d+(?:\.\d+)?)s)?",
@@ -152,38 +157,12 @@ def clamp(observed: datetime, reset: datetime, kind: str) -> datetime:
     return min(max(reset, observed), observed + timedelta(seconds=ceiling))
 
 
-EVIDENCE_RE = re.compile(
-    r"HTTP[^0-9\n]{0,8}4\d\d|rate[ _-]?limit|too many requests|try again in|"
-    r"requests per (?:day|minute)|per minute \(|" + CREDITS_RE.pattern,
-    re.I,
-)
-ERROR_LINE_RE = re.compile(
-    r"^(?:\S+\s+)?(?:error\b|\w*Error:|! retrying|provider request failed)|HTTP[ /]?\d{3}\b",
-    re.I,
-)
-
-
 def refusal_evidence(log: str) -> str:
-    """Provider refusal lines only: never agent prose or tool output."""
-    import json
-
-    kept: list[str] = []
-    for line in log.splitlines():
-        payload = re.sub(r"^\d{4}-\d{2}-\d{2}T\S+Z\s+", "", line).strip()
-        if payload.startswith("{"):
-            try:
-                event = json.loads(payload)
-            except ValueError:
-                continue
-            if not isinstance(event, dict) or event.get("type") != "error":
-                continue
-            detail = event.get("error") or event.get("message") or ""
-            payload = str(detail.get("message") if isinstance(detail, dict) else detail)
-        elif not ERROR_LINE_RE.search(payload):
-            continue
-        if len(payload) <= 600 and EVIDENCE_RE.search(payload):
-            kept.append(payload)
-    return "\n".join(kept[-20:])
+    """Use the same trusted diagnostic boundary as terminal classification."""
+    evidence = provider_error_evidence(log).splitlines()
+    if retry := terminal_provider_retry_message(log):
+        evidence.append(retry)
+    return "\n".join([line for line in evidence if len(line) <= 600][-20:])
 
 
 def wait_seconds(text: str) -> float | None:
@@ -225,13 +204,14 @@ class Reset:
 
 def from_text(source: str, outcome: str, text: str, observed: datetime) -> Reset:
     """The cooldown a refusal's own text supports, else the policy default."""
-    kind = refusal_kind(outcome, text) or policy(source).period
+    kind = refusal_kind(outcome, text) or THROTTLE
     if kind == OVERSIZE:
         return Reset(OVERSIZE, None, "text")
     wait = wait_seconds(text)
     if wait is not None and kind in {THROTTLE, DAILY}:
         return Reset(kind, clamp(observed, observed + timedelta(seconds=wait), kind), "text")
-    return Reset(kind, policy_reset(source, kind, observed), "policy")
+    reset_source = "fallback" if kind == THROTTLE else "policy"
+    return Reset(kind, policy_reset(source, kind, observed), reset_source)
 
 
 def resolve(source: str, outcome: str, hint: dict[str, object] | None, observed: datetime) -> Reset:
@@ -245,10 +225,8 @@ def resolve(source: str, outcome: str, hint: dict[str, object] | None, observed:
         if kind in KINDS and isinstance(epoch, int) and epoch > 0:
             until = datetime.fromtimestamp(epoch, UTC)
             return Reset(kind, clamp(observed, until, kind), reset_source)
-        if kind in KINDS:
-            return Reset(kind, policy_reset(source, kind, observed), "policy")
-    kind = THROTTLE if outcome == "provider_throttle" else policy(source).period
-    return Reset(kind, policy_reset(source, kind, observed), "policy")
+    # A class alone is not evidence of the provider's reset period or scope.
+    return Reset(THROTTLE, policy_reset(source, THROTTLE, observed), "fallback")
 
 
 def scope(source: str, kind: str) -> str:
@@ -288,16 +266,13 @@ def capacity_sentence(source: str, kind: str, until: datetime) -> str:
     return f"{label} {kind} {noun} used up; resets at {when}"
 
 
-ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-
-
 def account_kind(source: str, outcome: str, log: str) -> str:
     """daily or monthly only when the refusal text itself says the account ran out.
 
     Unlike the cross-run hint, there is no policy fallback: a refusal without
     readable evidence, a credit refusal or a throttle keeps per-model failover.
     """
-    kind = refusal_kind(outcome, refusal_evidence(ANSI_RE.sub("", log)))
+    kind = refusal_kind(outcome, refusal_evidence(log))
     return kind if kind in {DAILY, MONTHLY} and scope(source, kind) == "account" else ""
 
 
@@ -330,7 +305,7 @@ def main() -> int:
     if args.command == "account" and not kind:
         return 1
     reset = from_text(args.source, args.outcome, refusal_evidence(text), observed)
-    if args.probe and reset.reset_source == "policy" and reset.kind != NEEDS_CREDITS:
+    if args.probe and reset.reset_source in {"policy", "fallback"} and reset.kind != NEEDS_CREDITS:
         from factory_quota_probe import probe_reset
 
         probed = probe_reset(args.source, args.model, reset.kind, observed, args.probe_cache)
