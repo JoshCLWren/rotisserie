@@ -255,8 +255,7 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
                 str(_count(counts, "failed")),
                 OUTCOME_WORDS.get(top, top.replace("_", " ")),
                 ", ".join(f"{kind} {done}/{runs}" for kind, done, runs in by_action),
-                (_health_word(health, now) or "unavailable")
-                + (", kept hot" if kept_hot else ""),
+                (_health_word(health, now) or "unavailable") + (", kept hot" if kept_hot else ""),
             ]
         )
         models.append(

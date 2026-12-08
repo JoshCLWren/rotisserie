@@ -13,7 +13,8 @@ EARLIER = "2026-12-08T14:00:00+00:00"
 def test_missing_or_cleared_live_health() -> None:
     assert model_health(None, "a", "x", NOW) == ({"status": "unknown"}, False)
     assert model_health({"providers": {}}, "a", "x", NOW) == (
-        {"status": "no active cooldown"}, False
+        {"status": "no active cooldown"},
+        False,
     )
 
 
@@ -41,12 +42,12 @@ def test_model_health_is_exact_pair_and_ignores_expired_waits() -> None:
 
 
 def test_account_and_pool_scope_are_not_confused() -> None:
-    account: Obj = {"providers": {"a": {"capacity": [
-        {"scope": "account", "model": "x", "until": LATER}
-    ]}}}
-    pool: Obj = {"providers": {"a": {"capacity": [
-        {"scope": "pool", "model": "x", "until": LATER}
-    ]}}}
+    account: Obj = {
+        "providers": {"a": {"capacity": [{"scope": "account", "model": "x", "until": LATER}]}}
+    }
+    pool: Obj = {
+        "providers": {"a": {"capacity": [{"scope": "pool", "model": "x", "until": LATER}]}}
+    }
     assert model_health(account, "a", "sibling", NOW)[0]["status"] == "cooling"
     assert model_health(pool, "a", "sibling", NOW)[0]["status"] == (
         "pool limited (eligibility unknown)"

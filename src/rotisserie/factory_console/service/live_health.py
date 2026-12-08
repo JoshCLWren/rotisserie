@@ -23,7 +23,7 @@ def read_current(github: GitHub, clock: Clock) -> Obj | None:
             data = backoffs.read_via_github(github, clock)
             if obj(cast(Obj, data).get("bridge")).get("conclusion") != "success":
                 return None
-    except (RuntimeError, OSError, ValueError):
+    except RuntimeError, OSError, ValueError:
         return None
     found = cast(Obj, data)
     if (
@@ -35,9 +35,7 @@ def read_current(github: GitHub, clock: Clock) -> Obj | None:
     return found
 
 
-def model_health(
-    snapshot: Obj | None, source: str, model: str, now: datetime
-) -> tuple[Obj, bool]:
+def model_health(snapshot: Obj | None, source: str, model: str, now: datetime) -> tuple[Obj, bool]:
     """Report active exact-pair/account restrictions, not a claim of provider uptime."""
     if snapshot is None:
         return {"status": "unknown"}, False
