@@ -973,10 +973,10 @@ if [[ -z "$verdict" ]] && [[ "$SOURCE" != 'kilo-auto' ]] \
   && factory_review_deserves_verdict_recovery "$line_review_verdict" "$sanitized_review_log"; then
   recovery_attempted=1
   recovery_log="/tmp/opencode-factory-${WORKER}-verdict-recovery.log"
-  # Recovery writes a full acceptance report for an already-finished review.
-  # At 90s it timed out on 10 of 12 READY reviews (Nov 20), discarding the
-  # approvals. One bounded recovery still caps at the remaining budget.
-  recovery_timeout=600
+  # Recovery is records-only over the first pass's output (no second review),
+  # so a short cap suffices; the old from-scratch re-review timed out at 600s
+  # (exit 124) on READY reviews that merely lacked machine records.
+  recovery_timeout=240
   available="$(remaining)"
   (( recovery_timeout > available - 45 )) && recovery_timeout=$((available - 45))
 
@@ -984,7 +984,7 @@ if [[ -z "$verdict" ]] && [[ "$SOURCE" != 'kilo-auto' ]] \
     log "semantic review needs a verdict or acceptance report; attempting one bounded same-session evidence recovery"
     recovery_status=0
     factory_recover_semantic_verdict "$RUNTIME_MODEL" "$GITHUB_WORKSPACE" "$recovery_timeout" "$recovery_log" \
-      "$NUMBER" "$EXPECTED_HEAD" "$acceptance_mission" || recovery_status=$?
+      "$NUMBER" "$EXPECTED_HEAD" "$acceptance_mission" "$sanitized_review_log" || recovery_status=$?
 
     current_head="$(gh pr view "$NUMBER" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
     snapshot_failure="$(review_snapshot_failure_reason "$current_head" "$EXPECTED_HEAD" "$NUMBER")"

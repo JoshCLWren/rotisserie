@@ -122,7 +122,7 @@ def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
     assert 'factory_sanitize_review_log "$recovery_log" "$sanitized_recovery_log"' in worker
     assert '"$sanitized_review_log" "$sanitized_recovery_log"' in worker
     assert "FACTORY_GATE_BLOCKED" in helper
-    assert "recovery_timeout=600" in worker
+    assert "recovery_timeout=240" in worker
     assert "current_head" in worker
     assert "current_owner_is_self" in worker
     assert "semantic-review-recovery-failed" in worker
@@ -351,7 +351,7 @@ def test_worker_checks_full_mission_before_recovered_ready() -> None:
     assert '"$acceptance_policy" "$head" "$acceptance_mission"' in helper
     assert "policy.report_matches_mission(recovered, sys.argv[5])" in helper
     assert "A bare JSON object" in helper
-    assert "recovery_timeout=600" in worker
+    assert "recovery_timeout=240" in worker
     assert "recovery_timeout=90" not in worker
     assert '(( recovery_timeout > available - 45 )) && recovery_timeout=$((available - 45))' in worker
 
@@ -492,3 +492,35 @@ def test_worker_discards_review_edits_before_the_repair_push() -> None:
     assert worker.index("factory_discard_review_lane_edits") < worker.index(
         "if persist_pr_changes"
     )
+
+
+def test_recovery_prompt_is_records_only_and_embeds_the_first_pass(tmp_path: Path) -> None:
+    """Recovery converts the first pass's output; it never asks for a second review."""
+    primary = tmp_path / "primary.log"
+    primary.write_text("first pass concluded FACTORY_GATE_READY marker-unique-text\n")
+    result = run_bash(
+        f"factory_semantic_recovery_prompt 7 {RECOVERY_HEAD} 'MISSION-A1' {primary}"
+    )
+    assert result.returncode == 0
+    prompt = result.stdout
+    assert "Do NOT redo the review" in prompt
+    assert "marker-unique-text" in prompt
+    assert "MISSION-A1" in prompt
+    assert "FACTORY_REVIEW_FINDINGS_V1=" in prompt
+    assert "fresh bounded, independent semantic review" not in prompt
+
+
+def test_recovery_prompt_tolerates_a_missing_first_pass_log(tmp_path: Path) -> None:
+    result = run_bash(
+        f"factory_semantic_recovery_prompt 7 {RECOVERY_HEAD} m {tmp_path / 'absent.log'}"
+    )
+    assert result.returncode == 0
+    assert "BEGIN FIRST PASS OUTPUT" in result.stdout
+
+
+def test_recovery_prompt_caps_a_huge_first_pass(tmp_path: Path) -> None:
+    primary = tmp_path / "primary.log"
+    primary.write_text("x" * 100_000 + "TAIL-KEPT\n")
+    result = run_bash(f"factory_semantic_recovery_prompt 7 {RECOVERY_HEAD} m {primary}")
+    assert "TAIL-KEPT" in result.stdout
+    assert len(result.stdout) < 20_000
