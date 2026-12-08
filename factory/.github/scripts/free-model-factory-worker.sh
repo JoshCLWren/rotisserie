@@ -984,7 +984,7 @@ if [[ -z "$verdict" ]] && [[ "$SOURCE" != 'kilo-auto' ]] \
     log "semantic review needs a verdict or acceptance report; attempting one bounded same-session evidence recovery"
     recovery_status=0
     factory_recover_semantic_verdict "$RUNTIME_MODEL" "$GITHUB_WORKSPACE" "$recovery_timeout" "$recovery_log" \
-      "$NUMBER" "$EXPECTED_HEAD" "$acceptance_mission" || recovery_status=$?
+      "$NUMBER" "$EXPECTED_HEAD" "$acceptance_mission" "$sanitized_review_log" || recovery_status=$?
 
     current_head="$(gh pr view "$NUMBER" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
     snapshot_failure="$(review_snapshot_failure_reason "$current_head" "$EXPECTED_HEAD" "$NUMBER")"

@@ -202,13 +202,35 @@ def cited_files(value: object) -> list[str]:
     return files
 
 
+_CITATION_WRAPPERS = "`'\"*"
+
+
+def _changed_form(path: str, changed: set[str]) -> str:
+    """The changed path an exact-equivalent citation names, else the citation itself.
+
+    Models wrap paths in backticks or quotes, prefix ``./``, or copy a diff
+    header's ``a/`` or ``b/``. Each is the same file only when the stripped form
+    is a path the PR changes, so this never accepts a file the PR left alone.
+    """
+    if path in changed:
+        return path
+    cleaned = path.strip(_CITATION_WRAPPERS).strip()
+    for prefix in ("", "./", "a/", "b/"):
+        if prefix and not cleaned.startswith(prefix):
+            continue
+        candidate = cleaned[len(prefix):]
+        if candidate in changed:
+            return candidate
+    return path
+
+
 def uncited(value: object, changed: Iterable[str]) -> list[str] | None:
     """Return cited files the PR does not change, or None when nothing is cited."""
     files = cited_files(value)
     if not files:
         return None
     paths = set(changed)
-    return [path for path in files if path not in paths]
+    return [path for path in files if _changed_form(path, paths) not in paths]
 
 
 def failure_summary(failures: list[str], limit: int = FAILURE_LIMIT) -> str:
@@ -231,4 +253,26 @@ def deferred_note(body: str) -> str:
     return (
         "\n\nVerify after merge (does not block approval; the issue stays open"
         f" until each box is checked):\n{lines}"
+    )
+
+
+CHANGED_PATH_LIMIT = 150
+
+
+def changed_files_block(changed_paths: Iterable[str]) -> str:
+    """The exact PR file list a criterion's ``file`` must come from."""
+    paths = sorted({path for path in changed_paths if isinstance(path, str) and path.strip()})
+    if not paths:
+        return ""
+    shown = paths[:CHANGED_PATH_LIMIT]
+    more = len(paths) - len(shown)
+    tail = f"(and {more} more changed files not listed)\n" if more > 0 else ""
+    return (
+        "FILE CITATION RULE: each passing criterion's `file` must be ONE path"
+        " copied exactly from CHANGED FILES below (or several separated by"
+        " commas, optionally with a :line suffix). Issue or docs files the PR"
+        " does not change, commit SHAs, URLs, and phrases such as `all slice"
+        " files` are rejected by the gate. Pick the changed file that best"
+        " implements that criterion.\n"
+        "CHANGED FILES (this PR's exact diff):\n" + "\n".join(shown) + "\n" + tail
     )

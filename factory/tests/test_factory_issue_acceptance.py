@@ -319,3 +319,52 @@ def test_mission_shape_rejects_real_composite_failure_and_stale_evidence():
     )
     assert not acceptance.report_matches_mission(reordered, mission)
     assert not acceptance.report_matches_mission(full, "")
+
+
+def test_mission_lists_changed_files_and_the_citation_rule():
+    paths = [FILE, "native/src/lib.rs", FILE]
+    mission = acceptance.mission(4010, HEAD, ISSUE, changed_paths=paths)
+    assert "FILE CITATION RULE" in mission
+    assert "CHANGED FILES (this PR's exact diff):\n" + "\n".join(sorted({FILE, "native/src/lib.rs"})) in mission
+    assert "all slice files" in mission
+    assert acceptance.report_matches_mission(complete_report(), mission)
+    assert "CHANGED FILES" not in acceptance.mission(4010, HEAD, ISSUE)
+
+
+def test_mission_bounds_the_changed_file_list():
+    paths = [f"src/f{i:04}.py" for i in range(acceptance.CHANGED_PATH_LIMIT + 7)]
+    mission = acceptance.mission(4010, HEAD, ISSUE, changed_paths=paths)
+    assert "(and 7 more changed files not listed)" in mission
+    assert paths[-1] not in mission
+
+
+def test_exact_equivalent_citations_of_changed_files_pass_but_others_still_fail():
+    report = complete_report()
+    for equivalent in (f"`{FILE}`", f"./{FILE}", f"b/{FILE}", f"a/{FILE}:12-30", f'"{FILE}"'):
+        report["items"][0]["file"] = equivalent
+        assert errors(report) == [], equivalent
+    for invalid in (
+        "docs/ISSUE_EXECUTION_PROTOCOL.md",
+        "all 7 slice files",
+        "0325b2427f2bf7c136e9cd51090e3dbfa3923335",
+        "b/frontend/src/other.tsx",
+    ):
+        report["items"][0]["file"] = invalid
+        assert "cite a file changed" in " ".join(errors(report)), invalid
+
+
+def test_mission_cli_reads_changed_paths_from_the_environment():
+    import json
+    import os
+    import subprocess
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / "factory_issue_acceptance.py"), "mission", "4010", HEAD, "0"],
+        input=json.dumps({"body": ISSUE}),
+        env={**os.environ, "FACTORY_ACCEPTANCE_CHANGED_PATHS": f"{FILE}\nnative/src/lib.rs"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "native/src/lib.rs" in result.stdout
+    assert "FILE CITATION RULE" in result.stdout

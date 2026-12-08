@@ -492,3 +492,4 @@ def test_worker_discards_review_edits_before_the_repair_push() -> None:
     assert worker.index("factory_discard_review_lane_edits") < worker.index(
         "if persist_pr_changes"
     )
+
