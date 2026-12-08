@@ -1613,6 +1613,20 @@ def _active_claim(worker: str, number: int, claim_id: object = '') -> tuple[str,
     return worker_claim(REPO, worker, active_only=True)
 
 
+class AssignmentSkipped(RuntimeError):
+    """One candidate cannot be handed off; skip it, never crash the pass."""
+
+
+def live_pr_stage(live: dict[str, Any]) -> str:
+    """Stage of a live PR; an owned PR with no stage label is still being built.
+
+    Conflicted or freshly opened factory PRs can carry no stage label. The
+    assignment scope needs a non-empty stage, and dispatch/validation must
+    agree on the same value.
+    """
+    return stage_of(labels_of(live)) or 'factory:building'
+
+
 def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     """Export a small, fenced assignment after a successful dispatcher claim."""
     claim = _active_claim(worker, candidate.number)
@@ -1627,10 +1641,22 @@ def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     }
     if candidate.kind == 'pr':
         live = live_pr_state(candidate.number)
-        context['stage'] = stage_of(labels_of(live))
+        context['stage'] = live_pr_stage(live)
         context['head'] = live['head']['sha']
         context['branch'] = live['head']['ref']
-    return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number)) if candidate.kind == 'issue' else factory_state_ledger.attest_assignment(REPO, context)
+    try:
+        if candidate.kind == 'issue':
+            return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number))
+        return factory_state_ledger.attest_assignment(REPO, context)
+    except factory_state_ledger.InvalidAssignmentScope as exc:
+        print(f'[factory-controller] skipping {candidate.kind} #{candidate.number} for worker={worker}: {exc}',
+              file=sys.stderr)
+        try:
+            release_worker(worker, 'invalid-assignment-scope', expected_claim=str(claim[0]))
+        except Exception as release_exc:
+            print(f'[factory-controller] release after invalid scope failed ({type(release_exc).__name__})',
+                  file=sys.stderr)
+        raise AssignmentSkipped(str(exc)) from None
 
 
 def validate_assignment(worker: str, raw: str) -> dict[str, object]:
@@ -1653,7 +1679,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
         live = live_pr_state(number)
         if live['head']['sha'] != context.get('head') or live['head']['ref'] != context.get('branch'):
             raise ValueError('Assignment PR head moved')
-        if stage_of(labels_of(live)) != context.get('stage'):
+        if live_pr_stage(live) != context.get('stage'):
             raise ValueError('Assignment PR stage changed')
         # Match dispatch-time eligibility against the *live* merge state.
         # Reconstructing a Candidate without conflicted=True previously
@@ -2431,7 +2457,12 @@ def dispatch_next(
                     break
             continue
         try:
-            assignment = assignment_context(candidate, worker) | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})
+            try:
+                base_assignment = assignment_context(candidate, worker)
+            except AssignmentSkipped as exc:
+                skipped.append(str(exc))
+                continue
+            assignment = base_assignment | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})
             run_gh([
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
                 '--ref', 'main', '-f', f'worker={worker}',
@@ -2544,10 +2575,15 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             else completion_action_for(candidate.stage, candidate.conflicted)
         )
         try:
+            manual_assignment = assignment_context(candidate, worker)
+        except AssignmentSkipped as exc:
+            last_defer_reason = str(exc)
+            continue
+        try:
             dispatch_args = [
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
                 '--ref', 'main', '-f', f'worker={worker}',
-                '-f', 'assignment=' + json.dumps(assignment_context(candidate, worker)),
+                '-f', 'assignment=' + json.dumps(manual_assignment),
             ]
             if model != 'auto':
                 dispatch_args += ['-f', f'model={model}']
@@ -2673,7 +2709,10 @@ def main() -> int:
         if candidate is None:
             print(json.dumps({'kind': 'none', 'reason': 'no_work', 'detail': trace.summary()}))
             return 0
-        print(json.dumps(assignment_context(candidate, args.worker)))
+        try:
+            print(json.dumps(assignment_context(candidate, args.worker)))
+        except AssignmentSkipped as exc:
+            print(json.dumps({'kind': 'none', 'reason': 'invalid_assignment_scope', 'detail': str(exc)}))
         return 0
     if args.command == 'dispatch-next':
         print(json.dumps(dispatch_next(
