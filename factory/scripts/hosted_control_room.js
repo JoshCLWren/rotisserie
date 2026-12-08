@@ -15,12 +15,10 @@ function hostedRead(path) {
     clearPublic();
   }
   parsed.searchParams.delete("fresh");
-  if (CONTRACT.public_reads.includes(name) && (name !== "stats" || !signedIn())) {
-    return publicRead(name, parsed.searchParams);
-  }
+  if (CONTRACT.public_reads.includes(name)) return publicRead(name, parsed.searchParams);
   if (!CONTRACT.live_reads.includes(name)) return Promise.reject(Error("Unknown read operation."));
   if (!signedIn()) {
-    if (name === "providers" || name === "models") return publicRead(name, parsed.searchParams);
+    if (["providers", "models", "stats"].includes(name)) return publicRead(name, parsed.searchParams);
     return Promise.reject(Error(SIGN_IN_NEEDED));
   }
   const live = liveRead(name, Object.fromEntries(parsed.searchParams));
