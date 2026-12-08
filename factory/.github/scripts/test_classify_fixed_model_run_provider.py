@@ -355,3 +355,14 @@ class ClassifierProviderTests(ClassifierCase):
         for log in logs:
             with self.subTest(log=log):
                 self.assert_canonical(classify(log))
+
+    def test_quota_mentions_in_failed_work_do_not_cool_provider(self) -> None:
+        for line in (
+            "The README documents quota exhausted and HTTP 429.",
+            "+ raise RuntimeError('payment required')",
+            '{"type":"tool","output":"Error: HTTP 429 Too Many Requests"}',
+            '{"type":"text","text":"The API key budget limit exceeded example"}',
+        ):
+            with self.subTest(line=line):
+                result = classify(self.BASE + line + "\nProcess completed with exit code 1\n")
+                self.assertNotIn(result.outcome_class, {"provider_quota", "provider_throttle"})

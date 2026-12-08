@@ -38,6 +38,7 @@ from classify_fixed_model_patterns import (  # noqa: E402
     TRUSTED_GUARD_RE,
     WORK_FAILURE_RE,
     WORK_SESSION_OK_RE,
+    provider_error_evidence,
     provider_retry_outcome,
 )
 
@@ -169,6 +170,7 @@ def classify(log: str) -> Result:
         Result describing worker, model, and terminal outcome.
 
     """
+    provider_log = provider_error_evidence(log)
     log = _runtime_evidence(log)
     lock = LOCK_RE.search(log)
     if not lock:
@@ -232,7 +234,7 @@ def classify(log: str) -> Result:
         )
     # TPM / request-too-large must win over backing-model "not available" noise
     # that OmniRoute emits after a 413 cascade for native intents.
-    if QUOTA_RE.search(log):
+    if QUOTA_RE.search(provider_log):
         return Result(
             **common,
             outcome="PROVIDER QUOTA",
@@ -250,7 +252,7 @@ def classify(log: str) -> Result:
             detail="the trusted worker's agent deadline expired; delivery classified separately",
         )
 
-    if RATE_LIMIT_RE.search(log):
+    if RATE_LIMIT_RE.search(provider_log):
         return Result(
             **common,
             outcome="PROVIDER THROTTLE",

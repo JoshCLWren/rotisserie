@@ -241,7 +241,8 @@ def classify(log: str) -> dict[str, Any]:
         f"runtime={runtime} minute=:00 scheduler=dynamic configured={str(configured).lower()}\n"
     )
     result = canonical.classify(lock + execution_log)
-    if result.outcome_class in _PROSE_PROVIDER_CLASSES and _clean_final_exit(execution_log, worker):
+    clean_exit = _clean_final_exit(execution_log, worker)
+    if result.outcome_class in _PROSE_PROVIDER_CLASSES and clean_exit:
         # The final model session exited 0, so it was served. Quota, throttle
         # or missing-model words in its plain-text output are what the agent
         # read or wrote (docs mention quotas and HTTP 429), not a provider
@@ -263,10 +264,16 @@ def classify(log: str) -> dict[str, Any]:
     executed_lines = "\n".join(
         line for line in execution_log.splitlines() if "\x1b[36;1m" not in line
     )
-    if _ACCOUNT_CREDITS.search(executed_lines):
+    provider_log = canonical.provider_error_evidence(executed_lines)
+    # Historical OpenCode sessions could exit zero on this exact provider refusal.
+    legacy_zero_refusal = (
+        "the account behind this api key " in provider_log.lower()
+        and bool(_MISSING_VERDICT.search(executed_lines))
+    )
+    if _ACCOUNT_CREDITS.search(provider_log) and (not clean_exit or legacy_zero_refusal):
         result = replace(result, outcome="PROVIDER QUOTA", outcome_class="provider_quota",
                          detail="provider account usage credits or key budget exhausted")
-    elif _MODEL_ACCESS.search(executed_lines):
+    elif not clean_exit and _MODEL_ACCESS.search(provider_log):
         result = replace(result, outcome="MODEL MISSING", outcome_class="model_unavailable",
                          detail="provider account tier denied this model; other models remain eligible")
     elif (
@@ -282,7 +289,7 @@ def classify(log: str) -> dict[str, Any]:
         result = replace(result, outcome="WORK FAILURE", outcome_class="work_failure",
                          detail="semantic review ended without an authoritative terminal verdict")
     throttled = canonical.provider_retry_outcome(executed_lines)
-    if (throttled and result.delivery_outcome == "none"
+    if (not clean_exit and throttled and result.delivery_outcome == "none"
             and result.outcome_class in _RETRY_OVERRIDABLE):
         result = replace(result, outcome="PROVIDER THROTTLE" if throttled == "provider_throttle"
                          else "PROVIDER QUOTA", outcome_class=throttled,

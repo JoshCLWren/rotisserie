@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
+import sys
+from pathlib import Path
 
 CANONICAL_OUTCOME_CLASSES = frozenset(
     {
@@ -160,6 +163,47 @@ _STAMP_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}T\S+Z\s+")
 _RETRY_TAIL = re.compile(r"(?i)^(?:\S*error\b|error:|provider request failed|.*\b429\b)")
 
 
+# OpenCode can print an error event or a plain provider diagnostic. Keep
+# complete error messages, never JSON tool output, quoted examples or diffs.
+_ERROR_PREFIX = re.compile(
+    r"^(?:error\b|\w+Error:|provider request failed\b|"
+    r"(?:http(?: status)?|status(?: code)?)[ :]+[45]\d\d\b|"
+    r"(?:402 payment required|429 too many requests|413 request too large)\b|"
+    r"rate limit exceeded: free-models-per-day\b|"
+    r"the model is at capacity\s*$|"
+    r"the account behind this API key (?:doesn't|doesn’t|does not) have enough credits\b|"
+    r"(?:you['’]re|you are|account is) out of credits\b|"
+    r"insufficient balance or no resource package\b|"
+    r"request too large.*\bHTTP 413\b)",
+    re.I,
+)
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def provider_error_evidence(log: str) -> str:
+    """Extract provider error diagnostics before matching capacity phrases."""
+    kept: list[str] = []
+    for raw in log.splitlines():
+        if "\x1b[36;1m" in raw:
+            continue
+        line = _STAMP_PREFIX.sub("", _ANSI.sub("", raw)).strip()
+        if line.startswith("{"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or event.get("type") != "error":
+                continue
+            detail = event.get("error") or event.get("message")
+            if isinstance(detail, dict):
+                detail = detail.get("message")
+            if isinstance(detail, str) and detail.strip():
+                kept.append(detail)
+        elif _ERROR_PREFIX.match(line):
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def provider_retry_outcome(text: str) -> str | None:
     """Throttle or quota when the session ended on an HTTP 429 retry.
 
@@ -177,3 +221,8 @@ def provider_retry_outcome(text: str) -> str | None:
         if line and not _RETRY_TAIL.match(line):
             return None
     return "provider_quota" if QUOTA_RE.search(retries[-1]["message"]) else "provider_throttle"
+
+
+if __name__ == "__main__":
+    # Invoked from the staged trusted worker scripts, not the editable worktree.
+    print(provider_error_evidence(Path(sys.argv[1]).read_text(errors="replace")))
