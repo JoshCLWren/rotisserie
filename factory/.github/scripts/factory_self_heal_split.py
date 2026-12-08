@@ -84,7 +84,10 @@ def state(repo: str) -> dict[int, dict[str, Any]]:
         kind = row["kind"]
         if kind == "plan":
             plan = row["plan"]
-            entry["plan"] = json.loads(plan) if isinstance(plan, str) else plan
+            try:
+                entry["plan"] = json.loads(plan) if isinstance(plan, str) else plan
+            except ValueError:
+                entry["plan"] = None
             entry["at"] = at
         elif kind == "child":
             entry["children"][int(row["idx"])] = int(row["child"])
@@ -196,7 +199,7 @@ def dispatch_splits(
         listed |= {int(row["number"]): row for row in (rows if isinstance(rows, list) else [])}
     for number, issue in sorted(listed.items()):
         entry = found.get(number, {})
-        if entry.get("plan") or not splittable(issue):
+        if entry.get("at") is not None or not splittable(issue):
             continue
         tries = entry.get("dispatches", [])
         started = 0
@@ -272,7 +275,7 @@ def create_children(
     # Checking one child at a time leaves partial plans on a deterministic
     # validation error; transport failures still use the normal resume path.
     try:
-        if entry["plan"].get("parent") != parent:
+        if not isinstance(entry["plan"], dict) or entry["plan"].get("parent") != parent:
             raise plans.PlanError("stored plan parent does not match")
         plan = plans.validate(entry["plan"], parent)
         numbers: dict[int, int] = dict(entry["children"])
@@ -404,6 +407,23 @@ def close_parent(
     return {"issue": parent, "status": "closed: every child completed"}
 
 
+def report_invalid_plan(github: heal.GitHub, parent: int, reason: str, budget: Any) -> None:
+    """Surface a quarantined immutable plan once; do not discard existing child identities."""
+    from factory_review_policy import controller_comment_bodies
+
+    marker = f"<!-- {MARKER_PREFIX}-factory-split-invalid-v1:issue-{parent} -->"
+    if budget.dry_run or any(marker in body for body in controller_comment_bodies(github.comments(parent))):
+        return
+    if not budget.take():
+        return
+    github.api(
+        f"issues/{parent}/comments", "--method", "POST",
+        payload={"body": f"{marker}\n\n**Factory split blocked:** {reason}. "
+                 "The stored plan needs operator reconciliation before dispatch can resume. "
+                 "Existing child identities have been preserved; no children or links were created."},
+    )
+
+
 def advance_splits(
     github: heal.GitHub,
     store: heal.Store,
@@ -418,8 +438,11 @@ def advance_splits(
     found = state(github.repo)
     done: list[dict[str, Any]] = []
     for parent, entry in sorted(found.items()):
-        if entry["plan"] and not entry["done"]:
-            done.append(create_children(github, store, parent, entry, budget))
+        if entry["at"] is not None and not entry["done"]:
+            row = create_children(github, store, parent, entry, budget)
+            done.append(row)
+            if row["status"] == "invalid stored split plan":
+                report_invalid_plan(github, parent, row["reason"], budget)
         elif entry["done"] and not entry["closed"] and entry["children"]:
             row = close_parent(github, store, parent, entry)
             if row:

@@ -66,11 +66,9 @@ def child_marker(parent: int, index: int) -> str:
 
 def declared_files(body: str | None) -> list[str]:
     """The ``## Files`` list of a split child that ``compose`` wrote; nothing for other issues."""
-    text = str(body or "")
-    if not is_child(text) or "\n## Files\n" not in text:
-        return []
-    section = text.split("\n## Files\n", 1)[1].split("\n## ", 1)[0].split("\nBlocked by:", 1)[0]
-    return re.findall(r"(?m)^- `([^`]+)`\s*$", section)
+    from factory_implementation_delivery import declared_split_files
+
+    return declared_split_files(body)
 
 
 def is_child(body: str | None) -> bool:
@@ -194,11 +192,8 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
         numbers = {blocker: PLACEHOLDER - blocker for blocker in child["blocked_by"]}
         body = compose(parent, index, child, numbers)
         check_body(body, set(numbers.values()), cap - 64)
-        # The trusted delivery stage parses the first Files section. A model
-        # must not shadow the controller-composed contract with its own section.
-        from factory_implementation_delivery import _child_files
-
-        if declared_files(body) != child["files"] or _child_files(body) != child["files"]:
+        # The delivery stage is the authority: do not let the model shadow its Files section.
+        if declared_files(body) != child["files"]:
             raise PlanError(f"child {index} has an ambiguous Files contract")
     return {"parent": parent, "children": children, "order": order}
 

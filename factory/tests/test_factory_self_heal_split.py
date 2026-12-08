@@ -78,7 +78,7 @@ class Hub:
         self.writes.append((path, payload))
         if path.endswith("/comments") and isinstance(payload, dict):
             number = int(path.split("/")[1])
-            self.posted.setdefault(number, []).append(payload)
+            self.posted.setdefault(number, []).append({**payload, "user": {"login": "github-actions[bot]"}})
         return {}
 
     def comments(self, number: int) -> list[dict[str, Any]]:
@@ -359,8 +359,13 @@ def test_invalid_later_child_is_rejected_before_any_writes(env) -> None:
     found = sweep(repo, hub)
     assert found[0]["status"] == "invalid stored split plan"
     assert "file path" in found[0]["reason"]
-    assert hub.created == [] and hub.writes == []
+    assert hub.created == []
+    assert [path for path, _ in hub.writes] == [f"issues/{PARENT}/comments"]
+    assert "Factory split blocked" in hub.posted[PARENT][0]["body"]
     assert split.state(repo)[PARENT]["children"] == {}
+    hub.writes.clear()
+    sweep(repo, hub)
+    assert hub.created == [] and hub.writes == []
 
 
 def test_invalid_recorded_child_ids_are_rejected_before_resume(env) -> None:
@@ -373,3 +378,15 @@ def test_invalid_recorded_child_ids_are_rejected_before_resume(env) -> None:
     )
     assert result["status"] == "invalid stored split plan"
     assert hub.created == [] and hub.writes == []
+
+
+@pytest.mark.parametrize("bad_plan", [[], "bad", 123, None, {}])
+def test_malformed_stored_plan_does_not_abort_sweep(env, bad_plan):
+    _, repo = env
+    entry = split.event("plan", PARENT, "malformed", plan=bad_plan)
+    assert ledger.record_events(repo, [entry]) == 1
+    hub = Hub(repo, held=[held(PARENT)])
+    found = sweep(repo, hub)
+    assert found[0]["status"] == "invalid stored split plan"
+    assert hub.created == []
+    assert [path for path, _ in hub.writes] == [f"issues/{PARENT}/comments"]
