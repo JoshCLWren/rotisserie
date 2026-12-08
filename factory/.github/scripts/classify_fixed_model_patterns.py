@@ -174,9 +174,11 @@ _RETRY_TAIL = re.compile(
 # never provider evidence. Tool errors printed through the same printer (a
 # webfetch 429, say) cannot be separated from provider errors by regex.
 _RED_ERROR = "\x1b[91m\x1b[1mError: "
+# Markers only OpenCode's own colour printer emits. Command echo in an Actions
+# log also carries ANSI, so "any escape" is not evidence that errors are red.
+_OPENCODE_MARKERS = (_RED_ERROR, "\x1b[0m$ \x1b[0m", "\x1b[0m\u2192 \x1b[0m", "\x1b[93m\x1b[1m! ")
 _ERROR_PREFIX = re.compile(
     r"^(?:(?-i:Error: )|(?-i:(?:AI_APICallError|APIError)\b)|provider request failed\b|"
-    r"model invocation failed:|pinned \w+ model is not currently (?:exposed|invokable)\b|"
     r"(?:http(?: status)?|status(?: code)?)[ :]+[45]\d\d\b|"
     r"(?:402 payment required|429 too many requests|413 request too large)\b|"
     r"rate limit exceeded: free-models-per-day\b|"
@@ -220,15 +222,16 @@ def json_error_detail(event: object) -> str:
 def provider_error_evidence(log: str) -> str:
     """Extract provider error diagnostics before matching capacity phrases."""
     # When OpenCode coloured its output, its own errors carry the red prefix,
-    # so a plain "Error: " line is tool or script output.
-    coloured = _RED_ERROR in log
+    # so any plain error-looking line is tool or script output.
+    coloured = any(marker in log for marker in _OPENCODE_MARKERS)
     kept: list[str] = []
     for raw in log.splitlines():
         if "\x1b[36;1m" in raw:
             continue
         stamped = _STAMP_PREFIX.sub("", raw)
-        line = _ANSI.sub("", stamped).strip()
-        if line.startswith("{"):
+        # Indentation marks dumps, source and tool output, so it is kept.
+        line = _ANSI.sub("", stamped).rstrip()
+        if line.lstrip().startswith("{"):
             try:
                 event = json.loads(line)
             except ValueError:
@@ -237,7 +240,7 @@ def provider_error_evidence(log: str) -> str:
                 kept.append(detail)
         elif stamped.startswith(_RED_ERROR):
             kept.append(line)
-        elif _ERROR_PREFIX.match(line) and not (coloured and line.startswith("Error: ")):
+        elif not coloured and _ERROR_PREFIX.match(line):
             kept.append(line)
     return "\n".join(kept)
 

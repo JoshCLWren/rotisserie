@@ -92,7 +92,7 @@ class ClassifierProviderTests(ClassifierCase):
         """Missing pinned model exposure maps to MODEL MISSING."""
         self.assertEqual(
             classify(
-                self.BASE + "Pinned OmniRoute model is not currently exposed: oc/big-pickle\n"
+                self.BASE + "Error: Pinned OmniRoute model is not currently exposed: oc/big-pickle\n"
             ).outcome,
             "MODEL MISSING",
         )
@@ -102,7 +102,7 @@ class ClassifierProviderTests(ClassifierCase):
         self.assertEqual(
             classify(
                 self.BASE
-                + "Pinned NVIDIA model is not currently invokable for this account: moonshotai/kimi-k2.6\n"
+                + "Error: Pinned NVIDIA model is not currently invokable for this account: moonshotai/kimi-k2.6\n"
             ).outcome,
             "MODEL MISSING",
         )
@@ -117,7 +117,7 @@ class ClassifierProviderTests(ClassifierCase):
             "Model 'north-mini-code-free' is not available in the active live catalog",
         ):
             with self.subTest(response=response):
-                result = classify(self.BASE + f"model invocation failed: {response}\n")
+                result = classify(self.BASE + f"Error: model invocation failed: {response}\n")
                 self.assertEqual(result.outcome, "MODEL MISSING")
                 self.assertEqual(result.outcome_class, "model_unavailable")
 
@@ -272,7 +272,7 @@ class ClassifierProviderTests(ClassifierCase):
         result = classify(
             nvidia
             + "2026-09-14T04:55:12.4291234Z Probe pinned NVIDIA model before OpenCode smoke\n"
-            + "Pinned NVIDIA model probe failed HTTP 401\n"
+            + "Error: Pinned NVIDIA model probe failed HTTP 401\n"
         )
         self.assertNotEqual(result.outcome_class, "provider_throttle")
         self.assertEqual(result.outcome_class, "provider_failure")
@@ -302,7 +302,7 @@ class ClassifierProviderTests(ClassifierCase):
             "runtime=nvidia/google/gemma-4-31b-it minute=:50 scheduler=dispatcher "
             "configured=true\n"
         )
-        result = classify(nvidia + "Pinned NVIDIA model probe failed HTTP 401\n")
+        result = classify(nvidia + "Error: Pinned NVIDIA model probe failed HTTP 401\n")
         self.assertEqual(result.outcome, "PROVIDER FAILURE")
         self.assertEqual(result.outcome_class, "provider_failure")
 
@@ -316,7 +316,7 @@ class ClassifierProviderTests(ClassifierCase):
         result = classify(
             nvidia
             + "curl: (28) Operation timed out after 120000 ms with 0 bytes received\n"
-            + "Pinned NVIDIA model probe failed HTTP 000\n"
+            + "Error: Pinned NVIDIA model probe failed HTTP 000\n"
         )
         self.assertEqual(result.outcome_class, "provider_failure")
         self.assertNotEqual(result.outcome_class, "unknown_failure")

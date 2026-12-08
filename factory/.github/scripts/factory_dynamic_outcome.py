@@ -91,7 +91,7 @@ _STEP_METADATA = re.compile(
 )
 
 
-_RETRY_OVERRIDABLE = frozenset({"work_failure", "no_work", "unknown_failure"})
+_RETRY_OVERRIDABLE = frozenset({"work_failure", "unknown_failure"})
 _PROSE_PROVIDER_CLASSES = frozenset({"provider_throttle", "provider_quota", "model_unavailable"})
 _EXIT = re.compile(r"\[factory:(?P<worker>\d+)\](?:\[[^\]\n]+\])*\s+agent exit status (?P<status>\d+) for ")
 _ZERO_EXIT_REFUSAL = "agent exited 0 after a provider account refusal"
@@ -290,7 +290,8 @@ def classify(log: str) -> dict[str, Any]:
                          detail="semantic review ended without an authoritative terminal verdict")
     throttled = canonical.provider_retry_outcome(executed_lines)
     if (throttled and result.delivery_outcome == "none"
-            and result.outcome_class in _RETRY_OVERRIDABLE):
+            and (result.outcome_class in _RETRY_OVERRIDABLE
+                 or (result.outcome_class == "no_work" and not clean_exit))):
         result = replace(result, outcome="PROVIDER THROTTLE" if throttled == "provider_throttle"
                          else "PROVIDER QUOTA", outcome_class=throttled,
                          detail="the session's last provider retry was a rate-limit response")

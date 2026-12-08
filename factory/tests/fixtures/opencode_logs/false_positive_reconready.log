@@ -1,0 +1,9 @@
+    rest: { issues: { listLabelsOnIssue: async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw Object.assign(new Error('secondary rate limit'), {
+          status: 429, response: { headers: { 'retry-after': '1' } },
+        });
+      }
+      return { data: [{ name: 'bug' }], headers: {}, status: 200 };
+    } } },

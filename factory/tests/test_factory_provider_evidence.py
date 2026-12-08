@@ -41,6 +41,7 @@ RED = "\x1b[91m\x1b[1mError: \x1b[0m"
 RETRY_ONLY = ["ci6021", "cf6011", "i5435", "pr5342e", "pr5457a"]
 CODE_LINES = ["pr5347n", "pr5339b", "splitA"]
 CAPACITY = {"provider_throttle", "provider_quota"}
+FALSE_POSITIVES = ["pr5460a", "pr5298m", "reconready", "pr6075r"]
 MISSING = {"model_unavailable", "model_retired_410"}
 
 
@@ -106,11 +107,10 @@ def test_real_logs_keep_main_throttle_outcome(tmp_path: Path, name: str) -> None
     assert dynamic.classify(session(text))["outcome_class"] == "provider_throttle"
 
 
-@pytest.mark.parametrize("exit_status", [1, 0])
-def test_terminal_retry_before_no_change_wrapper_stays_throttle(exit_status: int) -> None:
+def test_terminal_retry_before_no_change_wrapper_stays_throttle() -> None:
     retry = "! retrying (attempt 7): Rate limit exceeded. Please try again later."
     tag = "[factory:10001][source:generic-gateway][model:synthetic/review-model]"
-    log = session(retry, exit_status, extra=f"{tag} no useful changes for pr #34\n")
+    log = session(retry, 1, extra=f"{tag} no useful changes for pr #34\n")
     assert dynamic.classify(log)["outcome_class"] == "provider_throttle"
 
 
@@ -226,3 +226,29 @@ def test_missing_trusted_helper_falls_back_to_raw_log_with_warning(tmp_path: Pat
     )
     assert outcome == "provider_throttle"
     assert "provider error extraction unavailable" in stderr
+
+
+# --- real false positives found by sweeping every local log ---------------------
+
+@pytest.mark.parametrize("name", FALSE_POSITIVES)
+def test_dumps_source_and_gh_output_are_not_capacity_or_missing_model(tmp_path: Path, name: str) -> None:
+    text = (FIXTURES / f"false_positive_{name}.log").read_text()
+    # Plain, and inside a log OpenCode coloured, where only its red errors count.
+    coloured = "\x1b[93m\x1b[1m! \x1b[0mretrying (attempt 2): ok\nrecovered\n" + text
+    for log in (text, coloured):
+        assert not (CAPACITY | MISSING) & set(all_paths(tmp_path, log).values())
+
+
+def test_real_red_model_unavailable_error_is_missing_on_the_shell_path(tmp_path: Path) -> None:
+    text = (FIXTURES / "real_model_unavailable_pr6304.log").read_text()
+    assert shell_outcome(tmp_path, text)[0] == "model_unavailable"
+
+
+def test_indented_status_dump_is_not_evidence_but_a_flush_line_is(tmp_path: Path) -> None:
+    assert not CAPACITY & set(all_paths(tmp_path, "  response: {\n    status: 429,\n  }").values())
+    assert set(all_paths(tmp_path, "status: 429").values()) == {"provider_throttle"}
+
+
+def test_wrapper_lookalikes_are_not_trusted_evidence(tmp_path: Path) -> None:
+    for line in ("model invocation failed: HTTP 404", "Pinned OmniRoute model is not currently exposed: x"):
+        assert not MISSING & set(all_paths(tmp_path, line).values())
