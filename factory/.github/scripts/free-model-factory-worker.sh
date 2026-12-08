@@ -973,10 +973,10 @@ if [[ -z "$verdict" ]] && [[ "$SOURCE" != 'kilo-auto' ]] \
   && factory_review_deserves_verdict_recovery "$line_review_verdict" "$sanitized_review_log"; then
   recovery_attempted=1
   recovery_log="/tmp/opencode-factory-${WORKER}-verdict-recovery.log"
-  # Recovery writes a full acceptance report for an already-finished review.
-  # At 90s it timed out on 10 of 12 READY reviews (Nov 20), discarding the
-  # approvals. One bounded recovery still caps at the remaining budget.
-  recovery_timeout=600
+  # Recovery is records-only over the first pass's output (no second review),
+  # so a short cap suffices; the old from-scratch re-review timed out at 600s
+  # (exit 124) on READY reviews that merely lacked machine records.
+  recovery_timeout=240
   available="$(remaining)"
   (( recovery_timeout > available - 45 )) && recovery_timeout=$((available - 45))
 

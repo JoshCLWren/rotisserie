@@ -88,15 +88,15 @@ def cooling(
 def test_repeated_transient_failures_hold_the_unchanged_head() -> None:
     """One unchanged head stops consuming workers after the retry limit."""
     rows = [
-        marker("review-agent-failed"),
-        marker("transient-model-interruption"),
-        marker("missing-semantic-verdict"),
-        marker("review-agent-failed", epoch=NOW - 30),
+        marker("conflicting-semantic-verdict"),
+        marker("semantic-review-head-changed"),
+        marker("conflicting-semantic-verdict"),
+        marker("conflicting-semantic-verdict", epoch=NOW - 30),
     ]
     found = cooling(attempts(*rows))
     assert found is not None
     assert found.count == FACTORY_NO_DIFF_RETRY_LIMIT
-    assert found.last_reason == "review-agent-failed"
+    assert found.last_reason == "conflicting-semantic-verdict"
     assert found.until == NOW - 30 + FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS
 
     held = dispatch.reasons(
@@ -108,12 +108,12 @@ def test_repeated_transient_failures_hold_the_unchanged_head() -> None:
     )
     assert held[PR] == (
         "exact-head review retries cooling: 4 failed claims at aaaaaaaaaaaa; "
-        "last review-agent-failed"
+        "last conflicting-semantic-verdict"
     )
 
 
 def test_below_the_limit_still_allows_a_review() -> None:
-    rows = [marker("review-agent-failed") for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT - 1)]
+    rows = [marker("conflicting-semantic-verdict") for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT - 1)]
     assert cooling(attempts(*rows)) is None
     assert dispatch.reasons(
         REPO,
@@ -125,7 +125,7 @@ def test_below_the_limit_still_allows_a_review() -> None:
 
 
 def test_cooldown_expires_so_a_recovered_provider_is_retried() -> None:
-    rows = [marker("review-agent-failed", epoch=NOW - 60) for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)]
+    rows = [marker("conflicting-semantic-verdict", epoch=NOW - 60) for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)]
     records = attempts(*rows)
     active = cooling(records)
     assert active is not None
@@ -135,13 +135,13 @@ def test_cooldown_expires_so_a_recovered_provider_is_retried() -> None:
 
 def test_cooldown_escalates_per_failure_and_stops_at_six_hours() -> None:
     base = FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS
-    four = [marker("review-agent-failed", epoch=NOW - 300) for _ in range(4)]
+    four = [marker("conflicting-semantic-verdict", epoch=NOW - 300) for _ in range(4)]
     assert cooling(attempts(*four)).until == NOW - 300 + base
 
-    five = [*four, marker("review-agent-failed", epoch=NOW - 200)]
+    five = [*four, marker("conflicting-semantic-verdict", epoch=NOW - 200)]
     assert cooling(attempts(*five)).until == NOW - 200 + base * 2
 
-    nine = [marker("review-agent-failed", epoch=NOW - 1000 + index) for index in range(9)]
+    nine = [marker("conflicting-semantic-verdict", epoch=NOW - 1000 + index) for index in range(9)]
     capped = cooling(attempts(*nine))
     assert capped is not None
     assert capped.until == NOW - 992 + dispatch.REVIEW_RETRY_MAX_COOLDOWN_SECONDS
@@ -149,7 +149,7 @@ def test_cooldown_escalates_per_failure_and_stops_at_six_hours() -> None:
 
 def test_a_genuinely_new_head_is_never_suppressed() -> None:
     """Evidence recorded at the previous head cannot hold the new one."""
-    stale = attempts(*[marker("review-agent-failed", sha=OLD) for _ in range(5)])
+    stale = attempts(*[marker("conflicting-semantic-verdict", sha=OLD) for _ in range(5)])
     assert cooling(stale, head=OLD) is not None
     assert cooling(stale, head=NEW) is None
     assert dispatch.reasons(
@@ -185,7 +185,7 @@ def test_substantive_and_unrelated_failures_never_cool() -> None:
     assert len(repairs) == 5
     assert cooling(repairs) is None
 
-    other_stage = attempts(*[marker("review-agent-failed") for _ in range(5)])
+    other_stage = attempts(*[marker("conflicting-semantic-verdict") for _ in range(5)])
     assert cooling(other_stage, stage="factory:ci") is None
     assert cooling(other_stage, stage=None) is None
 
@@ -197,7 +197,7 @@ def test_transient_evidence_outlives_the_old_cooldown_but_not_the_reset_window()
     """Escalation needs history beyond one cooldown; the window still bounds it."""
     older_than_one_cooldown = attempts(
         *[
-            marker("review-agent-failed", epoch=epoch)
+            marker("conflicting-semantic-verdict", epoch=epoch)
             for epoch in (
                 NOW - 100,
                 NOW - FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS - 60,
@@ -212,7 +212,7 @@ def test_transient_evidence_outlives_the_old_cooldown_but_not_the_reset_window()
 
     expired = attempts(
         *[
-            marker("review-agent-failed", epoch=NOW - FACTORY_NO_DIFF_RETRY_RESET_SECONDS - 10 - index)
+            marker("conflicting-semantic-verdict", epoch=NOW - FACTORY_NO_DIFF_RETRY_RESET_SECONDS - 10 - index)
             for index in range(FACTORY_NO_DIFF_RETRY_LIMIT)
         ]
     )
@@ -224,3 +224,47 @@ def test_the_dispatcher_reads_the_parsed_attempt_records() -> None:
     """The hold reader must receive the trusted marker evidence, not re-read it."""
     controller = (SCRIPTS / "factory-work-controller.py").read_text(encoding="utf-8")
     assert "factory_dispatch_holds.reader(REPO, prs, attempts=attempt_records)" in controller
+
+
+INFRA = sorted(dispatch.INFRASTRUCTURE_REVIEW_FAILURE_REASONS)
+
+
+def test_infrastructure_failures_need_a_larger_budget_than_strict_ones() -> None:
+    """Timeouts and unparseable output do not park a PR at the strict limit."""
+    for reason in INFRA:
+        rows = [marker(reason) for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT * 3 - 1)]
+        assert cooling(attempts(*rows)) is None, reason
+    assert "semantic-review-recovery-failed" in INFRA
+    assert "missing-semantic-verdict" in INFRA
+
+
+def test_infrastructure_hold_is_short_and_expires_for_another_model() -> None:
+    """A true retry loop still cools, but only up to a bounded short hold."""
+    count = FACTORY_NO_DIFF_RETRY_LIMIT * 3
+    rows = [marker("missing-semantic-verdict", epoch=NOW - 1000 + i) for i in range(count + 20)]
+    found = cooling(attempts(*rows))
+    assert found is not None
+    ceiling = FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS * dispatch.INFRASTRUCTURE_MAX_COOLDOWN_FACTOR
+    assert found.until - (NOW - 1000 + count + 19) == ceiling
+    assert ceiling < dispatch.REVIEW_RETRY_MAX_COOLDOWN_SECONDS
+    assert cooling(attempts(*rows), now=found.until) is None
+
+
+def test_six_infrastructure_failures_no_longer_hold_the_head() -> None:
+    """Regression: 6 failed claims (timeouts) used to produce the cooling hold."""
+    rows = [marker("semantic-review-recovery-failed") for _ in range(6)]
+    assert dispatch.reasons(
+        REPO,
+        [candidate()],
+        [{"number": PR, "headRefOid": HEAD}],
+        attempts=attempts(*rows),
+        now_epoch=NOW,
+    ) == {}
+
+
+def test_strict_failures_mixed_with_infrastructure_still_cool() -> None:
+    rows = [marker("conflicting-semantic-verdict") for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)]
+    rows += [marker("missing-semantic-verdict") for _ in range(3)]
+    found = cooling(attempts(*rows))
+    assert found is not None
+    assert found.count == FACTORY_NO_DIFF_RETRY_LIMIT

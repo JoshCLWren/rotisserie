@@ -60,7 +60,21 @@ TRANSIENT_REVIEW_FAILURE_REASONS = (
     'fork-repair-result-invalid',
     'fork-dispatch-failed',
     'semantic-review-head-changed',
+    'semantic-review-recovery-failed',
 )
+# The subset that is the factory's own failure (a timeout, an unreadable or
+# missing record, a dead agent), never a reviewer's judgment of the code. These
+# get a larger exact-head budget and a short cooldown ceiling so one flaky model
+# cannot park a PR; the other transient reasons keep the strict loop guard.
+INFRASTRUCTURE_REVIEW_FAILURE_REASONS = frozenset({
+    'transient-model-interruption',
+    'review-agent-failed',
+    'controller-assignment-read-failed',
+    'semantic-review-head-read-failed',
+    'missing-semantic-verdict',
+    'authoritative-diff-read-failed',
+    'semantic-review-recovery-failed',
+})
 NO_DIFF_ATTEMPT_RE = re.compile(
     rf'<!--\s*{MARKER_PREFIX}-factory-claim-released-v3:'
     r'(?P<kind>issue|pr)-(?P<number>\d+):(?P<worker>[^:>\s]+):(?P<epoch>\d{10}):'

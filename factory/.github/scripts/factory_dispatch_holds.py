@@ -24,6 +24,7 @@ from factory_work_policy_base import (
     FACTORY_NO_DIFF_RETRY_LIMIT,
     FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
     FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS,
+    INFRASTRUCTURE_REVIEW_FAILURE_REASONS,
     TRANSIENT_REVIEW_FAILURE_REASONS,
     is_factory_managed_pr,
     labels_of,
@@ -40,6 +41,12 @@ REVIEW_RETRY_STAGES = frozenset({"factory:review", "factory:changes-requested"})
 # owner relabeling it or a second retry scheduler.
 REVIEW_RETRY_MAX_COOLDOWN_SECONDS = 6 * 3600
 _EXPONENT_CAP = 16
+# Infrastructure failures (timeouts, unparseable output) say nothing about the
+# PR, so they need this many times the strict retry limit before any hold, and
+# the hold never exceeds this many base cooldowns: a different model gets the
+# head back within the hour while a true retry loop still cools.
+INFRASTRUCTURE_LIMIT_FACTOR = 3
+INFRASTRUCTURE_MAX_COOLDOWN_FACTOR = 2
 
 
 @dataclass(frozen=True)
@@ -92,11 +99,32 @@ def transient_review_cooling(
         and attempt.reason in TRANSIENT_REVIEW_FAILURE_REASONS
         and cutoff < attempt.epoch <= now_epoch
     ]
-    if len(matched) < max(limit, 1):
+    infra = [a for a in matched if a.reason in INFRASTRUCTURE_REVIEW_FAILURE_REASONS]
+    strict = [a for a in matched if a.reason not in INFRASTRUCTURE_REVIEW_FAILURE_REASONS]
+    holds = [
+        hold
+        for hold in (
+            _hold(strict, max(limit, 1), base_seconds, REVIEW_RETRY_MAX_COOLDOWN_SECONDS, now_epoch),
+            _hold(
+                infra,
+                max(limit, 1) * INFRASTRUCTURE_LIMIT_FACTOR,
+                base_seconds,
+                min(base_seconds * INFRASTRUCTURE_MAX_COOLDOWN_FACTOR, REVIEW_RETRY_MAX_COOLDOWN_SECONDS),
+                now_epoch,
+            ),
+        )
+        if hold is not None
+    ]
+    return max(holds, key=lambda hold: hold.until) if holds else None
+
+
+def _hold(
+    matched: list[Any], limit: int, base_seconds: int, ceiling: int, now_epoch: int
+) -> ReviewCooling | None:
+    if len(matched) < limit:
         return None
     last = max(matched, key=lambda attempt: (attempt.epoch, attempt.reason))
-    cooldown = min(base_seconds * 2 ** min(len(matched) - limit, _EXPONENT_CAP),
-                   REVIEW_RETRY_MAX_COOLDOWN_SECONDS)
+    cooldown = min(base_seconds * 2 ** min(len(matched) - limit, _EXPONENT_CAP), ceiling)
     until = last.epoch + cooldown
     return ReviewCooling(len(matched), last.reason, until) if now_epoch < until else None
 

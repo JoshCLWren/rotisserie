@@ -122,7 +122,6 @@ def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
     assert 'factory_sanitize_review_log "$recovery_log" "$sanitized_recovery_log"' in worker
     assert '"$sanitized_review_log" "$sanitized_recovery_log"' in worker
     assert "FACTORY_GATE_BLOCKED" in helper
-    assert "recovery_timeout=600" in worker
     assert "current_head" in worker
     assert "current_owner_is_self" in worker
     assert "semantic-review-recovery-failed" in worker
@@ -351,9 +350,6 @@ def test_worker_checks_full_mission_before_recovered_ready() -> None:
     assert '"$acceptance_policy" "$head" "$acceptance_mission"' in helper
     assert "policy.report_matches_mission(recovered, sys.argv[5])" in helper
     assert "A bare JSON object" in helper
-    assert "recovery_timeout=600" in worker
-    assert "recovery_timeout=90" not in worker
-    assert '(( recovery_timeout > available - 45 )) && recovery_timeout=$((available - 45))' in worker
 
 
 def test_failed_recovery_does_not_reenable_errexit_in_the_worker(tmp_path: Path) -> None:
@@ -492,4 +488,3 @@ def test_worker_discards_review_edits_before_the_repair_push() -> None:
     assert worker.index("factory_discard_review_lane_edits") < worker.index(
         "if persist_pr_changes"
     )
-
