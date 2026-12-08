@@ -188,6 +188,30 @@ def test_the_sweep_parks_a_looping_pr_with_a_comment_and_an_event() -> None:
     assert event["loop"]["reason"] == "work_failure"
 
 
+def test_sweep_never_parks_a_new_head_for_old_infrastructure_failures() -> None:
+    class InfraStore(Store):
+        def loop_evidence(self, seconds: int) -> tuple[dict[str, list[loop.Run]], dict[str, Any]]:
+            now = moment("2026-11-25T01:30:00Z")
+            rows = [
+                loop.Run(
+                    now - timedelta(minutes=n + 1),
+                    "review",
+                    "m",
+                    "work_failure",
+                    infra_review_failure=True,
+                    head="a" * 40,
+                )
+                for n in range(loop.INFRA_BACKSTOP_RUNS)
+            ]
+            return {"pr:5766": rows}, {}
+
+    store = InfraStore()
+    hub, found = sweep(store, pull(5766))
+    assert found == [] and hub.writes == [] and store.events == []
+    hub, found = sweep(store, {**pull(5766), "head": {"sha": "a" * 40}})
+    assert found and hub.writes and store.events
+
+
 def test_the_sweep_parks_once_per_head_in_any_stage() -> None:
     park = {"at": moment("2026-11-25T00:00:00Z"), "at_heads": {(HEAD, "factory:changes-requested")}}
     hub, found = sweep(Store({"pr:5766": park}), pull(5766))

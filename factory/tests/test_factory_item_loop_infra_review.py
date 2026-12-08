@@ -161,30 +161,43 @@ def hourly(count: int, *, head: str = HEAD, first_hour: int = 0):
 
 
 def test_a_head_failing_at_the_cooled_cadence_for_a_day_is_parked() -> None:
-    found = loop.assess("pr:1", hourly(24), now=NOW)
+    found = loop.assess("pr:1", hourly(24), now=NOW, current_head=HEAD)
     assert found is not None and found.wasted == 24
     assert "last 24h" in found.text()
-    assert loop.assess("pr:1", hourly(24), now=NOW, window_seconds=loop.WINDOW_SECONDS) is not None
+    assert loop.assess(
+        "pr:1", hourly(24), now=NOW, current_head=HEAD, window_seconds=loop.WINDOW_SECONDS
+    ) is not None
 
 
 def test_just_under_the_backstop_is_not_parked() -> None:
-    assert loop.assess("pr:1", hourly(loop.INFRA_BACKSTOP_RUNS - 1), now=NOW) is None
-    assert loop.assess("pr:1", hourly(loop.INFRA_BACKSTOP_RUNS), now=NOW) is not None
+    assert loop.assess(
+        "pr:1", hourly(loop.INFRA_BACKSTOP_RUNS - 1), now=NOW, current_head=HEAD
+    ) is None
+    assert loop.assess(
+        "pr:1", hourly(loop.INFRA_BACKSTOP_RUNS), now=NOW, current_head=HEAD
+    ) is not None
 
 
 def test_infrastructure_failures_spread_across_heads_do_not_combine() -> None:
     spread = hourly(12, head="a" * 40) + hourly(12, head="b" * 40)
-    assert loop.assess("pr:1", spread, now=NOW) is None
+    assert loop.assess("pr:1", spread, now=NOW, current_head="a" * 40) is None
+
+
+def test_old_head_failures_do_not_hold_a_new_or_unknown_head() -> None:
+    history = hourly(loop.INFRA_BACKSTOP_RUNS)
+    assert loop.assess("pr:1", history, now=NOW, current_head="a" * 40) is None
+    assert loop.assess("pr:1", history, now=NOW, current_head="") is None
+    assert loop.assess("pr:1", history, now=NOW, current_head=HEAD) is not None
 
 
 def test_the_backstop_ignores_runs_older_than_a_day_and_delivered_runs() -> None:
-    assert loop.assess("pr:1", hourly(30, first_hour=25), now=NOW) is None
+    assert loop.assess("pr:1", hourly(30, first_hour=25), now=NOW, current_head=HEAD) is None
     delivered = [
         loop.Run(r.at, r.kind, r.model, r.outcome, delivered=True,
                  infra_review_failure=True, head=HEAD)
         for r in hourly(24)
     ]
-    assert loop.assess("pr:1", delivered, now=NOW) is None
+    assert loop.assess("pr:1", delivered, now=NOW, current_head=HEAD) is None
 
 
 def test_the_wide_read_does_not_widen_the_normal_assessment() -> None:
@@ -249,6 +262,13 @@ def test_the_store_backstop_holds_a_head_no_reviewer_can_finish(env) -> None:
     assert operations.cooling_prs(repo, heads) == set()
     record(repo, 900, 12, "review-agent-failed", 1)
     assert operations.cooling_prs(repo, heads) == {12}
+
+
+def test_dispatcher_releases_infrastructure_loop_on_a_new_head(env) -> None:
+    _, repo = env
+    record(repo, 800, 12, "review-agent-failed", loop.INFRA_BACKSTOP_RUNS)
+    assert operations.cooling_prs(repo, {12: (HEAD, "factory:review")}) == {12}
+    assert operations.cooling_prs(repo, {12: ("a" * 40, "factory:review")}) == set()
 
 
 def test_a_repair_that_keeps_crashing_still_counts_in_the_store(env) -> None:

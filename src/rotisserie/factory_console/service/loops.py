@@ -136,6 +136,9 @@ def scan(
         by_target,
         now=now,
         open_items={f"pr:{n}": label_names(pr) for n, pr in by_number.items() if n},
+        current_heads={
+            f"pr:{n}": string(obj(pr.get("head")), "sha") for n, pr in by_number.items() if n
+        },
         threshold=threshold,
         window_seconds=window,
     )
