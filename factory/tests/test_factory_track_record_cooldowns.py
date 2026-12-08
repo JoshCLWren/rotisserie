@@ -204,7 +204,12 @@ def test_a_row_from_the_old_24_hour_curve_is_clamped_to_the_new_cap(store):
 
 def test_quota_on_a_hot_model_still_cools_until_the_reset(store):
     db, repo = store
-    assert operations.record_runtime(repo, 61, outcome(HOT, "provider_quota"))
+    midnight = (datetime.now(UTC) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    hint = {
+        "source": "nvidia", "model": HOT, "outcome": "provider_quota",
+        "kind": "daily", "reset_at": int(midnight.timestamp()), "reset_source": "policy",
+    }
+    assert operations.record_runtime(repo, 61, outcome(HOT, "provider_quota", quota_hints=[hint]))
     (row,) = db.read(
         "SELECT * FROM factory_backoff WHERE repo = :r AND kind = 'provider'", {"r": repo}
     )

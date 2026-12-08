@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +97,11 @@ def test_account_quota_refusal_never_writes_a_model_streak(env) -> None:
             terminal_source,
             f"generated/t-{run_id}",
             "provider_throttle",
+            quota_hints=[{
+                "source": refused, "model": "generated/refused", "outcome": "provider_quota",
+                "kind": "daily", "reset_source": "header",
+                "reset_at": int((datetime.now(UTC) + timedelta(hours=1)).timestamp()),
+            }],
             model_failures=[
                 {
                     "source": refused,
