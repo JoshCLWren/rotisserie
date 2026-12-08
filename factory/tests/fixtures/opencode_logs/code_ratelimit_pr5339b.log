@@ -1,0 +1,7 @@
+    Returns:
+        The HTML URL of the newly created GitHub issue.
+
+    Raises:
+        GithubIssueSubmissionRateLimitError: If a non-admin already submitted an
+            issue inside the rolling hour.
+        RuntimeError: If GitHub issue creation fails.

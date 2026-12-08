@@ -45,19 +45,26 @@ record_agent_failure_outcome() {
     return
   fi
   local provider_log=""
-  if [[ -f "$log_file" && -n "${FACTORY_TRUSTED_FAILOVER_DIR:-}" ]]; then
-    provider_log="$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/classify_fixed_model_patterns.py" "$log_file")" || provider_log=""
+  if [[ -f "$log_file" ]]; then
+    if [[ -n "${FACTORY_TRUSTED_FAILOVER_DIR:-}" ]] \
+      && provider_log="$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/classify_fixed_model_patterns.py" "$log_file")"; then
+      :
+    else
+      # An empty evidence string would silently classify as unknown_failure.
+      echo "warning: provider error extraction unavailable; classifying from the raw agent log" >&2
+      provider_log="$(cat "$log_file")"
+    fi
   fi
   if grep -Eqi 'budget[ _]exhausted|api key budget (limit )?exceeded|payment required|HTTP[^0-9]*402|(monthly|daily|weekly|free) usage limit|reached your [a-z ]*usage limit|insufficient[ _](credits|balance|quota)|out of credits|add credits to keep going|please recharge|balance is too low|exceeded your current quota|quota[ _](exceeded|exhausted)|free-models-per-day|rate limit exceeded: free-models-per-day|add usage credits or subscribe|account (credits|balance) (depleted|exhausted)|(does|do)(n.t| not) have enough credits' <<< "$provider_log"; then
     record_terminal_outcome provider_quota "pinned provider/model account quota or budget is exhausted (agent exit ${status})"
   elif grep -Eqi '(^|[^0-9A-Za-z_])(429|413)([^0-9]|$)|too many requests|request too large|rate.?limit|\bquota\b|throttl|capacity[^\n]*(exceeded|exhausted|unavailable)|(exceeded|exhausted|unavailable)[^\n]*capacity|tokens per minute|\btpm\b' <<< "$provider_log"; then
     record_terminal_outcome provider_throttle "pinned provider/model session was throttled (agent exit ${status})"
-  elif [[ -f "$log_file" ]] && grep -Eqi 'HTTP[^0-9]*410|410 Gone' "$log_file"; then
+  elif grep -Eqi 'HTTP[^0-9]*410|410 Gone' <<< "$provider_log"; then
     if [[ "$SOURCE" == nvidia ]]; then
       printf 'NVIDIA permanently retired model: %s\n' "$MODEL"
     fi
     record_terminal_outcome model_retired_410 "pinned model has been permanently retired by the provider (agent exit ${status})"
-  elif [[ -f "$log_file" ]] && grep -Eqi 'model[^[:alnum:]]+(not found|unavailable|does not exist)|unknown model|invalid model|free tier users do not have access to this model|HTTP[^0-9]*404|404 Not Found|function id [^ ]+ version [^ ]+: specified function [^\n]*not found' "$log_file"; then
+  elif grep -Eqi 'model[^[:alnum:]]+(not found|unavailable|does not exist)|unknown model|invalid model|free tier users do not have access to this model|HTTP[^0-9]*404|404 Not Found|function id [^ ]+ version [^ ]+: specified function [^\n]*not found' <<< "$provider_log"; then
     record_terminal_outcome model_unavailable "pinned model became unavailable during execution (agent exit ${status})"
   elif [[ -f "$log_file" ]] && grep -Eqi 'model[^\n]*(policy|guard)[^\n]*(blocked|rejected|denied)|model[^\n]*(blocked|rejected|denied)[^\n]*(policy|guard)' "$log_file"; then
     record_terminal_outcome model_policy_violation "pinned model was rejected by provider/model policy (agent exit ${status})"
