@@ -257,6 +257,7 @@ def test_wrapper_lookalikes_are_not_trusted_evidence(tmp_path: Path) -> None:
     "Example checkout failed because the runner environment was missing.",
     "Source fixture: HTTP 503 Service Unavailable",
     "A tool printed: provider error or gateway timeout",
+    "Docs mention STREAM_READINESS_TIMEOUT and stream readiness timeout",
     json.dumps({"type": "tool", "output": "Error: HTTP 503 Service Unavailable"}),
     RED + "No changes to apply\nError: HTTP 503 Service Unavailable",
 ])
@@ -266,6 +267,8 @@ def test_shell_noncapacity_prose_does_not_blame_provider_or_environment(tmp_path
 
 @pytest.mark.parametrize(("line", "expected"), [
     (RED + "HTTP 503 Service Unavailable", "provider_failure"),
+    (RED + "stream connection readiness timeout", "provider_failure"),
+    ("Error: STREAM_READINESS_TIMEOUT", "provider_failure"),
     (RED + "model policy rejected request", "model_policy_violation"),
     ("Error: no space left on device", "environment_failure"),
 ])
