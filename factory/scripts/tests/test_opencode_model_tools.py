@@ -246,18 +246,9 @@ class ModelToolTests(unittest.TestCase):
                   exit 0
                 fi
                 if [[ "$model" == "provider/active" ]]; then
-                  # Keep talking until the watchdog has swept the heartbeats
-                  # several times. It deletes a stale, unparsable heartbeat,
-                  # so a removed sentinel proves a full sweep happened while
-                  # this probe was alive, without guessing at wall time.
-                  for sweep in 1 2 3 4; do
-                    sentinel="$SCOUT_HB_DIR/sentinel-$sweep.hb"
-                    : >"$sentinel"
-                    touch -d @0 "$sentinel"
-                    while [[ -e "$sentinel" ]]; do
-                      printf '{"type":"progress"}\n'
-                      sleep 0.1
-                    done
+                  for sweep in 1 2 3 4; do  # talk until the watchdog deletes 4 stale sentinels
+                    touch -d @0 "$SCOUT_HB_DIR/sentinel-$sweep.hb"
+                    while [[ -e "$SCOUT_HB_DIR/sentinel-$sweep.hb" ]]; do printf '{"type":"progress"}\n'; sleep 0.1; done
                   done
                   printf '{"type":"tool_use","part":{"tool":"bash","state":{"status":"completed","output":"TOOL_OK_1234"}}}\n'
                   exit 0
@@ -351,9 +342,8 @@ class ModelToolTests(unittest.TestCase):
 
     def test_active_probe_is_not_killed_by_silence_timeout(self) -> None:
         """Allow a probe that emits progress to outlive the silence timeout."""
-        _, env = self.install_fake_opencode()
         state = self.root / "state"
-        env = {**env, "SCOUT_HB_DIR": str(state / "scout-heartbeats")}
+        env = {**self.install_fake_opencode()[1], "SCOUT_HB_DIR": str(state / "scout-heartbeats")}
 
         result = self.run_command(
             str(self.scripts / "opencode-model-scout.sh"),
