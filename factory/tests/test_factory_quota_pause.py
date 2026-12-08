@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import uuid
 from datetime import datetime, UTC
 from pathlib import Path
 
@@ -203,7 +204,7 @@ def test_bare_session_429_records_throttle(tmp_path: Path, source: str) -> None:
     import subprocess
 
     functions = (SCRIPTS / 'factory-worker-outcome.sh').read_text()
-    worker = f'quota-test-{tmp_path.name}'
+    worker = f'quota-test-{uuid.uuid4().hex}'
     log = Path(f'/tmp/opencode-factory-{worker}.log')
     outcome = tmp_path / 'outcome'
     log.write_text('HTTP 429 Too Many Requests\n')

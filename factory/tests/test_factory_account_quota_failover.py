@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -64,9 +65,8 @@ def _trip(
     (runner / "factory-fleet-catalogs.json").write_text(json.dumps(catalogs or {}))
     if probe is not None:
         (runner / "factory-quota-probe.json").write_text(json.dumps(probe))
-    worker = f"account-trip-{tmp_path.name}"
+    worker = f"account-trip-{uuid.uuid4().hex}"
     log = Path(f"/tmp/opencode-factory-{worker}.log")
-    log.write_text(text)
     script = (
         f'set -Eeuo pipefail\nsource "{OUTCOME}"\n'
         'log() { printf "LOG %s\\n" "$*"; }\n'
@@ -80,6 +80,7 @@ def _trip(
     )
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
     try:
+        log.write_text(text)
         return subprocess.run(
             ["bash", "-c", script], cwd=repo, env=env, capture_output=True, text=True, check=True
         ).stdout

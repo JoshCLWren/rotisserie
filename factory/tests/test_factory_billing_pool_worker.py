@@ -95,9 +95,8 @@ def _trip(
     runner = tmp_path / "runner"
     runner.mkdir()
     (runner / "factory-fleet-catalogs.json").write_text(json.dumps({"orcarouter": CATALOG}))
-    worker = f"pool-trip-{tmp_path.name}"
+    worker = f"pool-trip-{uuid.uuid4().hex}"
     log = Path(f"/tmp/opencode-factory-{worker}.log")
-    log.write_text(OUT_OF_CREDITS)
     script = (
         f'set -Eeuo pipefail\nsource "{OUTCOME}"\n'
         'log() { printf "LOG %s\\n" "$*"; }\n'
@@ -107,6 +106,7 @@ def _trip(
         'echo "pools=${exhausted_pools[*]:-}"\n'
     )
     try:
+        log.write_text(OUT_OF_CREDITS)
         return subprocess.run(
             ["bash", "-c", script], cwd=repo, capture_output=True, text=True, check=True
         )

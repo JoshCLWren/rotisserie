@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
@@ -424,7 +425,7 @@ def _worker_merge_call_site() -> str:
 def _run_call_site(tmp_path: Path, **env_overrides: str) -> tuple[list[str], str]:
     _, env = _fixture(tmp_path)
     env.update(env_overrides)
-    worker = "mergeroute" + str(os.getpid())
+    worker = f"mergeroute-{uuid.uuid4().hex}"
     worker_log = Path("/tmp") / f"opencode-factory-{worker}.log"
     worker_log.write_text("FACTORY_GATE_READY\n", encoding="utf-8")
     block = _worker_merge_call_site().replace(
@@ -564,7 +565,7 @@ def _run_legacy_call_site(
     _, env = _fixture(tmp_path)
     env.update(env_overrides)
     branch_suffix = worker_path.stem.split("-")[0]
-    worker = "legacy" + str(os.getpid())
+    worker = f"legacy-{uuid.uuid4().hex}"
     worker_log = Path("/tmp") / f"opencode-factory-{worker}.log"
     worker_log.write_text("FACTORY_GATE_READY\n", encoding="utf-8")
     block = _legacy_worker_merge_block(worker_path).replace(
