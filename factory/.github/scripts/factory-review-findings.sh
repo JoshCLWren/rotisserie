@@ -580,7 +580,12 @@ factory_issue_acceptance_mission() {
     printf '\nISSUE ACCEPTANCE UNAVAILABLE: issue #%s fetch failed; do not approve.\n' "$issue"
     return 0
   fi
-  if ! printf '%s' "$issue_json" | python3 "$acceptance_script" mission "$issue" "$head" "$non_closing"; then
+  # The exact diff paths let the reviewer cite a changed file; best effort, since
+  # the controller still validates every citation against the live diff.
+  local changed_paths
+  changed_paths="$(gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[].filename' 2>/dev/null)" || changed_paths=''
+  if ! printf '%s' "$issue_json" | FACTORY_ACCEPTANCE_CHANGED_PATHS="$changed_paths" \
+    python3 "$acceptance_script" mission "$issue" "$head" "$non_closing"; then
     printf '\nISSUE ACCEPTANCE UNAVAILABLE: rubric failed; do not approve.\n'
   fi
   return 0

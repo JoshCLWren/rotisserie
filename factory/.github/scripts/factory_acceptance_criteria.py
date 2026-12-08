@@ -202,13 +202,35 @@ def cited_files(value: object) -> list[str]:
     return files
 
 
+_CITATION_WRAPPERS = "`'\"*"
+
+
+def _changed_form(path: str, changed: set[str]) -> str:
+    """The changed path an exact-equivalent citation names, else the citation itself.
+
+    Models wrap paths in backticks or quotes, prefix ``./``, or copy a diff
+    header's ``a/`` or ``b/``. Each is the same file only when the stripped form
+    is a path the PR changes, so this never accepts a file the PR left alone.
+    """
+    if path in changed:
+        return path
+    cleaned = path.strip(_CITATION_WRAPPERS).strip()
+    for prefix in ("", "./", "a/", "b/"):
+        if prefix and not cleaned.startswith(prefix):
+            continue
+        candidate = cleaned[len(prefix):]
+        if candidate in changed:
+            return candidate
+    return path
+
+
 def uncited(value: object, changed: Iterable[str]) -> list[str] | None:
     """Return cited files the PR does not change, or None when nothing is cited."""
     files = cited_files(value)
     if not files:
         return None
     paths = set(changed)
-    return [path for path in files if path not in paths]
+    return [path for path in files if _changed_form(path, paths) not in paths]
 
 
 def failure_summary(failures: list[str], limit: int = FAILURE_LIMIT) -> str:
