@@ -80,6 +80,10 @@ def record_events(repo: str, entries: list[dict[str, Any]]) -> int:
     return inserted
 
 
+class InvalidAssignmentScope(RuntimeError):
+    """The dispatcher built an assignment whose exact PR scope cannot be attested."""
+
+
 def attest_assignment(repo: str, context: dict[str, object]) -> dict[str, object]:
     """Record the exact dispatched PR generation against its live claim once.
 
@@ -92,7 +96,9 @@ def attest_assignment(repo: str, context: dict[str, object]) -> dict[str, object
     head, stage = str(context.get("head") or ""), str(context.get("stage") or "")
     number, worker, claim = context["number"], str(context["worker"]), str(context["claim_id"])
     if type(number) is not int or number <= 0 or not HEAD_RE.fullmatch(head) or not stage:
-        raise RuntimeError("Invalid exact PR assignment scope")
+        raise InvalidAssignmentScope(
+            f"Invalid exact PR assignment scope (number={number!r}, head={head!r}, stage={stage!r})"
+        )
     db = core.store()
     params = {"repo": repo, "number": number, "head": head, "stage": stage,
               "worker": worker, "claim": claim, "event": f"assigned:{claim}"}

@@ -47,6 +47,7 @@ import factory_dispatch_holds
 import factory_ready, factory_verification_controller
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, ready_conflict_is_live
+from factory_assignment_scope import AssignmentSkipped, attest_or_skip, live_pr_stage, owned_assignment
 REPO = repository()
 GH_TIMEOUT_SECONDS = env_positive_int("FACTORY_GH_TIMEOUT_SECONDS", 120)
 ASSIGNMENT_WRITER_WORKFLOW_PATH = ".github/workflows/fixed-model-factory-dispatch.yml"
@@ -1627,10 +1628,13 @@ def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     }
     if candidate.kind == 'pr':
         live = live_pr_state(candidate.number)
-        context['stage'] = stage_of(labels_of(live))
+        context['stage'] = live_pr_stage(live)
         context['head'] = live['head']['sha']
         context['branch'] = live['head']['ref']
-    return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number)) if candidate.kind == 'issue' else factory_state_ledger.attest_assignment(REPO, context)
+    if candidate.kind == 'issue':
+        return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number))
+    return attest_or_skip(REPO, context, lambda: release_worker(
+        worker, 'invalid-assignment-scope', expected_claim=str(claim[0])))
 
 
 def validate_assignment(worker: str, raw: str) -> dict[str, object]:
@@ -1653,7 +1657,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
         live = live_pr_state(number)
         if live['head']['sha'] != context.get('head') or live['head']['ref'] != context.get('branch'):
             raise ValueError('Assignment PR head moved')
-        if stage_of(labels_of(live)) != context.get('stage'):
+        if live_pr_stage(live) != context.get('stage'):
             raise ValueError('Assignment PR stage changed')
         # Match dispatch-time eligibility against the *live* merge state.
         # Reconstructing a Candidate without conflicted=True previously
@@ -1673,38 +1677,8 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
 
 
 def inspect_assignment(worker: str) -> dict[str, Any]:
-    """Return the current controller assignment for one fixed-model worker.
-
-    Dispatcher claims before Entry starts, so smoke can inspect the leased
-    target so exact-head review can use the multi-provider Entry path while
-    OmniRoute is dark (instead of smoking OmniRoute ``auto/*`` routes).
-    """
-    owner = f'factory:{worker}'
-    issues = list_issues()
-    prs = list_prs()
-    owned_prs = [item for item in prs if owner_of(labels_of(item)) == owner]
-    owned_issues = [item for item in issues if owner_of(labels_of(item)) == owner]
-    if owned_prs:
-        item = owned_prs[0]
-        labels = labels_of(item)
-        stage = next((name for name in STAGE_PRECEDENCE if name in labels), 'factory:review')
-        return {
-            'kind': 'pr',
-            'number': int(item['number']),
-            'stage': stage,
-            'owner': owner,
-        }
-    if owned_issues:
-        item = owned_issues[0]
-        labels = labels_of(item)
-        stage = next((name for name in STAGE_PRECEDENCE if name in labels), 'factory:building')
-        return {
-            'kind': 'issue',
-            'number': int(item['number']),
-            'stage': stage,
-            'owner': owner,
-        }
-    return {'kind': 'none'}
+    """Current controller assignment for one fixed-model worker (smoke inspects the leased target)."""
+    return owned_assignment(worker, list_issues(), list_prs())
 
 
 def record_claim_released(number: int, worker: str, kind: str, reason: str) -> None:
@@ -2431,7 +2405,12 @@ def dispatch_next(
                     break
             continue
         try:
-            assignment = assignment_context(candidate, worker) | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})
+            try:
+                base_assignment = assignment_context(candidate, worker)
+            except AssignmentSkipped as exc:
+                skipped.append(str(exc))
+                continue
+            assignment = base_assignment | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})
             run_gh([
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
                 '--ref', 'main', '-f', f'worker={worker}',
@@ -2544,10 +2523,15 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             else completion_action_for(candidate.stage, candidate.conflicted)
         )
         try:
+            manual_assignment = assignment_context(candidate, worker)
+        except AssignmentSkipped as exc:
+            last_defer_reason = str(exc)
+            continue
+        try:
             dispatch_args = [
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
                 '--ref', 'main', '-f', f'worker={worker}',
-                '-f', 'assignment=' + json.dumps(assignment_context(candidate, worker)),
+                '-f', 'assignment=' + json.dumps(manual_assignment),
             ]
             if model != 'auto':
                 dispatch_args += ['-f', f'model={model}']
@@ -2673,7 +2657,10 @@ def main() -> int:
         if candidate is None:
             print(json.dumps({'kind': 'none', 'reason': 'no_work', 'detail': trace.summary()}))
             return 0
-        print(json.dumps(assignment_context(candidate, args.worker)))
+        try:
+            print(json.dumps(assignment_context(candidate, args.worker)))
+        except AssignmentSkipped as exc:
+            print(json.dumps({'kind': 'none', 'reason': 'invalid_assignment_scope', 'detail': str(exc)}))
         return 0
     if args.command == 'dispatch-next':
         print(json.dumps(dispatch_next(
