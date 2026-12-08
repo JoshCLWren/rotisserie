@@ -61,3 +61,26 @@ def test_no_supported_workflow_or_installer_requests_coderabbit() -> None:
 
 def test_coderabbit_request_script_is_not_installed() -> None:
     assert not (ROOT / ".github/scripts" / LEGACY_SCRIPT).exists()
+
+
+def _factory_finding(severity: str, *replies: str) -> dict:
+    import factory_review_findings as findings
+
+    marker = (
+        f"<!-- {findings.FINDING_MARKER}:pr-6385:head-{HEAD}:"
+        f"severity-{severity}:lines-260-261 -->\n**Non-blocking:** wording."
+    )
+    nodes = [{"author": {"login": "github-actions"}, "commit": {"oid": HEAD}, "body": marker}]
+    nodes += [{"author": {"login": who}, "commit": {"oid": HEAD}, "body": "reply"} for who in replies]
+    return {"isResolved": False, "comments": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}
+
+
+def test_factory_non_blocking_finding_thread_never_holds_the_head() -> None:
+    """#6385: an approved head went back to repair over its own non-blocking note, then got closed."""
+    gate = controller_module().interpret_review_threads
+    assert gate([_factory_finding("non-blocking")], head=HEAD)["decision"] == "pass"
+    assert gate([_factory_finding("blocking")], head=HEAD)["decision"] == "deny"
+    assert gate([_factory_finding("non-blocking", "human-reviewer")], head=HEAD)["decision"] == "deny"
+    spoofed = _factory_finding("non-blocking")
+    spoofed["comments"]["nodes"][0]["author"] = {"login": "human-reviewer"}
+    assert gate([spoofed], head=HEAD)["decision"] == "deny"

@@ -45,6 +45,32 @@ SUMMARY_MARKER_RE = re.compile(
     rf"dropped-(?P<dropped>\d+)(?::blockers-(?P<blockers>\d+))? -->"
 )
 RANKS = {APPROVE: 0, REPAIR: 1, REJECT: 2}
+RETIRED_REVIEWER_LOGINS = frozenset({"coderabbitai", "coderabbitai[bot]"})
+FACTORY_FINDING_LOGINS = frozenset({"github-actions", "github-actions[bot]"})
+
+
+def advisory_review_thread(comments: Sequence[Mapping[str, Any]]) -> bool:
+    """True when an unresolved review thread can never block a head.
+
+    A retired reviewer's thread is history. A thread the factory opened for its
+    own non-blocking finding is advice the reviewer already approved past; it
+    blocks only once anyone else replies in it. Gating on it sent approved PRs
+    back to repair runs that had nothing to change, until the loop breaker
+    closed them (#6385).
+    """
+    logins = [str((comment.get("author") or {}).get("login") or "") for comment in comments]
+    if not logins:
+        return False
+    if logins[0] in RETIRED_REVIEWER_LOGINS:
+        return True
+    match = FINDING_MARKER_RE.match(str(comments[0].get("body") or ""))
+    return (
+        match is not None
+        and match["severity"] == NON_BLOCKING
+        and all(login in FACTORY_FINDING_LOGINS for login in logins)
+    )
+
+
 
 
 @dataclass(frozen=True)
