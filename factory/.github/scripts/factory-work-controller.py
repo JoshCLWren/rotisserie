@@ -47,6 +47,7 @@ import factory_dispatch_holds
 import factory_ready, factory_verification_controller
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, ready_conflict_is_live
+from factory_assignment_scope import AssignmentSkipped, attest_or_skip, live_pr_stage, owned_assignment
 REPO = repository()
 GH_TIMEOUT_SECONDS = env_positive_int("FACTORY_GH_TIMEOUT_SECONDS", 120)
 ASSIGNMENT_WRITER_WORKFLOW_PATH = ".github/workflows/fixed-model-factory-dispatch.yml"
@@ -1613,20 +1614,6 @@ def _active_claim(worker: str, number: int, claim_id: object = '') -> tuple[str,
     return worker_claim(REPO, worker, active_only=True)
 
 
-class AssignmentSkipped(RuntimeError):
-    """One candidate cannot be handed off; skip it, never crash the pass."""
-
-
-def live_pr_stage(live: dict[str, Any]) -> str:
-    """Stage of a live PR; an owned PR with no stage label is still being built.
-
-    Conflicted or freshly opened factory PRs can carry no stage label. The
-    assignment scope needs a non-empty stage, and dispatch/validation must
-    agree on the same value.
-    """
-    return stage_of(labels_of(live)) or 'factory:building'
-
-
 def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     """Export a small, fenced assignment after a successful dispatcher claim."""
     claim = _active_claim(worker, candidate.number)
@@ -1644,20 +1631,10 @@ def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
         context['stage'] = live_pr_stage(live)
         context['head'] = live['head']['sha']
         context['branch'] = live['head']['ref']
-    try:
-        if candidate.kind == 'issue':
-            return factory_verification_controller.dispatch(
-                REPO, context, target_json(candidate.number))
-        return factory_state_ledger.attest_assignment(REPO, context)
-    except factory_state_ledger.InvalidAssignmentScope as exc:
-        print(f'[factory-controller] skipping {candidate.kind} #{candidate.number} '
-              f'for worker={worker}: {exc}', file=sys.stderr)
-        try:
-            release_worker(worker, 'invalid-assignment-scope', expected_claim=str(claim[0]))
-        except Exception as release_exc:
-            print('[factory-controller] release after invalid scope failed '
-                  f'({type(release_exc).__name__})', file=sys.stderr)
-        raise AssignmentSkipped(str(exc)) from None
+    if candidate.kind == 'issue':
+        return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number))
+    return attest_or_skip(REPO, context, lambda: release_worker(
+        worker, 'invalid-assignment-scope', expected_claim=str(claim[0])))
 
 
 def validate_assignment(worker: str, raw: str) -> dict[str, object]:
@@ -1700,38 +1677,8 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
 
 
 def inspect_assignment(worker: str) -> dict[str, Any]:
-    """Return the current controller assignment for one fixed-model worker.
-
-    Dispatcher claims before Entry starts, so smoke can inspect the leased
-    target so exact-head review can use the multi-provider Entry path while
-    OmniRoute is dark (instead of smoking OmniRoute ``auto/*`` routes).
-    """
-    owner = f'factory:{worker}'
-    issues = list_issues()
-    prs = list_prs()
-    owned_prs = [item for item in prs if owner_of(labels_of(item)) == owner]
-    owned_issues = [item for item in issues if owner_of(labels_of(item)) == owner]
-    if owned_prs:
-        item = owned_prs[0]
-        labels = labels_of(item)
-        stage = next((name for name in STAGE_PRECEDENCE if name in labels), 'factory:review')
-        return {
-            'kind': 'pr',
-            'number': int(item['number']),
-            'stage': stage,
-            'owner': owner,
-        }
-    if owned_issues:
-        item = owned_issues[0]
-        labels = labels_of(item)
-        stage = next((name for name in STAGE_PRECEDENCE if name in labels), 'factory:building')
-        return {
-            'kind': 'issue',
-            'number': int(item['number']),
-            'stage': stage,
-            'owner': owner,
-        }
-    return {'kind': 'none'}
+    """Current controller assignment for one fixed-model worker (smoke inspects the leased target)."""
+    return owned_assignment(worker, list_issues(), list_prs())
 
 
 def record_claim_released(number: int, worker: str, kind: str, reason: str) -> None:
