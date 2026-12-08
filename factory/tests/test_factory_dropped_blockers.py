@@ -6,7 +6,7 @@ from typing import Any
 
 import factory_review_findings as findings
 import pytest
-from tests.test_factory_line_review import FILES, REVIEWED_HEAD, item, record
+from tests.test_factory_line_review import FILES, REVIEWED_HEAD, item, record, run_shell
 from tests.test_factory_ready_recovery import BLOCKER, CLEAN, READY, recover
 
 
@@ -172,3 +172,16 @@ def test_acceptance_report_append_is_atomic_rename(tmp_path: Any) -> None:
     assert primary.read_text().count("FACTORY_ACCEPTANCE_V1=") == 1
     assert primary.stat().st_ino != inode
     assert [p.name for p in tmp_path.iterdir() if ".write." in p.name] == []
+
+
+def test_recovery_is_skipped_when_a_parsed_record_decided_failed(tmp_path: Any) -> None:
+    log = tmp_path / "review.log"
+    call = f"factory_review_deserves_verdict_recovery '' {log} 7 {REVIEWED_HEAD}"
+    log.write_text(record(item(11, body="", fix="")) + "\nFACTORY_GATE_READY\n")
+    assert run_shell(call, tmp_path, FILES).returncode == 1
+    # No parseable record is still the case recovery exists to repair.
+    log.write_text("no record\nFACTORY_GATE_READY\n")
+    assert run_shell(call, tmp_path, FILES).returncode == 0
+    # A parsed record that decided repair/approve is not blocked by this gate.
+    log.write_text(record(item(11)) + "\nFACTORY_GATE_BLOCKED\n")
+    assert run_shell(call.replace("''", "repair", 1), tmp_path, FILES).returncode == 0

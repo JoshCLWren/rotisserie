@@ -5,9 +5,8 @@ The owner's rule (2026-11-25): a review is its findings. The reviewer prints one
 ``FACTORY_REVIEW_FINDINGS_V1=`` record. Each finding names a path and a line (or
 range) on the right side of the PR's exact-head diff, a severity and the fix.
 A blocking finding outside the diff is not dropped: it becomes a blocker that
-requires repair (problems in code the PR does not change must be marked
-non-blocking). Zero blocking findings and blockers
-approves; one or more requests changes; no parseable record is a failed run.
+requires repair (mark problems in unchanged code non-blocking). Zero blocking
+findings and blockers approves; any requests changes; no record is a failed run.
 Nothing here reads the network.
 """
 
@@ -268,7 +267,6 @@ def validate(record: Record | None, error: str, files: Iterable[Mapping[str, Any
     dropped: list[Dropped] = []
     converted_blockers: list[review_blockers.Blocker] = []
     for number, item in enumerate(record.items, start=1):
-        # Fail closed: only an explicit non-blocking severity is advice.
         claims = not isinstance(item, Mapping) or item.get("severity") != NON_BLOCKING
         if number > MAX_FINDINGS:
             dropped.append(Dropped(number, "?", f"more than {MAX_FINDINGS} findings", claims))

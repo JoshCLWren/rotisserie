@@ -496,16 +496,3 @@ def test_review_stage_mission_delivers_the_contract(tmp_path: Path, stage: str, 
     assert result.returncode == 0, result.stderr
     assert (findings.PREFIX in result.stdout and REVIEWED_HEAD in result.stdout) is delivered
     assert "CONTRACT UNAVAILABLE" not in result.stdout
-
-
-def test_recovery_is_skipped_when_a_parsed_record_decided_failed(tmp_path: Path) -> None:
-    log = tmp_path / "review.log"
-    call = f"factory_review_deserves_verdict_recovery '' {log} 7 {REVIEWED_HEAD}"
-    log.write_text(record(item(11, body="", fix="")) + "\nFACTORY_GATE_READY\n")
-    assert run_shell(call, tmp_path, FILES).returncode == 1
-    # No parseable record is still the case recovery exists to repair.
-    log.write_text("no record\nFACTORY_GATE_READY\n")
-    assert run_shell(call, tmp_path, FILES).returncode == 0
-    # A parsed record that decided repair/approve is not blocked by this gate.
-    log.write_text(record(item(11)) + "\nFACTORY_GATE_BLOCKED\n")
-    assert run_shell(call.replace("''", "repair", 1), tmp_path, FILES).returncode == 0
