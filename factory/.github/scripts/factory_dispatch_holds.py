@@ -104,12 +104,17 @@ def transient_review_cooling(
     holds = [
         hold
         for hold in (
-            _hold(strict, max(limit, 1), base_seconds, REVIEW_RETRY_MAX_COOLDOWN_SECONDS, now_epoch),
+            _hold(
+                strict, max(limit, 1), base_seconds, REVIEW_RETRY_MAX_COOLDOWN_SECONDS, now_epoch
+            ),
             _hold(
                 infra,
                 max(limit, 1) * INFRASTRUCTURE_LIMIT_FACTOR,
                 base_seconds,
-                min(base_seconds * INFRASTRUCTURE_MAX_COOLDOWN_FACTOR, REVIEW_RETRY_MAX_COOLDOWN_SECONDS),
+                min(
+                    base_seconds * INFRASTRUCTURE_MAX_COOLDOWN_FACTOR,
+                    REVIEW_RETRY_MAX_COOLDOWN_SECONDS,
+                ),
                 now_epoch,
             ),
         )
@@ -279,21 +284,41 @@ def released(repo: str, candidate: Any, prs: Iterable[Mapping[str, Any]]) -> boo
         import factory_self_heal_rules as rules
 
         body = rules.comment_body(
-            kind=rules.LOOP_RELEASED, pr=candidate.number, head=head or "none",
+            kind=rules.LOOP_RELEASED,
+            pr=candidate.number,
+            head=head or "none",
             ref=f"run-{os.environ.get('GITHUB_RUN_ID', 'local')}",
             text=f"An owner-directed run on #{candidate.number} ended its park; "
             "only later runs count toward a new one.",
         )
         subprocess.run(
-            ["gh", "api", "--method", "POST", f"repos/{repo}/issues/{candidate.number}/comments",
-             "-f", f"body={body}"],
-            capture_output=True, text=True, timeout=60, check=False,
+            [
+                "gh",
+                "api",
+                "--method",
+                "POST",
+                f"repos/{repo}/issues/{candidate.number}/comments",
+                "-f",
+                f"body={body}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
     if ended and pr is not None and PARKED_LABEL in labels_of(pr):
         subprocess.run(
-            ["gh", "api", "--method", "DELETE",
-             f"repos/{repo}/issues/{candidate.number}/labels/{PARKED_LABEL.replace(':', '%3A')}"],
-            capture_output=True, text=True, timeout=60, check=False,
+            [
+                "gh",
+                "api",
+                "--method",
+                "DELETE",
+                f"repos/{repo}/issues/{candidate.number}/labels/{PARKED_LABEL.replace(':', '%3A')}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
     if ended:
         print(f"[factory-controller] released the park on PR #{candidate.number}", file=sys.stderr)

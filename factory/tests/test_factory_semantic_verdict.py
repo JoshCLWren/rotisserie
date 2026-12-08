@@ -84,9 +84,7 @@ def test_ready_recovery_ignores_non_authoritative_primary_prose(tmp_path: Path) 
     explicit_deny = tmp_path / "explicit-deny.log"
     explicit_deny.write_text("Review found a defect.\nFACTORY_GATE_BLOCKED\n")
 
-    allowed = run_bash(
-        f"factory_primary_review_denies_ready_recovery {negative_prose!s}"
-    )
+    allowed = run_bash(f"factory_primary_review_denies_ready_recovery {negative_prose!s}")
     denied = run_bash(f"factory_primary_review_denies_ready_recovery {explicit_deny!s}")
 
     assert allowed.returncode != 0
@@ -112,7 +110,7 @@ def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
     worker = WORKER.read_text()
     helper = HELPER.read_text()
 
-    assert "opencode run -m \"$runtime_model\"" in helper
+    assert 'opencode run -m "$runtime_model"' in helper
     assert "gh pr status <number>" in helper
     assert "The final line must be exactly one bare verdict marker" in helper
     assert "pull request #${pr} at exact head ${head}" in helper
@@ -141,7 +139,7 @@ def test_repair_lease_does_not_enter_review_controller_without_handoff() -> None
     controller_index = worker.index('python3 "$TRUSTED_REVIEW_CONTROLLER" review')
     assert guard_index < controller_index
     assert "repair-no-persisted-change-handoff" in worker
-    assert "release_pr_and_issue \"$NUMBER\" \"$BRANCH\" \"$ASSIGNED_PR_STAGE\"" in worker
+    assert 'release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE"' in worker
 
 
 def test_status_vocabulary_is_canonical_and_includes_recovery_failure() -> None:
@@ -171,13 +169,15 @@ def recovery_report(head: str = RECOVERY_HEAD) -> dict[str, object]:
         "issue": 4916,
         "head": head,
         "issue_digest": "b" * 64,
-        "items": [{
-            "id": "A1",
-            "status": "pass",
-            "file": ".github/scripts/factory-semantic-verdict.sh",
-            "evidence": "Inspected actual review recovery handling and preserved acceptance",
-            "test": "pytest tests/test_factory_semantic_verdict.py verifies evidence handoff",
-        }],
+        "items": [
+            {
+                "id": "A1",
+                "status": "pass",
+                "file": ".github/scripts/factory-semantic-verdict.sh",
+                "evidence": "Inspected actual review recovery handling and preserved acceptance",
+                "test": "pytest tests/test_factory_semantic_verdict.py verifies evidence handoff",
+            }
+        ],
     }
 
 
@@ -187,12 +187,13 @@ def test_recovery_appends_one_model_report_when_original_has_none(tmp_path: Path
     primary.write_text("Inspected current PR diff and issue; conclusion pending.\n")
     recovery.write_text(
         "Inspected the current PR, review findings and source.\n"
-        + "FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report()) + "\n"
+        + "FACTORY_ACCEPTANCE_V1="
+        + json.dumps(recovery_report())
+        + "\n"
         + "FACTORY_GATE_READY\n"
     )
     call = (
-        "factory_append_recovered_acceptance_report "
-        f"{primary} {recovery} {POLICY} {RECOVERY_HEAD}"
+        f"factory_append_recovered_acceptance_report {primary} {recovery} {POLICY} {RECOVERY_HEAD}"
     )
     assert run_bash(call).returncode == 0
     assert run_bash(call).returncode == 0
@@ -205,12 +206,9 @@ def test_recovery_preserves_existing_primary_report(tmp_path: Path) -> None:
     recovery = tmp_path / "recovery.log"
     original = "FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report()) + "\n"
     primary.write_text(original)
-    recovery.write_text(
-        "FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report("c" * 40)) + "\n"
-    )
+    recovery.write_text("FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report("c" * 40)) + "\n")
     call = (
-        "factory_append_recovered_acceptance_report "
-        f"{primary} {recovery} {POLICY} {RECOVERY_HEAD}"
+        f"factory_append_recovered_acceptance_report {primary} {recovery} {POLICY} {RECOVERY_HEAD}"
     )
     assert run_bash(call).returncode == 0
     assert primary.read_text() == original
@@ -223,8 +221,7 @@ def test_recovery_rejects_malformed_primary_and_multiple_reports(tmp_path: Path)
     primary.write_text("FACTORY_ACCEPTANCE_V1=not-json\n")
     recovery.write_text(valid)
     call = (
-        "factory_append_recovered_acceptance_report "
-        f"{primary} {recovery} {POLICY} {RECOVERY_HEAD}"
+        f"factory_append_recovered_acceptance_report {primary} {recovery} {POLICY} {RECOVERY_HEAD}"
     )
     assert run_bash(call).returncode != 0
     assert primary.read_text() == "FACTORY_ACCEPTANCE_V1=not-json\n"
@@ -240,12 +237,9 @@ def test_recovery_rejects_stale_head_and_absent_evidence(tmp_path: Path) -> None
     primary = tmp_path / "primary.log"
     recovery = tmp_path / "recovery.log"
     primary.write_text("Only unverified prose.\n")
-    recovery.write_text(
-        "FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report("c" * 40)) + "\n"
-    )
+    recovery.write_text("FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report("c" * 40)) + "\n")
     call = (
-        "factory_append_recovered_acceptance_report "
-        f"{primary} {recovery} {POLICY} {RECOVERY_HEAD}"
+        f"factory_append_recovered_acceptance_report {primary} {recovery} {POLICY} {RECOVERY_HEAD}"
     )
     assert run_bash(call).returncode != 0
     recovery.write_text("FACTORY_GATE_READY\n")
@@ -260,30 +254,32 @@ def test_recover_verdict_rejects_invalid_pr_and_head(tmp_path: Path) -> None:
     # PR must be a positive integer (not zero, not negative, not non-numeric)
     for bad_pr in ("0", "-1", "abc"):
         result = run_bash(
-            f"factory_recover_semantic_verdict model workspace 30 {recovery_log} '{bad_pr}' {head40} 'mission'"
+            f"factory_recover_semantic_verdict model workspace 30 {recovery_log} "
+            f"'{bad_pr}' {head40} 'mission'"
         )
         assert result.returncode == 2, f"PR={bad_pr!r} should be rejected, got {result.returncode}"
     # Head must be exactly 40 lowercase hex characters (not short, not uppercase, not non-hex)
     for bad_head in ("short", "A" * 40, "g" * 40, "a" * 39, "a" * 41):
         result = run_bash(
-            f"factory_recover_semantic_verdict model workspace 30 {recovery_log} 1 {bad_head} 'mission'"
+            f"factory_recover_semantic_verdict model workspace 30 {recovery_log} "
+            f"1 {bad_head} 'mission'"
         )
-        assert result.returncode == 2, f"head={bad_head!r} should be rejected, got {result.returncode}"
+        assert result.returncode == 2, (
+            f"head={bad_head!r} should be rejected, got {result.returncode}"
+        )
 
 
 def test_recovery_reads_primary_ready_with_no_report(tmp_path: Path) -> None:
-    """A primary READY result with no parseable report is handled correctly during worker handoff."""
+    """A primary READY result with no parseable report is handled during worker handoff."""
     primary = tmp_path / "primary.log"
     recovery = tmp_path / "recovery.log"
     # Primary has READY marker but no FACTORY_ACCEPTANCE_V1 report
     primary.write_text("FACTORY_GATE_READY\n")
     recovery.write_text(
-        "FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report()) + "\n"
-        + "FACTORY_GATE_READY\n"
+        "FACTORY_ACCEPTANCE_V1=" + json.dumps(recovery_report()) + "\n" + "FACTORY_GATE_READY\n"
     )
     call = (
-        "factory_append_recovered_acceptance_report "
-        f"{primary} {recovery} {POLICY} {RECOVERY_HEAD}"
+        f"factory_append_recovered_acceptance_report {primary} {recovery} {POLICY} {RECOVERY_HEAD}"
     )
     assert run_bash(call).returncode == 0
     assert primary.read_text().count("FACTORY_ACCEPTANCE_V1=") == 1
@@ -304,10 +300,7 @@ def test_composite_recovery_handoff_requires_complete_trusted_issue_rubric(
     assert isinstance(items, list)
     original_item = items[0]
     assert isinstance(original_item, dict)
-    complete["items"] = [
-        {**original_item, "id": f"A{i}"}
-        for i in range(1, 4)
-    ]
+    complete["items"] = [{**original_item, "id": f"A{i}"} for i in range(1, 4)]
     primary = tmp_path / "primary.log"
     recovery = tmp_path / "recovery.log"
     primary.write_text("FACTORY_GATE_READY\n")
@@ -345,8 +338,11 @@ def test_worker_checks_full_mission_before_recovered_ready() -> None:
     helper = HELPER.read_text()
     mission = 'acceptance_mission="$(factory_issue_acceptance_mission "$NUMBER" "$EXPECTED_HEAD")"'
     assert worker.count(mission) == 1
-    assert worker.index(mission) < worker.index('if [[ "$verdict" == \'approve\' ]]')
-    assert 'factory_has_acceptance_report "$sanitized_review_log" "$acceptance_policy" "$acceptance_mission"' in worker
+    assert worker.index(mission) < worker.index("if [[ \"$verdict\" == 'approve' ]]")
+    assert (
+        'factory_has_acceptance_report "$sanitized_review_log" '
+        '"$acceptance_policy" "$acceptance_mission"' in worker
+    )
     assert '"$acceptance_policy" "$head" "$acceptance_mission"' in helper
     assert "policy.report_matches_mission(recovered, sys.argv[5])" in helper
     assert "A bare JSON object" in helper
@@ -369,13 +365,14 @@ def test_failed_recovery_does_not_reenable_errexit_in_the_worker(tmp_path: Path)
         f"set -Eeuo pipefail; source {HELPER!s}; export PATH={bindir!s}:$PATH; "
         "set +e; "
         f"factory_recover_semantic_verdict model {tmp_path!s} 30 {recovery_log!s} 5299 {head} m; "
-        "rc=$?; set -e; echo \"survived rc=$rc\"; "
+        'rc=$?; set -e; echo "survived rc=$rc"; '
         "rc=0; "
         f"factory_recover_semantic_verdict model {tmp_path!s} 30 {recovery_log!s} 5299 {head} m "
-        "|| rc=$?; echo \"survived again rc=$rc\""
+        '|| rc=$?; echo "survived again rc=$rc"'
     )
-    result = subprocess.run(["bash", "-c", script], cwd=ROOT, text=True,
-                            capture_output=True, check=False)
+    result = subprocess.run(
+        ["bash", "-c", script], cwd=ROOT, text=True, capture_output=True, check=False
+    )
     assert result.returncode == 0, result.stderr
     assert "survived rc=124" in result.stdout
     assert "survived again rc=124" in result.stdout
@@ -412,20 +409,20 @@ def test_missing_findings_record_with_terminal_marker_deserves_recovery(
     silent_log.write_text("Working…\n")
     assert run_bash(f"factory_review_deserves_verdict_recovery '' {silent_log!s}").returncode == 1
 
-    assert run_bash(f"factory_review_deserves_verdict_recovery approve {silent_log!s}").returncode == 0
+    assert (
+        run_bash(f"factory_review_deserves_verdict_recovery approve {silent_log!s}").returncode == 0
+    )
 
     worker = WORKER.read_text(encoding="utf-8")
     assert '&& [[ -n "$line_review_verdict" ]]; then' not in worker
     assert (
-        'factory_review_deserves_verdict_recovery '
+        "factory_review_deserves_verdict_recovery "
         '"$line_review_verdict" "$sanitized_review_log"' in worker
     )
 
 
 def _git(repo: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", *args], cwd=repo, text=True, capture_output=True, check=True
-    )
+    result = subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True, check=True)
     return result.stdout.strip()
 
 
@@ -482,21 +479,17 @@ def test_worker_discards_review_edits_before_the_repair_push() -> None:
     worker = WORKER.read_text(encoding="utf-8")
     guard = (
         "fi; [[ \"$MODE\" != 'pr' || \"${ASSIGNED_PR_STAGE:-}\" != 'factory:review' ]] "
-        "|| factory_discard_review_lane_edits \"$EXPECTED_HEAD\" || true"
+        '|| factory_discard_review_lane_edits "$EXPECTED_HEAD" || true'
     )
     assert guard in worker
-    assert worker.index("factory_discard_review_lane_edits") < worker.index(
-        "if persist_pr_changes"
-    )
+    assert worker.index("factory_discard_review_lane_edits") < worker.index("if persist_pr_changes")
 
 
 def test_recovery_prompt_is_records_only_and_embeds_the_first_pass(tmp_path: Path) -> None:
     """Recovery converts the first pass's output; it never asks for a second review."""
     primary = tmp_path / "primary.log"
     primary.write_text("first pass concluded FACTORY_GATE_READY marker-unique-text\n")
-    result = run_bash(
-        f"factory_semantic_recovery_prompt 7 {RECOVERY_HEAD} 'MISSION-A1' {primary}"
-    )
+    result = run_bash(f"factory_semantic_recovery_prompt 7 {RECOVERY_HEAD} 'MISSION-A1' {primary}")
     assert result.returncode == 0
     prompt = result.stdout
     assert "Do NOT redo the review" in prompt
@@ -528,7 +521,9 @@ def test_recovery_runs_opencode_with_the_cap_and_the_first_pass_prompt(tmp_path:
     bindir.mkdir()
     argv_log = tmp_path / "argv.txt"
     (bindir / "opencode").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {argv_log}\n')
-    (bindir / "timeout").write_text(f'#!/bin/bash\necho "$@" > {tmp_path / "timeout.txt"}\nshift 3\nexec "$@"\n')
+    (bindir / "timeout").write_text(
+        f'#!/bin/bash\necho "$@" > {tmp_path / "timeout.txt"}\nshift 3\nexec "$@"\n'
+    )
     for tool in bindir.iterdir():
         tool.chmod(0o755)
     primary = tmp_path / "primary.log"

@@ -115,17 +115,23 @@ def test_repeated_transient_failures_hold_the_unchanged_head() -> None:
 def test_below_the_limit_still_allows_a_review() -> None:
     rows = [marker("conflicting-semantic-verdict") for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT - 1)]
     assert cooling(attempts(*rows)) is None
-    assert dispatch.reasons(
-        REPO,
-        [candidate()],
-        [{"number": PR, "headRefOid": HEAD}],
-        attempts=attempts(*rows),
-        now_epoch=NOW,
-    ) == {}
+    assert (
+        dispatch.reasons(
+            REPO,
+            [candidate()],
+            [{"number": PR, "headRefOid": HEAD}],
+            attempts=attempts(*rows),
+            now_epoch=NOW,
+        )
+        == {}
+    )
 
 
 def test_cooldown_expires_so_a_recovered_provider_is_retried() -> None:
-    rows = [marker("conflicting-semantic-verdict", epoch=NOW - 60) for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)]
+    rows = [
+        marker("conflicting-semantic-verdict", epoch=NOW - 60)
+        for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)
+    ]
     records = attempts(*rows)
     active = cooling(records)
     assert active is not None
@@ -152,13 +158,16 @@ def test_a_genuinely_new_head_is_never_suppressed() -> None:
     stale = attempts(*[marker("conflicting-semantic-verdict", sha=OLD) for _ in range(5)])
     assert cooling(stale, head=OLD) is not None
     assert cooling(stale, head=NEW) is None
-    assert dispatch.reasons(
-        REPO,
-        [candidate()],
-        [{"number": PR, "headRefOid": NEW}],
-        attempts=stale,
-        now_epoch=NOW,
-    ) == {}
+    assert (
+        dispatch.reasons(
+            REPO,
+            [candidate()],
+            [{"number": PR, "headRefOid": NEW}],
+            attempts=stale,
+            now_epoch=NOW,
+        )
+        == {}
+    )
 
 
 def test_head_change_diagnosis_counts_only_at_the_head_it_compared() -> None:
@@ -169,7 +178,10 @@ def test_head_change_diagnosis_counts_only_at_the_head_it_compared() -> None:
     assert cooling(pinned_to_current) is not None
 
     pinned_to_previous = attempts(
-        *[marker("semantic-review-head-changed", sha=OLD) for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)]
+        *[
+            marker("semantic-review-head-changed", sha=OLD)
+            for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)
+        ]
     )
     assert cooling(pinned_to_previous, head=HEAD) is None
 
@@ -179,9 +191,7 @@ def test_head_change_diagnosis_counts_only_at_the_head_it_compared() -> None:
 
 def test_substantive_and_unrelated_failures_never_cool() -> None:
     """Retirement handles no-change repairs; other stages stay independent."""
-    repairs = attempts(
-        *[marker("repair-no-persisted-change-handoff") for _ in range(5)]
-    )
+    repairs = attempts(*[marker("repair-no-persisted-change-handoff") for _ in range(5)])
     assert len(repairs) == 5
     assert cooling(repairs) is None
 
@@ -212,7 +222,10 @@ def test_transient_evidence_outlives_the_old_cooldown_but_not_the_reset_window()
 
     expired = attempts(
         *[
-            marker("conflicting-semantic-verdict", epoch=NOW - FACTORY_NO_DIFF_RETRY_RESET_SECONDS - 10 - index)
+            marker(
+                "conflicting-semantic-verdict",
+                epoch=NOW - FACTORY_NO_DIFF_RETRY_RESET_SECONDS - 10 - index,
+            )
             for index in range(FACTORY_NO_DIFF_RETRY_LIMIT)
         ]
     )
@@ -253,13 +266,16 @@ def test_infrastructure_hold_is_short_and_expires_for_another_model() -> None:
 def test_six_infrastructure_failures_no_longer_hold_the_head() -> None:
     """Regression: 6 failed claims (timeouts) used to produce the cooling hold."""
     rows = [marker("semantic-review-recovery-failed") for _ in range(6)]
-    assert dispatch.reasons(
-        REPO,
-        [candidate()],
-        [{"number": PR, "headRefOid": HEAD}],
-        attempts=attempts(*rows),
-        now_epoch=NOW,
-    ) == {}
+    assert (
+        dispatch.reasons(
+            REPO,
+            [candidate()],
+            [{"number": PR, "headRefOid": HEAD}],
+            attempts=attempts(*rows),
+            now_epoch=NOW,
+        )
+        == {}
+    )
 
 
 def test_strict_failures_mixed_with_infrastructure_still_cool() -> None:
