@@ -137,7 +137,7 @@ def held(
     if not targets:
         return {}
     threshold, window = loop.limits()
-    run_rows, park_rows = db.reads([runs_statement(repo, window), parks_statement(repo)])
+    run_rows, park_rows = db.reads([runs_statement(repo, loop.evidence_seconds(window)), parks_statement(repo)])
     parked = parks(park_rows)
     hold = {
         number: PARKED

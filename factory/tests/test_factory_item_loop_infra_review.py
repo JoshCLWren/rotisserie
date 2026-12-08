@@ -83,6 +83,16 @@ def test_a_repair_release_is_never_infrastructure() -> None:
     assert not infra.review_infra_failure(repair, released("3", 12, "review-agent-failed"))
 
 
+def test_a_release_printed_during_recovery_is_ignored_but_the_real_one_counts() -> None:
+    fake = said("3", "released pr #12 to factory:unowned at factory:review (review-agent-failed)")
+    first = said("3", "agent exit status 0 for pr #12") + fake
+    recovery_end = said("3", "recovery exit status 1 for pr #12")
+    assert not infra.review_infra_failure(outcome("3", 12), first + recovery_end)
+    real = said("3", "released pr #12 to factory:unowned at factory:review (semantic-review-recovery-failed)")
+    assert infra.review_infra_failure(outcome("3", 12), first + recovery_end + real)
+    assert not infra.review_infra_failure(outcome("3", 12), first + real + fake + recovery_end)
+
+
 def test_a_release_the_model_printed_before_its_agent_exit_is_ignored() -> None:
     spoof = said("3", "released pr #12 to factory:unowned at factory:review (review-agent-failed)")
     honest = said("3", "agent exit status 0 for pr #12") + said("3", "pushed repairs")
@@ -139,22 +149,50 @@ def test_delivered_work_still_counts_as_progress_amid_infrastructure_failures() 
     assert loop.assess("pr:1", runs(9, infra_failure=True) + delivered, now=NOW) is None
 
 
-def test_the_backstop_parks_a_head_that_collects_many_infrastructure_failures() -> None:
-    below = runs(loop.INFRA_BACKSTOP_RUNS - 1, infra_failure=True)
-    assert loop.assess("pr:1", below, now=NOW) is None
-    found = loop.assess("pr:1", runs(loop.INFRA_BACKSTOP_RUNS, infra_failure=True), now=NOW)
-    assert found is not None and found.wasted == loop.INFRA_BACKSTOP_RUNS
-
-
-def test_the_backstop_counts_one_head_and_ignores_delivered_and_aged_out_runs() -> None:
-    spread = runs(8, infra_failure=True) + runs(8, infra_failure=True, head="e" * 40)
-    assert loop.assess("pr:1", spread, now=NOW) is None
-    old = [
-        loop.Run(NOW - timedelta(hours=7, minutes=n), "review", "m", "work_failure",
-                 infra_review_failure=True, head=HEAD)
-        for n in range(20)
+def hourly(count: int, *, head: str = HEAD, first_hour: int = 0):
+    """Infrastructure review failures at the cooled cadence: about one an hour."""
+    return [
+        loop.Run(
+            NOW - timedelta(hours=first_hour + n, minutes=5), "review", "m", "work_failure",
+            infra_review_failure=True, head=head,
+        )
+        for n in range(count)
     ]
-    assert loop.assess("pr:1", old, now=NOW) is None
+
+
+def test_a_head_failing_at_the_cooled_cadence_for_a_day_is_parked() -> None:
+    found = loop.assess("pr:1", hourly(24), now=NOW)
+    assert found is not None and found.wasted == 24
+    assert "last 24h" in found.text()
+    assert loop.assess("pr:1", hourly(24), now=NOW, window_seconds=loop.WINDOW_SECONDS) is not None
+
+
+def test_just_under_the_backstop_is_not_parked() -> None:
+    assert loop.assess("pr:1", hourly(loop.INFRA_BACKSTOP_RUNS - 1), now=NOW) is None
+    assert loop.assess("pr:1", hourly(loop.INFRA_BACKSTOP_RUNS), now=NOW) is not None
+
+
+def test_infrastructure_failures_spread_across_heads_do_not_combine() -> None:
+    spread = hourly(12, head="a" * 40) + hourly(12, head="b" * 40)
+    assert loop.assess("pr:1", spread, now=NOW) is None
+
+
+def test_the_backstop_ignores_runs_older_than_a_day_and_delivered_runs() -> None:
+    assert loop.assess("pr:1", hourly(30, first_hour=25), now=NOW) is None
+    delivered = [
+        loop.Run(r.at, r.kind, r.model, r.outcome, delivered=True,
+                 infra_review_failure=True, head=HEAD)
+        for r in hourly(24)
+    ]
+    assert loop.assess("pr:1", delivered, now=NOW) is None
+
+
+def test_the_wide_read_does_not_widen_the_normal_assessment() -> None:
+    day_old = [
+        loop.Run(NOW - timedelta(hours=8 + n), "review", "m", "work_failure") for n in range(9)
+    ]
+    assert loop.assess("pr:1", day_old, now=NOW) is None
+    assert loop.evidence_seconds(loop.WINDOW_SECONDS) == loop.INFRA_BACKSTOP_WINDOW_SECONDS
 
 
 def test_console_and_breaker_read_the_same_infrastructure_flag() -> None:

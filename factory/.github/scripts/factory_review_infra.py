@@ -9,7 +9,8 @@ backstop, see ``factory_item_loop``).
 Only a review counts: the release stage must be one the exact-head cooling hold
 covers (``REVIEW_RETRY_STAGES``), so a failure the dispatcher can bound is the only
 kind the breaker forgives. The release line must follow the worker's last
-``agent exit status`` line (a model cannot print after its own session ended), and
+``agent exit status`` or ``recovery exit status`` line (the trusted wrapper logs one
+when each model session ends, so a model cannot print after its own session ended), and
 the run's classified outcome must agree: a failed or timed-out run that delivered
 nothing.
 """
@@ -29,7 +30,7 @@ from factory_work_policy_base import INFRASTRUCTURE_REVIEW_FAILURE_REASONS, REVI
 RELEASED = re.compile(
     r"^released pr #(?P<number>\d+) to \S+ at (?P<stage>\S+) \((?P<reason>[a-z][a-z0-9-]*)\)\s*$"
 )
-AGENT_EXIT = re.compile(r"^agent exit status -?\d+ for pr #(?P<number>\d+)\b")
+AGENT_EXIT = re.compile(r"^(?:agent|recovery) exit status -?\d+ for pr #(?P<number>\d+)\b")
 AGREEING_CLASSES = frozenset({"work_failure", "agent_timeout"})
 
 
