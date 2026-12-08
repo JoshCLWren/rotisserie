@@ -465,7 +465,14 @@ more times in 20 minutes, when `baste turning` says Slowing or Burning (but
 not Slowing whose only cause is looping items, which the loop breaker parks by
 itself), when no review verdict was recorded in 90 minutes, or when no PR merged
 in 150 minutes, both while PRs wait in review or ready. The drought limits allow
-for CI that takes about 20 minutes per push. It exits 0 with no alert and 4 with
+for CI that takes about 20 minutes per push. It also raises one
+`startup-failure` alert per workflow and event for runs GitHub refused to start
+(`startup_failure`) in the last 120 minutes, with the count, first and latest
+time and the latest run URL; the error text is only on that run page in the web
+UI, and the cause is usually a workflow file error or a GitHub Actions policy or
+platform change. If that read fails the alert is `check-unavailable` (exit 4)
+and `--follow` keeps the earlier startup-failure alerts rather than clearing
+them. It exits 0 with no alert and 4 with
 alerts. `--follow` re-checks every 10 minutes (or MINUTES) and prints a line
 only when an alert starts or clears. It is in the control room under
 Diagnostics.

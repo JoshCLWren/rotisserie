@@ -6,19 +6,19 @@ check below fires on one of them within minutes.
 
 GitHub calls per pass: ``turning.gather`` (its own reads), the worker run list
 for ``FAILURE_WINDOW`` plus 3 reads per failed run (at most ``FAILURE_LIMIT``
-runs), and 3 more: open pulls, issue comments since ``VERDICT_WINDOW``, and the
-most recently updated closed pulls.
+runs), 1 for startup failures, and 3 more: open pulls, issue comments since
+``VERDICT_WINDOW``, and the most recently updated closed pulls.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
 from rotisserie.factory_console.github import GitHub, Obj, integer, items, string
-from rotisserie.factory_console.service import failures, turning
+from rotisserie.factory_console.service import failures, startup_failures, turning
+from rotisserie.factory_console.service.alerts_model import Alert as Alert
 from rotisserie.factory_console.tracker import Clock
 
 FAILURE_WINDOW = timedelta(minutes=20)
@@ -31,16 +31,6 @@ LOOP_ONLY = "item-loops"
 WAITING_LABELS = ("factory:review", "factory:ready")
 VERDICT_MARKER = "semantic-review-v1:"
 NO_ERROR = ("", "(no error annotation)")
-
-
-@dataclass(frozen=True)
-class Alert:
-    key: str
-    kind: str
-    text: str
-
-    def to_dict(self) -> dict[str, object]:
-        return asdict(self)
 
 
 def _stamp(moment: datetime) -> str:
@@ -121,6 +111,7 @@ def check(github: GitHub, *, clock: Clock) -> list[Alert]:
         )
     )
     closed = items(github.repo_api("pulls?state=closed&sort=updated&direction=desc&per_page=50"))
+    found.extend(startup_failures.check(github, now))
     for extra in (verdict_alert(waiting, comments), merge_alert(waiting, closed, now)):
         if extra:
             found.append(extra)
@@ -137,3 +128,17 @@ def changes(previous: dict[str, Alert], current: Sequence[Alert]) -> list[tuple[
     started = [("alert", a) for k, a in now.items() if k not in previous]
     cleared = [("cleared", a) for k, a in previous.items() if k not in now]
     return started + cleared
+
+
+def carry_over(previous: dict[str, Alert], current: Sequence[Alert]) -> list[Alert]:
+    """While the startup_failure read is unavailable, last pass's startup failures stand.
+
+    A failed read says nothing about the runs, so a follow pass must neither clear those
+    alerts nor announce them again once the read recovers.
+    """
+    if startup_failures.UNAVAILABLE_KEY not in {alert.key for alert in current}:
+        return list(current)
+    held = {k: a for k, a in previous.items() if k.startswith(startup_failures.KEY_PREFIX)}
+    held.pop(startup_failures.UNAVAILABLE_KEY, None)
+    kept = {alert.key for alert in current}
+    return list(current) + [a for k, a in held.items() if k not in kept]

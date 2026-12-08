@@ -81,7 +81,7 @@ class Hub:
         return []
 
 
-def test_one_pass_costs_three_reads_beyond_failures_and_turning(
+def test_one_pass_costs_four_reads_beyond_failures_and_turning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(failures, "worker_failures", lambda *_a, **_k: crash_runs())
@@ -94,7 +94,7 @@ def test_one_pass_costs_three_reads_beyond_failures_and_turning(
     hub = Hub()
     found = alerts.check(hub, clock=Clock(now=lambda: NOW))  # type: ignore[arg-type]
     assert [alert.kind for alert in found] == ["repeated-failure", "no-verdict", "no-merge"]
-    assert len(hub.paths) == 3
+    assert len(hub.paths) == 4
 
 
 def test_follow_reports_only_starts_changes_and_clears() -> None:
