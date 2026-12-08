@@ -148,6 +148,7 @@ def held(
         runs_by_item(run_rows),
         now=datetime.now(UTC),
         open_items={target: () for target in targets},
+        current_heads={f"pr:{number}": head for number, head in heads.items()},
         parked_at={target: park["at"] for target, park in parked.items()},
         threshold=threshold,
         window_seconds=window,

@@ -79,6 +79,7 @@ def park_loops(
         runs,
         now=now or datetime.now(UTC),
         open_items={target: heal.labels(row) for target, row in by_target.items()},
+        current_heads={target: _head(row) for target, row in by_target.items()},
         parked_at={target: park["at"] for target, park in parks.items()},
         threshold=threshold,
         window_seconds=window,

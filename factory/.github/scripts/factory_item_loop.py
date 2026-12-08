@@ -156,25 +156,26 @@ def bypassed(labels: Collection[str]) -> bool:
 
 
 def _infra_backstop(
-    target: str, runs: Iterable[Run], now: datetime, since: datetime | None
+    target: str, runs: Iterable[Run], now: datetime, since: datetime | None, current_head: str
 ) -> Loop | None:
-    """The item as looping when one head has INFRA_BACKSTOP_RUNS infrastructure review failures."""
+    """Count infrastructure failures only for the currently observed PR head."""
+    if not current_head:
+        return None
     start = now - timedelta(seconds=INFRA_BACKSTOP_WINDOW_SECONDS)
     if since is not None and since > start:
         start = since
     infra = [
         run
         for run in runs
-        if start < run.at <= now and run.infra_review_failure and not run.delivered
+        if start < run.at <= now
+        and run.infra_review_failure
+        and not run.delivered
+        and run.head == current_head
     ]
-    by_head = Counter(run.head for run in infra)
-    if not by_head:
+    if len(infra) < INFRA_BACKSTOP_RUNS:
         return None
-    head, count = by_head.most_common(1)[0]
-    if count < INFRA_BACKSTOP_RUNS:
-        return None
-    same = tuple(sorted((run for run in infra if run.head == head), key=lambda run: run.at))
-    reason = Counter(run.outcome for run in same).most_common(1)[0][0]
+    same = tuple(sorted(infra, key=lambda run: run.at))
+    reason, count = Counter(run.outcome for run in same).most_common(1)[0]
     return Loop(target, same, len(same), reason, count, INFRA_BACKSTOP_WINDOW_SECONDS)
 
 
@@ -186,6 +187,7 @@ def assess(
     threshold: int = RUNS,
     window_seconds: int = WINDOW_SECONDS,
     since: datetime | None = None,
+    current_head: str = "",
 ) -> Loop | None:
     runs = tuple(runs)
     start = now - timedelta(seconds=window_seconds)
@@ -201,7 +203,7 @@ def assess(
     if len(counted) >= max(threshold, 1) and 2 * len(wasted) >= len(counted):
         reason, count = Counter(run.outcome for run in wasted).most_common(1)[0]
         return Loop(target, counted, len(wasted), reason, count, window_seconds)
-    return _infra_backstop(target, runs, now, since)
+    return _infra_backstop(target, runs, now, since, current_head)
 
 
 def find(
@@ -210,6 +212,7 @@ def find(
     now: datetime,
     open_items: Mapping[str, Collection[str]],
     parked_at: Mapping[str, datetime] | None = None,
+    current_heads: Mapping[str, str] | None = None,
     threshold: int = RUNS,
     window_seconds: int = WINDOW_SECONDS,
 ) -> list[Loop]:
@@ -226,6 +229,7 @@ def find(
             threshold=threshold,
             window_seconds=window_seconds,
             since=(parked_at or {}).get(target),
+            current_head=(current_heads or {}).get(target, ""),
         )
         if loop is not None:
             found.append(loop)
