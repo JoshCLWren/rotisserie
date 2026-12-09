@@ -30,6 +30,7 @@ RUNTIME_MODULES = (
     "factory_merge_linkage",
     "factory_review_findings",
     "factory_acceptance_criteria",
+    "factory_acceptance_escalation",
     "factory_deps",
     "factory_ready",
     "factory_split_plan",

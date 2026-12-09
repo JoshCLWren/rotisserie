@@ -47,6 +47,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "sync": ("write:sync",),
     "leases": ("read:leases", "write:release_expired"),
     "checks": ("read:checks",),
+    "prs": ("read:prs",),
     "review": ("read:review",),
     "allow-self-review": ("write:allow_self_review",),
     "providers": ("read:providers", "write:provider_switch"),
