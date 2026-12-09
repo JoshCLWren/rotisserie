@@ -84,3 +84,9 @@ def test_factory_non_blocking_finding_thread_never_holds_the_head() -> None:
     spoofed = _factory_finding("non-blocking")
     spoofed["comments"]["nodes"][0]["author"] = {"login": "human-reviewer"}
     assert gate([spoofed], head=HEAD)["decision"] == "deny"
+
+
+def test_ready_merge_drain_no_longer_accepts_or_passes_jev_secret() -> None:
+    for directory in (REUSABLE, CALLERS):
+        path = directory / "factory-ready-merge-drain.yml"
+        assert "OPENROUTER_JEV_API_KEY" not in path.read_text(encoding="utf-8"), path
