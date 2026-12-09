@@ -125,7 +125,7 @@ def test_stream_readiness_timeout_is_provider_failure_evidence() -> None:
     text = _worker_text()
 
     assert 'STREAM_READINESS_TIMEOUT' in text
-    assert 'stream[^\\n]*(timeout|readiness)' in text
+    assert 'stream.*(timeout|readiness)' in text
 
 def test_review_controller_failure_is_control_plane_failure() -> None:
     """A trusted controller exception must not be attributed to the model/provider."""
