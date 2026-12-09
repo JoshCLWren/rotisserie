@@ -42,12 +42,12 @@ def check(body, items, *, non_closing=False, changed=CHANGED):
 
 def test_issue_5692_context_sections_are_not_criteria():
     criteria = acceptance.requirements(FIXTURE["issue_body"])
-    assert len(criteria) == 19 < len(FIXTURE["report"]["items"])
+    assert len(criteria) == 18 < len(FIXTURE["report"]["items"])
     for text in criteria:
         assert not text.startswith("Existing implementation / related work")
         assert not text.startswith("Original reporter evidence")
         assert not text.startswith(("User-visible problem", "Reported examples"))
-    assert criteria[1].startswith("Expected behavior: The existing Queue cover feature")
+    assert criteria[0].startswith("Expected behavior: The existing Queue cover feature")
     assert criteria[-1].startswith("Testable acceptance criteria: Verify the actual fix")
 
 
@@ -70,16 +70,15 @@ def test_heading_suffixes_still_mark_context_but_criteria_words_win():
 
 def test_issue_5692_replay_splits_citations_and_defers_production_check():
     body, report = FIXTURE["issue_body"], FIXTURE["report"]
-    kept = [report["items"][0], *report["items"][5:23]]
-    items = [{**entry, "id": f"A{index}"} for index, entry in enumerate(kept, 1)]
+    items = [{**entry, "id": f"A{index}"} for index, entry in enumerate(report["items"][5:23], 1)]
     replay = {**report, "items": items}
     errors = acceptance.validate(
         replay, 5692, report["head"], body, FIXTURE["changed_paths"], non_closing=False
     )
     failed = [error.split(":", 1)[0] for error in errors]
-    assert failed == ["A2", "A3", "A5", "A7", "A8", "A11", "A13", "A17"]
+    assert failed == ["A1", "A2", "A4", "A6", "A7", "A10", "A12", "A16"]
     assert all("cite a file changed by this PR (not changed:" in error for error in errors)
-    assert [name for name, _ in acceptance.deferred(body)] == ["A19"]
+    assert [name for name, _ in acceptance.deferred(body)] == ["A18"]
 
 
 def test_problem_sections_are_context_but_explicit_criteria_stay():
@@ -112,6 +111,57 @@ def test_problem_only_issue_keeps_every_entry_and_cannot_pass_empty():
         "Reported examples: Row #29.",
     ]
     assert check(body, []) == ["report must cover all 2 issue criteria"]
+
+
+def test_files_list_and_dependency_lines_are_never_criteria():
+    body = (
+        "## Acceptance criteria\n"
+        "- The issue toggle list renders no emoji glyphs.\n"
+        "- Lint and the IssueToggleList tests pass.\n\n"
+        "## Files\n"
+        "- `frontend/src/pages/QueuePage/IssueToggleList.tsx`\n"
+        "- `frontend/src/pages/QueuePage/IssueToggleList.api.ts`\n\n"
+        "Blocked by: #1234\n"
+    )
+    assert acceptance.requirements(body) == [
+        "Acceptance criteria: The issue toggle list renders no emoji glyphs.",
+        "Acceptance criteria: Lint and the IssueToggleList tests pass.",
+    ]
+    assert acceptance.requirements("## Scope\n- Render the cover.\n\nBlocked by: #1234\n") == [
+        "Scope: Render the cover."
+    ]
+
+
+def test_unstructured_bug_report_labels_and_details_are_context():
+    body = (
+        "**Reported by:** torque\n**Report type:** Bug report\n\n"
+        "Verified live in production on the conflict leg.\n\n"
+        "Repro: 1) open the dialog. 2) add the existing series.\n\n"
+        "Actual: a duplicate thread is created.\n\n"
+        "Also reproduced with another series.\n\n"
+        "Expected: explain the conflict and offer the existing thread.\n\n"
+        "Pre-fill PASS: the dialog pre-filled the title.\n\n"
+        "Cleanup: duplicates deleted and the account restored.\n\n"
+        "<details>\n<summary>Diagnostic Information</summary>\n"
+        "**Timestamp:** 2026-12-08T21:19:27.251Z\n"
+        "**Console Errors (last 0):** None\n"
+        "</details>\n"
+    )
+    assert acceptance.requirements(body) == [
+        "Issue: Expected: explain the conflict and offer the existing thread."
+    ]
+
+
+def test_explicit_criteria_keep_bullets_that_start_with_context_words():
+    body = (
+        "## Acceptance criteria\n"
+        "- Verified on production: no cover remains.\n"
+        "- Files: none are generated.\n"
+    )
+    assert acceptance.requirements(body) == [
+        "Acceptance criteria: Verified on production: no cover remains.",
+        "Acceptance criteria: Files: none are generated.",
+    ]
 
 
 def test_comma_semicolon_and_and_citations_each_must_be_changed():

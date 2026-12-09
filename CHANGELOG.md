@@ -9,6 +9,15 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Added
+
+- `baste prs` explains the open factory pull-request backlog: each PR's next
+  blocker from the factory labels, the newest acceptance-gate rejection at its
+  current head, and the window's opened, merged and closed-without-merge counts.
+  It also prints the
+  PR-WIP, review-backlog and entry limits next to their defaults, so a limit set
+  far above the backlog is visible instead of silently disabling backpressure.
+
 ### Fixed
 
 - Issues that declare a dedicated branch

@@ -1,0 +1,202 @@
+"""The open-PR backlog view: blockers, current-head gate reasons and the window's flow."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from rotisserie.factory_console import runtime
+from rotisserie.factory_console.github import JSON, GitHub, Obj
+from rotisserie.factory_console.service import providers, pull_backlog
+
+REPO = "acme/widgets"
+NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
+HEAD = "a" * 40
+
+
+@dataclass
+class Fake:
+    """Scripted ``gh api`` responses keyed by regex; records every call."""
+
+    routes: dict[str, JSON | Callable[[list[str]], JSON]] = field(default_factory=dict)
+    calls: list[list[str]] = field(default_factory=list)
+
+    def __call__(self, github: GitHub, args: Sequence[str], *, stdin: str | None = None) -> str:
+        argv = list(args)
+        self.calls.append(argv)
+        if argv[0] != "api":
+            return ""
+        path = next(
+            item
+            for index, item in enumerate(argv[1:], start=1)
+            if not item.startswith("-") and argv[index - 1] not in ("-f", "--method")
+        )
+        method = argv[argv.index("--method") + 1] if "--method" in argv else "GET"
+        for pattern, value in self.routes.items():
+            verb, _, regex = pattern.partition(" ") if " " in pattern else ("GET", "", pattern)
+            if verb == method and re.search(regex, path):
+                found = value(argv) if callable(value) else value
+                return json.dumps(found)
+        return json.dumps([] if method == "GET" and "/comments" in path else {})
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
+    found = Fake()
+    monkeypatch.setattr(GitHub, "_run", lambda self, args, stdin=None: found(self, args))
+    return found
+
+
+def node(
+    number: int,
+    labels: Sequence[str],
+    *,
+    mergeable: str = "MERGEABLE",
+    checks: str = "SUCCESS",
+    age_hours: float = 3,
+) -> Obj:
+    created = (NOW - timedelta(hours=age_hours)).isoformat().replace("+00:00", "Z")
+    return {
+        "number": number,
+        "title": f"Pull request {number}",
+        "url": f"https://github.com/{REPO}/pull/{number}",
+        "isDraft": False,
+        "createdAt": created,
+        "mergeable": mergeable,
+        "headRefOid": HEAD,
+        "reviewDecision": None,
+        "labels": {"nodes": [{"name": name} for name in labels]},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]},
+    }
+
+
+def graphql(*rows: Obj) -> JSON:
+    return {
+        "data": {
+            "repository": {
+                "pullRequests": {
+                    "totalCount": len(rows),
+                    "pageInfo": {"hasNextPage": False},
+                    "nodes": list(rows),
+                }
+            }
+        }
+    }
+
+
+def test_blocker_precedence_stops_at_the_first_thing_that_blocks_a_merge() -> None:
+    assert (
+        pull_backlog.blocker_of(
+            {"factory:merge-conflict", "factory:gate-rejected"}, "CONFLICTING", "SUCCESS"
+        )
+        == "merge-conflict"
+    )
+    assert (
+        pull_backlog.blocker_of({"factory:gate-rejected", "factory:review"}, "MERGEABLE", "SUCCESS")
+        == "gate-rejected"
+    )
+    assert (
+        pull_backlog.blocker_of({"factory:changes-requested"}, "MERGEABLE", "FAILURE")
+        == "changes-requested"
+    )
+    assert pull_backlog.blocker_of(set(), "MERGEABLE", "FAILURE") == "checks-failing"
+    assert pull_backlog.blocker_of({"factory:ready"}, "MERGEABLE", "SUCCESS") == "ready"
+    assert pull_backlog.blocker_of({"factory:review"}, "MERGEABLE", "SUCCESS") == "review"
+    assert pull_backlog.blocker_of(set(), "MERGEABLE", "SUCCESS") == "unowned"
+
+
+def test_notes_flag_limits_that_are_far_above_the_backlog_and_a_growing_backlog() -> None:
+    loose = {
+        "FACTORY_PR_WIP_LIMIT": {"value": 10000, "default": 8},
+        "FACTORY_REVIEW_BACKLOG_LIMIT": {"value": 10000, "default": 6},
+        "FACTORY_ENTRY_CAP": {"value": 100000, "default": 6},
+    }
+    found = pull_backlog.notes_for(loose, 20, 30, 10, 5)
+    assert any("open pull request limit is 10000 (default 8)" in note for note in found)
+    assert any("more pull requests entered than left" in note for note in found)
+
+    healthy = {
+        "FACTORY_PR_WIP_LIMIT": {"value": 8, "default": 8},
+        "FACTORY_REVIEW_BACKLOG_LIMIT": {"value": 6, "default": 6},
+        "FACTORY_ENTRY_CAP": {"value": 6, "default": 6},
+    }
+    assert pull_backlog.notes_for(healthy, 8, 10, 10, 0) == ()
+
+
+def test_gate_reason_reads_the_newest_rejection_at_the_current_head(fake: Fake) -> None:
+    runtime.bind_repository(REPO)
+    marker = "widgets-factory-acceptance-rejected-v1"
+    old = "b" * 40
+    fake.routes[r"issues/6466/comments"] = [
+        {
+            "body": f"<!-- {marker}:pr-6466:head-{old} -->\n"
+            "Approval rejected: an old reason at an old head"
+        },
+        {
+            "body": f"<!-- {marker}:pr-6466:head-{HEAD} -->\n\n### Factory semantic review\n"
+            "Approval rejected: issue acceptance evidence incomplete: A1: name the test/check"
+        },
+    ]
+    reason, count = pull_backlog.gate_reason(GitHub(REPO), 6466, HEAD)
+    assert reason == "issue acceptance evidence incomplete: A1: name the test/check"
+    assert count == 1
+
+
+def test_read_groups_pulls_by_blocker_and_counts_the_window(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime.bind_repository(REPO)
+    marker = "widgets-factory-acceptance-rejected-v1"
+    fake.routes["graphql"] = graphql(
+        node(6377, ["factory:review", "factory:parked"], mergeable="CONFLICTING", age_hours=48),
+        node(
+            6466,
+            ["factory:review", "factory:gate-rejected"],
+            age_hours=8,
+        ),
+        node(6557, ["factory:changes-requested"], age_hours=4),
+        node(6560, ["factory:review"], checks="FAILURE", age_hours=2),
+        node(6553, ["factory:review"], age_hours=1),
+        node(6551, [], age_hours=0.5),
+    )
+    fake.routes[r"search/issues\?q=.*created"] = {"total_count": 12}
+    fake.routes[r"search/issues\?q=.*is%3Aunmerged"] = {"total_count": 3}
+    fake.routes[r"search/issues\?q=.*is%3Amerged"] = {"total_count": 5}
+    fake.routes[r"issues/6466/comments"] = [
+        {
+            "body": f"<!-- {marker}:pr-6466:head-{HEAD} -->\n"
+            "Approval rejected: the criterion cites a file this PR does not change"
+        }
+    ]
+    monkeypatch.setattr(
+        providers,
+        "repository_variables",
+        lambda github: {
+            "FACTORY_PR_WIP_LIMIT": "10000",
+            "FACTORY_REVIEW_BACKLOG_LIMIT": "10000",
+            "FACTORY_ENTRY_CAP": "100000",
+        },
+    )
+
+    backlog = pull_backlog.read(GitHub(REPO), now=NOW, since=NOW - timedelta(hours=24))
+
+    assert [pull.number for pull in backlog.pulls][:3] == [6377, 6466, 6557]
+    assert backlog.by_blocker == {
+        "merge-conflict": 1,
+        "gate-rejected": 1,
+        "changes-requested": 1,
+        "checks-failing": 1,
+        "review": 1,
+        "unowned": 1,
+    }
+    assert backlog.created == 12 and backlog.merged == 5 and backlog.closed == 3
+    assert backlog.pulls[1].gate_reason == ("the criterion cites a file this PR does not change")
+    assert backlog.pulls[1].gate_rejections == 1
+    data = backlog.to_dict()
+    assert data["open"] == 6 and data["net_open"] == 4
+    assert any("no longer slows new work" in note for note in backlog.notes)

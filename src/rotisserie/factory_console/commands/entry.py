@@ -49,6 +49,7 @@ from rotisserie.factory_console.commands.prs import (
     cmd_checks,
     cmd_conflicts,
     cmd_leases,
+    cmd_prs,
     cmd_review,
     cmd_sync,
 )
@@ -272,6 +273,7 @@ HANDLERS = {
     "allow-self-review": cmd_allow_self_review,
     "groom": cmd_groom,
     "conflicts": cmd_conflicts,
+    "prs": cmd_prs,
     "sync": cmd_sync,
     "leases": cmd_leases,
     "doctor": cmd_doctor,

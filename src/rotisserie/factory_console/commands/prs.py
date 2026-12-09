@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from dataclasses import asdict
 
 from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
+from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import Obj, integer
@@ -18,12 +20,13 @@ from rotisserie.factory_console.service import (
     code_review,
     conflicts,
     main_health,
+    pull_backlog,
     review,
     stalls,
 )
 from rotisserie.factory_console.service import sync as branch_sync
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
-from rotisserie.factory_console.ui import Console
+from rotisserie.factory_console.ui import Console, duration
 
 
 def cmd_conflicts(context: Context, arguments: argparse.Namespace) -> Outcome:
@@ -314,3 +317,73 @@ def cmd_review(context: Context, arguments: argparse.Namespace) -> Outcome:
     data["requeued"] = [item.to_dict() for item in done]
     result = Result.COMPLETED if all(item.ok for item in done) else Result.FAILED
     return Outcome(result, EXIT_CODES[result], data)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = commands.add_parser(
+        "prs",
+        help="why the factory's open pull requests are still open",
+        description=(
+            "Read every open factory pull request once: its blocker from the factory's own "
+            "labels, the acceptance-gate reason at its current head, and the window's opened "
+            "and merged counts. Read-only."
+        ),
+    )
+    parser.add_argument(
+        "--since", default="24h", help="window for the opened and merged counts (24h)"
+    )
+    _common(parser)
+
+
+def cmd_prs(context: Context, arguments: argparse.Namespace) -> Outcome:
+    now = context.clock.now()
+    start = parse_since(arguments.since, now)
+    console = context.console
+    console.waiting("Reading the open factory pull requests")
+    backlog = pull_backlog.read(context.github, now=now, since=start)
+    console.finish()
+    _show_backlog(console, backlog)
+    return Outcome(Result.COMPLETED, EXIT_OK, backlog.to_dict())
+
+
+def _show_backlog(console: Console, backlog: pull_backlog.Backlog) -> None:
+    console.heading(f"Open factory pull requests ({len(backlog.pulls)})")
+    if not backlog.pulls:
+        console.ok("No factory pull request is open")
+    else:
+        rows = []
+        for blocker in pull_backlog.BLOCKER_ORDER:
+            count = backlog.by_blocker.get(blocker, 0)
+            if not count:
+                continue
+            oldest = max(pull.age_hours for pull in backlog.pulls if pull.blocker == blocker)
+            rows.append([pull_backlog.BLOCKER_TEXT[blocker], str(count), duration(oldest * 3600)])
+        console.table(["Blocker", "Count", "Oldest"], rows)
+    console.line()
+    console.note(
+        f"Last {backlog.window_hours}h: {backlog.created} opened, {backlog.merged} merged, "
+        f"{backlog.closed} closed without merging"
+    )
+    limits = backlog.limits
+    wip = limits["FACTORY_PR_WIP_LIMIT"]
+    backlog_limit = limits["FACTORY_REVIEW_BACKLOG_LIMIT"]
+    console.note(
+        f"Limits: open pull requests {wip['value']} (default {wip['default']}), "
+        f"review backlog {backlog_limit['value']} (default {backlog_limit['default']})"
+    )
+    for note in backlog.notes:
+        console.warn(note)
+    if backlog.truncated:
+        console.warn("GitHub has more open pull requests than one page; the counts are a floor.")
+    for pull in backlog.pulls:
+        stage = pull.blocker.replace("-", " ")
+        console.line(
+            f"  {console.dot} #{pull.number}  {stage}  {duration(pull.age_hours * 3600)}  "
+            f"{pull.title[:70]}"
+        )
+        if pull.gate_reason:
+            times = f" ({pull.gate_rejections} at this head)" if pull.gate_rejections else ""
+            console.line(f"      {pull.gate_reason[:180]}{times}")
+    console.line()
+    console.note("One PR: baste checks pr:N, baste review pr:N, baste conflicts pr:N")
+    console.note("Lower the limits: baste settings FACTORY_PR_WIP_LIMIT 8")

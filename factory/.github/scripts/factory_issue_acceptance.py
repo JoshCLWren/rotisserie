@@ -341,9 +341,14 @@ def mission(
         "The following is a SHAPE ONLY, not approval: replace EVERY unverified"
         " placeholder with your independently corroborated status, a real changed"
         " file, implementation evidence and the actual test/check observed."
-        " Never copy placeholder data or invent test results. If even one"
-        " criterion is missing, unsafe or unsupported, finish with"
-        " FACTORY_GATE_BLOCKED rather than READY.\n"
+        " The exact-head diff (`gh pr diff`) is the only authoritative changed-file"
+        " list: every cited file must appear there, and a path from the issue's"
+        " Files section is not evidence unless this PR changes it. For a constraint"
+        " or inspection criterion (files untouched, grep empty, lint/build), name"
+        " that check (for example `git diff --name-only` or `pnpm --dir frontend"
+        " run lint`); never write N/A. Never copy placeholder data or invent test"
+        " results. If even one criterion is missing, unsafe or unsupported, finish"
+        " with FACTORY_GATE_BLOCKED rather than READY.\n"
         f"{template}\n"
         + changed_files_block(changed_paths)
         + "\n".join(
