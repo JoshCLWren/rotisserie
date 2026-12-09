@@ -11,6 +11,7 @@ token, repository and redaction.
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,40 @@ THREADS = (
     "isResolved comments(first:1){nodes{body author{login __typename}}}}}}}}"
 )
 RESOLVE = "mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id}}}"
+BLOCKED_MARKER = "FACTORY_GATE_BLOCKED"
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+FENCE_RE = re.compile(r"^\s*(```+|~~~+)")
+GATE_RE = re.compile(
+    r"^(?:\*\*|__|`)?FACTORY_GATE_(?:READY|BLOCKED|NOT_READY|REJECT)(?:\*\*|__|`)?$"
+)
+
+
+def gate_markers(text: str) -> list[str]:
+    """Terminal gate markers, following factory-semantic-verdict.sh's extractor.
+
+    A marker is a bare line, optionally wrapped in ``**``, ``__`` or backticks.
+    Lines inside a paired code fence are examples, not verdicts; an unpaired
+    fence opener is literal text and never hides a later marker.
+    """
+    lines = [ANSI_RE.sub("", line).strip() for line in text.splitlines()]
+    paired = [False] * len(lines)
+    stack: list[tuple[str, int]] = []
+    for index, line in enumerate(lines):
+        match = FENCE_RE.match(line)
+        if match is None:
+            continue
+        mark = match.group(1)[0]
+        if stack and stack[-1][0] == mark:
+            start = stack.pop()[1]
+            for position in range(start, index + 1):
+                paired[position] = True
+        elif not any(mark == item[0] for item in stack):
+            stack.append((mark, index))
+    return [
+        stripped
+        for index, line in enumerate(lines)
+        if not paired[index] and GATE_RE.fullmatch(stripped := line.strip("*_`").strip())
+    ]
 
 
 @dataclass(frozen=True)
@@ -145,6 +180,19 @@ def run(
         )
     review = findings.validate(record, error, files)
     decided = findings.decide(review, rejects=verdict == findings.REJECT)
+    if decided == findings.APPROVE and gate_markers(text)[-1:] == [BLOCKED_MARKER]:
+        # The reviewer asserted a blocker but the record names nothing to fix.
+        # Prose alone must not approve, and there is no finding to hand to a
+        # repairer, so send the exact head back for another independent review.
+        return Outcome(
+            findings.FAILED,
+            review=review,
+            status="blocked-marker-empty-findings",
+            note="The reviewer printed FACTORY_GATE_BLOCKED but its findings record has no "
+            "line-anchored blocking finding and no blocker, so there is nothing to repair. "
+            "The head returns to review for another independent model; no code change is "
+            "assumed.",
+        )
     if verdict == findings.REPAIR:
         decided = findings.stricter(findings.REPAIR, decided)
     if decided == findings.FAILED:
