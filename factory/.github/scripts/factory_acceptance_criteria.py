@@ -1,8 +1,11 @@
 """Issue criteria extraction, deferral and citation rules for exact-head acceptance.
 
-Context headings: a bug report's observed behavior, repro steps, related work
-and verbatim reporter evidence describe the problem. No changed file can prove
-them, so they are never criteria. A heading is context when it starts with a
+Context headings: a bug report's observed behavior, repro steps, related work,
+file list and verbatim reporter evidence describe the problem. No changed file
+can prove them, so they are never criteria. The same applies to a structured
+``## Files`` list, a ``Blocked by:`` dependency line, the bold labels an
+unstructured bug report uses (``Reported by``, ``Repro``, ``Actual``,
+``Cleanup``) and any ``<details>`` diagnostic block. A heading is context when it starts with a
 context word, or when a later segment (after ``/`` or ``(``) starts with one
 and the heading names no criteria section such as "requirements".
 "User-visible problem", "Reported examples" and "Symptoms" describe the bug
@@ -50,9 +53,36 @@ CONTEXT_HEADINGS = (
     "reporter evidence",
     "verification checks",
     "verbatim",
+    "file",
+    "files",
+    "blocked by",
+    "blocked-by",
+    "dependencies",
+    "out of scope",
+    "non-goals",
+    "non goals",
+    "follow-up",
+    "follow up",
     *PROBLEM_HEADINGS,
 )
 _EXPLICIT_CRITERIA = re.compile(r"\b(?:acceptance|criteria|definition of done)\b")
+# An unstructured bug report uses bold or plain labels instead of headings. The
+# label names context, never a requirement, unless an explicit criteria heading
+# owns the bullets (that case is checked by the caller).
+_CONTEXT_LABEL = re.compile(
+    r"(?i)^[\s*_`>#-]*"
+    r"(?:reported by|report type|reporter|reproduction|repro|steps to reproduce|"
+    r"actual(?:\s+(?:behavior|result))?|observed(?:\s+behavior)?|verified|"
+    r"also reproduced|pre-fill|prefill|cleanup|context|notes?|background|related|"
+    r"original report|reporter evidence|verbatim|environment|diagnostic information|"
+    r"blocked by|dependencies|files?)\b"
+)
+_DETAILS = re.compile(r"(?is)<details\b.*?</details\s*>")
+# A dependency line is verified by the separate factory dependency gate, under
+# any heading. It is never a criterion even inside a criteria section.
+_DEPENDENCY_LINE = re.compile(
+    r"(?i)^(?:blocked by|depends on|requires|after)\s*:?\s*#\d+(?:\s*[,/]\s*#\d+)*\.?$"
+)
 _SEGMENT_SPLIT = re.compile(r"[/()]")
 _CRITERIA_WORD = re.compile(r"\b(?:" + "|".join(map(re.escape, HEADINGS)) + r")\b")
 _VERIFY_FIRST = re.compile(
@@ -94,6 +124,16 @@ def is_context_heading(heading: str) -> bool:
     )
 
 
+def is_criteria_heading(heading: str) -> bool:
+    """Return whether a heading explicitly owns acceptance criteria.
+
+    An explicit criteria section is trusted even when one of its bullets starts
+    with a context word such as ``Verified`` or ``Files``.
+    """
+    lowered = heading.lower()
+    return lowered.startswith(HEADINGS) or bool(_EXPLICIT_CRITERIA.search(lowered))
+
+
 def is_verify_after_merge(text: str) -> bool:
     """Return whether a criterion is an instruction to verify in a deployed environment.
 
@@ -105,6 +145,7 @@ def is_verify_after_merge(text: str) -> bool:
 
 def _entries(body: str) -> list[tuple[str, str]]:
     """Return ``(heading, text)`` for each criterion; raise ValueError when there is none."""
+    body = _DETAILS.sub("", body)
     section = "Issue"
     entries: list[tuple[bool, str, str]] = []
     current: list[str] = []
@@ -112,7 +153,14 @@ def _entries(body: str) -> list[tuple[str, str]]:
     def flush() -> None:
         """Finish an entry without losing continuation lines."""
         if current:
-            entries.append((is_context_heading(section), section, " ".join(current)))
+            text = " ".join(current)
+            if _DEPENDENCY_LINE.fullmatch(text):
+                current.clear()
+                return
+            context = is_context_heading(section) or (
+                not is_criteria_heading(section) and _CONTEXT_LABEL.match(text) is not None
+            )
+            entries.append((context, section, text))
             current.clear()
 
     for source in body.splitlines():
