@@ -327,6 +327,7 @@ def test_mission_lists_changed_files_and_the_citation_rule():
     assert "FILE CITATION RULE" in mission
     assert "CHANGED FILES (this PR's exact diff):\n" + "\n".join(sorted({FILE, "native/src/lib.rs"})) in mission
     assert "all slice files" in mission
+    assert "put a command or check name in `test`, never in `file`" in mission
     assert acceptance.report_matches_mission(complete_report(), mission)
     assert "CHANGED FILES" not in acceptance.mission(4010, HEAD, ISSUE)
 
