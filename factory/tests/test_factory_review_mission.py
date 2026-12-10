@@ -101,6 +101,9 @@ def test_review_mission_is_read_only_contract_first_and_compact(tmp_path: Path) 
     assert "src/widget.py (+3/-1)" in output
     assert "build  pass" in output
     assert "Prior review context" in output
+    assert "MANDATORY FINAL ANSWER" in output
+    assert "even when the findings list is empty" in output
+    assert "a record only written to a file is never read" in output
     # A review must not receive the repair task or the edit framing.
     assert "Resume this PR" not in output
     assert "fix each OPEN one in code" not in output
