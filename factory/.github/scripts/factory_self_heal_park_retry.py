@@ -165,7 +165,14 @@ def split_labels(row: Mapping[str, Any], labels: set[str]) -> set[str] | None:
     return wanted if splittable(candidate) else None
 
 
-def requeue(github: heal.GitHub, issue: int, pull: Mapping[str, Any], park: int) -> str:
+def requeue(
+    github: heal.GitHub,
+    issue: int,
+    pull: Mapping[str, Any],
+    park: int,
+    *,
+    force_split: bool = False,
+) -> str:
     from factory_adopter import MARKER_PREFIX
     from factory_no_progress_retirement import requeued_labels
 
@@ -176,7 +183,11 @@ def requeue(github: heal.GitHub, issue: int, pull: Mapping[str, Any], park: int)
     comments = github.comments(issue)
     tries = len(earlier_attempts(comments, issue, pr)) + 1
     labels = requeued_labels(heal.labels(row))
-    split = split_labels(row, labels) if labels is not None and tries >= SPLIT_AFTER else None
+    split = (
+        split_labels(row, labels)
+        if labels is not None and (force_split or tries >= SPLIT_AFTER)
+        else None
+    )
     marker = f"<!-- {MARKER_PREFIX}-{NOTE_MARKER}:issue-{issue}:pr-{pr}:park-{park} -->"
     if not any(marker in str(c.get("body") or "") for c in comments):
         note = (
@@ -205,6 +216,8 @@ def close(
     found: Mapping[str, Any],
     park: int,
     reason: str = "",
+    *,
+    force_split: bool = False,
 ) -> dict[str, Any]:
     """Comment, hand the issue back and close; the store event comes last.
 
@@ -224,7 +237,11 @@ def close(
         github.api(f"issues/{pr}/comments", "--method", "POST", payload={"body": body})
     shape = {"headRefName": _branch(pull), "body": pull.get("body"), "title": pull.get("title")}
     issue = linked_issue_from_pr(shape) or sliced_issue(shape)
-    handoff = requeue(github, issue, pull, park) if issue else "no linked issue"
+    handoff = (
+        requeue(github, issue, pull, park, force_split=force_split)
+        if issue
+        else "no linked issue"
+    )
     github.api(f"pulls/{pr}", "--method", "PATCH", payload={"state": "closed"})
     store.record(
         [heal.event(kind=rules.PARK_CLOSED, pr=pr, head=head, ref=ref, text=text, park=park)]
@@ -261,13 +278,19 @@ def linked_issue(pull: Mapping[str, Any]) -> int | None:
     return linked_issue_from_pr(shape) or sliced_issue(shape)
 
 
-def issue_state(github: heal.GitHub, issue: int) -> str | None:
-    """The linked issue's state, or None when it cannot be read (fail closed)."""
+def issue_row(github: heal.GitHub, issue: int) -> Mapping[str, Any] | None:
+    """The linked issue, or None when it cannot be read (fail closed)."""
     try:
         row = github.api(f"issues/{issue}")
     except Exception:  # noqa: BLE001 - an unreadable issue preserves the park
         return None
-    if not isinstance(row, Mapping):
+    return row if isinstance(row, Mapping) else None
+
+
+def issue_state(github: heal.GitHub, issue: int) -> str | None:
+    """The linked issue's state, or None when it cannot be read (fail closed)."""
+    row = issue_row(github, issue)
+    if row is None:
         return None
     return str(row.get("state") or "").lower() or None
 
@@ -333,10 +356,12 @@ def salvage(
     pull: Mapping[str, Any],
     park: int,
     reason: str,
+    *,
+    release_park: bool = True,
 ) -> dict[str, Any]:
     """Release one park for the action the PR actually needs, without closing it."""
     pr, head = _number(pull), _head(pull)
-    if not turso_loops.release(github.repo, pr, head, f"salvage-{park}"):
+    if release_park and not turso_loops.release(github.repo, pr, head, f"salvage-{park}"):
         return {"pr": pr, "status": "preserve", "reason": "park release unavailable"}
     labels = heal.labels(pull)
     changes_requested = "factory:changes-requested" in labels

@@ -96,6 +96,8 @@ include = [
   "/factory/.github/scripts/factory_self_heal_issue_ready.py",
   "/factory/.github/scripts/factory_self_heal_loops.py",
   "/factory/.github/scripts/factory_self_heal_park_retry.py",
+  "/factory/.github/scripts/factory_loop_disposition.py",
+  "/factory/.github/scripts/factory_jev_shadow.py",
   "/factory/.github/scripts/factory_self_heal_self_review.py",
   "/factory/.github/scripts/factory_self_heal_split.py",
   "/factory/.github/scripts/factory_self_heal_state.py",
@@ -217,6 +219,8 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_self_heal_issue_ready.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_issue_ready.py"
 "factory/.github/scripts/factory_self_heal_loops.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_loops.py"
 "factory/.github/scripts/factory_self_heal_park_retry.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_park_retry.py"
+"factory/.github/scripts/factory_loop_disposition.py" = "rotisserie/factory_console/factory_runtime/factory_loop_disposition.py"
+"factory/.github/scripts/factory_jev_shadow.py" = "rotisserie/factory_console/factory_runtime/factory_jev_shadow.py"
 "factory/.github/scripts/factory_self_heal_self_review.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_self_review.py"
 "factory/.github/scripts/factory_self_heal_split.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_split.py"
 "factory/.github/scripts/factory_self_heal_state.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_state.py"

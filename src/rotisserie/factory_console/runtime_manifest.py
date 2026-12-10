@@ -76,6 +76,8 @@ RUNTIME_DEPENDENCIES = (
     "factory_self_heal_issue_ready",
     "factory_self_heal_loops",
     "factory_self_heal_park_retry",
+    "factory_loop_disposition",
+    "factory_jev_shadow",
     "factory_self_heal_self_review",
     "factory_self_heal_split",
     "factory_self_heal_state",

@@ -120,8 +120,8 @@ class Loop:
 
     def next_step(self) -> str:
         return (
-            "The factory closes it as a failed attempt. To keep it, reopen it or force one"
-            f" more try with `baste run --target {self.target}`."
+            "The factory asks Jev for one bounded disposition and acts now. To keep it,"
+            f" reopen it or force one more try with `baste run --target {self.target}`."
         )
 
     def to_dict(self) -> dict[str, object]:
