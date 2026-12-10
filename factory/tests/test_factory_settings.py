@@ -19,17 +19,17 @@ import factory_worker_slots as worker_slots  # noqa: E402
 def test_resolution_order_and_invalid_values_fall_back(monkeypatch):
     monkeypatch.delenv('FACTORY_PR_WIP_LIMIT', raising=False)
     monkeypatch.delenv(settings.REPO_VARS_ENV, raising=False)
-    assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (8, 'default')
+    assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (12, 'default')
     monkeypatch.setenv(settings.REPO_VARS_ENV, json.dumps({'FACTORY_PR_WIP_LIMIT': '15'}))
     assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (15, 'repository variable')
     monkeypatch.setenv('FACTORY_PR_WIP_LIMIT', '3')
     assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (3, 'environment')
     monkeypatch.setenv('FACTORY_PR_WIP_LIMIT', 'lots')
     value, origin = settings.resolve('FACTORY_PR_WIP_LIMIT')
-    assert value == 8 and origin.startswith('default')
+    assert value == 12 and origin.startswith('default')
     monkeypatch.setenv(settings.REPO_VARS_ENV, 'not json')
     monkeypatch.delenv('FACTORY_PR_WIP_LIMIT')
-    assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (8, 'default')
+    assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (12, 'default')
 
 
 def test_registry_defaults_match_every_call_site_default():
@@ -88,7 +88,7 @@ def test_every_factory_workflow_receives_exactly_the_registered_settings():
 def test_unset_repository_variables_arrive_empty_and_mean_default(monkeypatch):
     monkeypatch.delenv('FACTORY_PR_WIP_LIMIT', raising=False)
     monkeypatch.setenv(settings.REPO_VARS_ENV, json.dumps({'FACTORY_PR_WIP_LIMIT': ''}))
-    assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (8, 'default')
+    assert settings.resolve('FACTORY_PR_WIP_LIMIT') == (12, 'default')
 
 
 def test_settings_module_ships_in_the_adopter_overlay():
@@ -113,4 +113,6 @@ def test_every_reader_accepts_the_exact_workflow_payload_when_nothing_is_set(mon
         monkeypatch.delenv(name, raising=False)
         assert settings.resolve(name)[1] == 'default'
     assert worker_slots.slot_count() == 12
-    assert policy.env_positive_int('FACTORY_PR_WIP_LIMIT', 8) == 8
+    # A registered setting always resolves through the registry default.
+    assert policy.env_positive_int('FACTORY_PR_WIP_LIMIT', 8) == 12
+    assert policy.env_positive_int('FACTORY_UNREGISTERED_EXAMPLE', 8) == 8

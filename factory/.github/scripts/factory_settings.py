@@ -62,8 +62,8 @@ SETTINGS: tuple[Setting, ...] = (
         maximum=99, group="capacity",
     ),
     Setting(
-        "FACTORY_PR_WIP_LIMIT", 8, "Open pull request limit",
-        "New issues are not started while this many factory pull requests are open.",
+        "FACTORY_PR_WIP_LIMIT", 12, "Open pull request limit",
+        "New issues are not started while this many factory pull requests hold a worker lease.",
         group="capacity",
     ),
     Setting(

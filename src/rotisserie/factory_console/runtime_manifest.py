@@ -122,5 +122,6 @@ RUNTIME_SOURCES = {
     "factory_urgent_intake": "factory/.github/scripts/factory_urgent_intake.py",
     "factory_acceptance_escalation": "factory/.github/scripts/factory_acceptance_escalation.py",
     "factory_work_policy_priority": "factory/.github/scripts/factory_work_policy_priority.py",
+    "factory_work_policy_wip": "factory/.github/scripts/factory_work_policy_wip.py",
     "factory_eligibility": "factory/scripts/factory_eligibility.py",
 }

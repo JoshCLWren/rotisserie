@@ -127,7 +127,7 @@ LOCAL_LEASE_TTL_SECONDS = env_positive_int('FACTORY_LOCAL_LEASE_TTL_SECONDS', 86
 # Long-running agents retain exclusive ownership through the full 100m budget.
 # Trusted release still runs immediately on exit; this is a crash-only ceiling.
 FIXED_LEASE_TTL_SECONDS = env_positive_int('FACTORY_FIXED_LEASE_TTL_SECONDS', 7500)
-FACTORY_PR_WIP_LIMIT = env_positive_int('FACTORY_PR_WIP_LIMIT', 8)
+FACTORY_PR_WIP_LIMIT = env_positive_int('FACTORY_PR_WIP_LIMIT', 12)
 # Per-action WIP budgets. A single lease count treats a lane the fleet completes
 # at 96% (implement) the same as one it completes about once in twenty attempts
 # (ci-repair), so red PRs hold the queue while proven implementation work waits.
