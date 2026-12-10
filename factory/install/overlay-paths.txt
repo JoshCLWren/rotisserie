@@ -23,6 +23,7 @@
 .github/scripts/factory-quota-observer.py
 .github/scripts/factory-review-controller.py
 .github/scripts/factory-review-findings.sh
+.github/scripts/factory-review-mission.sh
 .github/scripts/factory-revocation-fence.py
 .github/scripts/factory-semantic-verdict.sh
 .github/scripts/factory-visibility.cjs
