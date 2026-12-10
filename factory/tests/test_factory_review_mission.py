@@ -1,0 +1,158 @@
+"""The review stage gets its own read-only mission, contract first.
+
+Regression: the review lane reused the repair mission ("Resume this PR ... fix
+closure-critical defects") and buried the output contract after a large
+findings dump. Models repaired the PR, the wrapper discarded those edits, and a
+second records-only session had to recover the verdict. These tests prove the
+review mission is selected, read-only, contract-first and compact.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MISSION = ROOT / ".github" / "scripts" / "factory-review-mission.sh"
+WORKERS = (
+    ROOT / ".github" / "scripts" / "free-model-factory-worker.sh",
+    ROOT / ".github" / "scripts" / "free-model-factory-worker-primitives.sh",
+    ROOT / ".github" / "scripts" / "nvidia-factory-worker.sh",
+    ROOT / ".github" / "scripts" / "omniroute-factory-worker.sh",
+)
+HEAD = "a" * 40
+PR_JSON = (
+    '{"title":"Add the widget reducer","body":"Closes #9.\\n\\nWidget work.",'
+    '"baseRefName":"main","files":[{"path":"src/widget.py","additions":3,"deletions":1}]}'
+)
+
+
+def _trusted_dir(tmp_path: Path, *, contract: str = "CONTRACT-STUB") -> Path:
+    """A staged trusted directory with the reviewer policy scripts."""
+    trusted = tmp_path / "trusted"
+    trusted.mkdir(exist_ok=True)
+    controller = trusted / "factory-review-controller.py"
+    controller.write_text("", encoding="utf-8")
+    findings = trusted / "factory_review_findings.py"
+    findings.write_text(
+        "import sys\n"
+        "if sys.argv[1] == 'mission':\n"
+        f"    print({contract!r})\n",
+        encoding="utf-8",
+    )
+    return trusted
+
+
+def _run(script: str, tmp_path: Path, *, contract: str = "CONTRACT-STUB") -> str:
+    trusted = _trusted_dir(tmp_path, contract=contract)
+    env = os.environ.copy()
+    env.update(
+        {
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "TRUSTED_REVIEW_CONTROLLER": str(trusted / "factory-review-controller.py"),
+            "WORKER": "7",
+        }
+    )
+    completed = subprocess.run(
+        ["bash", "-c", f'source "{MISSION}"\n{script}'],
+        cwd=ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(
+            f"source failed (exit {completed.returncode}): "
+            f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+        )
+    return completed.stdout
+
+
+def _gh_stub() -> str:
+    return f"""
+gh() {{
+  if [[ "$1" == pr && "$2" == view ]]; then
+    printf '%s\\n' '{PR_JSON}'
+    return 0
+  fi
+  if [[ "$1" == pr && "$2" == checks ]]; then
+    printf '%s\\n' 'build  pass  1m'
+    return 0
+  fi
+  return 0
+}}
+"""
+
+
+def test_review_mission_is_read_only_contract_first_and_compact(tmp_path: Path) -> None:
+    output = _run(
+        _gh_stub()
+        + 'factory_issue_acceptance_mission() { printf "ACCEPTANCE-STUB"; }\n'
+        + f'factory_review_mission_text 42 "{HEAD}"',
+        tmp_path,
+    )
+
+    assert "INDEPENDENT SEMANTIC REVIEW" in output
+    assert "READ-ONLY" in output
+    assert HEAD in output
+    assert "CONTRACT-STUB" in output
+    assert "ACCEPTANCE-STUB" in output
+    assert "src/widget.py (+3/-1)" in output
+    assert "build  pass" in output
+    assert "Prior review context" in output
+    # A review must not receive the repair task or the edit framing.
+    assert "Resume this PR" not in output
+    assert "fix each OPEN one in code" not in output
+    assert "Edit only the assigned target" not in output
+
+
+def test_review_mission_fails_closed_without_the_trusted_contract(tmp_path: Path) -> None:
+    output = _run(
+        _gh_stub()
+        + 'factory_issue_acceptance_mission() { printf "ACCEPTANCE-STUB"; }\n'
+        + f'factory_review_mission_text 42 "{HEAD}"',
+        tmp_path,
+        contract="",
+    )
+
+    assert "REVIEW OUTPUT CONTRACT UNAVAILABLE" in output
+
+
+def test_lane_instruction_is_read_only_only_for_review(tmp_path: Path) -> None:
+    review = _run('factory_lane_instruction factory:review', tmp_path)
+    repair = _run('factory_lane_instruction factory:changes-requested', tmp_path)
+
+    assert "read-only" in review
+    assert "Do not edit repository files" in review
+    assert "run focused validation" not in review
+    assert "Edit only the assigned target" in repair
+
+
+def test_every_worker_selects_the_review_mission_and_instruction() -> None:
+    for worker in WORKERS:
+        source = worker.read_text(encoding="utf-8")
+        assert (
+            'factory_review_lane "${ASSIGNED_PR_STAGE:-}" && '
+            'mission="$(factory_review_mission_text'
+        ) in source, worker.name
+        assert '$(factory_lane_instruction "${ASSIGNED_PR_STAGE:-}")' in source, worker.name
+    # The shared primitives own the startup source; nvidia/omniroute source it
+    # directly. free-model-factory-worker.sh gets the functions through the
+    # primitives it sources at line 78.
+    for worker in (
+        ROOT / ".github" / "scripts" / "free-model-factory-worker-primitives.sh",
+        ROOT / ".github" / "scripts" / "nvidia-factory-worker.sh",
+        ROOT / ".github" / "scripts" / "omniroute-factory-worker.sh",
+    ):
+        assert "factory-review-mission.sh" in worker.read_text(encoding="utf-8"), worker.name
+
+
+def test_review_mission_uses_only_trusted_policy_scripts() -> None:
+    source = MISSION.read_text(encoding="utf-8")
+    assert 'trusted_dir="$(dirname "${TRUSTED_REVIEW_CONTROLLER:-.github/scripts/x}")"' in source
+    assert '"$trusted_dir/factory_review_findings.py" mission' in source
+    assert "factory_issue_acceptance_mission" in source
+    # Read-only: no edit, commit, push, or label command in the mission builder.
+    for forbidden in ("git commit", "git push", "gh api --method PUT", "gh pr edit"):
+        assert forbidden not in source

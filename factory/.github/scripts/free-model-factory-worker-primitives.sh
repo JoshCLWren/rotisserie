@@ -21,9 +21,9 @@ SKIP_PRS=()
 # Stage the trusted review-findings helper from main before any PR checkout.
 # shellcheck source=factory-review-findings.sh
 if [[ -f "$(dirname "${BASH_SOURCE[0]}")/factory-review-findings.sh" ]]; then
-  source "$(dirname "${BASH_SOURCE[0]}")/factory-review-findings.sh"
+  source "$(dirname "${BASH_SOURCE[0]}")/factory-review-findings.sh"; source "$(dirname "${BASH_SOURCE[0]}")/factory-review-mission.sh"
 else
-  source .github/scripts/factory-review-findings.sh
+  source .github/scripts/factory-review-findings.sh; source .github/scripts/factory-review-mission.sh
 fi
 # Deploy dispatch after a GITHUB_TOKEN merge (see factory-dispatch-production-deploy.sh).
 # shellcheck source=factory-dispatch-production-deploy.sh
@@ -474,7 +474,7 @@ run_agent() {
     target="pull request #${number}"
     mission="Resume this PR. Inspect the exact current head, required CI, review submissions, and every inline review thread. Greptile (greptile-apps[bot]) review findings are HIGH PRIORITY, must-address feedback: fix each open one in code or rebut it with concrete evidence, and record every outcome in the outcome file described below; the wrapper posts those outcomes as the thread replies and blocks FACTORY_GATE_READY while any open Greptile finding lacks one. Never resolve a Greptile thread yourself. Fix closure-critical defects and resolve or concretely rebut actionable threads. If no edits are required, decide whether the PR fully completes its declared scope and is safe to merge. End your final response with FACTORY_GATE_READY only when no semantic blocker remains; otherwise end with FACTORY_GATE_NOT_READY."
     findings="$(factory_review_findings_mission "$number" "${EXPECTED_HEAD:-$(git rev-parse HEAD)}")"
-    mission+=" ${findings}"
+    factory_review_lane "${ASSIGNED_PR_STAGE:-}" && mission="$(factory_review_mission_text "$number" "${EXPECTED_HEAD:-$(git rev-parse HEAD)}")" || mission+=" ${findings}"
     mission+="$(python3 "$(dirname "${TRUSTED_REVIEW_CONTROLLER:-.github/scripts/x}")/factory_duplicate_context.py" "$number" --repo "$GITHUB_REPOSITORY" 2>/dev/null || true)"
     if completion_line="$(trusted_completion_action_line)"; then
       mission+=" ${completion_line}"
@@ -492,7 +492,7 @@ run_agent() {
     mission+=" This is a same-lease fast-check repair, not a fresh review. The prior unpushed edits are still in this worktree. Read the local trusted fast-check log at ${FACTORY_FAST_CHECK_FEEDBACK_FILE}, correct the concrete failures while retaining valid changes, and run focused validation. The wrapper will independently rerun scope and pre-push checks. Do not commit or push."
   fi
 
-  prompt="Read AGENTS.md first and follow its instructions, including any policy documents it names. Follow this repository's factory policy.  Edit only the assigned target, run focused validation, and use GitHub for review context. Do not commit or push; the wrapper persists changes. OmniRoute may switch upstream models, providers, or routes within the configured policy; do not bypass OmniRoute or request paid or unconfigured capacity. Do not enable auto-merge, push main, touch production databases, or alter automation schedules. Run context: Worker: ${WORKER_ID}; source: ${SOURCE}; model: ${MODEL}; runtime: ${RUNTIME_MODEL}; target: ${target}. ${mission}"
+  prompt="Read AGENTS.md first and follow its instructions, including any policy documents it names. Follow this repository's factory policy.  $(factory_lane_instruction "${ASSIGNED_PR_STAGE:-}") Do not commit or push; a trusted wrapper owns persistence and lifecycle. OmniRoute may switch upstream models, providers, or routes within the configured policy; do not bypass OmniRoute or request paid or unconfigured capacity. Do not enable auto-merge, push main, touch production databases, or alter automation schedules. Run context: Worker: ${WORKER_ID}; source: ${SOURCE}; model: ${MODEL}; runtime: ${RUNTIME_MODEL}; target: ${target}. ${mission}"
 
   if [[ "$SOURCE" == 'kilo-auto' ]]; then
     # Do not toggle errexit: callers capture this status under `set +e`.
