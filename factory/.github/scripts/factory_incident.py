@@ -152,19 +152,40 @@ def _gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
+def _transient(number: int, error: Exception) -> None:
+    """One incident's probe failed; skip it so the next tick retries.
+
+    A transient GitHub error on an incident read or close used to crash the
+    dispatcher, which stops every other item with it. The incident label and
+    any attempt PRs stay exactly as they are, so skipping is the safe answer.
+    """
+    print(
+        f"[factory-incident] incident #{number} skipped this tick: {error}",
+        file=sys.stderr,
+    )
+
+
 def _end(repo: str, number: int, prs: list[dict[str, Any]], dry_run: bool) -> dict[str, Any]:
     closed = superseded_prs(prs, number)
     held = held_prs(prs, number)
+    done: list[int] = []
     if not dry_run:
+        failed = False
         for pr in closed:
-            _gh("pr", "close", str(pr), "--repo", repo, "--comment", superseded_comment(number))
-        if not held:
+            try:
+                _gh("pr", "close", str(pr), "--repo", repo, "--comment", superseded_comment(number))
+            except subprocess.CalledProcessError as error:
+                _transient(number, error)
+                failed = True
+                continue
+            done.append(pr)
+        if not failed and not held:
             try:
                 label = quote(LABEL, safe="")
                 _gh("api", "--method", "DELETE", f"repos/{repo}/issues/{number}/labels/{label}")
-            except subprocess.CalledProcessError:
-                pass
-    return {"issue": number, "closed_prs": closed, "held_prs": held}
+            except subprocess.CalledProcessError as error:
+                _transient(number, error)
+    return {"issue": number, "closed_prs": closed if dry_run else done, "held_prs": held}
 
 
 def reconcile(
@@ -178,24 +199,32 @@ def reconcile(
     ended = []
     prs: list[dict[str, Any]] | None = None
     for number in sorted(incidents):
-        issue = json.loads(_gh("api", f"repos/{repo}/issues/{number}"))
+        try:
+            issue = json.loads(_gh("api", f"repos/{repo}/issues/{number}"))
+        except (subprocess.CalledProcessError, ValueError) as error:
+            _transient(number, error)
+            continue
         if str(issue.get("state") or "").lower() != "closed" or LABEL not in labels_of(issue):
             continue
         if prs is None:
-            prs = json.loads(
-                _gh(
-                    "pr",
-                    "list",
-                    "--repo",
-                    repo,
-                    "--state",
-                    "open",
-                    "--limit",
-                    "500",
-                    "--json",
-                    "number,title,body,labels,headRefName,state",
+            try:
+                prs = json.loads(
+                    _gh(
+                        "pr",
+                        "list",
+                        "--repo",
+                        repo,
+                        "--state",
+                        "open",
+                        "--limit",
+                        "500",
+                        "--json",
+                        "number,title,body,labels,headRefName,state",
+                    )
                 )
-            )
+            except (subprocess.CalledProcessError, ValueError) as error:
+                _transient(number, error)
+                continue
         ended.append(_end(repo, number, prs, dry_run))
     return ended
 
