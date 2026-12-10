@@ -29,16 +29,48 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     core.use_store(None)
 
 
-def test_one_active_reservation_per_pair_and_release_reopens(store: None) -> None:
+def test_one_pair_serves_model_concurrency_claims_then_the_next_waits(store: None) -> None:
+    """A model with spare capacity takes a second claim; the third waits for a slot."""
     repo, ttl = "acme/widgets", 600
+    assert reservations.model_concurrency() == 2
     assert reservations.reserve(repo, "1", "claim-a", "nvidia", "model-a", ttl)
-    assert not reservations.reserve(repo, "2", "claim-b", "nvidia", "model-a", ttl)
-    assert reservations.reserve(repo, "2", "claim-b", "nvidia", "model-b", ttl)
+    assert reservations.reserve(repo, "2", "claim-b", "nvidia", "model-a", ttl)
+    assert not reservations.reserve(repo, "3", "claim-c", "nvidia", "model-a", ttl)
+    assert reservations.reserve(repo, "3", "claim-c", "nvidia", "model-b", ttl)
     assert reservations.active_pairs(repo) == {("nvidia", "model-a"), ("nvidia", "model-b")}
 
     assert core.store().batch([reservations.release_statement("claim-a")])
-    assert reservations.reserve(repo, "3", "claim-c", "nvidia", "model-a", ttl)
+    assert reservations.reserve(repo, "4", "claim-d", "nvidia", "model-a", ttl)
     assert reservations.active_pairs(repo) == {("nvidia", "model-a"), ("nvidia", "model-b")}
+
+
+def test_model_concurrency_setting_bounds_the_slots(
+    store: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, ttl = "acme/widgets", 600
+    monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "1")
+    assert reservations.reserve(repo, "1", "claim-a", "nvidia", "model-a", ttl)
+    assert not reservations.reserve(repo, "2", "claim-b", "nvidia", "model-a", ttl)
+    monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "3")
+    assert reservations.reserve(repo, "2", "claim-b", "nvidia", "model-a", ttl)
+    assert reservations.reserve(repo, "3", "claim-c", "nvidia", "model-a", ttl)
+    assert not reservations.reserve(repo, "4", "claim-d", "nvidia", "model-a", ttl)
+
+
+def test_a_legacy_key_reservation_still_blocks_slot_zero(store: None) -> None:
+    """Rows written before concurrent slots existed keep excluding the pair."""
+    repo, ttl = "acme/widgets", 600
+    legacy = reservations.reservation_key(repo, "nvidia", "model-a")
+    assert legacy == '["acme/widgets","nvidia","model-a"]'
+    assert reservations.reservation_key(repo, "nvidia", "model-a", 1) == (
+        '["acme/widgets","nvidia","model-a",1]'
+    )
+    assert reservations.reserve(repo, "1", "claim-a", "nvidia", "model-a", ttl)
+    # Slot 0 is taken by the legacy-shaped key, so only slot 1 is free.
+    rows = core.store().batch([reservations.reserve_statement(
+        repo, "2", "claim-b", "nvidia", "model-a", ttl, slot=0
+    )])[0]
+    assert rows == []
 
 
 def test_source_wide_reservation_is_exclusive_with_exact_pairs(store: None) -> None:
