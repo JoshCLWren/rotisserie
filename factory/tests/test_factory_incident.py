@@ -266,6 +266,44 @@ def test_reconcile_ends_only_closed_incidents(monkeypatch: pytest.MonkeyPatch) -
     assert not any(call[:3] == ("pr", "close", "70") for call in calls)
 
 
+def test_a_transient_probe_failure_skips_one_incident_without_crashing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_gh(*args: str) -> str:
+        if args[0] == "api" and len(args) == 2:
+            if args[1].endswith("/239"):
+                raise subprocess.CalledProcessError(1, ["gh", *args])
+            return json.dumps({"state": "closed", "labels": [{"name": INCIDENT}]})
+        if args[:2] == ("pr", "list"):
+            return json.dumps([])
+        return ""
+
+    monkeypatch.setattr(incident, "_gh", fake_gh)
+    assert incident.reconcile("acme/widgets", {239: 3, 240: 3}) == [
+        {"issue": 240, "closed_prs": [], "held_prs": []}
+    ]
+
+
+def test_a_transient_close_failure_keeps_the_incident_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_gh(*args: str) -> str:
+        calls.append(args)
+        if args[:2] == ("pr", "close"):
+            raise subprocess.CalledProcessError(1, ["gh", *args])
+        if args[0] == "api":
+            return json.dumps({"state": "closed", "labels": [{"name": INCIDENT}]})
+        return json.dumps([pr(62, 239)])
+
+    monkeypatch.setattr(incident, "_gh", fake_gh)
+    assert incident.reconcile("acme/widgets", {239: 3}) == [
+        {"issue": 239, "closed_prs": [], "held_prs": []}
+    ]
+    assert not any(call[:3] == ("api", "--method", "DELETE") for call in calls)
+
+
 def test_reconcile_dry_run_mutates_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, ...]] = []
 
