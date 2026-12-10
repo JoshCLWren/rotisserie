@@ -20,6 +20,13 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste` keeps working where GitHub GraphQL is refused but the REST API
+  answers (fine-grained tokens, sandboxed agent sessions). `gh issue list`,
+  `gh pr list` and `gh pr view` calls with fields REST can reproduce exactly
+  are rebuilt from REST after the first GraphQL refusal; any other call still
+  reports the refusal. `why`, `next`, `leases`, `report`, `sync` and the
+  incident and external-check reads were failing with HTTP 403 there.
+
 - A looping pull request is no longer parked by default. The self-heal sweep
   gathers the linked issue state, real diff size, prior repairs and split
   eligibility, asks Jev for one bounded disposition (repair with a different
