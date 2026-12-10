@@ -20,6 +20,13 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- A parked pull request is classified from evidence before the sweep acts: a
+  closed linked issue closes it as superseded, a small real diff releases the
+  park for one targeted repair, a large or repeatedly parked diff closes as a
+  failed attempt and requeues its issue, and unreadable evidence leaves the
+  park for the next sweep. The park reader also orders events by their
+  autoincrement id, so a park after a release in the same second is kept.
+
 - Issues that declare a dedicated branch
   (`<!-- factory:dedicated-branch:BRANCH -->` or `factory:dedicated-branch`) are
   held from ordinary implementation. The branch's own automation owns the PR, so

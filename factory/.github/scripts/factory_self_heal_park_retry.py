@@ -27,6 +27,7 @@ import factory_self_heal as heal
 import factory_self_heal_rules as rules
 import factory_turso_loops as turso_loops
 from factory_issue_intake_guard import sliced_issue
+from factory_work_policy import OWNER_RE, STAGE_LABELS
 from factory_work_policy_base import linked_issue_from_pr
 
 MAX_PER_SWEEP = 3
@@ -34,6 +35,16 @@ SPLIT_AFTER = 2
 SPLIT_LABEL = "umbrella"
 NOTE_MARKER = "factory-park-closed-v1"
 NOTE_RE = re.compile(rf"{NOTE_MARKER}:issue-(?P<issue>\d+):pr-(?P<pr>\d+):park-")
+# A park is evidence, not a code verdict. A small real diff (not lockfiles or
+# generated artifacts) can be released for one targeted repair; only a closed
+# issue or a large/stale diff is closed and requeued.
+REAL_FILE_LIMIT = 4
+REAL_LINE_LIMIT = 200
+GENERATED = re.compile(
+    r"(?:^|/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|uv\.lock|"
+    r"poetry\.lock)$|(?:^|/)(?:frontend/src/generated|native/contracts|docs/api/|"
+    r"\.file-size-baseline)/"
+)
 
 
 def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
@@ -41,19 +52,20 @@ def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
         "SELECT created_at, detail ->> 'pr' AS pr, detail ->> 'kind' AS kind,"
         " detail ->> 'park' AS park, detail ->> 'text' AS text FROM factory_state_events"
         " WHERE repo = :repo AND event_type = 'factory_self_heal'"
-        " AND detail ->> 'kind' IN (:closed, :parked)"
+        " AND detail ->> 'kind' IN (:closed, :parked, :retry)"
         " AND created_at > unixepoch() - :lookback",
         {
             "repo": repo,
             "closed": rules.PARK_CLOSED,
             "parked": rules.LOOP_PARKED,
+            "retry": rules.PARK_RETRY,
             "lookback": turso_loops.PARK_LOOKBACK_SECONDS,
         },
     )
 
 
 def evidence(repo: str) -> dict[str, Any]:
-    """Parks, closures and park texts."""
+    """Parks, closures, park texts and how often each PR was already salvaged."""
     import factory_turso_core as core
 
     park_rows, rows = core.store().reads(
@@ -61,15 +73,23 @@ def evidence(repo: str) -> dict[str, Any]:
     )
     closed: set[tuple[int, int]] = set()
     texts: dict[int, str] = {}
+    retries: dict[int, int] = {}
     for row in sorted(rows, key=lambda row: int(row["created_at"])):
         if not str(row["pr"] or "").isdecimal():
             continue
         pr = int(row["pr"])
         if row["kind"] == rules.LOOP_PARKED:
             texts[pr] = str(row["text"] or "")
+        elif row["kind"] == rules.PARK_RETRY:
+            retries[pr] = retries.get(pr, 0) + 1
         else:
             closed.add((pr, int(row["park"] or 0)))
-    return {"parks": turso_loops.parks(park_rows), "closed": closed, "texts": texts}
+    return {
+        "parks": turso_loops.parks(park_rows),
+        "closed": closed,
+        "texts": texts,
+        "retries": retries,
+    }
 
 
 def runtime_model(source: str, model: str) -> str:
@@ -113,12 +133,16 @@ def last_review(comments: Sequence[Mapping[str, Any]]) -> str:
     return "none recorded"
 
 
-def closing_text(pull: Mapping[str, Any], park: str, review: str) -> str:
+def closing_text(
+    pull: Mapping[str, Any], park: str, review: str, reason: str = ""
+) -> str:
     pr = _number(pull)
+    lead = reason or "a failed attempt"
+    note = f" Park: {park}." if park else ""
     return (
-        f"Closed #{pr} as a failed attempt: {park or 'its workers looped'}. Last review:"
-        f" {review}. The branch `{_branch(pull)}` stays at `{_head(pull)[:12]}`; the linked"
-        " issue is back in the queue with this PR as context. Reopen this PR to undo."
+        f"Closed #{pr} as {lead}.{note} Last review: {review}. The branch"
+        f" `{_branch(pull)}` stays at `{_head(pull)[:12]}`; the linked issue is"
+        " back in the queue with this PR as context. Reopen this PR to undo."
     )
 
 
@@ -180,6 +204,7 @@ def close(
     pull: Mapping[str, Any],
     found: Mapping[str, Any],
     park: int,
+    reason: str = "",
 ) -> dict[str, Any]:
     """Comment, hand the issue back and close; the store event comes last.
 
@@ -188,7 +213,7 @@ def close(
     """
     pr, head = _number(pull), _head(pull)
     comments = github.comments(pr)
-    text = closing_text(pull, found["texts"].get(pr, ""), last_review(comments))
+    text = closing_text(pull, found["texts"].get(pr, ""), last_review(comments), reason)
     ref = f"closed-{park}"
     posted = any(
         heal_row["kind"] == rules.PARK_CLOSED and heal_row["ref"] == ref
@@ -226,6 +251,124 @@ def exempt(
     return store.holder(_number(pull)) or ""
 
 
+def linked_issue(pull: Mapping[str, Any]) -> int | None:
+    """The issue a PR advances, using the factory's own link resolver."""
+    shape = {
+        "headRefName": _branch(pull),
+        "body": pull.get("body"),
+        "title": pull.get("title"),
+    }
+    return linked_issue_from_pr(shape) or sliced_issue(shape)
+
+
+def issue_state(github: heal.GitHub, issue: int) -> str | None:
+    """The linked issue's state, or None when it cannot be read (fail closed)."""
+    try:
+        row = github.api(f"issues/{issue}")
+    except Exception:  # noqa: BLE001 - an unreadable issue preserves the park
+        return None
+    if not isinstance(row, Mapping):
+        return None
+    return str(row.get("state") or "").lower() or None
+
+
+def real_diff(github: heal.GitHub, pr: int) -> tuple[int, int] | None:
+    """Count changed files and lines after dropping lockfiles and generated artifacts."""
+    try:
+        rows = github.api(f"pulls/{pr}/files?per_page=100")
+    except Exception:  # noqa: BLE001 - an unreadable diff preserves the park
+        return None
+    if not isinstance(rows, list):
+        return None
+    if len(rows) >= 100:
+        # The endpoint page is full: never call a diff this wide salvageable.
+        return REAL_FILE_LIMIT + 1, 0
+    files = lines = 0
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        path = str(row.get("filename") or "")
+        if not path or GENERATED.search(path):
+            continue
+        files += 1
+        additions, deletions = row.get("additions"), row.get("deletions")
+        lines += additions if isinstance(additions, int) else 0
+        lines += deletions if isinstance(deletions, int) else 0
+    return files, lines
+
+
+def classify(
+    github: heal.GitHub, pull: Mapping[str, Any], retries: Mapping[int, int]
+) -> dict[str, str]:
+    """Decide a parked PR from evidence, never from age alone.
+
+    A closed linked issue makes the PR superseded. An open issue with a small
+    real diff gets one targeted repair. A large diff, or a second park after
+    that repair, closes as a failed attempt and requeues the issue. Missing
+    evidence preserves the PR for the next sweep.
+    """
+    pr = _number(pull)
+    issue = linked_issue(pull)
+    if issue is None:
+        return {"kind": "preserve", "reason": "no linked issue"}
+    state = issue_state(github, issue)
+    if state is None:
+        return {"kind": "preserve", "reason": "linked issue state unreadable"}
+    if state == "closed":
+        return {"kind": "superseded", "reason": "the linked issue is already closed"}
+    if retries.get(pr, 0) >= 1:
+        return {"kind": "failed", "reason": "a salvage retry already ran"}
+    changes = real_diff(github, pr)
+    if changes is None:
+        return {"kind": "preserve", "reason": "changed files unreadable"}
+    files, lines = changes
+    if 0 < files <= REAL_FILE_LIMIT and lines <= REAL_LINE_LIMIT:
+        return {"kind": "salvage", "reason": f"the real diff is {files} file(s) and {lines} line(s)"}
+    return {"kind": "failed", "reason": f"the real diff is {files} file(s) and {lines} line(s)"}
+
+
+def salvage(
+    github: heal.GitHub,
+    store: heal.Store,
+    pull: Mapping[str, Any],
+    park: int,
+    reason: str,
+) -> dict[str, Any]:
+    """Release one park for the action the PR actually needs, without closing it."""
+    pr, head = _number(pull), _head(pull)
+    if not turso_loops.release(github.repo, pr, head, f"salvage-{park}"):
+        return {"pr": pr, "status": "preserve", "reason": "park release unavailable"}
+    labels = heal.labels(pull)
+    changes_requested = "factory:changes-requested" in labels
+    conflicted = str(pull.get("mergeStateStatus") or "").upper() == "CONFLICTING"
+    labels.discard("factory:parked")
+    for stage in STAGE_LABELS:
+        labels.discard(stage)
+    if changes_requested:
+        action = "review-findings"
+        labels.add("factory:changes-requested")
+    elif conflicted:
+        action = "merge-conflict"
+        labels.add("factory:review")
+        labels.add("factory:merge-conflict")
+    else:
+        action = "review"
+        labels.add("factory:review")
+    if not any(OWNER_RE.fullmatch(name) for name in labels):
+        labels.add("factory:unowned")
+    github.api(f"issues/{pr}/labels", "--method", "PUT", payload={"labels": sorted(labels)})
+    text = (
+        f"Factory park retry: {reason}. Releasing the park for a {action} worker at"
+        f" the current head `{head[:12]}`. If that worker makes no progress, the next"
+        " sweep closes this PR as a failed attempt and requeues its issue."
+    )
+    github.api(f"issues/{pr}/comments", "--method", "POST", payload={"body": text})
+    store.record(
+        [heal.event(kind=rules.PARK_RETRY, pr=pr, head=head, ref=f"salvage-{park}", text=text)]
+    )
+    return {"kind": rules.PARK_RETRY, "pr": pr, "status": "salvaged", "action": action}
+
+
 def resolve_long_parks(
     github: heal.GitHub,
     store: heal.Store,
@@ -234,7 +377,7 @@ def resolve_long_parks(
     *,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Close each parked PR as a failed attempt and requeue its issue."""
+    """Classify each parked PR from evidence, then salvage, close or preserve it."""
     if not store.enabled():
         return []
     found = evidence(github.repo)
@@ -259,9 +402,17 @@ def resolve_long_parks(
         if (pr, park) in found["closed"]:
             done.append({"pr": pr, "status": "reopened after closure"})
             continue
+        disposition = classify(github, pull, found["retries"])
+        if disposition["kind"] == "preserve":
+            done.append({"pr": pr, "status": "preserve", "reason": disposition["reason"]})
+            continue
         if budget.dry_run or taken >= MAX_PER_SWEEP or not budget.take():
-            done.append({"pr": pr, "status": "would-close"})
+            done.append({"pr": pr, "status": f"would-{disposition['kind']}"})
             continue
         taken += 1
-        done.append(close(github, store, pull, found, park))
+        if disposition["kind"] == "salvage":
+            done.append(salvage(github, store, pull, park, disposition["reason"]))
+            continue
+        prefix = "superseded: " if disposition["kind"] == "superseded" else "a failed attempt: "
+        done.append(close(github, store, pull, found, park, prefix + disposition["reason"]))
     return done

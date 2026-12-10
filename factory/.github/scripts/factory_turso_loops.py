@@ -60,7 +60,7 @@ def runs_by_item(rows: list[dict[str, Any]]) -> dict[str, list[loop.Run]]:
 
 def parks_statement(repo: str) -> tuple[str, dict[str, Any]]:
     return (
-        "SELECT created_at, detail ->> 'pr' AS pr, detail ->> 'head' AS head,"
+        "SELECT id, created_at, detail ->> 'pr' AS pr, detail ->> 'head' AS head,"
         " detail ->> 'stage' AS stage, detail ->> 'kind' AS kind FROM factory_state_events"
         " INDEXED BY idx_factory_events_loop_parks"
         " WHERE repo = :repo AND event_type = 'factory_self_heal'"
@@ -81,9 +81,15 @@ def parks(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     the target keeps no parked head, and its runs count from the release.
     """
     found: dict[str, dict[str, Any]] = {}
-    ordered = sorted(
-        rows, key=lambda row: (int(row["created_at"]), row.get("kind") == loop.RELEASE_KIND)
-    )
+    # Events share a one-second created_at; the autoincrement id is the only
+    # total order, so a park recorded after a release in the same second wins.
+    if all("id" in row for row in rows):
+        ordered = sorted(rows, key=lambda row: int(row["id"]))
+    else:
+        ordered = sorted(
+            rows,
+            key=lambda row: (int(row["created_at"]), row.get("kind") == loop.RELEASE_KIND),
+        )
     for row in ordered:
         if not str(row["pr"] or "").isdecimal():
             continue
