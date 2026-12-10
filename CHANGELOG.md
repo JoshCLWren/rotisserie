@@ -20,6 +20,13 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- A looping pull request is no longer parked by default. The self-heal sweep
+  gathers the linked issue state, real diff size, prior repairs and split
+  eligibility, asks Jev for one bounded disposition (repair with a different
+  action/model, close as superseded, close and requeue/split, or split), and
+  applies it immediately. A park remains only when Jev and the evidence cannot
+  choose a safe action; the deterministic evidence fallback covers Jev outages.
+
 - A parked pull request is classified from evidence before the sweep acts: a
   closed linked issue closes it as superseded, a small real diff releases the
   park for one targeted repair, a large or repeatedly parked diff closes as a

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Park looping PRs: the self-heal sweep's circuit breaker (``factory_item_loop``).
+"""Dispose of looping PRs: the self-heal sweep's circuit breaker (``factory_item_loop``).
 
-A park is a ``loop-parked`` store event that names the PR's head and stage,
-then one trusted comment. The event goes first and the comment follows only a
-fresh insert, so a repeated sweep or a failed store write never posts twice.
-The dispatcher's pool pass reads that event and sends no worker of any kind
-while the head is unchanged, whatever the stage: a failed worker's own release
-flips the stage. An owner's targeted run, ``factory:override`` or claim still
-reaches it; a new head releases the hold. An active incident's PRs are never
-parked: owner-directed work is not throttled. ``factory:parked`` shows the hold
-while it is in effect; the same pass removes it once the hold ends.
+A loop is no longer parked by default. The sweep gathers the linked issue state,
+the real diff size, prior repairs and whether the issue can be split, then asks
+Jev for one bounded action: repair with a different action/model, close as
+superseded, close and requeue/split, or split. The chosen action runs
+immediately, so the item does not wait for the owner.
+
+A park is the last resort, used only when Jev and the evidence cannot choose a
+safe action. It is still a ``loop-parked`` store event naming the head and stage,
+then one trusted comment. The dispatcher sends no worker while that head is
+unchanged, whatever the stage; an owner's targeted run, ``factory:override`` or
+claim still reaches it, and a new head releases the hold. An active incident's
+PRs are never parked: owner-directed work is not throttled. ``factory:parked``
+shows the hold while it is in effect; the same pass removes it once it ends.
 """
 
 from __future__ import annotations
@@ -22,9 +26,12 @@ from typing import Any
 import factory_crash
 import factory_incident as incident
 import factory_item_loop as loop
+import factory_loop_disposition as disposition
 import factory_self_heal as heal
+import factory_self_heal_park_retry as retry
 import factory_self_heal_rules as rules
 import factory_state_labels as state
+from factory_self_heal_split import splittable
 from factory_turso_loops import park_ref, parked_heads
 from factory_work_policy_base import stage_of
 
@@ -56,8 +63,8 @@ def incident_pulls(github: heal.GitHub, pulls: Sequence[Mapping[str, Any]]) -> f
 def park_text(found: loop.Loop, title: str) -> str:
     name = f"{title} (#{found.number})" if title else f"#{found.number}"
     return (
-        f"Parked {name}: {found.text()} The factory closes it as a failed attempt and puts"
-        " its issue back in the queue. An owner `factory:override` label keeps it open."
+        f"Parked {name}: {found.text()} Jev and the evidence could not choose a safe"
+        " action, so the next sweep retries. An owner `factory:override` label keeps it open."
     )
 
 
@@ -86,6 +93,7 @@ def park_loops(
     )
     exempt = incident_pulls(github, pulls) if found else frozenset()
     done: list[dict[str, Any]] = []
+    due: list[tuple[loop.Loop, Mapping[str, Any], set[str], str, str, Any]] = []
     for item in found:
         with factory_crash.item_failure(f"self-heal park #{item.number}"):
             pull = by_target[item.target]
@@ -103,6 +111,90 @@ def park_loops(
             stage = stage_of(names) or "factory:review"
             park = parks.get(item.target)
             if park and head in parked_heads(park):
+                continue
+            due.append((item, pull, names, head, stage, park))
+    if not due:
+        return done
+    try:
+        retries = retry.evidence(github.repo).get("retries", {})
+    except Exception:  # noqa: BLE001 - a failed store read falls back to no retries
+        retries = {}
+    evidences: dict[int, disposition.Evidence] = {}
+    for item, pull, names, _head_value, stage, _park in due:
+        issue = retry.linked_issue(pull)
+        issue_object = retry.issue_row(github, issue) if issue else None
+        state_word = (
+            str(issue_object.get("state") or "").lower() if issue_object is not None else "unknown"
+        )
+        changes = retry.real_diff(github, item.number) or (0, 0)
+        evidences[item.number] = disposition.Evidence(
+            pr=item.number,
+            title=str(pull.get("title") or ""),
+            stage=stage,
+            loop_text=item.text(),
+            reason=item.reason,
+            runs=len(item.runs),
+            wasted=item.wasted,
+            issue_state=state_word or "unknown",
+            real_files=changes[0],
+            real_lines=changes[1],
+            retries=int(retries.get(item.number, 0)),
+            splittable=bool(issue_object and splittable(issue_object)),
+            conflicted=(
+                str(pull.get("mergeStateStatus") or "").upper() == "CONFLICTING"
+                or "factory:merge-conflict" in names
+            ),
+        )
+    choices = disposition.choose(evidences)
+    stamp = int((now or datetime.now(UTC)).timestamp())
+    for item, pull, names, head, stage, park in due:
+        with factory_crash.item_failure(f"self-heal disposition #{item.number}"):
+            decision = choices.get(item.number) or disposition.Disposition(
+                disposition.PRESERVE, 0.0, "evidence"
+            )
+            if decision.choice == disposition.REPAIR:
+                if budget.dry_run or not budget.take():
+                    done.append(
+                        {"pr": item.number, "status": "would-dispose", "action": decision.choice}
+                    )
+                    continue
+                done.append(
+                    retry.salvage(
+                        github,
+                        store,
+                        pull,
+                        stamp,
+                        f"the loop disposition chose repair: {item.text()}",
+                        release_park=False,
+                    )
+                )
+                continue
+            if decision.choice in (
+                disposition.SUPERSEDED,
+                disposition.REQUEUE,
+                disposition.SPLIT,
+            ):
+                if budget.dry_run or not budget.take():
+                    done.append(
+                        {"pr": item.number, "status": "would-dispose", "action": decision.choice}
+                    )
+                    continue
+                prefix = (
+                    "superseded: "
+                    if decision.choice == disposition.SUPERSEDED
+                    else "a failed attempt: "
+                )
+                done.append(
+                    retry.close(
+                        github,
+                        store,
+                        pull,
+                        {"texts": {item.number: item.text()}},
+                        stamp,
+                        prefix + item.text(),
+                        force_split=decision.choice == disposition.SPLIT,
+                    )
+                )
                 continue
             text = park_text(item, str(pull.get("title") or ""))
             if budget.dry_run or not budget.take():
