@@ -33,6 +33,7 @@ if not (_eligibility_dir / "factory_eligibility.py").is_file():
 sys.path.insert(0, str(_eligibility_dir))
 eligibility = importlib.import_module("factory_eligibility")
 _review_policy = importlib.import_module("factory_review_policy")
+_review_lease = importlib.import_module("factory_review_lease")
 _review_exclusion = importlib.import_module("factory_review_exclusion")
 _outside_approval = importlib.import_module("factory_outside_approval")
 line_gate = importlib.import_module("factory_review_line_gate")
@@ -1879,27 +1880,14 @@ def transition_pr_and_linked_issue(
 def validate_review_lease(
     pr_number: int, worker: str, pr: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """Reject review state changes not backed by the current worker lease.
-
-    Returns ``{"status": "already-ready"}`` when the PR has already been
-    promoted to ``factory:ready`` by another process — a normal race between
-    the work controller assignment and the review session start.  In that
-    case the caller must skip the review instead of crashing.
-    """
-    if str(pr.get("state")) != "OPEN":
-        raise RuntimeError(f"PR #{pr_number} is not open")
-    labels = labels_of(pr)
-    if "factory:review" in labels:
-        if f"factory:{worker}" not in labels or not target_owned_by_worker(
-            pr_number, worker
-        ):
-            raise RuntimeError(
-                f"PR #{pr_number} is not exclusively leased to Factory {worker}"
-            )
-        return None
-    if "factory:ready" in labels:
-        return {"status": "already-ready"}
-    raise RuntimeError(f"PR #{pr_number} is not in factory:review")
+    """Authorize the verdict against the worker's live target lease."""
+    return _review_lease.validate_review_lease(
+        pr_number,
+        worker,
+        pr,
+        labels_of=labels_of,
+        is_owned=target_owned_by_worker,
+    )
 
 
 def return_to_review(

@@ -129,7 +129,7 @@ stage_trusted_review_controller() {
   cp .github/scripts/factory_review_policy.py "$trusted_dir/factory_review_policy.py"
   cp .github/scripts/factory_issue_acceptance.py .github/scripts/factory_acceptance_criteria.py .github/scripts/factory_acceptance_escalation.py .github/scripts/factory_crash.py "$trusted_dir/"
   cp .github/scripts/factory_implementation_delivery.py "$trusted_dir/factory_implementation_delivery.py"
-  cp .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_blockers.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_outside_approval.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py "$trusted_dir/"
+  cp .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_blockers.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_review_lease.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_outside_approval.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py "$trusted_dir/"
   cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py"
   # Bind model provenance to a trusted main checkout snapshot, not PR data.
   cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"
@@ -862,7 +862,7 @@ if (( transient_failure == 1 )); then
 fi
 
 if (( agent_status != 0 )); then
-  release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE" 'review-agent-failed'
+  release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE" "$(pr_agent_failure_reason "$ASSIGNED_PR_STAGE")"
   record_agent_failure_outcome "$agent_status"
   log "assignment complete; remaining budget $(remaining)s"
   exit 0

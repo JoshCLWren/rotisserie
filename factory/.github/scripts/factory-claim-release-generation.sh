@@ -12,6 +12,17 @@
 # the previous head can never suppress the genuinely new one, while a diagnosis
 # reported against the current head stays bounded on that head.
 
+pr_agent_failure_reason() {
+  # A PR-mode agent that exits non-zero failed either the review it was given
+  # or the repair it was given. Report the stage truthfully so operators and
+  # the console do not read a failed repair as a failed review.
+  if [[ "${1:-}" == 'factory:review' ]]; then
+    printf '%s' 'review-agent-failed'
+  else
+    printf '%s' 'repair-agent-failed'
+  fi
+}
+
 pr_no_diff_generation_fields() {
   local number="$1" stage="$2" prefer_live="${3:-0}" prefer_expected="${4:-0}"
   local sha="" conflicted=0 meta='{}' mergeable='' merge_state=''
