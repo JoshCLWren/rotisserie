@@ -20,6 +20,12 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste unstick` and model choice no longer stop with "No set-up, unpaused
+  model has a track record" when the login can read the published track record
+  but cannot list repository secrets. A provider whose model delivered pull
+  requests in the window stays a candidate, and the plan says setup was not
+  verified because the worker checks credentials at start. An empty secret list
+  still means the provider is not set up.
 - A looping pull request is no longer parked by default. The self-heal sweep
   gathers the linked issue state, real diff size, prior repairs and split
   eligibility, asks Jev for one bounded disposition (repair with a different
