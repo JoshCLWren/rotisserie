@@ -456,3 +456,13 @@ def test_never_ran_trials_count_across_action_kinds(history) -> None:
 def test_only_pure_pre_session_failures_bench_a_model_early(history, counts: dict) -> None:
     history({"lab/model": counts})
     assert picks(("lab/model", NEW), runs=300)["lab/model"] > 0
+
+
+def test_a_thin_repair_lane_proves_a_model_bad_after_three_trials() -> None:
+    """Repair attempts never reach ten trials per model, so its breaker is reachable."""
+    assert track.Record(0, 3, "ci-repair").proven_bad
+    assert track.Record(0, 3, "merge-conflict").proven_bad
+    assert not track.Record(1, 3, "ci-repair").proven_bad
+    # Other actions keep the ten-trial rule: a 3-run review sample proves nothing.
+    assert not track.Record(0, 3, "review").proven_bad
+    assert not track.Record(0, 3, "all").proven_bad

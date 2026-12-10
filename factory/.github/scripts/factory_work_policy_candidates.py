@@ -4,6 +4,8 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from factory_work_policy_backlog import (
+    action_class_for,
+    action_wip_counts,
     factory_parked_count,
     factory_pr_wip_count,
     intake_backlog_count,
@@ -17,6 +19,10 @@ from factory_work_policy_base import (
     FACTORY_NO_DIFF_RETRY_LIMIT,
     FACTORY_PR_WIP_LIMIT,
     FACTORY_REVIEW_BACKLOG_LIMIT,
+    FACTORY_WIP_FINDINGS,
+    FACTORY_WIP_IMPLEMENT,
+    FACTORY_WIP_REPAIR,
+    FACTORY_WIP_REVIEW,
     NON_EXECUTABLE_ISSUES,
     NoDiffAttempt,
     eligibility,
@@ -192,6 +198,10 @@ def build_candidates(
     include_backpressured_issues: bool = False,
     pr_wip_limit: int = FACTORY_PR_WIP_LIMIT,
     review_backlog_limit: int = FACTORY_REVIEW_BACKLOG_LIMIT,
+    wip_implement: int = FACTORY_WIP_IMPLEMENT,
+    wip_review: int = FACTORY_WIP_REVIEW,
+    wip_findings: int = FACTORY_WIP_FINDINGS,
+    wip_repair: int = FACTORY_WIP_REPAIR,
     external_wip: int = 0,
     incidents: Mapping[int, int] | None = None,
     intake_holds: bool = True,
@@ -237,6 +247,21 @@ def build_candidates(
     review_backlog_full = (
         intake_backlog_count(prs, review_backlog_limit) >= review_backlog_limit
     )
+    # Capability-aware intake: implementation and review are the actions the
+    # fleet completes at 35-96%, so saturating them is a real reason to stop
+    # opening work. A saturated repair lane is not: it must not hold back
+    # implementation while red PRs wait for the few models that can repair them.
+    action_wip = action_wip_counts(issues, prs)
+    action_budget = {
+        'implement': wip_implement,
+        'review': wip_review,
+        'findings': wip_findings,
+        'repair': wip_repair,
+    }
+    action_full = {
+        action: action_wip[action] >= budget for action, budget in action_budget.items()
+    }
+    intake_full = pr_wip_full or action_full['implement'] or action_full['review']
     incident_issues = set(active_incidents(issues, incidents))
     slices = intake_guard.open_slice_issues(prs) if intake_holds else set()
     limit = intake_guard.body_limit()
@@ -266,6 +291,8 @@ def build_candidates(
             if incident_issues:
                 continue
             if pr_wip_full and not issue_bypasses_wip_limit(issue):
+                continue
+            if intake_full and not issue_bypasses_wip_limit(issue):
                 continue
             if review_backlog_full and not issue_bypasses_wip_limit(
                 issue,
@@ -318,6 +345,17 @@ def build_candidates(
         if linked is not None and linked in issue_map:
             labels |= labels_of(issue_map[linked])
         lane = provenance_lane(labels, pull_request=True)
+        # Per-action budget: repair and review leases are bounded independently,
+        # so a slow repair lane cannot consume the slots faster action needs.
+        pr_action_class = action_class_for(pr_labels, conflicted=pr_is_conflicted(pr))
+        if (
+            pr_action_class is not None
+            and action_full[pr_action_class]
+            and OVERRIDE_LABEL not in labels
+            and incident_issue_of(pr) not in incident_issues
+            and not include_backpressured_issues
+        ):
+            continue
         candidates.append(
             Candidate(
                 kind='pr',
@@ -369,6 +407,10 @@ def explain_issue_report(
     open_blocker: bool | None,
     pr_wip_limit: int = FACTORY_PR_WIP_LIMIT,
     review_backlog_limit: int = FACTORY_REVIEW_BACKLOG_LIMIT,
+    wip_implement: int = FACTORY_WIP_IMPLEMENT,
+    wip_review: int = FACTORY_WIP_REVIEW,
+    wip_findings: int = FACTORY_WIP_FINDINGS,
+    wip_repair: int = FACTORY_WIP_REPAIR,
     no_diff_limit: int = FACTORY_NO_DIFF_RETRY_LIMIT,
     incidents: Mapping[int, int] | None = None,
 ) -> dict[str, Any]:
@@ -425,6 +467,7 @@ def explain_issue_report(
         if linked_issue_from_pr(pr) == number and pr_suppresses_issue_candidate(pr, issue_map)
     )
     review_backlog = intake_backlog_count(prs, review_backlog_limit)
+    action_wip = action_wip_counts(issues, prs)
     in_incident = number in incident_issues
     reserved = reserved_urgent_issue(issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit)
     gates: dict[str, Any] = {
@@ -432,6 +475,17 @@ def explain_issue_report(
         'incident_intake_pause': bool(incident_issues) and not in_incident,
         'factory_pr_wip': factory_pr_wip_count(prs),
         'factory_pr_wip_limit': pr_wip_limit,
+        'action_wip': action_wip,
+        'action_wip_limits': {
+            'implement': wip_implement,
+            'review': wip_review,
+            'findings': wip_findings,
+            'repair': wip_repair,
+        },
+        'implementation_wip_full': action_wip['implement'] >= wip_implement,
+        'review_wip_full': action_wip['review'] >= wip_review,
+        'findings_wip_full': action_wip['findings'] >= wip_findings,
+        'repair_wip_full': action_wip['repair'] >= wip_repair,
         'review_backlog': review_backlog,
         'review_backlog_limit': review_backlog_limit,
         'parked_prs': factory_parked_count(prs),

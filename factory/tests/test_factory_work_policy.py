@@ -1301,3 +1301,104 @@ def test_failed_tries_never_cap_pr_or_issue_selection() -> None:
         no_diff_attempt_records=attempts,
     )
     assert {(item.kind, item.number) for item in selected} == {("issue", 3001), ("pr", 3002)}
+
+
+def owned(labels: list[str], item: dict[str, object]) -> dict[str, object]:
+    """Fixture with an explicit owner label set."""
+    return dict(item, labels=[{"name": name} for name in labels])
+
+
+def repair_prs(count: int, *, start: int = 30, owner_start: int = 6) -> list[dict[str, object]]:
+    """Owned repair PRs that consume the repair budget without being candidates."""
+    return [
+        pr_fixture(
+            number=start + index, issue=start + 200 + index,
+            labels=["factory", f"factory:{owner_start + index}", "factory:ci"],
+        )
+        for index in range(count)
+    ]
+
+
+def test_action_wip_counts_only_active_leases_per_action() -> None:
+    """Each action class counts its own active leases, not every open item."""
+    import importlib
+
+    backlog = importlib.import_module("factory_work_policy_backlog")
+    issues = [
+        owned(["factory:5", "factory:building"], issue_fixture(1)),
+        issue_fixture(2),
+    ]
+    prs = [
+        pr_fixture(number=10, issue=100, labels=["factory", "factory:5", "factory:review"]),
+        pr_fixture(number=11, issue=101, labels=["factory", "factory:6", "factory:ci"]),
+        pr_fixture(number=12, issue=102, labels=["factory", "factory:7", "factory:changes-requested"]),
+        pr_fixture(number=13, issue=103, labels=["factory", "factory:8", "factory:review", "factory:ready"]),
+        pr_fixture(number=14, issue=104, labels=["factory", "factory:unowned", "factory:review"]),
+        pr_fixture(
+            number=15, issue=105, labels=["factory", "factory:9", "factory:review"],
+            mergeable="CONFLICTING", merge_state="DIRTY",
+        ),
+    ]
+    assert backlog.action_wip_counts(issues, prs) == {
+        "implement": 1, "review": 1, "findings": 1, "repair": 2,
+    }
+
+
+def test_repair_saturation_does_not_stop_implementation_intake() -> None:
+    """A repair lane the fleet rarely completes must not hold back new work."""
+    selected = policy.build_candidates(
+        [issue_fixture(300)], repair_prs(2), wip_repair=2, wip_implement=6, wip_review=8,
+    )
+    assert ("issue", 300) in {(item.kind, item.number) for item in selected}
+
+
+def test_repair_budget_bounds_new_repair_leases() -> None:
+    """At the repair budget, another repair candidate is not offered."""
+    prs = [
+        *repair_prs(2),
+        pr_fixture(number=40, issue=240, labels=["factory", "factory:unowned", "factory:ci"]),
+    ]
+    assert 40 not in {item.number for item in policy.build_candidates([], prs, wip_repair=2)}
+
+
+def test_override_bypasses_a_saturated_action_budget() -> None:
+    """An operator override still offers a repair beyond its budget."""
+    prs = [
+        *repair_prs(2),
+        pr_fixture(number=41, issue=241, labels=["factory", "factory:unowned", "factory:ci", "factory:override"]),
+    ]
+    assert 41 in {item.number for item in policy.build_candidates([], prs, wip_repair=2)}
+
+
+def test_review_budget_bounds_new_review_leases() -> None:
+    """Review leases are bounded by their own budget as well."""
+    owned_reviews = [
+        pr_fixture(number=50 + index, issue=250 + index, labels=["factory", f"factory:{6 + index}", "factory:review"])
+        for index in range(2)
+    ]
+    candidate = pr_fixture(number=60, issue=260, labels=["factory", "factory:unowned", "factory:review"])
+    assert 60 not in {item.number for item in policy.build_candidates([], [*owned_reviews, candidate], wip_review=2)}
+
+
+def test_total_wip_ceiling_still_gates_intake() -> None:
+    """The total lease ceiling remains a hard cap above the per-action budgets."""
+    prs = [
+        pr_fixture(number=70 + index, issue=270 + index, labels=["factory", f"factory:{6 + index}", "factory:review"])
+        for index in range(8)
+    ]
+    selected = policy.build_candidates(
+        [issue_fixture(400)], prs, pr_wip_limit=8, wip_review=8, wip_implement=6,
+    )
+    assert all(item.kind == "pr" for item in selected)
+
+
+def test_implementation_budget_gates_new_issues() -> None:
+    """A full implementation lane is a real reason to stop opening work."""
+    issues = [
+        owned(["factory", f"factory:{6 + index}", "factory:building"], issue_fixture(500 + index))
+        for index in range(2)
+    ]
+    selected = policy.build_candidates(
+        [*issues, issue_fixture(600)], [], wip_implement=2, wip_review=8,
+    )
+    assert 600 not in {item.number for item in selected}

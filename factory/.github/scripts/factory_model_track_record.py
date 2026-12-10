@@ -70,6 +70,10 @@ PRIOR_TRIALS = 2.0
 EVIDENCE_CAP = 50
 PROVEN_BAD_TRIALS = 10
 PROVEN_BAD_RATE = 0.05
+# Actions whose lanes are thin and expensive get a reachable breaker. Repair
+# attempts spread across many models never reach ten trials each, so no model is
+# ever proven bad and the fleet keeps retrying models that cannot do the work.
+PROVEN_BAD_TRIALS_BY_BASIS = {"ci-repair": 3, "merge-conflict": 3}
 NEVER_RAN_TRIALS = 4
 NEVER_RAN_FAILURES = frozenset({"unknown_failure", "model_unavailable"})
 DRAWS = 400
@@ -102,7 +106,8 @@ class Record:
     def proven_bad(self) -> bool:
         if self.never_ran >= NEVER_RAN_TRIALS:
             return True
-        return self.trials >= PROVEN_BAD_TRIALS and self.successes < PROVEN_BAD_RATE * self.trials
+        trials = PROVEN_BAD_TRIALS_BY_BASIS.get(self.basis, PROVEN_BAD_TRIALS)
+        return self.trials >= trials and self.successes < PROVEN_BAD_RATE * self.trials
 
 
 def setting(name: str, default: float) -> float:

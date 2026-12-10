@@ -72,6 +72,26 @@ SETTINGS: tuple[Setting, ...] = (
         group="capacity",
     ),
     Setting(
+        "FACTORY_WIP_IMPLEMENT", 6, "Implementation WIP limit",
+        "How many issues may be under active implementation at once.",
+        group="capacity",
+    ),
+    Setting(
+        "FACTORY_WIP_REVIEW", 8, "Review WIP limit",
+        "How many pull requests may have a review lease at once.",
+        group="capacity",
+    ),
+    Setting(
+        "FACTORY_WIP_FINDINGS", 4, "Review-findings WIP limit",
+        "How many pull requests may be repairing review findings at once.",
+        group="capacity",
+    ),
+    Setting(
+        "FACTORY_WIP_REPAIR", 2, "CI-repair WIP limit",
+        "How many pull requests may be repairing red checks or merge conflicts at once.",
+        group="capacity",
+    ),
+    Setting(
         "FACTORY_ENTRY_CAP", 12, "Entry concurrency limit",
         "How many Entry sessions may run at once while OmniRoute is off.",
         group="capacity",

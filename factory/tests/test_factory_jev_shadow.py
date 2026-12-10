@@ -355,9 +355,15 @@ def test_capacity_prefers_real_issue_selection_over_completion_ranking() -> None
 def test_wip_saturation_ranks_completion_and_reports_waiting_issues() -> None:
     """No issue may be leased behind backpressure; the pass still does real work."""
     rows = [issue(12100 + index) for index in range(6)]
+    # Saturate total worker WIP without saturating the review lane: per-action
+    # budgets bound review and review-findings separately, so ranking still has
+    # a review action the fleet may start.
     owned = [
-        completion_pr(12150 + index, owner="factory:41")
-        for index in range(shadow.FACTORY_PR_WIP_LIMIT)
+        completion_pr(12150 + index, owner="factory:41", stage="factory:review")
+        for index in range(4)
+    ] + [
+        completion_pr(12155 + index, owner="factory:41", stage="factory:changes-requested")
+        for index in range(shadow.FACTORY_PR_WIP_LIMIT - 4)
     ]
     actions = [completion_pr(12160), completion_pr(12161)]
     prs = [*owned, *actions]

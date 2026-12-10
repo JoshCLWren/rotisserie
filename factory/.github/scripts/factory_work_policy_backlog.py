@@ -230,3 +230,62 @@ def factory_pr_wip_count(prs: Iterable[dict[str, Any]]) -> int:
         if owner not in (None, 'factory:unowned'):
             count += 1
     return count
+
+
+# Action classes the fleet demonstrably completes at very different rates.
+# Budgets count active leases per class instead of one global lease count.
+WIP_ACTION_CLASSES = ('implement', 'review', 'findings', 'repair')
+
+
+def action_class_for(labels: Iterable[str], *, conflicted: bool = False) -> str | None:
+    """The WIP action class of an issue or pull request, or None when it holds no budget.
+
+    ``factory:building`` is implementation; the completion stages reuse the
+    canonical completion action so the policy and the planner cannot drift.
+    """
+    current = stage_of(labels)
+    if current == 'factory:building':
+        return 'implement'
+    if current in (None, 'factory:ready'):
+        return None
+    return {
+        'review': 'review',
+        'review-findings': 'findings',
+        'ci-repair': 'repair',
+        'merge-conflict': 'repair',
+    }.get(completion_action_for(current, conflicted) or '')
+
+
+def action_wip_counts(
+    issues: Iterable[dict[str, Any]],
+    prs: Iterable[dict[str, Any]],
+) -> dict[str, int]:
+    """Active leases per action class, the unit each per-action budget limits.
+
+    Only actively owned, open, unblocked items count: an unowned PR waiting for
+    a reviewer or a loop-held PR consumes no worker, so it must not spend the
+    budget the fleet needs to start that action.
+    """
+    counts = dict.fromkeys(WIP_ACTION_CLASSES, 0)
+    for issue in issues:
+        if str(issue.get('state') or 'OPEN').upper() != 'OPEN' or issue.get('isDraft'):
+            continue
+        labels = set(labels_of(issue))
+        if labels & BLOCKED_LABELS or loop_held(issue) or item_is_unowned(labels):
+            continue
+        if action_class_for(labels) == 'implement':
+            counts['implement'] += 1
+    for pr in prs:
+        if str(pr.get('state') or 'OPEN').upper() != 'OPEN' or pr.get('isDraft'):
+            continue
+        if not is_factory_managed_pr(pr):
+            continue
+        labels = set(labels_of(pr))
+        if labels & BLOCKED_LABELS or 'factory:ready' in labels or loop_held(pr):
+            continue
+        if item_is_unowned(labels):
+            continue
+        action_class = action_class_for(labels, conflicted=pr_is_conflicted(pr))
+        if action_class is not None:
+            counts[action_class] += 1
+    return counts
