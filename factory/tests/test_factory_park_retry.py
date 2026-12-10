@@ -28,6 +28,18 @@ def env(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Monk
         yield db, repo
 
 
+def files(count: int = 10, lines: int = 100) -> list[dict[str, Any]]:
+    """A PR file list; the default is large enough to be a failed attempt."""
+    return [
+        {
+            "filename": f"frontend/src/file{index}.tsx",
+            "additions": lines // 2,
+            "deletions": lines // 2,
+        }
+        for index in range(count)
+    ]
+
+
 class Hub:
     def __init__(
         self,
@@ -35,18 +47,31 @@ class Hub:
         issue_labels: tuple[str, ...] = ("factory", "factory:unowned", "factory:review"),
         issue_comments: tuple[str, ...] = (),
         issue_body: str = "Normalize the key.",
+        issue_state: str = "open",
+        pr_files: list[dict[str, Any]] | None = None,
     ) -> None:
         self.repo = repo
         self.writes: list[tuple[str, tuple[str, ...], Any]] = []
         self.issue_labels = issue_labels
         self.issue_comments = issue_comments
         self.issue_body = issue_body
+        self.issue_state = issue_state
+        self.pr_files = files() if pr_files is None else pr_files
 
     def api(self, path: str, *args: str, payload: object | None = None) -> Any:
+        if not args and path == f"issues/{ISSUE}":
+            return {
+                "number": ISSUE,
+                "state": self.issue_state,
+                "body": self.issue_body,
+                "labels": [{"name": name} for name in self.issue_labels],
+            }
+        if not args and path.startswith("pulls/") and path.endswith("/files?per_page=100"):
+            return self.pr_files
         if not args:
             return {
                 "number": ISSUE,
-                "state": "open",
+                "state": self.issue_state,
                 "body": self.issue_body,
                 "labels": [{"name": name} for name in self.issue_labels],
             }
@@ -71,7 +96,7 @@ class Hub:
         return [path for path, _args, _payload in self.writes]
 
 
-def pull(*labels: str) -> dict[str, Any]:
+def pull(*labels: str, merge_state: str = "MERGEABLE") -> dict[str, Any]:
     names = ["factory", "factory:unowned", "factory:review", "factory:parked", *labels]
     return {
         "number": PR,
@@ -79,6 +104,7 @@ def pull(*labels: str) -> dict[str, Any]:
         "body": f"Closes #{ISSUE}",
         "html_url": f"https://github.com/o/r/pull/{PR}",
         "head": {"sha": HEAD, "ref": BRANCH},
+        "mergeStateStatus": merge_state,
         "labels": [{"name": name} for name in names],
     }
 
@@ -222,7 +248,7 @@ def test_one_sweep_closes_at_most_three_parks(env) -> None:
     pulls = [{**pull(), "number": n} for n in numbers]
     found = retry.resolve_long_parks(hub, heal.LedgerStore(repo), pulls, heal_budget())
     assert [p for p in hub.paths() if p.startswith("pulls/")] == ["pulls/12", "pulls/13", "pulls/14"]
-    assert {"pr": 15, "status": "would-close"} in found
+    assert {"pr": 15, "status": "would-failed"} in found
 
 
 @pytest.mark.parametrize(
@@ -239,3 +265,64 @@ def test_a_checkpoint_or_slice_pr_still_requeues_its_issue(env, branch: str, bod
     row = {**pull(), "body": body, "head": {"sha": HEAD, "ref": branch}}
     found = retry.resolve_long_parks(hub, heal.LedgerStore(repo), [row], heal_budget())
     assert found[0]["issue"] == ISSUE and found[0]["issue_status"] == "requeued"
+
+
+def test_a_closed_issue_closes_the_pr_as_superseded(env) -> None:
+    db, repo = env
+    park(db, repo, 0)
+    hub, found = sweep(repo, Hub(repo, issue_state="closed"))
+    assert found[0]["kind"] == rules.PARK_CLOSED and found[0]["issue_status"] == "closed"
+    text = str(written(hub, f"issues/{PR}/comments")["body"])
+    assert "superseded" in text and "already closed" in text
+
+
+def test_a_small_real_diff_releases_the_park_for_a_targeted_repair(env) -> None:
+    db, repo = env
+    park(db, repo, 0)
+    hub = Hub(repo, pr_files=files(2, 10))
+    found = retry.resolve_long_parks(
+        hub, heal.LedgerStore(repo), [pull(merge_state="CONFLICTING")], heal_budget()
+    )
+    assert found[0]["status"] == "salvaged" and found[0]["action"] == "merge-conflict"
+    assert f"pulls/{PR}" not in hub.paths()
+    labels = written(hub, f"issues/{PR}/labels")["labels"]
+    assert "factory:parked" not in labels and "factory:merge-conflict" in labels
+    assert retry.evidence(repo)["retries"][PR] == 1
+
+
+def test_a_second_park_after_salvage_closes_as_failed(env) -> None:
+    db, repo = env
+    park(db, repo, 0)
+    small = Hub(repo, pr_files=files(2, 10))
+    retry.resolve_long_parks(
+        small, heal.LedgerStore(repo), [pull(merge_state="CONFLICTING")], heal_budget()
+    )
+    heal.LedgerStore(repo).record(
+        [
+            heal.event(
+                kind=rules.LOOP_PARKED,
+                pr=PR,
+                head=HEAD,
+                ref="review-y",
+                text="4 of 4 worker runs changed nothing.",
+                stage="factory:review",
+            )
+        ]
+    )
+    hub = Hub(repo, pr_files=files(2, 10))
+    found = retry.resolve_long_parks(
+        hub, heal.LedgerStore(repo), [pull(merge_state="CONFLICTING")], heal_budget()
+    )
+    assert found[0]["kind"] == rules.PARK_CLOSED
+    assert f"pulls/{PR}" in hub.paths()
+
+
+def test_unreadable_issue_state_preserves_the_park(env) -> None:
+    db, repo = env
+    park(db, repo, 0)
+    hub = Hub(repo, issue_state="")
+    found = retry.resolve_long_parks(hub, heal.LedgerStore(repo), [pull()], heal_budget())
+    assert found == [
+        {"pr": PR, "status": "preserve", "reason": "linked issue state unreadable"}
+    ]
+    assert hub.writes == []
