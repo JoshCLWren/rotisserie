@@ -301,9 +301,14 @@ def test_abstained_report_never_reorders() -> None:
 
 def test_wip_saturation_still_allows_a_completion_decision() -> None:
     """Saturated worker WIP must not prevent ranking unowned completion work."""
+    # Total worker WIP is saturated, but the review lane still has room under
+    # its own budget, so ranking a review completion stays meaningful.
     leased = [
         pr(36000 + index, "factory:review", labels=["factory:12"])
-        for index in range(jev.FACTORY_PR_WIP_LIMIT)
+        for index in range(4)
+    ] + [
+        pr(36004 + index, "factory:changes-requested", labels=["factory:12"])
+        for index in range(jev.FACTORY_PR_WIP_LIMIT - 4)
     ]
     prs = [*leased, pr(36010, "factory:review"), pr(36011, "factory:ci", checks=FAILING)]
     ids = [action.action_id for action in jev.completion_actions([], prs)]

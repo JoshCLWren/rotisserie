@@ -62,13 +62,33 @@ SETTINGS: tuple[Setting, ...] = (
         maximum=99, group="capacity",
     ),
     Setting(
-        "FACTORY_PR_WIP_LIMIT", 8, "Open pull request limit",
-        "New issues are not started while this many factory pull requests are open.",
+        "FACTORY_PR_WIP_LIMIT", 12, "Open pull request limit",
+        "New issues are not started while this many factory pull requests hold a worker lease.",
         group="capacity",
     ),
     Setting(
         "FACTORY_REVIEW_BACKLOG_LIMIT", 6, "Review backlog limit",
         "New issues are not started while this many pull requests wait for review or repair.",
+        group="capacity",
+    ),
+    Setting(
+        "FACTORY_WIP_IMPLEMENT", 6, "Implementation WIP limit",
+        "How many issues may be under active implementation at once.",
+        group="capacity",
+    ),
+    Setting(
+        "FACTORY_WIP_REVIEW", 8, "Review WIP limit",
+        "How many pull requests may have a review lease at once.",
+        group="capacity",
+    ),
+    Setting(
+        "FACTORY_WIP_FINDINGS", 4, "Review-findings WIP limit",
+        "How many pull requests may be repairing review findings at once.",
+        group="capacity",
+    ),
+    Setting(
+        "FACTORY_WIP_REPAIR", 2, "CI-repair WIP limit",
+        "How many pull requests may be repairing red checks or merge conflicts at once.",
         group="capacity",
     ),
     Setting(
