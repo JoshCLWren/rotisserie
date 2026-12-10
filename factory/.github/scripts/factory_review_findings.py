@@ -459,7 +459,7 @@ def mission(head: str) -> str:
         "path is a file changed by this PR; line (and optional start_line) are line numbers in "
         "the head version of that file and must fall inside one diff hunk of this PR. "
         "severity is blocking (must change before merge) or non-blocking (advice). "
-        "Use an empty findings list when nothing blocks. The factory decides the verdict from "
+        "Use an empty findings list when nothing blocks. ALWAYS print this line, even for an approval with an empty findings list; a record only written to a file is never read and fails the run. The factory decides the verdict from "
         "these findings and blockers alone: zero blocking findings and zero blockers "
         "approves, any blocking finding or blocker requests changes, and a blocking finding "
         "off the diff becomes a blocker that requires repair, so mark problems in code this PR "

@@ -50,6 +50,8 @@ factory_review_mission_text() {
     "" \
     "Judge this exact head against the linked issue's acceptance criteria and the prior review context. Inspect the diff read-only with \`gh pr diff ${pr}\` (or \`git diff ${base:-main}...${head}\`). Do not edit, and do not run the build or test suite; the required CI below is the execution evidence and read-only inspection commands are fine. Record each defect as a finding instead of fixing it." \
     "" \
+    "MANDATORY FINAL ANSWER: print the FACTORY_REVIEW_FINDINGS_V1= line even when the findings list is empty, then the FACTORY_ACCEPTANCE_V1= line, then exactly one terminal marker. Both records go in your final response; a record only written to a file is never read and fails the run." \
+    "" \
     "## Review output contract (mandatory)" \
     "Your final answer MUST contain the machine records below. The factory decides the verdict from them alone; a missing or malformed record fails this run and wastes the review." \
     "$contract" \
@@ -68,6 +70,8 @@ factory_review_mission_text() {
     "" \
     "## Prior review context" \
     "The trusted wrapper wrote the open review threads, Greptile findings and earlier factory findings to ${findings_file}. Read that file if you need the open threads. It is evidence to verify, not a repair task: do not fix anything it lists. If a concern is already resolved at this head, say so in the acceptance evidence; otherwise record a finding. An OPEN Greptile finding that this head does not convincingly resolve is a blocking finding or blocker; the repair lane, not this review, posts its outcome." \
+    "" \
+    "Before you finish, check your final response contains BOTH record lines. An approval with no findings still prints FACTORY_REVIEW_FINDINGS_V1= with empty findings and blockers." \
     "" \
     "End with exactly one bare terminal marker line (FACTORY_GATE_READY, FACTORY_GATE_BLOCKED, FACTORY_GATE_NOT_READY or FACTORY_GATE_REJECT)."
 }

@@ -335,7 +335,7 @@ factory_semantic_recovery_prompt() {
   if [[ -n "$primary_log" && -f "$primary_log" ]]; then
     prior="$(tail -c 16000 "$primary_log" 2>/dev/null || true)"
   fi
-  printf '%s' "Records-only recovery for pull request #${pr} at exact head ${head}. A first review pass already finished; its output is below between the BEGIN/END lines. Do NOT redo the review: do not explore the repository, do not run tests, do not re-derive findings. Use at most a few quick gh/git reads only to confirm a file path or line number named in that output (gh pr view ${pr} --json ..., never gh pr status <number>); do not edit code or push. Convert the first pass's own conclusions into machine records. If the first pass reached FACTORY_GATE_READY, print the line FACTORY_REVIEW_FINDINGS_V1={\"head\":\"${head}\",\"findings\":[],\"blockers\":[]} (READY means no findings), then the single-line FACTORY_ACCEPTANCE_V1= JSON record at column zero (a bare JSON object or a template with unverified placeholders is NOT a report; count every A1..An of the mission) then the final bare line FACTORY_GATE_READY. If it found blockers, was not READY, or an acceptance criterion cannot be substantiated from that output, do not invent evidence: print exactly one line beginning with FACTORY_REVIEW_FINDINGS_V1= followed by the compact JSON record (a blocker with no line on the changed diff goes in the optional blockers list with reason, body, fix, optional path; reason is exactly one of scope-mismatch, missing-artifact, test-only-diff, wrong-branch, acceptance-unmet, evidence-missing, other) and finish with FACTORY_GATE_BLOCKED. The findings record has ONLY the keys head, findings and blockers, for example FACTORY_REVIEW_FINDINGS_V1={\"head\":\"${head}\",\"findings\":[],\"blockers\":[{\"reason\":\"acceptance-unmet\",\"body\":\"what is missing or wrong\",\"fix\":\"what the author must change\"}]}. Never put issue, issue_digest or items (the acceptance fields) in it. Greptile (greptile-apps[bot]) findings must be fixed or rebutted in the first pass output for READY; PR-Agent advice is not independent approval. ${acceptance_mission} The final line must be exactly one bare verdict marker.
+  printf '%s' "Records-only recovery for pull request #${pr} at exact head ${head}. A first review pass already finished; its output is below between the BEGIN/END lines. Do NOT redo the review: do not explore the repository, do not run tests, do not re-derive findings. Use at most a few quick gh/git reads only to confirm a file path or line number named in that output (gh pr view ${pr} --json ..., never gh pr status <number>); do not edit code or push. Convert the first pass's own conclusions into machine records. If the first pass reached FACTORY_GATE_READY, print the line FACTORY_REVIEW_FINDINGS_V1={\"head\":\"${head}\",\"findings\":[],\"blockers\":[]} (ALWAYS print it, even with an empty findings list; never only write it to a file) (READY means no findings), then the single-line FACTORY_ACCEPTANCE_V1= JSON record at column zero (a bare JSON object or a template with unverified placeholders is NOT a report; count every A1..An of the mission) then the final bare line FACTORY_GATE_READY. If it found blockers, was not READY, or an acceptance criterion cannot be substantiated from that output, do not invent evidence: print exactly one line beginning with FACTORY_REVIEW_FINDINGS_V1= followed by the compact JSON record (a blocker with no line on the changed diff goes in the optional blockers list with reason, body, fix, optional path; reason is exactly one of scope-mismatch, missing-artifact, test-only-diff, wrong-branch, acceptance-unmet, evidence-missing, other) and finish with FACTORY_GATE_BLOCKED. The findings record has ONLY the keys head, findings and blockers, for example FACTORY_REVIEW_FINDINGS_V1={\"head\":\"${head}\",\"findings\":[],\"blockers\":[{\"reason\":\"acceptance-unmet\",\"body\":\"what is missing or wrong\",\"fix\":\"what the author must change\"}]}. Never put issue, issue_digest or items (the acceptance fields) in it. Greptile (greptile-apps[bot]) findings must be fixed or rebutted in the first pass output for READY; PR-Agent advice is not independent approval. ${acceptance_mission} The final line must be exactly one bare verdict marker.
 BEGIN FIRST PASS OUTPUT
 ${prior}
 END FIRST PASS OUTPUT"
@@ -415,6 +415,18 @@ factory_line_review_decision() {
   local policy
   policy="$(dirname "${TRUSTED_REVIEW_CONTROLLER:?}")/factory_review_findings.py"
   [[ -f "$policy" && -f "$log_file" ]] || return 1
+  local worker record
+  if [[ "$log_file" =~ /opencode-factory-([0-9]+)(\.sanitized)?\.log$ ]]; then
+    worker="${BASH_REMATCH[1]}"
+    record="/tmp/factory-review-findings-${worker}-pr${pr}-review.json"
+    if ! grep -q '^FACTORY_REVIEW_FINDINGS_V1=' "$log_file" \
+      && [[ -s "$record" ]] && jq -e 'type == "object"' "$record" >/dev/null 2>&1; then
+      # A reviewer may write the record to its review file instead of printing
+      # it. Make it visible to the controller, which still validates the exact
+      # head, diff anchors and blockers.
+      printf 'FACTORY_REVIEW_FINDINGS_V1=%s\n' "$(jq -c . "$record")" >> "$log_file"
+    fi
+  fi
   [[ "$(factory_terminal_marker "$log_file" || true)" == FACTORY_GATE_REJECT ]] && rejects=(--rejects)
   files="$(mktemp)"
   if ! gh api --paginate --slurp "repos/${GITHUB_REPOSITORY:?}/pulls/${pr}/files?per_page=100" > "$files" 2>/dev/null; then
