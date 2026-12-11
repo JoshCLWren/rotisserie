@@ -35,6 +35,7 @@ from factory_discovery import canonical_target, discover, update_labels
 from factory_state_ledger import acquire_lease, forced_refusal, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
+import factory_claim_label_write as claim_labels
 import factory_attempt_history_store
 import factory_lease_owners
 import factory_state_ledger
@@ -77,14 +78,7 @@ __all__ = ["linked_issue_from_branch", "plan_distinct_assignments", "signal_comp
 
 def run_gh(args: list[str], *, input_json: object | None = None, check: bool = True) -> str:
     """Run a bounded GitHub CLI command and return stdout."""
-    command, stdin = ['gh', *args], None if input_json is None else json.dumps(input_json)
-    try:
-        proc = factory_crash.gh_with_retry(command, lambda: subprocess.run(command, input=stdin, text=True, capture_output=True, check=False, timeout=GH_TIMEOUT_SECONDS), stdin=stdin)
-    except subprocess.TimeoutExpired as exc:
-        raise factory_crash.GitHubCallError(f"{' '.join(command)} timed out") from exc
-    if check and proc.returncode:
-        raise factory_crash.GitHubCallError(f"{' '.join(command)} failed ({proc.returncode}): {proc.stderr.strip()}")
-    return proc.stdout
+    return claim_labels.run(args, input_json, check, GH_TIMEOUT_SECONDS)
 
 
 def gh_json(args: list[str], *, input_json: object | None = None) -> object | None:
@@ -246,28 +240,12 @@ def replace_factory_labels(
             file=sys.stderr,
         )
         return False
+    if claim_labels.claim_unavailable(REPO, number, owner, target):
+        return False
     current = [label['name'] for label in target.get('labels', [])]
-    # Normalize state based on global policy
-    from factory_work_policy import normalize_target_state
-    norm_owner, norm_stage = normalize_target_state(set(current), owner)
-    # Use requested stage if provided, otherwise use normalized stage.
-    # Normalized owner/stage enforce invariants (e.g. done removes transient
-    # labels; unowned removes building; blocked unowned gets factory:blocked).
-    final_stage = stage if stage is not None else norm_stage
-    final_owner = norm_owner
-
-    # Remove all existing owner labels (including factory:unowned) and stage labels
-    # factory:available is only ever re-derived by the label doctor (#191).
-    labels = [label for label in current if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label not in ('factory', 'factory:available')]
-    labels.extend(['factory', final_owner])
-    if final_stage:
-        labels.append(final_stage)
-    # Enforce ralph-status invariant: in-progress without real owner -> pending
-    if 'ralph-status:in-progress' in current and final_owner == 'factory:unowned':
-        labels = [label for label in labels if label != 'ralph-status:in-progress']
-        labels.append('ralph-status:pending')
-    run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': sorted(set(labels))})
-    target['labels'] = [{'name': name} for name in sorted(set(labels))]
+    labels = claim_labels.replacement(current, owner, stage)
+    run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': labels})
+    target['labels'] = [{'name': name} for name in labels]
     refresh_discovery_after_label_change(number, target)
     return True
 
@@ -633,10 +611,28 @@ def assign_candidate(
             else:
                 stage = None
                 kind = 'issue'
-            replace_factory_labels(number, owner, stage)
-            if not target_owned_by(number, owner):
-                release_verified_claims(claimed)
-                return False
+            try:
+                if claim_labels.write(REPO, number, owner, stage, replace_factory_labels) is False:
+                    release_verified_claims(claimed)
+                    return False
+            except claim_labels.UncertainClaimPut as exc:
+                outcome = claim_labels.readback(exc, number, owner, target_json, lambda: bool(claim_token) and
+                    worker_claim(REPO, worker, active_only=True) == (claim_token, sorted(set(numbers))))
+                print(f'[factory-controller] claim label acknowledgement lost for #{number}: {outcome}', file=sys.stderr)
+                if outcome != 'applied':
+                    if outcome == 'absent' and not claimed:
+                        release_verified_claims([])
+                    # Unknown ownership or a partially projected pair: keep the bounded
+                    # lease for reconciliation. No cleanup write, model handoff or replay.
+                    return trace.skip(candidate.number, f'claim labels #{number}: {outcome}; no handoff')
+                refresh_discovery_after_label_change(number, {
+                    'labels': [{'name': name} for name in sorted(exc.expected)],
+                    **({'pull_request': True} if candidate.kind == 'pr' and number == candidate.number else {}),
+                })
+            else:
+                if not target_owned_by(number, owner):
+                    release_verified_claims(claimed)
+                    return False
             try:
                 selected_pr = candidate.kind == 'pr' and number == candidate.number
                 lease_kwargs: dict[str, str] = {}
