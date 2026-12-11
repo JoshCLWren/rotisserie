@@ -29,7 +29,7 @@ SOURCE_SUFFIXES = (
     ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg",
 )
 TYPE_LINE = re.compile(
-    r"(?im)^[ \t]*(?:[-+*][ \t]+)?(?:\*\*)?(?:issue|deliverable|work)[ \t]+type"
+    r"(?i)^(?:[-+*][ \t]+)?(?:\*\*)?(?:issue|deliverable|work)[ \t]+type"
     r"(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(?:\*\*)?"
     r"(docs-only|documentation-only|documentation|planning|prd|test-only)(?:\*\*)?[ \t]*$"
 )
@@ -37,23 +37,25 @@ UNPARSED = "__UNPARSED_SOURCE__"
 PATCH_HEADER = re.compile(r"^diff --git a/(.+) b/(.+)$")
 
 def is_implementation_issue(issue_body: str | None) -> bool:
-    """Classify using a structured declaration, not arbitrary issue prose.
-
-    Args:
-        issue_body: Authoritative linked issue description.
-
-    Returns:
-        True by default, or False for an explicitly typed non-code ticket.
-    """
-    return TYPE_LINE.search(issue_body or "") is None
+    """Only standalone work-type declarations outside Markdown code are authority."""
+    fence = ""
+    for line in (issue_body or "").splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            delimiter, suffix = marker.groups()
+            if fence and delimiter.startswith(fence) and not suffix.strip():
+                fence = ""
+            elif not fence and (delimiter[0] == "~" or "`" not in suffix):
+                fence = delimiter
+        elif not fence and TYPE_LINE.fullmatch(line):
+            return False
+    return True
 
 def _is_docs_path(path: str) -> bool:
-    """Whether the file can only serve as documentation."""
     normalized = path.lower().strip()
     return normalized.startswith("docs/") or normalized.endswith(DOC_SUFFIXES)
 
 def _is_test_path(path: str) -> bool:
-    """Whether a file contains tests rather than deliverable production code."""
     normalized = path.lower()
     name = normalized.rsplit("/", 1)[-1]
     return (
@@ -64,7 +66,7 @@ def _is_test_path(path: str) -> bool:
     )
 
 def substantive_changed_files(changed_files: Iterable[str], named: Iterable[str] = ()) -> list[str]:
-    """Candidate behavioral source files: no tests, and docs only when a split child ``named`` them."""
+    """Candidate source files; only named split children can opt in docs paths."""
     named = tuple(named)
     return [
         path for path in changed_files
@@ -187,9 +189,7 @@ def _syntax_node(node: Node, source: bytes) -> object:
         if signature is not None:
             children.append((node.field_name_for_child(index), signature))
     if node.type == "arrow_function":
-        # TypeScript's recovery grammar accepts an invalid newline after async.
-        # Native node boundaries still identify the exact restricted gap,
-        # including generic parameters and nested return annotations.
+        # Detect the restricted async newline that TypeScript recovery accepts.
         for index, child in enumerate(node.children[:-1]):
             if child.type == "async":
                 following = next(

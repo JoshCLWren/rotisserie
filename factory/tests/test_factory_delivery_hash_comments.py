@@ -39,3 +39,20 @@ def test_make_variable_and_toml_hash_comments_without_spaces_still_do_not_count(
         assert not delivery.pr_delivers_implementation(
             "Fix settings", [path], patch(path, [line + "#old"], [line + "#new"]),
         )[0]
+
+
+@pytest.mark.parametrize("body", [
+    "```markdown\n- **Issue type:** docs-only\n```",
+    "~~~markdown\nIssue type: docs-only\n~~~",
+    "  ````\n```\nIssue type: docs-only\n````",
+    "```\n``` extra\nIssue type: docs-only",
+    "    **Issue type**: docs-only",
+    "\t- **Issue type:** docs-only",
+])
+def test_code_examples_cannot_select_a_nonimplementation_type(body):
+    assert delivery.is_implementation_issue(body)
+    assert not delivery.is_implementation_issue("Work type: docs-only\n\n" + body)
+
+
+def test_declaration_after_closing_fence_is_still_authoritative():
+    assert not delivery.is_implementation_issue("~~~\nexample\n~~~~\n\n- **Issue type:** docs-only")
