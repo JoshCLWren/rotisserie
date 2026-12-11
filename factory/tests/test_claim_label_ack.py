@@ -27,7 +27,9 @@ def controller():
 
 
 @pytest.fixture
-def scenario(controller, monkeypatch, tmp_path):
+def scenario(controller, monkeypatch, tmp_path, request):
+    controller.trace.reset()
+    request.addfinalizer(controller.trace.reset)
     with support.bound("file", tmp_path / "state.sqlite", monkeypatch) as (_db, repo):
         worker = support.uncapped_workers(1)[0]
         owner = f"factory:{worker}"
