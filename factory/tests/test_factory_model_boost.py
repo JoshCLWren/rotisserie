@@ -184,3 +184,43 @@ def test_active_matches_the_shown_and_bare_model_id() -> None:
     }
     assert boost.is_boosted("opencode-free", "subq-savant-1.4-free", NOW, env)
     assert boost.is_boosted("opencode-free", "opencode-go/subq-savant-1.4-free", NOW, env)
+
+
+
+def test_jev_chooses_only_among_a_boosted_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A boost is a directive: Jev sees it and chooses only among its workers."""
+    import factory_jev_shadow as shadow
+    from factory_worker_slots import worker_id
+
+    nvidia = worker_id("nvidia", 0)
+    opencode = worker_id("opencode-free", 0)
+    monkeypatch.setenv(
+        boost.BOOSTS_VAR,
+        json.dumps([{"source": "opencode-free", "model": "subq-savant-1.4-free"}]),
+    )
+    seen: dict[str, object] = {}
+
+    def choose(payload: dict, _key: str) -> dict:
+        seen["criteria"] = set(payload["questions"]["next_action"]["criteria"])
+        seen["evidence"] = payload["state"]["workers"]
+        choice = next(iter(seen["criteria"]))
+        return {
+            "model": shadow.MODEL,
+            "answers": {
+                "next_action": {
+                    "type": "choice",
+                    "choice": choice,
+                    "confidence": 0.9,
+                    "probabilities": {choice: 1.0},
+                }
+            },
+        }
+
+    ordered, report = shadow.choose_worker_order(
+        [nvidia, opencode], {"workers": []}, "key", client=choose
+    )
+    assert report["status"] == "chosen"
+    assert ordered[0] == opencode
+    assert seen["criteria"] == {opencode}
+    assert seen["evidence"][nvidia]["boosted"] is False
+    assert seen["evidence"][opencode]["boosted"] is True

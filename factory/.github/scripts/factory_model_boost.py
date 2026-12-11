@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -166,3 +166,44 @@ def is_boosted(
     env: Mapping[str, str] | None = None,
 ) -> bool:
     return (source, model) in active(now_epoch, env)
+
+
+def worker_evidence(
+    window: Sequence[str], health: Mapping[str, object]
+) -> tuple[dict[str, dict[str, object]], list[str]]:
+    """Jev's per-worker evidence with the boost flag, and the boosted options.
+
+    A boost is an operator directive: while a boosted worker is in the window,
+    Jev chooses only among that source's workers. Its confidence gate still
+    applies, and without a boost the whole window is returned unchanged.
+    """
+    from factory_worker_slots import resolve
+
+    boosted = {source for (source, _model) in active()}
+    roster: dict[str, str] = {}
+    for worker in window:
+        try:
+            roster[worker] = resolve(worker).source
+        except ValueError:
+            roster[worker] = "unknown"
+    metrics: dict[str, list[Mapping[str, object]]] = {}
+    rows = health.get("workers")
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, Mapping) and str(row.get("worker")) in window:
+                metrics.setdefault(str(row["worker"]), []).append(row)
+    evidence: dict[str, dict[str, object]] = {}
+    for worker in window:
+        found = metrics.get(worker, [])
+        evidence[worker] = {
+            "source": roster[worker],
+            # Model identity is observed from execution records, never a pin.
+            "model": next((str(row.get("model")) for row in found if row.get("model")), ""),
+            "attempts": sum(int(row.get("attempts") or 0) for row in found),
+            "productive": sum(int(row.get("productive") or 0) for row in found),
+            "completed": sum(int(row.get("completed") or 0) for row in found),
+            "failures": sum(int(row.get("failures") or 0) for row in found),
+            "boosted": roster[worker] in boosted,
+        }
+    options = [worker for worker in window if roster[worker] in boosted]
+    return evidence, options or list(window)

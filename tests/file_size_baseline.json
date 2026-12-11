@@ -11,7 +11,7 @@
   "factory/.github/scripts/factory_completion_controller.py": 642,
   "factory/.github/scripts/factory_fork_control.py": 641,
   "factory/.github/scripts/factory_implementation_delivery.py": 523,
-  "factory/.github/scripts/factory_jev_shadow.py": 960,
+  "factory/.github/scripts/factory_jev_shadow.py": 939,
   "factory/.github/scripts/factory_review_policy.py": 1144,
   "factory/.github/scripts/factory_rotisserie_adopter.py": 623,
   "factory/.github/scripts/free-model-factory-worker-primitives.sh": 1254,
