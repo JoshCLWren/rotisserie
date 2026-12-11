@@ -27,6 +27,17 @@ cooldowns join release events to this original claim identity. Legacy releases
 without exact assignment evidence remain historical records but cannot suppress
 a current head. This does not change provider or worker backoff.
 
+The dispatcher sends a claim's complete GitHub label set only once. Replaying
+it after an uncertain response could erase a concurrent owner's labels. If
+the acknowledgement is lost, only a live read of the exact target with the
+intended label set, no hold, and the original active UUID covering the full
+target set permits handoff. A negative read after the CLI's JSON parse error
+can release an otherwise untouched claim. A timeout, unreadable result,
+changed scope, or partly projected pair retains its bounded lease for
+reconciliation; no model is launched from that uncertainty. Permission
+errors still fail loudly. Ordinary reads and unrelated writes keep their
+existing retry policy.
+
 Cleanup receives the original claim UUID. A stale completion cannot discover
 and release a newer UUID; an unfenced old cleanup fails closed. Input-driven
 workers never perform broad startup/EXIT ownership scans. Explicit publication
