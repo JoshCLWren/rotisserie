@@ -48,6 +48,7 @@ class GitHub:
         stamp = "2026-01-01T00:00:00Z"
         self.review = {"user": {"login": "github-actions[bot]"}, "created_at": stamp, "updated_at": stamp,
                        "body": policy.review_marker(pr=PR, head=pr_head, reviewer="31", producer="17", verdict="approve")}
+        self.pr_comments = [self.review]
         self.row = {"number": ISSUE, "state": "open", "body": body(),
                     "labels": [{"name": n} for n in ("factory", f"factory:{worker}", "factory:building")]}
         self.comments: list[dict] = []
@@ -72,7 +73,8 @@ class GitHub:
                     "head": {"sha": self.pr_head, "ref": "factory/17-5955-existing"},
                     "base": {"ref": "main", "repo": {"full_name": self.repo}}}
         if path.startswith(f"issues/{PR}/comments"):
-            return [[self.review]]
+            page = int(path.split("&page=")[1])
+            return self.pr_comments[(page - 1) * 100:page * 100]
         if path == f"commits/{self.pr_head}":
             return {"sha": self.pr_head, "parents": [{"sha": git("rev-parse", self.pr_head + "^")}],
                     "commit": {"message": git("log", "-1", "--format=%B", self.pr_head)}}
@@ -337,3 +339,35 @@ def test_review_that_predates_merge_but_was_edited_afterwards_cannot_authorize(e
     host.review["updated_at"] = "2026-02-01T00:00:00Z"
     assert execute(env, assign(env))["status"] == "capability-blocked"
     assert dependent_blocked(host) and host.close_calls == 0
+
+
+@pytest.mark.parametrize(("attestation", "verified"), [
+    ("before-repair", False), ("other-approver", False), ("current-approver", True),
+])
+def test_review_model_attestation_must_survive_repair_and_match_the_approver(env, attestation, verified):
+    _, _, host, _ = env
+
+    def semantic(reviewer, verdict):
+        return policy.review_marker(pr=PR, head=host.pr_head, reviewer=reviewer,
+                                    producer="17", verdict=verdict)
+
+    def runtime(reviewer):
+        return policy.reviewer_model_marker(pr=PR, head=host.pr_head,
+                                            reviewer_model="provider-alt-model", reviewer_agent=reviewer)
+
+    author = policy.agent_model_author_marker(pr=PR, head=host.pr_head, model="provider-author-model", agent="17")
+    bodies = [author, semantic("31", "approve"), runtime("31"), semantic("40", "repair"),
+              semantic("32", "approve")]
+    if attestation != "before-repair":
+        bodies += [runtime("32" if verified else "31")]
+    host.pr_comments = [host.review | {"body": body} for body in bodies]
+    result = execute(env, assign(env))
+    assert result["status"] == ("verified" if verified else "unverified")
+    assert host.close_calls == int(verified)
+
+
+def test_incomplete_prior_review_history_blocks_verification(env):
+    _, _, host, _ = env
+    host.pr_comments *= 1001
+    assert execute(env, assign(env))["status"] == "capability-blocked"
+    assert host.close_calls == 0

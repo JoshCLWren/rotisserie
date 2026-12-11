@@ -182,11 +182,12 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
     stamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
     if not isinstance(when, str) or not stamp.fullmatch(when):
         return False
-    pages = api(f"issues/{pr}/comments?per_page=100", "--paginate", "--slurp")
-    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
-        raise ContractError("prior review history unavailable")
     rows = []
-    for page in pages:
+    # Do not download an unbounded PR history or accept a partial history.
+    for page_number in range(1, 11):
+        page = api(f"issues/{pr}/comments?per_page=100&page={page_number}")
+        if not isinstance(page, list) or len(page) > 100:
+            raise ContractError("prior review history unavailable")
         for comment in page:
             if not isinstance(comment, dict):
                 raise ContractError("invalid prior review history")
@@ -200,17 +201,25 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
             if not created <= updated <= when:
                 raise ContractError("pre-merge review history was edited or is inconsistent")
             rows.append(comment)
+        if len(page) < 100:
+            break
+    else:
+        raise ContractError("prior review history exceeds verification limit")
     trusted, models = policy.trusted_comment_bodies(rows), policy.controller_comment_bodies(rows)
     # Review order matters. A newer exact-head repair/terminal verdict invalidates
     # earlier approvals. Do not treat a later edit as historical authorization.
     approvers = set()
-    for body in trusted:
+    reset = 0
+    for index, comment in enumerate(rows, start=1):
+        bodies = policy.trusted_comment_bodies([comment])
+        body = bodies[0].strip() if bodies else ""
         marker = policy.parse_review_marker(body.splitlines()[0]) if body else None
         if marker and int(marker["pr"]) == pr and marker["head"] == head:
             if marker["verdict"] == "approve":
                 approvers.add(marker["reviewer"])
             else:
                 approvers.clear()
+                reset = index
     if not approvers:
         return False
     producer = policy.producer_worker_from_pr(branch=str(row["head"].get("ref") or ""), body=row.get("body") or "")
@@ -218,7 +227,14 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
     found = exclusion.resolve(api, pr=pr, head=head, base_branch="main", comments=models)
     if found.source in exclusion.FAIL_CLOSED:
         return False
-    gate = policy.evaluate_review_eligibility(models, pr=pr, head=head, approvers=approvers, excluded=found.excluded)
+    surviving_models = policy.controller_comment_bodies(rows[reset:])
+    gate = policy.evaluate_review_eligibility(
+        surviving_models, pr=pr, head=head, approvers=approvers, excluded=found.excluded)
+    if found.excluded:
+        # A surviving semantic approval and its eligible runtime model must
+        # name the same approver. Unrelated attestations cannot clear it.
+        cleared = set(gate.cleared_agents)
+        approvers = {reviewer for reviewer in approvers if policy.marker_model_token(reviewer) in cleared}
     return gate.eligible and policy.head_has_authorized_approval(
         approvers=approvers, contributors=contributors, model_cleared=gate.cleared_agents)
 
