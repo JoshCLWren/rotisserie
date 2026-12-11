@@ -228,7 +228,7 @@ def _report(scope: dict[str, Any], detail: dict[str, Any]) -> str:
              f"Issue body digest: `{scope['issue_digest']}`."]
     prior = detail.get("prior_delivery")
     if prior:
-        lines.append(f"Prior delivery: PR #{prior['pr']}, merge `{prior['merge_revision']}`; "
+        lines.append(f"Prior delivery: PR #{prior['pr']}, reviewed head `{prior.get('reviewed_head', '')}`, merge `{prior['merge_revision']}`; "
                      f"ancestor of verified revision: {prior['ancestor']}.")
     for item in detail["observations"]:
         lines.append(f"- {item['criterion']}: {item['result']} ({item['environment']}): {item['evidence']}")

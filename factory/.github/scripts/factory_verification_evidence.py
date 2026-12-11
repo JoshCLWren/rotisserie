@@ -63,6 +63,7 @@ class PriorDelivery:
     verified_revision: str
     merged: bool
     ancestor: bool
+    reviewed_head: str
 
 
 @dataclass(frozen=True)
@@ -129,9 +130,10 @@ def decide(
         prior_delivery.repo != context.repo or prior_delivery.pr <= 0
         or not _SHA.fullmatch(prior_delivery.merge_revision)
         or prior_delivery.verified_revision != context.revision
+        or not _SHA.fullmatch(prior_delivery.reviewed_head)
         or not prior_delivery.merged or not prior_delivery.ancestor
     ):
-        return refuse("prior delivery is not a verified ancestor of the current revision")
+        return refuse("prior delivery lacks an authorized reviewed head or verified merge ancestry")
     try:
         rubric = verification_criteria(context.body)
     except ValueError:

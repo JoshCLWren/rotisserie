@@ -14,6 +14,8 @@ import subprocess
 from collections.abc import Mapping
 from typing import Any
 
+import factory_review_exclusion as exclusion
+import factory_review_policy as policy
 from factory_verification_evidence import (
     Observation, PriorDelivery, VerificationContext, verification_criteria,
 )
@@ -174,6 +176,75 @@ def ci_check(api: Any, repo: str, item: dict[str, Any], head: str) -> tuple[str,
     return status, "ci", f"Actions run {run['id']} job {job.get('id')} ({item['job']}): {conclusion}"
 
 
+def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
+    """Replay trusted, pre-merge exact-head review evidence, never today's PR labels."""
+    when = row.get("merged_at")
+    stamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+    if not isinstance(when, str) or not stamp.fullmatch(when):
+        return False
+    rows = []
+    # Do not download an unbounded PR history or accept a partial history.
+    for page_number in range(1, 11):
+        page = api(f"issues/{pr}/comments?per_page=100&page={page_number}")
+        if not isinstance(page, list) or len(page) > 100:
+            raise ContractError("prior review history unavailable")
+        for comment in page:
+            if not isinstance(comment, dict):
+                raise ContractError("invalid prior review history")
+            if not policy.trusted_comment_bodies([comment]):
+                continue
+            created, updated = comment.get("created_at"), comment.get("updated_at")
+            if not all(isinstance(v, str) and stamp.fullmatch(v) for v in (created, updated)):
+                raise ContractError("prior review timestamp unavailable")
+            if created > when:
+                continue
+            if not created <= updated <= when:
+                raise ContractError("pre-merge review history was edited or is inconsistent")
+            rows.append(comment)
+        if len(page) < 100:
+            break
+    else:
+        raise ContractError("prior review history exceeds verification limit")
+    trusted, models = policy.trusted_comment_bodies(rows), policy.controller_comment_bodies(rows)
+    # Review order matters. A newer exact-head repair/terminal verdict invalidates
+    # earlier approvals. Do not treat a later edit as historical authorization.
+    approvers = set()
+    producers = set()
+    reset = 0
+    for index, comment in enumerate(rows, start=1):
+        bodies = policy.controller_comment_bodies([comment])
+        body = bodies[0].strip() if bodies else ""
+        marker = policy.parse_review_marker(body.splitlines()[0]) if body else None
+        if marker and int(marker["pr"]) == pr and marker["head"] == head:
+            if marker["producer"] != "unknown":
+                producers.add(marker["producer"])
+            if marker["verdict"] == "approve":
+                if marker["producer"] != "unknown":
+                    approvers.add(marker["reviewer"])
+            else:
+                approvers.clear()
+                reset = index
+    if not approvers or len(producers) != 1:
+        return False
+    # Read producer identity from the trusted historical attestation, not
+    # mutable PR prose or a branch name that may be an opaque checkpoint.
+    producer = next(iter(producers))
+    contributors, _ = policy.head_contributor_provenance(trusted, pr=pr, head=head, producer=producer)
+    found = exclusion.resolve(api, pr=pr, head=head, base_branch="main", comments=models)
+    if found.source in exclusion.FAIL_CLOSED:
+        return False
+    surviving_models = policy.controller_comment_bodies(rows[reset:])
+    gate = policy.evaluate_review_eligibility(
+        surviving_models, pr=pr, head=head, approvers=approvers, excluded=found.excluded)
+    if found.excluded:
+        # A surviving semantic approval and its eligible runtime model must
+        # name the same approver. Unrelated attestations cannot clear it.
+        cleared = set(gate.cleared_agents)
+        approvers = {reviewer for reviewer in approvers if policy.marker_model_token(reviewer) in cleared}
+    return gate.eligible and policy.head_has_authorized_approval(
+        approvers=approvers, contributors=contributors, model_cleared=gate.cleared_agents)
+
+
 def previous(api: Any, context: VerificationContext, pr: int) -> PriorDelivery:
     """Read actual merged PR and compare merge commit to exact verification revision."""
     row = api(f"pulls/{pr}")
@@ -181,6 +252,8 @@ def previous(api: Any, context: VerificationContext, pr: int) -> PriorDelivery:
     merged = (row.get("number") == pr and row.get("merged") is True
               and (row.get("base") or {}).get("ref") == "main"
               and ((row.get("base") or {}).get("repo") or {}).get("full_name") == context.repo)
+    head = str((row.get("head") or {}).get("sha") or "")
+    reviewed = bool(merged and SHA.fullmatch(head) and _authorized_head(api, row, pr, head))
     ancestor = False
     if merged and SHA.fullmatch(merge):
         comparison = api(f"compare/{merge}...{context.revision}")
@@ -188,7 +261,7 @@ def previous(api: Any, context: VerificationContext, pr: int) -> PriorDelivery:
             comparison.get("status") in {"ahead", "identical"}
             and (comparison.get("merge_base_commit") or {}).get("sha") == merge
         )
-    return PriorDelivery(context.repo, pr, merge, context.revision, merged, ancestor)
+    return PriorDelivery(context.repo, pr, merge, context.revision, merged, ancestor, head if reviewed else "")
 
 
 def observe(api: Any, context: VerificationContext, contract: dict[str, Any]) -> list[Observation]:
