@@ -194,7 +194,7 @@ run_agent() {
     mission+=" This is a same-lease fast-check repair, not a fresh review. The prior unpushed edits are still in this worktree. Read the local trusted fast-check log at ${FACTORY_FAST_CHECK_FEEDBACK_FILE}, correct the concrete failures while retaining valid changes, and run focused validation. The wrapper will independently rerun scope and pre-push checks. Do not commit or push."
   fi
 
-  prompt="Read AGENTS.md first and follow its instructions, including any policy documents it names. Follow this repository's factory policy.  $(factory_lane_instruction "${ASSIGNED_PR_STAGE:-}") Do not commit or push; a trusted wrapper owns persistence and lifecycle. Do not merge or close the assigned pull request; the trusted wrapper and review controller own the final lifecycle transition after your terminal verdict. Do not switch models, providers, or routes. A provider failure is a result for this lane, not permission to fall back to another paid or unrequested route. Do not enable auto-merge, push main, touch production databases, or alter automation schedules. Run context: Worker: ${WORKER_ID}; source: ${SOURCE}; model: ${MODEL}; runtime: ${RUNTIME_MODEL}; target: ${target}. ${mission}"
+  prompt="Read AGENTS.md first and follow its instructions, including any policy documents it names. Follow this repository's factory policy.  $(factory_lane_instruction "${ASSIGNED_PR_STAGE:-}") Do not commit or push; a trusted wrapper owns persistence and lifecycle. Do not merge or close the assigned pull request; the trusted wrapper and review controller own the final lifecycle transition after your terminal verdict. Do not switch models, providers, or routes. A provider failure is a result for this lane, not permission to fall back to another paid or unrequested route. Do not enable auto-merge, push main, touch production databases, or alter automation schedules. Run context: Worker: ${WORKER_ID}; source: ${SOURCE}; model: ${MODEL}; runtime: ${RUNTIME_MODEL}; target: ${target}. ${mission}${FACTORY_CI_REPAIR_MISSION:+ ${FACTORY_CI_REPAIR_MISSION}}"
 
   bash "$TRUSTED_KILO_HELPER" \
     "$timeout_seconds" \
@@ -438,7 +438,7 @@ NUMBER=''
 BRANCH=''
 ASSIGNED_PR_STAGE=''
 JEV_ACTION=''
-JEV_ACTION_HEAD=''
+JEV_ACTION_HEAD=''; FACTORY_CI_REPAIR_MISSION=''
 
 set +e
 select_controller_assignment
@@ -487,7 +487,7 @@ if [[ "${FACTORY_FORK_STATIC_REVIEW:-0}" != 1 ]]; then
   fi
   start_work_checkpoint
 fi
-
+if factory_ci_repair_lane "$MODE" "$ASSIGNED_PR_STAGE" "${EXPECTED_HEAD:-}" "$JEV_ACTION" "$JEV_ACTION_HEAD"; then FACTORY_CI_REPAIR_MISSION="$(factory_ci_repair_mission "$NUMBER" "${EXPECTED_HEAD:-}")"; fi
 available="$(remaining)"
 # Reserve post-agent time for the pre-push fast checks (toolchain install,
 # lint/type, targeted tests) on top of the existing handoff reserve.
