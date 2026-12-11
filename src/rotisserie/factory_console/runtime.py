@@ -89,9 +89,23 @@ class Provider:
     key: str  # what the operator types and the dispatcher accepts
     source: str  # the factory's internal source key (worker identities, the store)
     name: str
-    model_prefix: str  # exact model IDs for this provider start with this
+    model_prefix: str  # the primary exact-model prefix, shown to operators
     secrets: tuple[str, ...]  # GitHub secret names it needs; empty means none
     needs_variable: str = ""  # an Actions variable that must be enabled
+    model_prefixes: tuple[str, ...] = ()  # every exact-model prefix accepted
+
+    def __post_init__(self) -> None:
+        if not self.model_prefixes and self.model_prefix:
+            object.__setattr__(self, "model_prefixes", (self.model_prefix,))
+        if not self.model_prefix and self.model_prefixes:
+            object.__setattr__(self, "model_prefix", self.model_prefixes[0])
+
+    @property
+    def prefixes(self) -> tuple[str, ...]:
+        """Every exact-model prefix, with the legacy single-prefix fallback."""
+        if self.model_prefixes:
+            return self.model_prefixes
+        return (self.model_prefix,) if self.model_prefix else ()
 
 
 def _string(value: object) -> str:
@@ -111,7 +125,8 @@ def providers() -> list[Provider]:
         key = "opencode-go" if source == "opencode-free" else source
         spec = specs.get(source)
         name = _string(getattr(spec, "name", "")) or _NATIVE_NAMES.get(source, source)
-        prefix = _model_prefix(manual, source)
+        prefixes = _model_prefixes(manual, source)
+        prefix = prefixes[0] if prefixes else ""
         requirements = credentials.source_requirements(source)
         secrets: list[str] = []
         variable = ""
@@ -122,7 +137,7 @@ def providers() -> list[Provider]:
                     variable = flag_name
                 elif flag_name.startswith("FACTORY_HAS_"):
                     secrets.append(flag_name.removeprefix("FACTORY_HAS_"))
-        result.append(Provider(key, source, name, prefix, tuple(secrets), variable))
+        result.append(Provider(key, source, name, prefix, tuple(secrets), variable, prefixes))
     return sorted(result, key=lambda item: item.key)
 
 
@@ -135,21 +150,30 @@ _NATIVE_NAMES = {
 }
 
 
-def _model_prefix(manual: ModuleType, source: str) -> str:
-    """Ask the runtime's own exact-model validator which prefix it accepts.
+def _model_prefixes(manual: ModuleType, source: str) -> tuple[str, ...]:
+    """Ask the runtime's own exact-model validator which prefixes it accepts.
 
-    Returns "" when the provider only supports automatic model choice.
+    Returns () when the provider only supports automatic model choice.
     """
     spec = module("factory_provider_registry").PROVIDERS.get(source)
-    candidates = ["opencode-go", "openrouter", "kilo", _string(getattr(spec, "provider", ""))]
+    candidates = [
+        "opencode-go",
+        "opencode",
+        "openrouter",
+        "kilo",
+        _string(getattr(spec, "provider", "")),
+    ]
     suffix = ":free" if source == "openrouter-free" else ""
+    found: list[str] = []
     for candidate in filter(None, candidates):
         try:
             manual.validate_model_syntax(source, f"{candidate}/probe{suffix}")
         except ValueError:
             continue
-        return candidate + "/"
-    return ""
+        prefix = candidate + "/"
+        if prefix not in found:
+            found.append(prefix)
+    return tuple(found)
 
 
 def resolve_provider(value: str) -> Provider:

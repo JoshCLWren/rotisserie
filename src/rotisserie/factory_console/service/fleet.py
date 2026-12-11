@@ -145,11 +145,11 @@ def full_model_id(provider: runtime.Provider, model: str) -> str:
     """The model ID as ``baste models PROVIDER`` shows it."""
     if model == "auto":
         raise SwitchError("Name an exact model; 'auto' is not a model")
-    full = (
-        model
-        if not provider.model_prefix or model.startswith(provider.model_prefix)
-        else provider.model_prefix + model
-    )
+    prefixes = provider.prefixes
+    if not prefixes or any(model.startswith(prefix) for prefix in prefixes):
+        full = model
+    else:
+        full = prefixes[0] + model
     if not _switch().MODEL_RE.fullmatch(full):
         raise SwitchError(f"{model!r} is not a model ID the fleet switch can store")
     try:
