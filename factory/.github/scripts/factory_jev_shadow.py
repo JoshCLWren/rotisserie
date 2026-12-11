@@ -841,8 +841,8 @@ def choose_worker_order(
                 "Choose the next eligible coding worker most likely to deliver useful code "
                 "given observed attempts, productive deliveries and failures. Consider "
                 "provider diversity and sparse samples. All workers are already filtered "
-                "for hard quota and cooldown constraints. A worker marked 'boosted' is an "
-                "operator-selected eager offer and outranks the rest. Select exactly one "
+                "for hard constraints. A boosted worker carries an exact model target that "
+                "trusted preparation must verify and reserve; history is not a pin. Select one "
                 "listed ID."
             ),
             "criteria": {worker: f"Dispatch eligible worker {worker}" for worker in options},

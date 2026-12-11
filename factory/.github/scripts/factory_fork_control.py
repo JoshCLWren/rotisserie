@@ -310,23 +310,23 @@ def _source_section(filename: str, head: str, payload: dict[str, object]) -> str
 def _static_environment(home: Path, source: str, original: dict[str, str], runtime: str) -> dict[str, str]:
     if source not in PROVIDER_ENV:
         raise ValueError("worker does not support tool-free fork reviews")
+    from factory_model_redline import launch_config
     config_path = Path(original.get("HOME", "")) / ".config/opencode/opencode.json"
     config = _object(json.loads(config_path.read_text())) if config_path.is_file() else {}
     available = _object(config.get("providers", {}))
     provider = runtime.split("/", 1)[0]
-    providers = {provider: available[provider]} if provider in available else {}
     target = home / ".config/opencode"
     target.mkdir(parents=True)
     protected = {
         "$schema": "https://opencode.ai/config.json",
-        "providers": providers,
+        "providers": {provider: available[provider]} if provider in available else {},
         "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
         "policies": [
             {"action": "tool.use", "resource": "*", "effect": "deny"},
             {"action": "integration.use", "resource": "*", "effect": "deny"},
         ],
     }
-    (target / "opencode.json").write_text(json.dumps(protected))
+    (target / "opencode.json").write_text(json.dumps(launch_config(protected, runtime, source)))
     result = {
         "PATH": original.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),

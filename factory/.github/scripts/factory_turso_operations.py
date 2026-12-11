@@ -42,6 +42,9 @@ def _when(epoch: Any) -> datetime | None:
 
 
 def eligibility(db: core.Store, repo: str, workers: list[str]) -> tuple[list[str], list[str]]:
+    from factory_model_boost import worker_targets
+
+    targets = worker_targets()
     names = roster()
     pairs = sorted({names[w] for w in workers if w in names})
     keys = [f"factory-worker-backoff-v1:{repo}:worker:{w}" for w in workers]
@@ -100,6 +103,10 @@ def eligibility(db: core.Store, repo: str, workers: list[str]) -> tuple[list[str
             retry_reason = None
         model_retry = worker_backoff_reason(model_backoffs.get(pair), source, model, now)
         until = _when(health["cooldown_until"]) if health else None
+        if worker in targets and own and own["payload"][0].get("outcome") in {
+            "agent_timeout", "work_failure",
+        }:
+            retry_reason = None  # local performance history, never a provider refusal
         if source in provider_cooling:
             rejected.append(f"{worker}: provider account {source} cooling")
         elif retry_reason:
@@ -164,7 +171,13 @@ def eligible_source(
 
 def filter_workers(repo: str, workers: list[str]) -> tuple[list[str], list[str]]:
     if not core.enabled():
-        return workers, ["factory store unavailable; existing lease checks still required"]
+        from factory_model_boost import worker_targets
+
+        targets = worker_targets()
+        return [w for w in workers if w not in targets], [
+            "factory store unavailable; existing lease checks still required",
+            *(f"{w}: redline admission requires current store evidence" for w in workers if w in targets),
+        ]
     kept, rejected = eligibility(core.store(), repo, workers)
     if kept:
         from factory_state_operations_slots import drop_exhausted_slots
@@ -174,6 +187,11 @@ def filter_workers(repo: str, workers: list[str]) -> tuple[list[str], list[str]]
             kept, empty = drop_exhausted_slots(repo, kept, export_model_exclusions(repo))
             rejected += empty
         except Exception as exc:  # noqa: BLE001 - the slot check is advisory; fail open
+            from factory_model_boost import worker_targets
+
+            redline = worker_targets()
+            rejected.extend(f"{w}: redline capacity evidence unavailable" for w in kept if w in redline)
+            kept = [w for w in kept if w not in redline]
             rejected.append(f"catalog slot check skipped ({type(exc).__name__})")
     return kept, rejected
 
@@ -372,7 +390,12 @@ def rank_workers(repo: str, workers: list[str]) -> list[str]:
         )
         for (position, _), replacement in zip(entries, ordered, strict=True):
             workers[position] = replacement
-    return workers
+    # Never let a better historical score substitute a sibling for an exact
+    # operator target. Apply after normal ranking and before the workflow cap.
+    from factory_model_boost import worker_targets
+
+    targeted = worker_targets()
+    return sorted(workers, key=lambda worker: worker not in targeted) if targeted else workers
 
 
 def stats(repo: str) -> dict[str, Any]:

@@ -120,12 +120,13 @@ List a provider's models, or turn one model off or on for the whole fleet.
 MODEL is the ID the listing shows. Automatic model choice, failover and
 unstick never pick a turned-off model; a run that names that exact model may.
 
-A boost is the opposite of a switch: the next assignments try that model first,
-even ahead of the worker's assigned provider, and its ordinary failure cooldowns
-do not bench it. One worker per provider/model pair still holds, so a boost
-keeps that pair continuously busy instead of stacking workers on it. Capacity
-cooldowns (throttle, quota) still apply. Expire it with --until so a promo does
-not outlive its free window.
+Boost keeps the named free provider/model pair busy despite ordinary factory
+provider/model cooldowns. The attempt uses that exact free route or skips: no
+substitute model or paid fallback. Operator switches, confirmed quota/access
+limits, and concurrent reservation limits still apply. Redlining requires a
+future --until: set it to the end of the free window. An entry without expiry
+does not redline. After expiry normal selection resumes. A listed boost does
+not prove that a worker ran the model.
 
 --billing groups the catalog into paid-credit, free and unknown-price models,
 the rule a worker uses to stop trying paid models after an out-of-credits
@@ -163,5 +164,5 @@ def add_model_boost_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--until",
         default="",
-        help="boost: expiry (72h, 3d, an ISO date, or a timestamp; default no expiry)",
+        help="boost: expiry (72h, 3d, an ISO date, or a timestamp; required to redline)",
     )

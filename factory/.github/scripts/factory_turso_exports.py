@@ -13,16 +13,17 @@ from typing import Any
 import factory_turso_core as core
 from factory_health_cooldown import end_sql
 from factory_quota_reset import CAPACITY_OUTCOMES, policy
+from factory_redline_cooldown import Projection
 from factory_state_operations_backoff import (
     MAX_FIBONACCI_DELAY_SECONDS,
     effective_retry_at,
     legacy_capacity_backoff,
 )
-from factory_turso_core import REPO_RE
 from factory_state_operations_quota import CREDIT_POOL_KEY
 from factory_state_operations_reliability import RELIABILITY_WINDOWS, summarize_reliability
 from factory_track_record_cooldown import strike_delay
 from factory_turso_backoff import active_capacity_cooldowns, state
+from factory_turso_core import REPO_RE
 from factory_turso_operations import roster
 
 
@@ -80,7 +81,7 @@ def _exclusions(
     health_rows, backoffs = db.reads(
         [
             (
-                "SELECT source, model FROM factory_model_health"
+                "SELECT source, model, status, last_outcome FROM factory_model_health"
                 " INDEXED BY idx_factory_model_health_blocking WHERE repo = :repo"
                 " AND status IN ('retired', 'unavailable', 'cooling')"
                 " AND (status = 'retired' OR factory_model_health.cooldown_until > unixepoch()"
@@ -94,8 +95,12 @@ def _exclusions(
             ),
         ]
     )
+    redline = Projection()
     excluded: dict[str, list[str]] = {}
     for row in sorted(health_rows, key=lambda r: (r["source"], r["model"])):
+        redline.observe(
+            row["source"], row["model"], row["last_outcome"], held=row["status"] == "retired"
+        )
         excluded.setdefault(str(row["source"]), []).append(str(row["model"]))
     now_dt = datetime.now(UTC)
     for row in backoffs:
@@ -113,11 +118,16 @@ def _exclusions(
                 and found.get("suspended") is not True
             ):
                 continue
+            redline.observe(
+                source, model, found.get("outcome"), held=found.get("suspended") is True
+            )
             if model not in excluded.setdefault(source, []):
                 excluded[source].append(model)
     if worker and (not worker.isdecimal() or worker not in names):
         raise ValueError("invalid trusted worker for model exclusions")
-    pools = sorted(active_capacity_cooldowns(db, repo)["pool"])
+    capacity = active_capacity_cooldowns(db, repo)
+    redline.annotate(excluded, capacity["account"])
+    pools = sorted(capacity["pool"])
     if pools:
         excluded[CREDIT_POOL_KEY] = pools
     return excluded

@@ -52,9 +52,12 @@ WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 
 def test_every_model_attempt_labels_its_task_before_running() -> None:
     text = WORKER.read_text()
-    marker = 'log "FACTORY_EXECUTION_CANDIDATE: source=$SOURCE model=$MODEL runtime=$RUNTIME_MODEL"\n  mark_worker_via_task\n'
-    assert marker in text
-    assert text.index(marker) < text.index('run_agent "$MODE" "$NUMBER" "$agent_timeout"')
+    normal = text.split('if [[ "$FACTORY_REDLINE_ATTEMPT" != 1 ]]; then', 1)[1]
+    assert normal.index("FACTORY_EXECUTION_CANDIDATE") < normal.index("mark_worker_via_task")
+    assert normal.index("mark_worker_via_task") < normal.index('run_agent "$MODE" "$NUMBER"')
+    redline = text.split("factory_verify_redline() {", 1)[1].split("\n}", 1)[0]
+    assert redline.index("factory_model_redline.py") < redline.index("FACTORY_EXECUTION_CANDIDATE")
+    assert redline.index("FACTORY_EXECUTION_CANDIDATE") < redline.index("mark_worker_via_task")
     assert 'FACTORY_CHECKPOINT_SOURCE="$SOURCE"' in text
 
 

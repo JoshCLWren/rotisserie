@@ -983,7 +983,8 @@ jobs:
           config="$HOME/.config/opencode/opencode.json"
           tmp="$(mktemp)"
           trap 'rm -f "$tmp"' EXIT
-          jq --arg runtime "$RUNTIME_MODEL" '.model = $runtime | .agents.title.model = $runtime' "$config" > "$tmp"
+          jq --arg runtime "$RUNTIME_MODEL" '.model = $runtime | .agents.title.model = $runtime' "$config" \
+            | python3 .github/scripts/factory_model_redline.py config --runtime-model "$RUNTIME_MODEL" > "$tmp"
           mv "$tmp" "$config"
           chmod 600 "$config"
 

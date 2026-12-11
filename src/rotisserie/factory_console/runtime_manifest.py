@@ -37,6 +37,9 @@ RUNTIME_MODULES = (
     "factory_work_policy_base",
     "factory_issue_intake_guard",
     "factory_model_boost",
+    "factory_model_redline",
+    "factory_redline_cooldown",
+    "factory_redline_project",
 )
 
 # Siblings the modules above import, at load or inside functions; never loaded by name.
