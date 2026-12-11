@@ -222,6 +222,9 @@ def _audit(context: Context, arguments: argparse.Namespace, words: list[str]) ->
         console.note("Running work continues; stop it: baste cancel issue:N (or pr:N)")
     else:
         console.line()
+        console.note(
+            "A cold provider is still eligible for work; a hot free offer can appear at any time."
+        )
         console.note("Turn one off: baste providers disable NAME --reason TEXT")
         console.note("Apply all of them: baste providers audit --apply --reason TEXT")
     return Outcome(

@@ -96,8 +96,10 @@ Work already running is not cancelled; stop it with
 'baste cancel issue:N' (or pr:N).
 
 'baste providers audit' lists providers that ran at least --min-runs times and
-delivered no PR in --window (24h or 7d), worst waste first. It changes nothing
-unless you pass --apply, which turns each one off with the given --reason.
+delivered no PR in --window (24h or 7d), worst waste first. A zero-delivery
+provider is still eligible for work: a free offer can turn hot at any time.
+The audit changes nothing unless you pass --apply, which turns each one off
+with the given --reason. Turning one off is a hard stop, not a tune-up.
 
 Adding a provider is a Rotisserie code change, not a switch: add its entry to
 factory/.github/scripts/factory_provider_registry.py, add a FACTORY_HAS_<SECRET>
