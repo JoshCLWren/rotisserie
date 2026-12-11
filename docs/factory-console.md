@@ -946,6 +946,7 @@ workflow token. The label doctor (`baste labels --audit`, `--repair`) fixes the 
 | `factory:duplicate` | An older open PR delivers the same issue (put on the newer PRs) | One PR is left | Self-heal sweep, doctor |
 | `factory:cooling` | The store holds the PR with retry cooling or review churn (not a park) | The hold expires | Self-heal sweep only |
 | `factory:incident-work` | The item is an active incident's issue or one of its open PRs | The incident ends | Self-heal sweep, doctor |
+| `factory:split-user-bug` | The child inherits a user-reported parent defect’s scheduling lane, not an independent report, claim, or stage | The child is no longer related to the parent defect | Trusted split creation or reconciliation |
 
 A closed or merged item loses every state label: the sweep finds them with one
 search per pass. `factory:incident` is not in this table. It is the owner's
