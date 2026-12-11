@@ -45,6 +45,7 @@ class GitHub:
     def __init__(self, repo: str, head: str, merge: str, worker: str, pr_head: str) -> None:
         self.repo, self.head, self.merge = repo, head, merge
         self.pr_head = pr_head
+        self.pr_ref = "factory/17-5955-existing"
         stamp = "2026-01-01T00:00:00Z"
         self.review = {"user": {"login": "github-actions[bot]"}, "created_at": stamp, "updated_at": stamp,
                        "body": policy.review_marker(pr=PR, head=pr_head, reviewer="31", producer="17", verdict="approve")}
@@ -70,7 +71,7 @@ class GitHub:
             return [[{"head": {"ref": "factory/17-5955-existing"}, "body": "Part of #5955."}]] if self.successor else [[]]
         if path == f"pulls/{PR}":
             return {"number": PR, "merged": True, "merge_commit_sha": self.merge, "merged_at": "2026-01-02T00:00:00Z",
-                    "head": {"sha": self.pr_head, "ref": "factory/17-5955-existing"},
+                    "head": {"sha": self.pr_head, "ref": self.pr_ref},
                     "base": {"ref": "main", "repo": {"full_name": self.repo}}}
         if path.startswith(f"issues/{PR}/comments"):
             page = int(path.split("&page=")[1])
@@ -371,3 +372,21 @@ def test_incomplete_prior_review_history_blocks_verification(env):
     host.pr_comments *= 1001
     assert execute(env, assign(env))["status"] == "capability-blocked"
     assert host.close_calls == 0
+
+@pytest.mark.parametrize(("case", "reviewer", "producer", "verified"), [
+    ("independent", "31", "17", True),
+    ("producer", "17", "17", False),
+    ("unknown", "31", None, False),
+    ("contradiction", "31", "17", False),
+])
+def test_checkpoint_uses_historical_producer_not_current_pr_metadata(env, case, reviewer, producer, verified):
+    _, _, host, _ = env
+    host.pr_ref = "factory/checkpoint-abcdef0"
+    host.review["body"] = policy.review_marker(
+        pr=PR, head=host.pr_head, reviewer=reviewer, producer=producer, verdict="approve")
+    if case == "contradiction":
+        other = policy.review_marker(pr=PR, head=host.pr_head, reviewer="32", producer="19", verdict="approve")
+        host.pr_comments.append(host.review | {"body": other})
+    result = execute(env, assign(env))
+    assert result["status"] == ("verified" if verified else "unverified")
+    assert host.close_calls == int(verified)

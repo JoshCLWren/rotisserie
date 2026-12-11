@@ -209,20 +209,26 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
     # Review order matters. A newer exact-head repair/terminal verdict invalidates
     # earlier approvals. Do not treat a later edit as historical authorization.
     approvers = set()
+    producers = set()
     reset = 0
     for index, comment in enumerate(rows, start=1):
-        bodies = policy.trusted_comment_bodies([comment])
+        bodies = policy.controller_comment_bodies([comment])
         body = bodies[0].strip() if bodies else ""
         marker = policy.parse_review_marker(body.splitlines()[0]) if body else None
         if marker and int(marker["pr"]) == pr and marker["head"] == head:
+            if marker["producer"] != "unknown":
+                producers.add(marker["producer"])
             if marker["verdict"] == "approve":
-                approvers.add(marker["reviewer"])
+                if marker["producer"] != "unknown":
+                    approvers.add(marker["reviewer"])
             else:
                 approvers.clear()
                 reset = index
-    if not approvers:
+    if not approvers or len(producers) != 1:
         return False
-    producer = policy.producer_worker_from_pr(branch=str(row["head"].get("ref") or ""), body=row.get("body") or "")
+    # Read producer identity from the trusted historical attestation, not
+    # mutable PR prose or a branch name that may be an opaque checkpoint.
+    producer = next(iter(producers))
     contributors, _ = policy.head_contributor_provenance(trusted, pr=pr, head=head, producer=producer)
     found = exclusion.resolve(api, pr=pr, head=head, base_branch="main", comments=models)
     if found.source in exclusion.FAIL_CLOSED:

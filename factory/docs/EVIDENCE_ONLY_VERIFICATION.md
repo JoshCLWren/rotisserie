@@ -34,7 +34,10 @@ ancestor of the exact main revision. The PR's final head must separately have
 independent, trusted exact-head review evidence recorded by merge time.
 The verifier records both SHAs: a squash does not make the original PR
 head an ancestor of main. Missing historical authorization is not success;
-a current label or a review added after merge cannot supply it. Literal source checks read committed
+a current label or a review added after merge cannot supply it. This check
+supports factory controller-attested historical approvals with an identified
+producer. It does not infer external approvals or owner exceptions from
+current PR labels, descriptions, or branch names. Literal source checks read committed
 blobs (not the worktree), and every declared path must exist. A contains
 check matches at least one path; an absent check matches none. CI requires a
 completed named GitHub Actions job in an exact-SHA main push workflow from
