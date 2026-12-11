@@ -75,6 +75,7 @@ include = [
   "/factory/.github/scripts/factory_libsql.py",
   "/factory/.github/scripts/factory_memory.py",
   "/factory/.github/scripts/factory_model_attempt_events.py",
+  "/factory/.github/scripts/factory_model_boost.py",
   "/factory/.github/scripts/factory_review_infra.py",
   "/factory/.github/scripts/factory_model_reservation.py",
   "/factory/.github/scripts/factory_model_failover.py",
@@ -199,6 +200,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_libsql.py" = "rotisserie/factory_console/factory_runtime/factory_libsql.py"
 "factory/.github/scripts/factory_memory.py" = "rotisserie/factory_console/factory_runtime/factory_memory.py"
 "factory/.github/scripts/factory_model_attempt_events.py" = "rotisserie/factory_console/factory_runtime/factory_model_attempt_events.py"
+"factory/.github/scripts/factory_model_boost.py" = "rotisserie/factory_console/factory_runtime/factory_model_boost.py"
 "factory/.github/scripts/factory_review_infra.py" = "rotisserie/factory_console/factory_runtime/factory_review_infra.py"
 "factory/.github/scripts/factory_model_reservation.py" = "rotisserie/factory_console/factory_runtime/factory_model_reservation.py"
 "factory/.github/scripts/factory_model_failover.py" = "rotisserie/factory_console/factory_runtime/factory_model_failover.py"

@@ -8,10 +8,12 @@ Nothing here cancels a run that already started.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from types import ModuleType
+from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, GitHubNotFoundError
@@ -243,3 +245,113 @@ def set_model(
         _write(github, module.MODELS_VAR, module.format_models(wanted))
     _save_note(github, variables, f"model:{pair[0]}={pair[1]}", reason, now, enabled=enabled)
     return Change("model", provider.source, pair[1], enabled, changed, read(github))
+
+
+def _boost() -> ModuleType:
+    return runtime.module("factory_model_boost")
+
+
+def boosts(github: GitHub) -> tuple[Any, ...]:
+    """The stored boost list, parsed by the runtime that enforces it."""
+    module = _boost()
+    return tuple(module.parse(providers.repository_variables(github).get(module.BOOSTS_VAR, "")))
+
+
+def parse_until(value: str, now: datetime) -> int | None:
+    """Exact expiry from ``72h``, ``3d``, ``30m``, a timestamp, or an ISO date."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    relative = re.fullmatch(r"(\d+)([mhd])", text.lower())
+    if relative:
+        amount = int(relative.group(1))
+        seconds = amount * {"m": 60, "h": 3600, "d": 86400}[relative.group(2)]
+        return int(now.timestamp()) + seconds
+    if text.isdecimal():
+        return int(text)
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise SwitchError(
+            f"{value!r} is not an expiry (use 72h, 3d, a date, or a timestamp)"
+        ) from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return int(parsed.timestamp())
+
+
+@dataclass(frozen=True)
+class BoostChange:
+    provider: str
+    model: str
+    until: int | None
+    reason: str
+    changed: bool
+    cleared: bool
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "kind": "boost",
+            "provider": display_name(self.provider),
+            "model": self.model,
+            "until": self.until,
+            "until_iso": (
+                datetime.fromtimestamp(self.until, UTC).isoformat() if self.until else None
+            ),
+            "reason": self.reason or None,
+            "changed": self.changed,
+            "cleared": self.cleared,
+        }
+
+
+def set_boost(
+    github: GitHub,
+    provider_name: str,
+    model: str,
+    *,
+    until: str,
+    reason: str,
+    now: datetime,
+) -> BoostChange:
+    module = _boost()
+    try:
+        provider = runtime.resolve_provider(provider_name)
+    except ValueError as exc:
+        raise SwitchError(str(exc)) from None
+    full = full_model_id(provider, model)
+    variables = _current(github)
+    current = {
+        (item.source, item.model): item
+        for item in module.parse(variables.get(module.BOOSTS_VAR, ""))
+    }
+    wanted = module.Boost(provider.source, full, parse_until(until, now), reason[:MAX_REASON])
+    changed = current.get((wanted.source, wanted.model)) != wanted
+    current[(wanted.source, wanted.model)] = wanted
+    if changed:
+        _write(github, module.BOOSTS_VAR, module.serialize(tuple(current.values())))
+    return BoostChange(wanted.source, wanted.model, wanted.until, wanted.reason, changed, False)
+
+
+def clear_boost(github: GitHub, provider_name: str, model: str) -> BoostChange:
+    module = _boost()
+    try:
+        provider = runtime.resolve_provider(provider_name)
+    except ValueError as exc:
+        raise SwitchError(str(exc)) from None
+    full = full_model_id(provider, model)
+    variables = _current(github)
+    current = {
+        (item.source, item.model): item
+        for item in module.parse(variables.get(module.BOOSTS_VAR, ""))
+    }
+    removed = current.pop((provider.source, full), None)
+    if removed is not None:
+        _write(github, module.BOOSTS_VAR, module.serialize(tuple(current.values())))
+    return BoostChange(
+        provider.source,
+        full,
+        removed.until if removed else None,
+        removed.reason if removed else "",
+        removed is not None,
+        True,
+    )

@@ -88,6 +88,7 @@
 .github/scripts/factory_migration_lane_orphans.py
 .github/scripts/factory_model_catalog.py
 .github/scripts/factory_model_attempt_events.py
+.github/scripts/factory_model_boost.py
 .github/scripts/factory_review_infra.py
 .github/scripts/factory_model_failover.py
 .github/scripts/factory_model_reservation.py

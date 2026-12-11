@@ -36,6 +36,7 @@ RUNTIME_MODULES = (
     "factory_split_plan",
     "factory_work_policy_base",
     "factory_issue_intake_guard",
+    "factory_model_boost",
 )
 
 # Siblings the modules above import, at load or inside functions; never loaded by name.

@@ -1544,6 +1544,49 @@ The local overnight scripts (`factory/scripts/opencode-factory.sh` and
 `opencode-model-scout.sh`) run on your own machine with their own
 `FACTORY_ALLOWED_PROVIDERS` list. They do not read repository variables.
 
+### Boosting an eager offer
+
+A free promo or a hot launch should not wait behind the normal rotation. Boost
+one exact model to try it first:
+
+```sh
+baste models boost opencode-go opencode-go/subq-savant-1.4-free \
+  --until 72h --reason "free promo"
+baste models unboost opencode-go opencode-go/subq-savant-1.4-free
+```
+
+A boost is a preference, not a switch:
+
+- fleet selection visits a boosted source before the worker's assigned source;
+- the source selector narrows to the boosted model while its lane is free;
+- the model is not treated as proven bad, and its ordinary failure cooldowns do
+  not bench it (provider throttle and quota still do).
+
+The one-worker-per-provider/model invariant still holds (ADR 0001), so a boost
+keeps that pair continuously busy instead of stacking workers on it. `--until`
+accepts `72h`, `3d`, `30m`, an ISO date or a timestamp; without it the boost
+does not expire. The list lives in `FACTORY_BOOSTED_MODELS` and `baste models
+PROVIDER` shows it.
+
+### Auditing providers that never deliver
+
+`baste providers audit` reads the published reliability snapshot and lists
+providers that ran at least `--min-runs` times (default 10) and delivered no PR
+in `--window` (`24h` or `7d`, default `7d`), worst waste first.
+
+```sh
+baste providers audit
+baste providers audit --window 24h --min-runs 5
+baste providers audit --apply --reason "0 delivered in 7d"
+```
+
+Without `--apply` it only reports; it prints each candidate and the total runs
+they burned. A zero-delivery provider is still eligible for work, and a free
+offer can turn hot at any time, so treat the list as a probe budget, not a kill
+list. `--apply` turns every candidate off through the same switch as
+`providers disable`, with the given `--reason`; that is a hard stop. Providers
+already turned off are counted, not re-written. Running work is not cancelled.
+
 ### Adding a provider
 
 A new provider is a Rotisserie code change, not a switch. The former
