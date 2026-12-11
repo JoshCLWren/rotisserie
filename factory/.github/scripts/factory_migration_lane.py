@@ -323,7 +323,7 @@ def target_json(number: int) -> dict[str, Any]:
 
 def replace_labels(number: int, labels: set[str]) -> None:
     run_gh(
-        ["api", "--method", "PUT", f"repos/{REPO}/issues/{number}/labels", "--input", "-"],
+        ["api", "--method", "PUT", f"repos/{REPO}/issues/{number}/labels", "--input", "-", "--silent"],
         input_json={"labels": sorted(labels)},
     )
 

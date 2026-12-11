@@ -31,6 +31,7 @@ class Candidate:
     producer_worker: str | None = None
     conflicted: bool = False
     head_contributors: frozenset[str] = frozenset()
+    head_author_models: frozenset[str] = frozenset()
     is_fork: bool = False
     override: bool = False
     incident: bool = False

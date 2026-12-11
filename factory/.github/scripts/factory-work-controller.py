@@ -27,7 +27,7 @@ from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RET
 from factory_jev_shadow import apply_completion_ranking, apply_jev_ranking
 from factory_explain_report import render_explain_report
 from stale_pr_decay import StalePRGuard, list_factory_prs
-from factory_review_policy import recorded_pr_contributors, trusted_comment_bodies
+from factory_review_policy import known_author_models, recorded_pr_contributors, trusted_comment_bodies
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
 from factory_attempt_history import read_comment_history
@@ -665,13 +665,12 @@ def flatten_pages(pages: object | None) -> list[dict[str, Any]]:
     return result
 
 
-def pr_contributor_workers(number: int) -> set[str]:
-    """Return controller-recorded contributors of one pull request's head lineage.
+def pr_review_provenance(number: int) -> tuple[set[str], set[str]]:
+    """Return the PR's recorded contributor workers and author models.
 
-    An unreadable record resolves to an empty set on purpose: the dispatcher then
-    keeps only its declared-producer knowledge, and the review controller still
-    refuses a contributor's verdict and requires two distinct reviewers. Reading
-    provenance must never be able to widen eligibility.
+    An unreadable record resolves to empty sets: the dispatcher then keeps only
+    its declared-producer knowledge, and the review controller still refuses a
+    contributor's verdict and requires two distinct reviewers.
     """
     try:
         pages = gh_json([
@@ -686,22 +685,21 @@ def pr_contributor_workers(number: int) -> set[str]:
             f'review falls back to controller enforcement: {exc}',
             file=sys.stderr,
         )
-        return set()
-    return recorded_pr_contributors(trusted_comment_bodies(flatten_pages(pages)), pr=number)
+        return set(), set()
+    bodies = trusted_comment_bodies(flatten_pages(pages))
+    return recorded_pr_contributors(bodies, pr=number), set(known_author_models(bodies, pr=number))
 
 
 def resolve_review_head_contributors(
     candidates: list[Candidate],
     prs: list[dict[str, Any]],
 ) -> list[Candidate]:
-    """Bind exact-head contributors to the review candidates about to be ordered.
+    """Bind exact-head contributor workers and author models to review candidates.
 
     #3059 makes every worker that authored the exact head ineligible to attest
-    it. Excluding those workers during selection is what lets queue selection
-    hand the head to another eligible reviewer on its own, instead of repeatedly
-    dispatching a contributor whose verdict the controller must refuse. Only
-    ``factory:review`` candidates need the record, and the number of comment
-    reads is bounded so a large review backlog cannot multiply API traffic.
+    it. Resolving provenance here lets queue selection hand the head to another
+    eligible reviewer instead of repeatedly dispatching a refused contributor.
+    Only ``factory:review`` candidates need it, and comment reads are bounded.
     """
     heads = {int(pr['number']): str(pr.get('headRefOid') or '') for pr in prs if 'number' in pr}
     review_numbers = [
@@ -709,19 +707,20 @@ def resolve_review_head_contributors(
         for candidate in candidates
         if candidate.kind == 'pr' and candidate.stage == 'factory:review' and not candidate.head_contributors
     ]
-    resolved: dict[int, frozenset[str]] = {}
+    resolved: dict[int, tuple[set[str], set[str]]] = {}
     for number in review_numbers[:REVIEW_CONTRIBUTOR_LOOKUP_LIMIT]:
         if not re.fullmatch(r'[0-9a-f]{40}', heads.get(number, '')):
             continue
-        resolved[number] = frozenset(pr_contributor_workers(number))
-    if not resolved:
-        return candidates
-    return [
-        replace(candidate, head_contributors=resolved[candidate.number])
-        if candidate.kind == 'pr' and candidate.number in resolved
-        else candidate
-        for candidate in candidates
-    ]
+        resolved[number] = pr_review_provenance(number)
+
+    def _resolved(candidate: Candidate) -> Candidate:
+        pair = resolved.get(candidate.number)
+        if pair is None:
+            return candidate
+        workers, models = pair
+        return replace(candidate, head_contributors=frozenset(workers),
+                       head_author_models=frozenset(models))
+    return [_resolved(candidate) for candidate in candidates]
 
 
 def latest_lease_activity_epoch(number: int) -> int | None:
@@ -1623,9 +1622,10 @@ def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     }
     if candidate.kind == 'pr':
         live = live_pr_state(candidate.number)
-        context['stage'] = live_pr_stage(live)
-        context['head'] = live['head']['sha']
-        context['branch'] = live['head']['ref']
+        context.update(stage=live_pr_stage(live), head=live['head']['sha'],
+                       branch=live['head']['ref'])
+        context.update(head_contributors=sorted(map(str, candidate.head_contributors)),
+                       head_author_models=sorted(map(str, candidate.head_author_models)))
     if candidate.kind == 'issue':
         return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number))
     return attest_or_skip(REPO, context, lambda: release_worker(

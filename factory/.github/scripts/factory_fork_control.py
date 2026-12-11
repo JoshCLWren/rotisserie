@@ -197,7 +197,7 @@ def _set_state(pr: int, worker: str, stage: str) -> None:
         target += ["factory:unowned", stage]
         if number != pr:
             target.append("ralph-status:in-review" if stage == "factory:review" else "ralph-status:pending")
-        _gh(["api", "--method", "PUT", f"repos/{REPO}/issues/{number}/labels"], {"labels": sorted(set(target))})
+        _gh(["api", "--method", "PUT", f"repos/{REPO}/issues/{number}/labels", "--silent"], {"labels": sorted(set(target))})
 
 
 def _dispatch(pr: int, head: str, worker: str) -> dict[str, str]:
