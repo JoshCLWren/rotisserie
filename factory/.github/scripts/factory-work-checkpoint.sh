@@ -39,6 +39,18 @@ trap 'stop_requested=1' USR1 TERM INT
 # wrapper's optional same-lease correction attempt.
 trap ':' USR2
 
+# These conventional transient directories are reserved independently of the
+# model-editable ignore file. Keep this policy in the trusted writer copied
+# before checkout. Exclude both directories and same-named symlinks.
+artifact_paths=()
+artifact_excludes=()
+for artifact in target node_modules .pnpm-store .opencode-tools/pnpm-store .vitest-reports playwright-report test-results .opencode_logs; do
+  for pattern in "**/$artifact" "**/$artifact/**"; do
+    artifact_paths+=(":(glob)$pattern")
+    artifact_excludes+=(":(exclude,glob)$pattern")
+  done
+done
+
 publish_pending=0
 publish_checkpoint() {
   [[ -n "${TRUSTED_CHECKPOINT_HANDOFF:-}" && -n "${GITHUB_REPOSITORY:-}" ]] || { publish_pending=0; return 0; }
@@ -59,14 +71,15 @@ publish_checkpoint() {
 # calls, and publication happens once, on the final flush. The trusted wrapper
 # alone advances an assigned PR after its scope and fast-check guards pass.
 checkpoint_once() {
-  local current_tree commit parent local_head
+  local current_tree commit parent local_head artifact_commit
   # The agent can inspect refs, but this writer only snapshots the exact
   # checked-out target branch. Never follow its arbitrary branch switches.
   [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || :)" == "$source_branch" ]] || return 0
   GIT_INDEX_FILE="$index" git read-tree "$base_sha" || return 1
   # A private index captures tracked and non-ignored new files without
-  # touching the agent's index or HEAD. Git's ignore rules remain effective.
-  GIT_INDEX_FILE="$index" git add -A -- . || return 1
+  # touching the agent's index or HEAD. Keep existing base entries intact,
+  # but never stage new or modified transient artifacts even if ignores vanish.
+  GIT_INDEX_FILE="$index" git add -A -- . "${artifact_excludes[@]}" || return 1
   current_tree="$(GIT_INDEX_FILE="$index" git write-tree)" || return 1
   [[ "$current_tree" != "$last_tree" ]] || return 0
   if [[ -n "${TRUSTED_CHECKPOINT_HANDOFF:-}" ]]; then
@@ -77,6 +90,13 @@ checkpoint_once() {
   local_head="$(git rev-parse HEAD)" || return 1
   # Preserve ordinary commits made after a wrapper/worker adopted this ancestry.
   if git merge-base --is-ancestor "$last_commit" "$local_head"; then
+    # A worker-created commit could otherwise smuggle artifact history into
+    # the remote even when the snapshot tree itself is clean.
+    artifact_commit="$(git rev-list --full-history --max-count=1 "$local_head" "^$last_commit" -- "${artifact_paths[@]}")" || return 1
+    if [[ -n "$artifact_commit" ]]; then
+      echo '::warning::Worker ancestry changes reserved artifact paths; retaining work locally, checkpoint push refused' >&2
+      return 1
+    fi
     parent="$local_head"
   elif ! git merge-base --is-ancestor "$local_head" "$last_commit"; then
     echo '::warning::Diverged local ancestry; retaining persisted work' >&2

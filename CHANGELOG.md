@@ -27,6 +27,11 @@ such change must be called out here and in its release notes.
   reports the refusal. `why`, `next`, `leases`, `report`, `sync` and the
   incident and external-check reads were failing with HTTP 403 there.
 
+- Trusted checkpoint snapshots exclude dependency stores, Rust build outputs,
+  and generated test reports independently of worker-edited ignore rules.
+  New local ancestry containing reserved artifact changes is refused before
+  checkpoint publication; existing base files and the worker index stay intact.
+
 - A looping pull request is no longer parked by default. The self-heal sweep
   gathers the linked issue state, real diff size, prior repairs and split
   eligibility, asks Jev for one bounded disposition (repair with a different

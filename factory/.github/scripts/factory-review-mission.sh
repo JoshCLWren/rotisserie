@@ -51,6 +51,7 @@ factory_review_mission_text() {
     "Judge this exact head against the linked issue's acceptance criteria and the prior review context. Inspect the diff read-only with \`gh pr diff ${pr}\` (or \`git diff ${base:-main}...${head}\`). Do not edit, and do not run the build or test suite; the required CI below is the execution evidence and read-only inspection commands are fine. Record each defect as a finding instead of fixing it." \
     "" \
     "MANDATORY FINAL ANSWER: print the FACTORY_REVIEW_FINDINGS_V1= line even when the findings list is empty, then the FACTORY_ACCEPTANCE_V1= line, then exactly one terminal marker. Both records go in your final response; a record only written to a file is never read and fails the run." \
+    "Emit exactly ONE findings record, for the assigned head only. Do not emit a record for the base branch, main, or another commit; the factory rejects ambiguity." \
     "" \
     "## Review output contract (mandatory)" \
     "Your final answer MUST contain the machine records below. The factory decides the verdict from them alone; a missing or malformed record fails this run and wastes the review." \

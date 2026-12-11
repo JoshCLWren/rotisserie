@@ -152,7 +152,6 @@ def _record_texts(text: str) -> list[str]:
             ]
     return found
 
-
 def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:
     """The single findings record for this head, or why there is none."""
     records: list[dict[str, Any]] = []
@@ -168,6 +167,8 @@ def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:
     if not records:
         return None, "no findings record"
     if len(records) > 1:
+        records = [item for item in records if item.get("head") == head] or records[:1]
+    if len(records) > 1:
         return None, "more than one different findings record"
     data = records[0]
     if data.get("head") != head:
@@ -179,7 +180,6 @@ def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:
     if not isinstance(blockers, list):
         return None, "findings record has no blockers list"
     return Record(head=head, items=tuple(items), blockers=tuple(blockers)), ""
-
 
 def right_lines(patch: str) -> list[range]:
     """Right-side (head) line ranges of each hunk in one file's unified patch."""

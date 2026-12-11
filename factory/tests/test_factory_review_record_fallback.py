@@ -86,3 +86,47 @@ def test_a_non_object_record_file_is_not_accepted(tmp_path: Path) -> None:
 
     assert completed.returncode != 0
     assert "FACTORY_REVIEW_FINDINGS_V1=" not in log.read_text()
+
+
+def test_a_record_for_another_head_does_not_hide_the_assigned_head() -> None:
+    import factory_review_findings as findings
+
+    text = (
+        f'FACTORY_REVIEW_FINDINGS_V1={json.dumps({"head": "b" * 40, "findings": []})}\n'
+        f'FACTORY_REVIEW_FINDINGS_V1={json.dumps({"head": HEAD, "findings": []})}\n'
+    )
+    record, error = findings.parse_record(text, head=HEAD)
+
+    assert error == ""
+    assert record is not None
+    assert record.head == HEAD
+
+
+def test_two_records_for_the_assigned_head_are_still_ambiguous() -> None:
+    import factory_review_findings as findings
+
+    first = {"head": HEAD, "findings": []}
+    second = {
+        "head": HEAD,
+        "findings": [
+            {"path": "src/a.py", "line": 1, "severity": "blocking", "body": "fix"}
+        ],
+    }
+    text = (
+        f"FACTORY_REVIEW_FINDINGS_V1={json.dumps(first)}\n"
+        f"FACTORY_REVIEW_FINDINGS_V1={json.dumps(second)}\n"
+    )
+    record, error = findings.parse_record(text, head=HEAD)
+
+    assert record is None
+    assert "more than one" in error
+
+
+def test_a_record_for_only_another_head_is_rejected() -> None:
+    import factory_review_findings as findings
+
+    text = f'FACTORY_REVIEW_FINDINGS_V1={json.dumps({"head": "b" * 40, "findings": []})}\n'
+    record, error = findings.parse_record(text, head=HEAD)
+
+    assert record is None
+    assert "not" in error

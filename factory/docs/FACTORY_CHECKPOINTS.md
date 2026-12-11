@@ -12,6 +12,14 @@ The trusted wrapper stages the writer, handoff helper and review controller
 (with its dependencies) from `main` before loading model-editable PR code. It
 uses a private Git index, commits and pushes tracked and non-ignored new files
 every 45 seconds, and flushes synchronously on finalization or handled signals.
+The trusted writer independently excludes conventional transient paths at any
+level: `target`, `node_modules`, `.pnpm-store`, `.opencode-tools/pnpm-store`,
+`.vitest-reports`, `playwright-report`, `test-results`, and `.opencode_logs`.
+These names are reserved for generated data; existing base entries stay intact.
+Agent ignore-file edits cannot enable staging these paths. If new local commit
+ancestry changes reserved paths, the writer refuses the push and leaves local
+work untouched rather than publishing those objects. This does not rewrite
+historical checkpoints or replace final-delivery validation.
 Publication retries even without another edit. Git and PR publication are
 wrapper behavior, independent of model cooperation. The model's index and HEAD
 are untouched during execution.
