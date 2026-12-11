@@ -183,11 +183,30 @@ def classify(log: str) -> Result:
     exits = [m for m in WORK_SESSION_EXIT_RE.finditer(raw_log)
              if (m["worker"], m["kind"], m["number"]) ==
              (values["worker"], target["kind"], target["number"])]
-    succeeded = bool(exits and exits[-1]["status"] == "0")
+    terminal = exits[-1] if exits else None
+    lower = exits[-2].end() if len(exits) >= 2 else 0
+    upper = terminal.start() if terminal else len(raw_log)
+    succeeded = bool(terminal and terminal["status"] == "0")
+    if terminal and (scope := terminal["scope"]):
+        # The free worker reports raw process status first, then immediately
+        # corrects exit 0 for a confirmed account refusal on this candidate.
+        _, _, suffix = raw_log[terminal.end():].partition("\n")
+        corrected = re.match(
+            r"^(?:\d{4}-\d{2}-\d{2}T\S+Z[ \t]+)?"
+            + re.escape(f"[factory:{terminal['worker']}]{scope}")
+            + r"[ \t]+agent exited 0 after a provider account refusal; treating it as a provider failure[ \t]*$",
+            suffix.split("\n", 1)[0].rstrip("\r"),
+        )
+        succeeded = succeeded and not corrected
+        candidate = re.compile(
+            r"^(?:\d{4}-\d{2}-\d{2}T\S+Z[ \t]+)?"
+            + re.escape(f"[factory:{terminal['worker']}]{scope}")
+            + r"[ \t]+FACTORY_EXECUTION_CANDIDATE: [^\n]*$", re.M,
+        )
+        if matches := list(candidate.finditer(raw_log, lower, upper)):
+            lower = matches[-1].end()
     exact_proven = succeeded or "FIXED_MODEL_OPENCODE_OK" in log
-    # Attempt-local diagnostics only. A refusal recovered before the final
-    # successful exit is not evidence that this provider is out of capacity.
-    attempt = raw_log[exits[-2].end():] if len(exits) >= 2 else raw_log
+    attempt = raw_log[lower:upper]
     provider_log = provider_error_evidence(attempt)
     # A session that ended on a rate-limit retry has no Error: line after it.
     if retry_message := terminal_provider_retry_message(attempt):
