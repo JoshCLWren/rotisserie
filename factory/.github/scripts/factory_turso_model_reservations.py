@@ -1,10 +1,15 @@
-"""One active provider/model pair per claim on the durable factory store.
+"""Active provider/model pair reservations on the durable factory store.
 
 Trusted preparation reserves pairs before a model job starts. The model job
 never writes this table: it receives the ordered reserved pairs as a job output
 and may run only those. A ``model`` of ``*`` is a source-wide reservation used
 when the trusted job has no usable catalog for that source; it serializes the
 whole source and therefore also satisfies the pair invariant.
+
+``FACTORY_MODEL_CONCURRENCY`` (default 2) lets one exact pair serve several
+concurrent claims when that model has spare capacity. Slot 0 keeps the legacy
+three-part key so reservations written before the change still exclude a pair;
+higher slots use a four-part key. A source-wide reservation always stays at one.
 """
 
 from __future__ import annotations
@@ -17,9 +22,26 @@ import factory_turso_core as core
 SOURCE_WIDE = "*"
 
 
-def reservation_key(repo: str, source: str, model: str) -> str:
-    """Stable primary key for one repository/source/model reservation."""
-    return json.dumps([repo, source, model], separators=(",", ":"), ensure_ascii=True)
+def model_concurrency() -> int:
+    """How many claims may hold one exact pair at once (source-wide stays 1)."""
+    try:
+        import factory_settings
+
+        return max(1, int(factory_settings.integer("FACTORY_MODEL_CONCURRENCY", 2)))
+    except Exception:
+        return 2
+
+
+def reservation_key(repo: str, source: str, model: str, slot: int = 0) -> str:
+    """Stable primary key for one repository/source/model slot.
+
+    Slot 0 keeps the historical three-part key so a reservation written before
+    concurrent slots existed still blocks the pair.
+    """
+    parts: list[object] = [repo, source, model]
+    if slot:
+        parts.append(slot)
+    return json.dumps(parts, separators=(",", ":"), ensure_ascii=True)
 
 
 def reserve_statement(
@@ -30,6 +52,9 @@ def reserve_statement(
     model: str,
     ttl: int,
     runtime_model: str = "",
+    slot: int = 0,
+    *,
+    capacity: int | None = None,
 ) -> core.Statement:
     """Insert one active pair, or replace only an expired row with the same key.
 
@@ -37,7 +62,7 @@ def reserve_statement(
     source-wide row excludes any new exact pair. Exact pairs at one source do
     not exclude each other, which is the point of per-model reservations.
     """
-    key = reservation_key(repo, source, model)
+    key = reservation_key(repo, source, model, slot)
     sql = (
         "INSERT INTO factory_model_reservation"
         " (reservation_key, repo, source, model, runtime_model, claim_id, worker,"
@@ -52,7 +77,13 @@ def reserve_statement(
         "        AND NOT EXISTS (SELECT 1 FROM factory_model_reservation"
         "                        WHERE repo = :repo AND source = :source"
         "                        AND model = :source_wide"
-        "                        AND expires_at > unixepoch()))"
+        "                        AND expires_at > unixepoch())"
+        "        AND (SELECT count(*) FROM factory_model_reservation"
+        "             WHERE repo = :repo AND source = :source"
+        "             AND model = :model AND expires_at > unixepoch()) < :capacity"
+        "        AND NOT EXISTS (SELECT 1 FROM factory_model_reservation"
+        "                        WHERE repo = :repo AND source = :source AND model = :model"
+        "                        AND claim_id = :claim AND expires_at > unixepoch()))"
         " ON CONFLICT(reservation_key) DO UPDATE SET"
         " runtime_model = excluded.runtime_model, claim_id = excluded.claim_id,"
         " worker = excluded.worker, acquired_at = excluded.acquired_at,"
@@ -70,6 +101,7 @@ def reserve_statement(
         "claim": claim_id,
         "worker": worker,
         "ttl": int(ttl),
+        "capacity": model_concurrency() if capacity is None else capacity,
     }
 
 
@@ -82,13 +114,19 @@ def reserve(
     ttl: int,
     runtime_model: str = "",
 ) -> bool:
-    """Atomically reserve one pair for this claim; False when another claim holds it."""
+    """Atomically reserve one pair slot for this claim; False when all slots are held."""
     if not core.enabled():
         raise RuntimeError("the factory store is required for model reservations")
-    rows = core.store().batch(
-        [reserve_statement(repo, worker, claim_id, source, model, ttl, runtime_model)]
-    )[0]
-    return bool(rows) and str(rows[0].get("claim_id") or "") == claim_id
+    slots = 1 if model == SOURCE_WIDE else model_concurrency()
+    for slot in range(slots):
+        rows = core.store().batch(
+            [reserve_statement(
+                repo, worker, claim_id, source, model, ttl, runtime_model, slot, capacity=slots
+            )]
+        )[0]
+        if bool(rows) and str(rows[0].get("claim_id") or "") == claim_id:
+            return True
+    return False
 
 
 def release_statement(claim_id: str) -> core.Statement:

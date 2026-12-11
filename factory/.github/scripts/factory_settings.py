@@ -92,6 +92,11 @@ SETTINGS: tuple[Setting, ...] = (
         group="capacity",
     ),
     Setting(
+        "FACTORY_MODEL_CONCURRENCY", 2, "Concurrent claims per model",
+        "How many claims may hold the same provider/model pair at once.",
+        maximum=6, group="capacity",
+    ),
+    Setting(
         "FACTORY_ENTRY_CAP", 12, "Entry concurrency limit",
         "How many Entry sessions may run at once while OmniRoute is off.",
         group="capacity",
