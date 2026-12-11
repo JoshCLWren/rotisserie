@@ -121,3 +121,66 @@ def test_a_boosted_source_is_tried_before_the_assigned_source(
     )
     assert selected["source"] == "nvidia"
     assert selected["model"] == "sample/alpha"
+
+
+def _go(*models: str) -> dict:
+    def free() -> dict:
+        return {
+            "type": "chat",
+            "capabilities": {"tools": {"supported": True}},
+            "cost": {"text": {"input": {"price": 0, "cache": {}}, "output": {"price": 0}}},
+        }
+
+    return {"opencode-go": {"models": {model: free() for model in models}}}
+
+
+def test_a_taken_boost_does_not_hold_the_assigned_source_hostage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_model_failover import select_next_fleet
+
+    monkeypatch.setenv(
+        boost.BOOSTS_VAR,
+        json.dumps([{"source": "opencode-free", "model": "subq-savant-1.4-free"}]),
+    )
+    catalogs = {
+        "opencode-free": _go("subq-savant-1.4-free", "beam-contributor"),
+        "nvidia": _catalog("meta/llama"),
+    }
+    selected = select_next_fleet(
+        "1000000000041",
+        "nvidia",
+        {("opencode-free", "subq-savant-1.4-free")},
+        set(),
+        {},
+        catalogs,
+        set(catalogs),
+    )
+    assert selected["source"] == "nvidia"
+    assert selected["model"] == "meta/llama"
+
+
+def test_other_opencode_models_still_run_on_their_own_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from factory_model_failover import select_next_fleet
+
+    monkeypatch.setenv(
+        boost.BOOSTS_VAR,
+        json.dumps([{"source": "opencode-free", "model": "subq-savant-1.4-free"}]),
+    )
+    catalogs = {
+        "opencode-free": _go("subq-savant-1.4-free", "beam-contributor", "iceman-contributor-free"),
+        "nvidia": _catalog("meta/llama"),
+    }
+    selected = select_next_fleet(
+        "1000000000042",
+        "opencode-free",
+        {("opencode-free", "subq-savant-1.4-free")},
+        set(),
+        {},
+        catalogs,
+        set(catalogs),
+    )
+    assert selected["source"] == "opencode-free"
+    assert selected["model"] in {"beam-contributor", "iceman-contributor-free"}
