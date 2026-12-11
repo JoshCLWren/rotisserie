@@ -350,3 +350,49 @@ def test_providers_audit_says_so_when_every_provider_delivers(
     assert data["exit_code"] == 0
     assert data["providers"] == []
     assert data["wasted_runs"] == 0
+
+
+def test_models_boost_writes_an_expiring_offer_and_lists_it(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.stats = stats(("opencode-free", "opencode-go/subq-savant-1.4-free", 20, 9))
+    data = run(
+        github,
+        [
+            "models",
+            "boost",
+            "opencode-go",
+            "opencode-go/subq-savant-1.4-free",
+            "--until",
+            "72h",
+            "--reason",
+            "free promo",
+        ],
+        monkeypatch,
+    )
+    assert data["exit_code"] == 0
+    stored = json.loads(github.values["FACTORY_BOOSTED_MODELS"])
+    assert stored == [
+        {
+            "source": "opencode-free",
+            "model": "opencode-go/subq-savant-1.4-free",
+            "until": int(NOW.timestamp()) + 3 * 86400,
+            "reason": "free promo",
+        }
+    ]
+    listing = run(github, ["models", "opencode-go"], monkeypatch)
+    rows = {row["model"]: row for row in listing["models"]}  # type: ignore[attr-defined]
+    assert rows["opencode-go/subq-savant-1.4-free"]["boosted_until"] == stored[0]["until"]
+    removed = run(
+        github,
+        ["models", "unboost", "opencode-go", "opencode-go/subq-savant-1.4-free"],
+        monkeypatch,
+    )
+    assert removed["exit_code"] == 0
+    assert "FACTORY_BOOSTED_MODELS" not in github.values
+
+
+def test_models_boost_refuses_bad_usage(github: Variables, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert run(github, ["models", "boost", "opencode-go"], monkeypatch)["exit_code"] == 2
+    assert run(github, ["models", "unboost", "nope", "x"], monkeypatch)["exit_code"] == 2
+    assert not github.writes

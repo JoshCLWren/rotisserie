@@ -114,9 +114,18 @@ List a provider's models, or turn one model off or on for the whole fleet.
   baste models orcarouter --billing factory-fleet-catalogs.json
   baste models disable opencode-go opencode-go/hy4-flash-free --reason "loops"
   baste models enable opencode-go opencode-go/hy4-flash-free
+  baste models boost opencode-go opencode-go/subq-savant-1.4-free --until 72h --reason "free promo"
+  baste models unboost opencode-go opencode-go/subq-savant-1.4-free
 
 MODEL is the ID the listing shows. Automatic model choice, failover and
 unstick never pick a turned-off model; a run that names that exact model may.
+
+A boost is the opposite of a switch: the next assignments try that model first,
+even ahead of the worker's assigned provider, and its ordinary failure cooldowns
+do not bench it. One worker per provider/model pair still holds, so a boost
+keeps that pair continuously busy instead of stacking workers on it. Capacity
+cooldowns (throttle, quota) still apply. Expire it with --until so a promo does
+not outlive its free window.
 
 --billing groups the catalog into paid-credit, free and unknown-price models,
 the rule a worker uses to stop trying paid models after an out-of-credits
@@ -147,3 +156,12 @@ def add_provider_audit_arguments(parser: argparse.ArgumentParser) -> None:
         help="audit: delivery window (default 7d)",
     )
     parser.add_argument("--min-runs", type=int, default=10, help="audit: minimum runs (default 10)")
+
+
+def add_model_boost_arguments(parser: argparse.ArgumentParser) -> None:
+    """The expiry flag for ``baste models boost``."""
+    parser.add_argument(
+        "--until",
+        default="",
+        help="boost: expiry (72h, 3d, an ISO date, or a timestamp; default no expiry)",
+    )

@@ -1544,6 +1544,30 @@ The local overnight scripts (`factory/scripts/opencode-factory.sh` and
 `opencode-model-scout.sh`) run on your own machine with their own
 `FACTORY_ALLOWED_PROVIDERS` list. They do not read repository variables.
 
+### Boosting an eager offer
+
+A free promo or a hot launch should not wait behind the normal rotation. Boost
+one exact model to try it first:
+
+```sh
+baste models boost opencode-go opencode-go/subq-savant-1.4-free \
+  --until 72h --reason "free promo"
+baste models unboost opencode-go opencode-go/subq-savant-1.4-free
+```
+
+A boost is a preference, not a switch:
+
+- fleet selection visits a boosted source before the worker's assigned source;
+- the source selector narrows to the boosted model while its lane is free;
+- the model is not treated as proven bad, and its ordinary failure cooldowns do
+  not bench it (provider throttle and quota still do).
+
+The one-worker-per-provider/model invariant still holds (ADR 0001), so a boost
+keeps that pair continuously busy instead of stacking workers on it. `--until`
+accepts `72h`, `3d`, `30m`, an ISO date or a timestamp; without it the boost
+does not expire. The list lives in `FACTORY_BOOSTED_MODELS` and `baste models
+PROVIDER` shows it.
+
 ### Auditing providers that never deliver
 
 `baste providers audit` reads the published reliability snapshot and lists

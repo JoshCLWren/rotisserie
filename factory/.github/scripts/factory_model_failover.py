@@ -99,7 +99,18 @@ def select_next(
     Models with proven coding outcomes are preferred; with none eligible the
     choice is unchanged. proven_only raises when no proven model is eligible.
     """
-    excluded = set(exclusions.get(source, ())) | attempted
+    excluded = set(attempted)
+    from factory_model_boost import active as active_boosts
+
+    boosted = active_boosts()
+    # A boost is a preference, not a strike reset: keep the pair out of ordinary
+    # model cooldowns but leave provider-wide credit-pool blocks and same-run
+    # attempts in place.
+    excluded |= {
+        model
+        for model in exclusions.get(source, ())
+        if (source, model) not in boosted
+    }
     ids, catalog_json = _catalog_ids(source, catalog_text, catalog_json)
     if source in exclusions.get("@credit_pool", ()):
         from factory_billing_pool import credit_pool_members
@@ -107,28 +118,41 @@ def select_next(
     from factory_model_track_record import has_history, proven_bad
     from factory_model_track_record import proven as track_proven
 
-    excluded |= proven_bad(source, sorted(ids - excluded))
+    bad = proven_bad(source, sorted(ids - excluded))
+    excluded |= {model for model in bad if (source, model) not in boosted}
     available = ids - excluded
     if not available:
         raise ExhaustedCandidatesError(f"no eligible unattempted {source} models")
+    boosted_here = {model for model in available if (source, model) in boosted}
 
     if has_history(source, sorted(available)):
         # The selector weights by track record and keeps exploring; narrowing would stop that.
-        if proven_only and not track_proven(source, sorted(available)):
+        if (
+            proven_only
+            and not track_proven(source, sorted(available))
+            and not boosted_here
+        ):
             raise ExhaustedCandidatesError(f"no eligible proven {source} models")
     else:
         preferred = {
             model for provider, model in (proven_models() if proven is None else proven)
             if provider == source
         } & available
-        if proven_only and not preferred:
+        if proven_only and not preferred and not boosted_here:
             raise ExhaustedCandidatesError(f"no eligible proven {source} models")
-        if preferred:
+        if preferred and not boosted_here:
             # Narrow the existing selector's choice to proven models only.
             excluded |= available - preferred
+    if boosted_here and source != "opencode-free":
+        # Force the eager offer for this source instead of the spread/rotation.
+        excluded |= available - boosted_here
+        available = boosted_here
     if source == "opencode-free":
         from factory_opencode_go import choose
-        selected = choose(catalog_json or {}, worker, rotation, excluded)
+        selected = choose(
+            catalog_json or {}, worker, rotation, excluded,
+            boosted={model for model in boosted_here},
+        )
     elif source == "kilo-auto":
         from factory_kilo_catalog import choose
 
@@ -192,10 +216,20 @@ def select_next_fleet(
     # universal default: OpenCode is no longer tried before every other lane.
     # Try a proven model at the assigned source, then any eligible model there,
     # before considering another source at all.
+    # An operator boost is an eager offer: try a boosted source before the
+    # worker's assigned source, then the assigned source, then everyone else.
+    from factory_model_boost import active as active_boosts
+
+    boosted_sources = {source for (source, _model) in active_boosts()}
     groups: list[list[str]] = []
-    if original_source in sources:
+    eager = [source for source in sources if source in boosted_sources]
+    if eager:
+        groups.append(eager)
+    if original_source in sources and original_source not in eager:
         groups.append([original_source])
-    others = [source for source in sources if source != original_source]
+    others = [
+        source for source in sources if source != original_source and source not in eager
+    ]
     if others:
         groups.append(others)
     for group in groups:

@@ -121,6 +121,7 @@ def choose(
     rotation: int = 0,
     excluded: set[str] | None = None,
     required_model: str | None = None,
+    boosted: set[str] | None = None,
 ) -> dict[str, str]:
     catalog = free_models_with_provider(payload)
     available = [model for model in catalog if model not in (excluded or set())]
@@ -128,6 +129,11 @@ def choose(
         raise GoCatalogError("No zero-cost OpenCode coding models outside cooldown")
     if not worker.isdecimal() or int(worker) < 1:
         raise GoCatalogError("Invalid worker")
+    eager = set(boosted or ()) & set(available)
+    if eager:
+        # An eager offer takes the lane while it is free. Another worker that
+        # already reserved it will not see it here, so the rest fall back.
+        available = [model for model in available if model in eager]
     if required_model is not None:
         # Exact owner-directed manual invocation, never auto-substitute a
         # paid model, another free model, or a cooled-down model.
@@ -162,13 +168,17 @@ def choose(
             if model in tried:
                 continue
             record = found.get((SOURCE, model))
-            if record is not None and record.proven_bad:
+            if record is not None and record.proven_bad and model not in eager:
                 continue
             untried.append(model)
         ordered = tried + sorted(untried)
+        # An operator boost is an eager offer: try it before the spread.
+        ordered.sort(key=lambda model: 0 if model in eager else 1)
         slot = int(worker) % 100
         model = ordered[slot % len(ordered)]
         why = f"slot spread: {len(ordered)} eligible models; worker slot {slot}"
+        if model in eager:
+            why = f"boosted offer; worker slot {slot}"
     provider_id = catalog[model]
     return {"source": SOURCE, "provider": provider_id, "model": model,
             "runtime_model": f"{provider_id}/{model}", "reason": "verified-free-model",

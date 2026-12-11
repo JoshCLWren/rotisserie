@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
 from rotisserie.factory_console import runtime
@@ -11,6 +12,7 @@ from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import Obj, items, string
 from rotisserie.factory_console.service import billing, fleet, model_exclusions, providers
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
+from rotisserie.factory_console.ui import local_time
 from rotisserie.factory_console.work import current_work
 
 AUDIT_MIN_RUNS = 10
@@ -253,7 +255,11 @@ def _audit(context: Context, arguments: argparse.Namespace, words: list[str]) ->
 
 
 def cmd_models(context: Context, arguments: argparse.Namespace) -> Outcome:
-    usage = "baste models disable|enable PROVIDER MODEL [--reason TEXT]"
+    usage = "baste models PROVIDER, disable|enable|boost|unboost PROVIDER MODEL"
+    if arguments.words[:1] == ["boost"]:
+        return _boost_model(context, arguments)
+    if arguments.words[:1] == ["unboost"]:
+        return _unboost_model(context, arguments)
     switch = _switch_words(arguments.words, 3, usage)
     if switch is not None:
         enabled, (provider_name, model) = switch
@@ -275,6 +281,50 @@ def cmd_models(context: Context, arguments: argparse.Namespace) -> Outcome:
         catalog = Path(arguments.billing) if arguments.billing else None
         return _models_billing(context, runtime.resolve_provider(arguments.words[0]), catalog)
     return _list_models(context, arguments.words[0])
+
+
+def _until_word(until: int | None) -> str:
+    if not until:
+        return "no expiry"
+    return "until " + local_time(datetime.fromtimestamp(until, UTC))
+
+
+def _boost_model(context: Context, arguments: argparse.Namespace) -> Outcome:
+    words = arguments.words[1:]
+    if len(words) != 2:
+        raise UsageError("Usage: baste models boost PROVIDER MODEL [--until 72h] [--reason TEXT]")
+    try:
+        change = fleet.set_boost(
+            context.github,
+            words[0],
+            words[1],
+            until=arguments.until,
+            reason=arguments.reason,
+            now=context.clock.now(),
+        )
+    except fleet.SwitchError as exc:
+        raise UsageError(str(exc)) from None
+    context.console.ok(
+        f"Boosted {change.model} on {fleet.display_name(change.provider)}",
+        _until_word(change.until) + (f": {change.reason}" if change.reason else ""),
+    )
+    context.console.note("The next assignment tries it first; one worker per model still holds.")
+    return Outcome(Result.COMPLETED, EXIT_OK, change.to_dict())
+
+
+def _unboost_model(context: Context, arguments: argparse.Namespace) -> Outcome:
+    words = arguments.words[1:]
+    if len(words) != 2:
+        raise UsageError("Usage: baste models unboost PROVIDER MODEL")
+    try:
+        change = fleet.clear_boost(context.github, words[0], words[1])
+    except fleet.SwitchError as exc:
+        raise UsageError(str(exc)) from None
+    if change.changed:
+        context.console.ok(f"Removed the boost on {change.model}")
+    else:
+        context.console.ok(f"{change.model} was not boosted")
+    return Outcome(Result.COMPLETED, EXIT_OK, change.to_dict())
 
 
 def _list_models(context: Context, provider_name: str) -> Outcome:
@@ -301,6 +351,7 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
     gone = "no longer offered (the worker would refuse it)" if known else "ran in the factory"
     rows += [[model, value, gone] for model, value in record.items() if model not in known]
     switched = fleet.read(context.github)
+    boosted = {(item.source, item.model): item for item in fleet.boosts(context.github)}
     listed = {row[0] for row in rows}
     rows += [
         [model, "", "turned off"]
@@ -325,6 +376,10 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
         console.line("No models discovered. You can still pass an exact model ID.")
     console.table(["Model", "Last 7 days", "Source", "Switch"], shown)
     console.line()
+    for (source, model), item in sorted(boosted.items()):
+        if source == provider.source:
+            context_note = f" ({item.reason})" if item.reason else ""
+            console.note(f"Boosted: {model} {_until_word(item.until)}{context_note}")
     console.note(
         "A listed model is not proof it will run: "
         "the worker checks price and access when it starts."
@@ -348,6 +403,11 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
                     "disabled": switched.model_off(provider.source, r[0]) is not None,
                     "disabled_reason": _off_reason(switched.model_off(provider.source, r[0])),
                     "excluded": refused(r[0]),
+                    "boosted_until": (
+                        item.until
+                        if (item := boosted.get((provider.source, r[0]))) is not None
+                        else None
+                    ),
                 }
                 for r in rows
             ],
