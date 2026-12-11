@@ -349,7 +349,7 @@ factory_recover_semantic_verdict() {
   # Never toggle errexit here: a trailing `set -e` re-enabled it inside the
   # caller's `set +e` window, so a timed-out recovery (124) killed the whole
   # worker before it could release the PR or record its outcome (run 44071823893).
-  # OpenCode 2 rejects opencode run --dir; run from the workspace instead.
+  if declare -F factory_verify_redline >/dev/null; then factory_verify_redline; fi
   ( cd "$workspace" && exec timeout --signal=TERM --kill-after=15s "${timeout_seconds}s" \
     opencode run -m "$runtime_model" --agent build --auto \
     --title "PR ${pr} semantic verdict recovery" "$prompt"

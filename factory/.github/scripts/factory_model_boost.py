@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
 """Temporary preference for an eager model offer (a free promo, a hot launch).
 
-An operator boost names one ``(source, model)`` pair and, optionally, when it
-expires. While active the pair is tried ahead of every other candidate: fleet
-selection visits a boosted source first, the source selector narrows to the
-boosted model, and the model is no longer treated as proven bad.
-
-The one-worker-per-pair invariant (ADR 0001) still holds, so a boost keeps that
-pair continuously busy instead of stacking workers on it. Capacity cooldowns
-(provider throttle, quota) still apply: a boost is a preference, not a license
-to hammer a refusing account.
+A time-boxed redline targets a particular free route on a bounded set of
+regular worker slots. A target is intent, not evidence: trusted preparation
+checks the current catalog, remaining capacity and hard stops before reserving
+that exact pair. There is no source-wide redline or substitute model.
 
 The list lives in the ``FACTORY_BOOSTED_MODELS`` repository variable, which
 every factory workflow receives inside ``FACTORY_REPO_VARS``. The console
@@ -168,18 +163,62 @@ def is_boosted(
     return (source, model) in active(now_epoch, env)
 
 
+def worker_targets(env: Mapping[str, str] | None = None) -> dict[str, Boost]:
+    """Map exact active intents to bounded regular slots, not overflow workers.
+
+    Interleave offers before filling their additional concurrency slots. Slot
+    identity and stored order are stable for the same configuration. The
+    reservation layer independently checks the live price and capacity.
+    """
+    now = int(time.time())
+    found = [b for b in snapshot(env) if b.until is not None and b.active(now)]
+    if not found:
+        return {}
+    from factory_model_redline import hard_free_route
+    from factory_settings import integer
+    from factory_worker_slots import offered_sources, slot_count, worker_id
+
+    by_source: dict[str, list[Boost]] = {}
+    offered = set(offered_sources(env))
+    for b in found:
+        if b.source in offered and hard_free_route(b.source, b.model):
+            by_source.setdefault(b.source, []).append(b)
+    cap = integer("FACTORY_MODEL_CONCURRENCY", 2, env)
+    return {
+        worker_id(source, index): candidate
+        for source, items in by_source.items()
+        for index, candidate in enumerate((items * cap)[:slot_count(env)])
+    }
+
+
+def targets_for_worker(
+    source: str, worker: str, env: Mapping[str, str] | None = None
+) -> tuple[Boost, ...]:
+    target = worker_targets(env).get(worker)
+    return (target,) if target and target.source == source else ()
+
+
+def mark_assignment(context: dict[str, object]) -> dict[str, object]:
+    """Snapshot exact intent on automatic coding assignments passed to Entry."""
+    target = worker_targets().get(str(context.get("worker")))
+    if target is None or context.get("action") == "verify":
+        return context
+    return {**context, "redline": {
+        "source": target.source, "model": target.model, "until": target.until,
+    }}
+
+
 def worker_evidence(
     window: Sequence[str], health: Mapping[str, object]
 ) -> tuple[dict[str, dict[str, object]], list[str]]:
     """Jev's per-worker evidence with the boost flag, and the boosted options.
 
-    A boost is an operator directive: while a boosted worker is in the window,
-    Jev chooses only among that source's workers. Its confidence gate still
-    applies, and without a boost the whole window is returned unchanged.
+    Only slots carrying exact intent in the already-filtered window can be
+    promoted. Historical model observations are never the target identity.
     """
     from factory_worker_slots import resolve
 
-    boosted = {source for (source, _model) in active()}
+    targets = worker_targets()
     roster: dict[str, str] = {}
     for worker in window:
         try:
@@ -203,7 +242,8 @@ def worker_evidence(
             "productive": sum(int(row.get("productive") or 0) for row in found),
             "completed": sum(int(row.get("completed") or 0) for row in found),
             "failures": sum(int(row.get("failures") or 0) for row in found),
-            "boosted": roster[worker] in boosted,
+            "boosted": worker in targets,
+            "redline_model": targets[worker].model if worker in targets else None,
         }
-    options = [worker for worker in window if roster[worker] in boosted]
+    options = [worker for worker in window if worker in targets]
     return evidence, options or list(window)

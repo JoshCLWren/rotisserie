@@ -1613,7 +1613,6 @@ def _active_claim(worker: str, number: int, claim_id: object = '') -> tuple[str,
         return '', [number]
     return worker_claim(REPO, worker, active_only=True)
 
-
 def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     """Export a small, fenced assignment after a successful dispatcher claim."""
     claim = _active_claim(worker, candidate.number)
@@ -2658,7 +2657,8 @@ def main() -> int:
             print(json.dumps({'kind': 'none', 'reason': 'no_work', 'detail': trace.summary()}))
             return 0
         try:
-            print(json.dumps(assignment_context(candidate, args.worker)))
+            from factory_model_boost import mark_assignment
+            print(json.dumps(mark_assignment(assignment_context(candidate, args.worker))))
         except AssignmentSkipped as exc:
             print(json.dumps({'kind': 'none', 'reason': 'invalid_assignment_scope', 'detail': str(exc)}))
         return 0

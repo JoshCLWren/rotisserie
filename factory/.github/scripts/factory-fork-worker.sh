@@ -29,6 +29,11 @@ factory_route_fork_assignment() {
     log "fork PR #${NUMBER} will be reviewed as data; keeping the credentialed checkout on trusted main"
     return 0
   fi
+  if [[ "${FACTORY_REDLINE_ATTEMPT:-0}" == 1 ]]; then
+    release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE" 'fork-redline-unavailable'
+    record_terminal_outcome no_capacity 'this fork stage cannot run the exact redline pair'
+    return 10
+  fi
   if [[ "$ASSIGNED_PR_STAGE" != factory:review && "$SOURCE" == kilo-auto ]]; then
     if ! python3 "$TRUSTED_FORK_CONTROL" dispatch --pr "$NUMBER" --head "$head" --worker "$WORKER"; then
       release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE" 'fork-dispatch-failed'

@@ -89,6 +89,9 @@
 .github/scripts/factory_model_catalog.py
 .github/scripts/factory_model_attempt_events.py
 .github/scripts/factory_model_boost.py
+.github/scripts/factory_model_redline.py
+.github/scripts/factory_redline_cooldown.py
+.github/scripts/factory_redline_project.py
 .github/scripts/factory_review_infra.py
 .github/scripts/factory_model_failover.py
 .github/scripts/factory_model_reservation.py

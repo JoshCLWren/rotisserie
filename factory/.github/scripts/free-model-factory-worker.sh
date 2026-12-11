@@ -115,12 +115,7 @@ fi
 # checkout_target switch so a stale or contaminated PR cannot replace the
 # authority code that interprets its model verdict.
 stage_trusted_review_controller() {
-  # Stage exactly once. This definition overrides the shared primitive that
-  # free-model-factory-worker.sh sources at startup, so without the guard every
-  # later caller -- record_head_contribution runs after checkout_target has
-  # switched onto the PR branch -- would re-copy the controller out of that
-  # branch's working tree and the PR could supply the code that records its own
-  # contributor provenance.
+  # Stage once from trusted main; later contribution calls run on the target branch.
   [[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]] || return 0
   local trusted_dir
   trusted_dir="$(mktemp -d /tmp/factory-review-controller.XXXXXX)"
@@ -136,7 +131,7 @@ stage_trusted_review_controller() {
   cp .github/scripts/factory_provider_registry.py "$trusted_dir/factory_provider_registry.py"
   cp .github/scripts/factory_work_policy.py .github/scripts/factory_work_policy_assignment.py .github/scripts/factory_work_policy_backlog.py .github/scripts/factory_work_policy_base.py .github/scripts/factory_work_policy_candidates.py .github/scripts/factory_issue_intake_guard.py .github/scripts/factory_work_policy_priority.py .github/scripts/factory_work_policy_wip.py .github/scripts/factory_incident.py "$trusted_dir/"
   cp .github/scripts/factory_settings.py "$trusted_dir/factory_settings.py"
-  cp .github/scripts/factory_fork_control.py "$trusted_dir/factory_fork_control.py"
+  cp .github/scripts/factory_fork_control.py .github/scripts/factory_model_redline.py .github/scripts/factory_model_boost.py "$trusted_dir/"
   # factory-fork-worker.sh reads this from the environment.
   export TRUSTED_FORK_CONTROL="$trusted_dir/factory_fork_control.py"
   # Stage the eligibility policy and its extension from the trusted overlay.
@@ -158,14 +153,20 @@ stage_trusted_checkpoint_helper() {
   export TRUSTED_CHECKPOINT_HANDOFF
 }
 
-# Keep the established OpenCode/NVIDIA implementation untouched. Kilo needs a
-# small override only so it invokes the trusted helper staged from main.
+FACTORY_REDLINE_ATTEMPT=0
+if jq -e 'type == "object" and has("redline")' <<< "${FACTORY_ASSIGNMENT:-null}" >/dev/null || jq -e 'any(.[]; .redline == true)' <<< "${FACTORY_RESERVED_PAIRS:-[]}" >/dev/null; then FACTORY_REDLINE_ATTEMPT=1; fi
+factory_verify_redline() {
+  [[ "$FACTORY_REDLINE_ATTEMPT" == 1 ]] || return 0
+  python3 "$FACTORY_TRUSTED_FAILOVER_DIR/factory_model_redline.py" launch --source "$SOURCE" --model "$MODEL" --runtime-model "$RUNTIME_MODEL" || { record_terminal_outcome no_capacity 'exact free redline no longer available'; exit 1; }
+  log "FACTORY_EXECUTION_CANDIDATE: source=$SOURCE model=$MODEL runtime=$RUNTIME_MODEL"
+  mark_worker_via_task
+}
 eval "$(declare -f run_agent | sed '1s/^run_agent /legacy_run_agent /')"
 run_agent() {
   local mode="$1" number="$2" timeout_seconds="$3"
   local target mission prompt findings status=0
   if [[ "${FACTORY_FORK_STATIC_REVIEW:-0}" == 1 ]]; then
-    factory_run_fork_static_review "$timeout_seconds"
+    factory_verify_redline; factory_run_fork_static_review "$timeout_seconds"
     return $?
   fi
   if [[ "$SOURCE" != 'kilo-auto' ]]; then
@@ -349,13 +350,10 @@ stage_trusted_checkpoint_helper
 stage_trusted_kilo_helper
 
 # Keep all selection and configuration code on the trusted main snapshot.
-# The agent may check out/edit a PR branch before a fallback is needed.
 stage_trusted_model_failover() {
   FACTORY_TRUSTED_FAILOVER_DIR="$(mktemp -d "$RUNNER_TEMP/factory-model-failover.XXXXXXXX")"
   local module
-  # Stage every trusted module, not a hand-kept list: a missing transitive
-  # import (factory_model_catalog) crashed every same-run failover with
-  # ModuleNotFoundError and ended the worker after its first model failed.
+  # Stage the complete trusted import graph before checking out the target.
   for module in .github/scripts/*.py; do
     case "${module##*/}" in test_*|*_test.py) continue ;; esac
     cp "$module" "$FACTORY_TRUSTED_FAILOVER_DIR/"
@@ -634,8 +632,6 @@ no_change_failover_eligible() {
   (( $(remaining) > 540 ))
 }
 
-# Spread automatic first-inference bursts without introducing a lease or a
-# provider attempt. Jitter happens BEFORE the execution-candidate marker.
 factory_inference_jitter() {
   [[ "${FACTORY_EXACT_MODEL:-auto}" == auto && "${FACTORY_EXACT_SOURCE:-auto}" == auto ]] || return 0
   (( agent_attempt == 1 )) || return 0
@@ -652,8 +648,9 @@ transient_failure=0
 FAST_FAILOVER_SECONDS="${FACTORY_FAST_FAILOVER_SECONDS:-180}"
 while :; do
   factory_inference_jitter
-  log "FACTORY_EXECUTION_CANDIDATE: source=$SOURCE model=$MODEL runtime=$RUNTIME_MODEL"
-  mark_worker_via_task
+  if [[ "$FACTORY_REDLINE_ATTEMPT" != 1 ]]; then
+    log "FACTORY_EXECUTION_CANDIDATE: source=$SOURCE model=$MODEL runtime=$RUNTIME_MODEL"; mark_worker_via_task
+  fi
   : > "/tmp/opencode-factory-${WORKER}.log"
   attempt_started_at="$SECONDS"
   set +e

@@ -305,10 +305,14 @@ def _boost_model(context: Context, arguments: argparse.Namespace) -> Outcome:
     except fleet.SwitchError as exc:
         raise UsageError(str(exc)) from None
     context.console.ok(
-        f"Boosted {change.model} on {fleet.display_name(change.provider)}",
+        f"Saved boost for {change.model} on {fleet.display_name(change.provider)}",
         _until_word(change.until) + (f": {change.reason}" if change.reason else ""),
     )
-    context.console.note("The next assignment tries it first; one worker per model still holds.")
+    context.console.note(
+        "A redline attempt requires this exact free route and available reservation capacity."
+        if change.until and change.until > int(context.clock.now().timestamp())
+        else "Not redlining: set --until to a future expiry for this pair."
+    )
     return Outcome(Result.COMPLETED, EXIT_OK, change.to_dict())
 
 
@@ -379,7 +383,12 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
     for (source, model), item in sorted(boosted.items()):
         if source == provider.source:
             context_note = f" ({item.reason})" if item.reason else ""
-            console.note(f"Boosted: {model} {_until_word(item.until)}{context_note}")
+            label = (
+                "Redline requested"
+                if item.until and item.until > int(context.clock.now().timestamp())
+                else "Not redlining"
+            )
+            console.note(f"{label}: {model} {_until_word(item.until)}{context_note}")
     console.note(
         "A listed model is not proof it will run: "
         "the worker checks price and access when it starts."

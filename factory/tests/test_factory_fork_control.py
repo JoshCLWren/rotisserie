@@ -57,7 +57,48 @@ def test_static_review_has_no_repository_credentials_or_tools(tmp_path: Path) ->
         "tool.use", "integration.use",
     }
     assert "plugins" not in config
+    assert "agents" not in config and "model" not in config
 
+
+
+def test_fork_redline_pins_helpers_without_widening_access(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An isolated fork review cannot select a paid helper or inherit broad config."""
+    runtime = "opencode-go/promo"
+    source = "opencode-free"
+    row = {"source": source, "model": "promo", "runtime_model": runtime,
+           "mode": "exact", "redline": True, "boost_until": 4102444800}
+    monkeypatch.setenv("FACTORY_RESERVED_PAIRS", json.dumps([row]))
+    monkeypatch.setenv("FACTORY_ASSIGNMENT", json.dumps(
+        {"redline": {"source": source, "model": runtime, "until": row["boost_until"]}}
+    ))
+    original = tmp_path / "original/.config/opencode"
+    original.mkdir(parents=True)
+    (original / "opencode.json").write_text(json.dumps({
+        "providers": {"opencode-go": {}, "other": {}}, "model": "other/paid",
+        "agents": {"title": {"model": "other/paid"}}, "plugins": ["unrelated"],
+    }))
+    env = control._static_environment(tmp_path / "clean", source, {
+        "HOME": str(tmp_path / "original"), "OPENCODE_API_KEY": "allowed",
+        "OPENROUTER_API_KEY": "unrelated", "GH_TOKEN": "writer",
+    }, runtime)
+    config = json.loads((Path(env["HOME"]) / ".config/opencode/opencode.json").read_text())
+    assert config["model"] == config["agents"]["title"]["model"] == runtime
+    assert config["providers"] == {"opencode-go": {}}
+    assert {"action": "*", "resource": "*", "effect": "deny"} in config["permissions"]
+    assert all(rule["effect"] == "deny" for rule in config["permissions"])
+    for action in ("tool.use", "integration.use"):
+        assert {"action": action, "resource": "*", "effect": "deny"} in config["policies"]
+    assert not any(rule["effect"] == "allow" and rule["action"] in {"integration.use", "tool.use"}
+                   for rule in config["policies"])
+    assert "plugins" not in config
+    assert env["OPENCODE_API_KEY"] == "allowed"
+    assert not {"OPENROUTER_API_KEY", "GH_TOKEN"} & env.keys()
+    with pytest.raises(ValueError):
+        control._static_environment(tmp_path / "wrong-source", "nvidia", {}, runtime)
+    with pytest.raises(ValueError):
+        control._static_environment(tmp_path / "wrong-model", source, {}, "opencode-go/other")
 
 
 def test_static_fork_review_uses_dedicated_route_and_only_its_key(

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -80,13 +81,37 @@ def reserve_pairs(
     catalog_cache: Path | None = None,
     catalog_files: Mapping[str, Path] | None = None,
     allow_source_wide: bool = True,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Reserve exact pairs first, then one source-wide slot; fail closed on none."""
     if count < 1:
         raise ValueError("reservation count must be positive")
     # A retried trusted preparation reuses its own list instead of stacking a
     # second primary and fallback on top of the claim.
     existing = for_claim(repo, claim_id)
+    from factory_model_redline import assignment_target, confirm
+
+    assignment = json.loads(os.environ.get("FACTORY_ASSIGNMENT") or "{}")
+    if not isinstance(assignment, dict):
+        raise ValueError("invalid trusted assignment")
+    target = assignment_target(assignment, source, worker)
+    if target is not None:
+        # Redline dispatch is exact or nothing, including a trusted prep retry.
+        # Never reuse a stale normal fallback or enter the source-wide branch.
+        if requested_model != "auto" or requested_provider != "auto" or source not in fleet_sources:
+            raise RuntimeError("exact redline not admitted for this assignment")
+        catalogs = discover_fleet_catalogs(
+            {source}, cache=catalog_cache or Path("/tmp/factory-fleet-catalogs.json"),
+            env=os.environ, existing_catalogs=dict(catalog_files or {}),
+        )
+        pair = confirm(target, catalogs.get(source), exclusions, authors)
+        if existing:
+            if len(existing) != 1 or any(
+                existing[0].get(key) != pair[key] for key in ("source", "model", "runtime_model")
+            ) or existing[0].get("worker") != worker:
+                raise RuntimeError("existing reservation differs from exact redline")
+        elif not reserve(repo, worker, claim_id, source, pair["model"], ttl, pair["runtime_model"]):
+            raise RuntimeError("exact redline pair has no remaining reservation capacity")
+        return [pair]
     if existing:
         return [
             {

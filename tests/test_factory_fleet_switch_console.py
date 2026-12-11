@@ -396,3 +396,31 @@ def test_models_boost_refuses_bad_usage(github: Variables, monkeypatch: pytest.M
     assert run(github, ["models", "boost", "opencode-go"], monkeypatch)["exit_code"] == 2
     assert run(github, ["models", "unboost", "nope", "x"], monkeypatch)["exit_code"] == 2
     assert not github.writes
+
+
+@pytest.mark.parametrize(
+    ("expiry", "message"),
+    [
+        ([], "Not redlining"),
+        (["--until", "0m"], "Not redlining"),
+        (["--until", "72h"], "this exact free route"),
+    ],
+)
+def test_saved_boost_explains_the_redline_boundary(
+    github: Variables, expiry: list[str], message: str
+) -> None:
+    args = cli.parser().parse_args(
+        ["factory", "--repo", REPO, "models", "boost", "opencode-go", "promo", *expiry]
+    )
+    out = io.StringIO()
+    code = commands.main(
+        args,
+        env={"TERM": "dumb"},
+        stdout=out,
+        stdin=io.StringIO(),
+        clock=Clock(now=lambda: NOW, sleep=lambda _: None),
+        executable="sh",
+    )
+    assert code == 0
+    assert "Saved boost" in out.getvalue() and message in out.getvalue()
+    assert "one worker per model" not in out.getvalue()
