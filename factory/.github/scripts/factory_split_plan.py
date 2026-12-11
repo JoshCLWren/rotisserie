@@ -44,6 +44,8 @@ PLACEHOLDER = 9_999_999
 CHILD_MARKER = "factory-split-child-v1"
 DONE_MARKER = "factory-split-done-v1"
 REJECTED_MARKER = "factory-split-rejected-v1"
+WORK_TYPES = ("implementation", "docs-only", "test-only", "planning", "acceptance-only", "investigation")
+TYPE_HEADER = re.compile(r"(?im)^[ \t]*(?:\*\*)?(?:issue|deliverable|work)[ \t]+type[ \t]*:")
 FILE_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./*-]{0,199}")
 
 
@@ -86,14 +88,14 @@ def mission(parent: int, limit: int | None = None) -> str:
         f" {MAX_CRITERIA} acceptance criteria that a reviewer can check independently, the 1 to"
         f" {MAX_FILES} repository files it touches, and the siblings that must land first (by"
         " 1-based position; no cycles). A glob such as `docs/api/*.json` counts as one file"
-        " entry, so list many files of one kind as a glob. A change that still needs more"
+        f" entry. Set work_type explicitly to one of {', '.join(WORK_TYPES)}; list many files of one kind as a glob. A change that still needs more"
         " entries is more than one child: split it into steps that each leave the repository"
         " working. If a factory comment says"
         " an earlier split plan was rejected, fix that reason. Do not add dependency lines, issue"
         " links or checklists to the body; the factory adds them. End your final response with"
         f" a line `{SENTINEL}` and then one JSON object:"
         ' {"children": [{"title": "...", "body": "...", "acceptance": ["..."],'
-        ' "files": ["path/to/file"], "blocked_by": [1]}]}'
+        ' "work_type": "implementation", "files": ["path/to/file"], "blocked_by": [1]}]}'
     )
 
 
@@ -131,7 +133,7 @@ def _order(blockers: Mapping[int, Sequence[int]]) -> list[int]:
 
 def compose(parent: int, index: int, child: Mapping[str, Any], numbers: Mapping[int, int]) -> str:
     """The child issue body; ``numbers`` maps each blocking sibling index to its issue."""
-    lines = [child_marker(parent, index), "", f"Part of #{parent}.", "", child["body"], ""]
+    lines = [child_marker(parent, index), "", f"Part of #{parent}.", "", f"Work type: {child['work_type']}", "", child["body"], ""]
     lines += ["## Acceptance criteria", ""]
     lines += [f"- {criterion}" for criterion in child["acceptance"]]
     lines += ["", "## Files", ""] + [f"- `{path}`" for path in child["files"]]
@@ -175,6 +177,9 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
             type(item) is int and 1 <= item <= len(rows) and item != position for item in blocked
         ):
             raise PlanError(f"child {position} names a blocker that is not a sibling")
+        work_type = row.get("work_type")
+        if work_type not in WORK_TYPES:
+            raise PlanError(f"child {position} requires an explicit supported work_type")
         children.append(
             {
                 "title": " ".join(_text(row.get("title"), f"child {position} title", 200).split()),
@@ -183,6 +188,7 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
                     " ".join(_text(item, f"child {position} criterion", 500).split())
                     for item in criteria
                 ],
+                "work_type": work_type,
                 "files": list(dict.fromkeys(files)),
                 "blocked_by": sorted(set(blocked)),
             }
@@ -192,6 +198,19 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
         numbers = {blocker: PLACEHOLDER - blocker for blocker in child["blocked_by"]}
         body = compose(parent, index, child, numbers)
         check_body(body, set(numbers.values()), cap - 64)
+        from factory_implementation_delivery import _is_docs_path, _is_test_path, is_implementation_issue, substantive_changed_files
+        from factory_verification_evidence import is_verification_only
+
+        if (len(TYPE_HEADER.findall(body)) != 1
+                or is_verification_only(body) != (child["work_type"] in {"acceptance-only", "investigation"})
+                or is_implementation_issue(body) != (child["work_type"] not in {"docs-only", "planning", "test-only"})):
+            raise PlanError(f"child {index} has an ambiguous work type")
+        files = child["files"]
+        kind = child["work_type"]
+        if (kind in {"docs-only", "planning"} and not all(_is_docs_path(path) for path in files)
+                or kind == "test-only" and not all(_is_test_path(path) for path in files)
+                or kind == "implementation" and not substantive_changed_files(files, files)):
+            raise PlanError(f"child {index} Files do not support its work type")
         # The delivery stage is the authority: do not let the model shadow its Files section.
         if declared_files(body) != child["files"]:
             raise PlanError(f"child {index} has an ambiguous Files contract")

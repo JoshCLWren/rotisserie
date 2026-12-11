@@ -62,6 +62,8 @@ class Hub:
         self.posted: dict[int, list[dict[str, Any]]] = {}
 
     def api(self, path: str, *args: str, payload: object | None = None) -> Any:
+        if path == f"issues/{PARENT}" and not args:
+            return {"number": PARENT, "labels": [], "state": "open"}
         if path.startswith("issues?labels="):
             wanted = set(unquote(path.split("=", 1)[1].split("&", 1)[0]).split(","))
             return [row for row in self.held if wanted <= {x["name"] for x in row["labels"]}]
@@ -390,3 +392,30 @@ def test_malformed_stored_plan_does_not_abort_sweep(env, bad_plan):
     assert found[0]["status"] == "invalid stored split plan"
     assert hub.created == []
     assert [path for path, _ in hub.writes] == [f"issues/{PARENT}/comments"]
+
+
+def test_split_children_inherit_only_the_effective_configured_priority_and_class(env, monkeypatch):
+    import factory_adopter as adopter
+    from factory_work_policy_priority import priority_rank, work_category
+
+    monkeypatch.setattr(adopter, "load_config", lambda: {
+        "split": {"priority_labels": {"priority:P1": 3}, "class_labels": ["type:defect"]},
+    })
+    _, repo = env
+    record_plan(repo)
+
+    class Prioritized(Hub):
+        def api(self, path, *args, payload=None):
+            if path == f"issues/{PARENT}" and not args:
+                names = ["priority:P1", "ralph-priority:low", "bug", "type:defect", "user-reported",
+                         "factory:31", "factory:ready", "factory:needs-split", "agent:external", "umbrella"]
+                return {"number": PARENT, "labels": [{"name": name} for name in names]}
+            return super().api(path, *args, payload=payload)
+
+    hub = Prioritized(repo)
+    assert sweep(repo, hub)[0]["status"] == "split done"
+    for row in hub.created:
+        assert row["labels"] == ["factory", "factory:unowned", "bug", "factory:split-user-bug", "priority:P1", "type:defect"]
+        assert work_category(set(row["labels"])) == "user-bug"
+        assert priority_rank(row["labels"]) == 3
+        assert f"Part of #{PARENT}." in row["body"]

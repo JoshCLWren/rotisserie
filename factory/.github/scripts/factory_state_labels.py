@@ -28,6 +28,7 @@ CLAIMED = "factory:claimed"
 BYPASS = frozenset({OVERRIDE, CLAIMED})
 
 DEFINITIONS: dict[str, tuple[str, str]] = {
+    "factory:split-user-bug": ("bfdadc", "Child of a user-reported defect, not an independently reported bug"),
     PARKED: ("5319e7", "Loop breaker stopped sending workers; see the Parked comment"),
     NEEDS_SPLIT: NEEDS_SPLIT_DEFINITION,
     GATE_REJECTED: GATE_REJECTED_DEFINITION,

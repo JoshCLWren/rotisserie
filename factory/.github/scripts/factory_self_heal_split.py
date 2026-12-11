@@ -298,6 +298,21 @@ def create_children(
             plans.check_body(body, {proposed[b] for b in child["blocked_by"]}, plans.body_limit())
     except plans.PlanError as exc:
         return {"issue": parent, "status": "invalid stored split plan", "reason": str(exc)}
+    from factory_state_labels import ensure
+    from factory_work_policy_priority import SPLIT_USER_BUG, split_labels
+
+    # Source inheritance only from the current authoritative parent, never model output.
+    parent_row = github.api(f"issues/{parent}")
+    if not isinstance(parent_row, Mapping) or parent_row.get("number") != parent or "labels" not in parent_row:
+        return {"issue": parent, "status": "parent metadata unavailable"}
+    child_labels = split_labels(heal.labels(parent_row))
+    from factory_work_policy_candidates import issue_is_static_candidate
+
+    for index, child in enumerate(plan["children"], start=1):
+        candidate = {"number": proposed[index], "state": "open", "body": plans.compose(parent, index, child, proposed),
+                     "labels": [{"name": name} for name in child_labels]}
+        if not issue_is_static_candidate(candidate, set()):
+            return {"issue": parent, "status": "invalid stored split plan", "reason": f"child {index} is ineligible"}
     children = plan["children"]
     adoptable: dict[str, int] | None = None
     open_marked: dict[str, int] = {}
@@ -317,6 +332,8 @@ def create_children(
         if number is None:
             if budget.dry_run or not budget.take():
                 return {"issue": parent, "status": "would-create", "created": len(numbers)}
+            if SPLIT_USER_BUG in child_labels:
+                ensure(github, SPLIT_USER_BUG)
             row = github.api(
                 "issues",
                 "--method",
@@ -324,7 +341,7 @@ def create_children(
                 payload={
                     "title": child["title"],
                     "body": body,
-                    "labels": ["factory", "factory:unowned"],
+                    "labels": child_labels,
                 },
             )
             number = int(row["number"])
@@ -374,17 +391,23 @@ def finish_parent(
 
 
 def close_parent(
-    github: heal.GitHub, store: heal.Store, parent: int, entry: Mapping[str, Any]
+    github: heal.GitHub, store: heal.Store, parent: int, entry: Mapping[str, Any], budget: Any
 ) -> dict[str, Any] | None:
     """Close the parent when every child closed as completed; None while any is open."""
     children = sorted(entry["children"].values())
-    fields = " ".join(f"c{n}: issue(number: {n}) {{ state stateReason }}" for n in children)
+    import factory_split_reconcile as repair
+
+    fields = f"parent: issue(number: {parent}) {{ {repair.LABELS} }} " + " ".join(
+        f"c{n}: issue(number: {n}) {{ state stateReason author {{ login __typename }} {repair.LABELS} }}" for n in children
+    )
     owner, name = github.repo.split("/", 1)
     data = github.graphql(
         f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
     )
-    found = ((data.get("data") or {}).get("repository") or {}).values()
-    if len(found) != len(children) or any(row.get("state") != "CLOSED" for row in found):
+    snapshot = (data.get("data") or {}).get("repository") or {}
+    found = [snapshot.get(f"c{n}") for n in children]
+    if any(not row or row.get("state") != "CLOSED" for row in found):
+        repair.reconcile_open(github, store, parent, entry["children"], snapshot, budget)
         return None
     if any(row.get("stateReason") != "COMPLETED" for row in found):
         store.record([event("closed", parent, "undone")])
@@ -444,7 +467,7 @@ def advance_splits(
             if row["status"] == "invalid stored split plan":
                 report_invalid_plan(github, parent, row["reason"], budget)
         elif entry["done"] and not entry["closed"] and entry["children"]:
-            row = close_parent(github, store, parent, entry)
+            row = close_parent(github, store, parent, entry, budget)
             if row:
                 done.append(row)
     done += dispatch_splits(github, store, found, budget, now or datetime.now(UTC))
