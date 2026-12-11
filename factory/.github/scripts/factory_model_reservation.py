@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,13 @@ from factory_model_failover import (
     select_next_fleet,
 )
 from factory_review_model_guard import self_review
-from factory_turso_model_reservations import SOURCE_WIDE, active, for_claim, reserve
+from factory_turso_model_reservations import (
+    SOURCE_WIDE,
+    active,
+    for_claim,
+    model_concurrency,
+    reserve,
+)
 from factory_work_policy import FIXED_LEASE_TTL_SECONDS
 
 
@@ -114,11 +121,15 @@ def reserve_pairs(
         existing_catalogs=dict(catalog_files or {}),
     )
     active_rows = active(repo)
-    attempted = {
+    occupied = Counter(
         (str(row["source"]), str(row["model"]))
         for row in active_rows
         if row["model"] != SOURCE_WIDE and row["claim_id"] != claim_id
-    }
+    )
+    full = {pair for pair, size in occupied.items() if size >= model_concurrency()}
+    # Prefer unused models before sharing spare capacity on an occupied pair.
+    sharing = False
+    attempted: set[tuple[str, str]] = set()
     blocked = {
         str(row["source"])
         for row in active_rows
@@ -130,10 +141,14 @@ def reserve_pairs(
     while len(pairs) < count:
         try:
             candidate = select_next_fleet(
-                worker, source, attempted, blocked, exclusions, catalogs, set(eligible),
+                worker, source, attempted | (full if sharing else occupied.keys()),
+                blocked, exclusions, catalogs, set(eligible),
                 rotation=rotation,
             )
         except ExhaustedCandidatesError:
+            if not sharing and full != occupied.keys():
+                sharing = True
+                continue
             break
         pair = (str(candidate["source"]), str(candidate["model"]))
         if pair in seen or _exact_pair(candidate, authors) is None:

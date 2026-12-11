@@ -178,3 +178,33 @@ def test_pinned_provider_auto_model_reserves_only_that_source(
         requested_provider="nvidia", catalog_cache=Path("/tmp/x"), count=1,
     )
     assert pairs[0]["source"] == "nvidia"
+
+
+@pytest.mark.parametrize("cap", [1, 2])
+def test_sequential_auto_reservation_can_share_the_only_pair(store, monkeypatch, cap):
+    monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", str(cap))
+    catalogs = {"nvidia": _catalog("sample/only")}
+    monkeypatch.setattr(selection, "discover_fleet_catalogs", lambda *a, **k: catalogs)
+    options = dict(
+        repo="acme/widgets", source="nvidia", fleet_sources=["nvidia"],
+        exclusions={}, authors=[], count=1,
+    )
+    for i in range(cap):
+        pairs = selection.reserve_pairs(worker=str(i + 1), claim_id=f"claim-{i}", **options)
+        assert [(row["mode"], row["model"]) for row in pairs] == [("exact", "sample/only")]
+    with pytest.raises(RuntimeError, match="no provider/model pair could be reserved"):
+        selection.reserve_pairs(worker="3", claim_id="claim-full", **options)
+    assert len(reservations.active("acme/widgets")) == cap
+
+
+def test_lowered_cap_counts_claims_in_higher_slots(store, monkeypatch):
+    repo = "acme/widgets"
+    monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "2")
+    assert reservations.reserve(repo, "1", "slot-zero", "nvidia", "sample/only", 600)
+    assert not reservations.reserve(repo, "1", "slot-zero", "nvidia", "sample/only", 600)
+    assert reservations.reserve(repo, "2", "slot-one", "nvidia", "sample/only", 600)
+    assert core.store().batch([reservations.release_statement("slot-zero")])
+    monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "1")
+    assert not reservations.reserve(repo, "3", "replacement", "nvidia", "sample/only", 600)
+    assert core.store().batch([reservations.release_statement("slot-one")])
+    assert reservations.reserve(repo, "3", "replacement", "nvidia", "sample/only", 600)

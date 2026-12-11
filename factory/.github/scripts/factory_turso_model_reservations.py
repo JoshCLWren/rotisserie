@@ -53,6 +53,8 @@ def reserve_statement(
     ttl: int,
     runtime_model: str = "",
     slot: int = 0,
+    *,
+    capacity: int | None = None,
 ) -> core.Statement:
     """Insert one active pair, or replace only an expired row with the same key.
 
@@ -75,7 +77,13 @@ def reserve_statement(
         "        AND NOT EXISTS (SELECT 1 FROM factory_model_reservation"
         "                        WHERE repo = :repo AND source = :source"
         "                        AND model = :source_wide"
-        "                        AND expires_at > unixepoch()))"
+        "                        AND expires_at > unixepoch())"
+        "        AND (SELECT count(*) FROM factory_model_reservation"
+        "             WHERE repo = :repo AND source = :source"
+        "             AND model = :model AND expires_at > unixepoch()) < :capacity"
+        "        AND NOT EXISTS (SELECT 1 FROM factory_model_reservation"
+        "                        WHERE repo = :repo AND source = :source AND model = :model"
+        "                        AND claim_id = :claim AND expires_at > unixepoch()))"
         " ON CONFLICT(reservation_key) DO UPDATE SET"
         " runtime_model = excluded.runtime_model, claim_id = excluded.claim_id,"
         " worker = excluded.worker, acquired_at = excluded.acquired_at,"
@@ -93,6 +101,7 @@ def reserve_statement(
         "claim": claim_id,
         "worker": worker,
         "ttl": int(ttl),
+        "capacity": model_concurrency() if capacity is None else capacity,
     }
 
 
@@ -111,7 +120,9 @@ def reserve(
     slots = 1 if model == SOURCE_WIDE else model_concurrency()
     for slot in range(slots):
         rows = core.store().batch(
-            [reserve_statement(repo, worker, claim_id, source, model, ttl, runtime_model, slot)]
+            [reserve_statement(
+                repo, worker, claim_id, source, model, ttl, runtime_model, slot, capacity=slots
+            )]
         )[0]
         if bool(rows) and str(rows[0].get("claim_id") or "") == claim_id:
             return True
