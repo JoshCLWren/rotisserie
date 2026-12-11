@@ -37,7 +37,7 @@ from classify_fixed_model_patterns import (  # noqa: E402
     TIMEOUT_RE,
     TRUSTED_GUARD_RE,
     WORK_FAILURE_RE,
-    WORK_SESSION_OK_RE,
+    WORK_SESSION_EXIT_RE,
     json_error_detail,
     provider_error_evidence,
     provider_retry_outcome,
@@ -170,10 +170,7 @@ def classify(log: str) -> Result:
         Result describing worker, model, and terminal outcome.
 
     """
-    provider_log = provider_error_evidence(log)
-    # A session that ended on a rate-limit retry has no Error: line after it.
-    if retry_message := terminal_provider_retry_message(log):
-        provider_log = f"{provider_log}\n{retry_message}".strip()
+    raw_log = log
     log = _runtime_evidence(log)
     lock = LOCK_RE.search(log)
     if not lock:
@@ -183,15 +180,37 @@ def classify(log: str) -> Result:
     configured = values["configured"].lower() == "true"
     target_matches = list(TARGET_RE.finditer(log))
     target = target_matches[-1].groupdict() if target_matches else {"kind": "", "number": ""}
-    work_session = WORK_SESSION_OK_RE.search(log)
-    exact_proven = (
-        "FIXED_MODEL_OPENCODE_OK" in log  # historical jobs
-        or bool(
-            work_session and work_session["worker"] == values["worker"]
-            and work_session["kind"] == target["kind"]
-            and work_session["number"] == target["number"]
+    exits = [m for m in WORK_SESSION_EXIT_RE.finditer(raw_log)
+             if (m["worker"], m["kind"], m["number"]) ==
+             (values["worker"], target["kind"], target["number"])]
+    terminal = exits[-1] if exits else None
+    lower = exits[-2].end() if len(exits) >= 2 else 0
+    upper = terminal.start() if terminal else len(raw_log)
+    succeeded = bool(terminal and terminal["status"] == "0")
+    if terminal and (scope := terminal["scope"]):
+        # The free worker reports raw process status first, then immediately
+        # corrects exit 0 for a confirmed account refusal on this candidate.
+        _, _, suffix = raw_log[terminal.end():].partition("\n")
+        corrected = re.match(
+            r"^(?:\d{4}-\d{2}-\d{2}T\S+Z[ \t]+)?"
+            + re.escape(f"[factory:{terminal['worker']}]{scope}")
+            + r"[ \t]+agent exited 0 after a provider account refusal; treating it as a provider failure[ \t]*$",
+            suffix.split("\n", 1)[0].rstrip("\r"),
         )
-    )
+        succeeded = succeeded and not corrected
+        candidate = re.compile(
+            r"^(?:\d{4}-\d{2}-\d{2}T\S+Z[ \t]+)?"
+            + re.escape(f"[factory:{terminal['worker']}]{scope}")
+            + r"[ \t]+FACTORY_EXECUTION_CANDIDATE: [^\n]*$", re.M,
+        )
+        if matches := list(candidate.finditer(raw_log, lower, upper)):
+            lower = matches[-1].end()
+    exact_proven = succeeded or "FIXED_MODEL_OPENCODE_OK" in log
+    attempt = raw_log[lower:upper]
+    provider_log = provider_error_evidence(attempt)
+    # A session that ended on a rate-limit retry has no Error: line after it.
+    if retry_message := terminal_provider_retry_message(attempt):
+        provider_log = f"{provider_log}\n{retry_message}".strip()
     persisted = any(signal in log for signal in PRODUCTIVE_SIGNALS)
     delivered_pr = _delivered_pr(log, values['worker'], target) if persisted else ''
 
@@ -237,7 +256,7 @@ def classify(log: str) -> Result:
         )
     # TPM / request-too-large must win over backing-model "not available" noise
     # that OmniRoute emits after a 413 cascade for native intents.
-    if QUOTA_RE.search(provider_log):
+    if not succeeded and QUOTA_RE.search(provider_log):
         return Result(
             **common,
             outcome="PROVIDER QUOTA",
@@ -255,7 +274,7 @@ def classify(log: str) -> Result:
             detail="the trusted worker's agent deadline expired; delivery classified separately",
         )
 
-    if RATE_LIMIT_RE.search(provider_log):
+    if not succeeded and RATE_LIMIT_RE.search(provider_log):
         return Result(
             **common,
             outcome="PROVIDER THROTTLE",
@@ -369,7 +388,7 @@ def classify(log: str) -> Result:
                 outcome_class="provider_failure",
                 detail="the model proved itself, then provider/runtime evidence failed before useful persistence",
             )
-        if PROCESS_FAILURE_RE.search(log):
+        if (exits and not succeeded) or PROCESS_FAILURE_RE.search(log):
             return Result(
                 **common,
                 outcome="UNKNOWN FAILURE",
@@ -382,6 +401,10 @@ def classify(log: str) -> Result:
             outcome_class="no_work",
             detail="exact OpenCode model proof succeeded but no useful work was persisted",
         )
+
+    if exits and not succeeded:
+        return Result(**common, outcome="UNKNOWN FAILURE", outcome_class="unknown_failure",
+                      detail="assigned worker exited without a causal provider or work failure")
 
     # A smoke invocation reached OpenCode but did not produce the proof token.
     if "fixed-model smoke" in log or "Smoke exact pinned model through OpenCode" in log:
