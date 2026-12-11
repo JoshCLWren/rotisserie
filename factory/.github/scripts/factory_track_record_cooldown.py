@@ -134,20 +134,26 @@ def heat(source: str, model: str, outcome: str) -> Heat | None:
     if outcome in LONG_OUTCOMES or not source or not model:
         return None
     try:
+        from factory_model_boost import active as active_boosts
+
+        boosted = (source, model) in active_boosts()
         from factory_model_track_record import fleet_prior, hot, records
 
         found = records(ALL_ACTIONS)
         record = found.get((source, model))
-        if record is None or record.proven_bad:
+        note = "boosted eager offer" if boosted else ""
+        if record is None:
+            return Heat(0, 0, note) if boosted else None
+        if record.proven_bad and not boosted:
             return None
         if outcome == "model_unavailable":
-            if record.successes == 0:
+            if record.successes == 0 and not boosted:
                 return None
-        elif not hot(record, fleet_prior(found)):
+        elif not hot(record, fleet_prior(found)) and not boosted:
             return None
     except ImportError:
         return None
-    return Heat(record.successes, record.trials)
+    return Heat(record.successes, record.trials, note)
 
 
 def hot_models(stats: object, now: Any) -> dict[tuple[str, str], Heat]:

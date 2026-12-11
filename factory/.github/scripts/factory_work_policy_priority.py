@@ -8,6 +8,7 @@ from factory_work_policy_base import _settings
 
 # Set on work the repository owner picked (an accepted claim): it goes first.
 OVERRIDE_LABEL = 'factory:override'
+SPLIT_USER_BUG = 'factory:split-user-bug'
 
 INFRA_LABELS = {'infrastructure', 'e2e-infrastructure', 'policy-change', 'docs', 'documentation', 'quality-control'}
 
@@ -52,25 +53,62 @@ def parse_time(value: str | None) -> float:
         return 0.0
 
 
+# Legacy adapters use these exact aliases; adopters may extend them in config.
+_PRIORITY_LABELS = {
+    'ralph-priority:critical': 4, 'priority:P0': 4, 'priority: P0': 4,
+    'ralph-priority:high': 3, 'priority:high': 3, 'priority: high': 3,
+    'ralph-priority:medium': 2, 'ralph-priority:low': 1,
+}
+
+
+def _priority_labels() -> dict[str, int]:
+    from factory_adopter import load_config
+
+    configured = load_config().get("split", {}).get("priority_labels", {})
+    if not isinstance(configured, dict) or any(
+        not _safe_metadata(label) or type(rank) is not int or rank not in range(1, 5)
+        for label, rank in configured.items()
+    ):
+        raise ValueError("invalid [split.priority_labels] configuration")
+    return _PRIORITY_LABELS | configured
+
+
+def _safe_metadata(label: str) -> bool:
+    return bool(label.strip()) and not label.lower().startswith(
+        ("factory", "agent:", "status", "stage", "owner", "lease", "claim", "ralph-status")
+    ) and label.lower() not in {"user-reported", "epic", "prd", "tracking", "umbrella", "blocked", "manual-only"}
+
+
 def priority_rank(labels: Iterable[str]) -> int:
-    """Map explicit priority labels to a deterministic numeric rank."""
-    labels = set(labels)
-    if 'ralph-priority:critical' in labels or 'priority:P0' in labels or 'priority: P0' in labels:
-        return 4
-    if 'ralph-priority:high' in labels or 'priority:high' in labels or 'priority: high' in labels:
-        return 3
-    if 'ralph-priority:medium' in labels:
-        return 2
-    if 'ralph-priority:low' in labels:
-        return 1
-    return 0
+    """Rank configured and historical scheduling labels identically for parents and children."""
+    ranks = _priority_labels()
+    return max((ranks.get(name, 0) for name in labels), default=0)
+
+
+def split_labels(parent: Iterable[str]) -> list[str]:
+    """Project the strongest priority and safe work classes, never the parent's claim or user provenance."""
+    from factory_adopter import load_config
+
+    label_set = set(parent)
+    config = load_config().get("split", {})
+    classes = config.get("class_labels", [])
+    if not isinstance(classes, list) or not all(isinstance(x, str) and _safe_metadata(x) for x in classes):
+        raise ValueError("invalid split.class_labels configuration")
+    inherited = label_set & (set(classes) | INFRA_LABELS | {"bug"})
+    ranks = _priority_labels()
+    ranked = sorted((name for name in label_set if name in ranks), key=lambda name: (-ranks[name], name))
+    if {"bug", "user-reported"} <= label_set:
+        inherited.add(SPLIT_USER_BUG)
+    if ranked:
+        inherited.add(ranked[0])
+    return ["factory", "factory:unowned", *sorted(inherited)]
 
 
 def work_category(labels: set[str], *, pull_request: bool = False) -> str:
     """Name the operator-visible priority category for a label set."""
     if 'main-breakage' in labels or 'deploy-fix' in labels:
         return 'main-breakage'
-    if 'user-reported' in labels and 'bug' in labels:
+    if 'bug' in labels and ('user-reported' in labels or SPLIT_USER_BUG in labels):
         return 'user-bug-pr' if pull_request else 'user-bug'
     if labels & INFRA_LABELS:
         return 'infrastructure'

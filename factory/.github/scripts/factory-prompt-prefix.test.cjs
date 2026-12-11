@@ -5,7 +5,7 @@ const { test } = require('node:test');
 
 const files = ['free-model-factory-worker-primitives.sh', 'free-model-factory-worker.sh',
   'nvidia-factory-worker.sh', 'omniroute-factory-worker.sh', 'factory-fork-execute.sh'];
-function render(file, suffix, stage = 'factory:changes-requested') {
+function render(file, suffix, stage = 'factory:changes-requested', ciEvidence) {
   const source = readFileSync(`.github/scripts/${file}`, 'utf8');
   const assignment = source.match(/^\s*prompt=".*"$/m)[0];
   const vars = ['WORKER', 'WORKER_ID', 'SOURCE', 'MODEL', 'RUNTIME_MODEL', 'target', 'mission',
@@ -14,7 +14,7 @@ function render(file, suffix, stage = 'factory:changes-requested') {
     `source .github/scripts/factory-review-mission.sh\n${assignment}\nprintf '%s' "$prompt"`], {
     encoding: 'utf8',
     env: { ...Object.fromEntries(vars.map(key => [key, `${key}-${suffix}`])),
-      ASSIGNED_PR_STAGE: stage },
+      ASSIGNED_PR_STAGE: stage, ...(ciEvidence && { FACTORY_CI_REPAIR_MISSION: ciEvidence }) },
   });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
@@ -44,5 +44,15 @@ for (const file of files.filter(name => !name.startsWith('factory-fork'))) {
     assert.match(prefix, /independent semantic review lane: it is read-only/i);
     assert.match(prefix, /Do not edit repository files, run builds or tests/);
     assert.doesNotMatch(prefix, /Edit only the assigned target, run focused validation/);
+  });
+}
+
+for (const file of files.filter(name => name.startsWith('free-model-'))) {
+  test(`${file}: CI evidence is appended without changing the shared policy prefix`, () => {
+    const plain = render(file, 'ci', 'factory:ci');
+    const evidence = 'CI REPAIR EVIDENCE for the assigned SHA';
+    const enriched = render(file, 'ci', 'factory:ci', evidence);
+    assert.ok(plain.endsWith('mission-ci'));
+    assert.equal(enriched, `${plain} ${evidence}`);
   });
 }

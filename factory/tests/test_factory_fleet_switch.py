@@ -45,7 +45,11 @@ def test_switch_variables_are_delivered_to_every_workflow():
     assert settings.SWITCHES[:2] == (switch.PROVIDERS_VAR, switch.MODELS_VAR)
     assert switch.REASONS_VAR not in settings.workflow_env_value()
     for name in settings.SWITCHES:
-        assert f'"{name}": "${{{{ vars.{name} }}}}"' in settings.workflow_env_value()
+        if name == "FACTORY_BOOSTED_MODELS":
+            # JSON with quotes: embedded with toJSON so FACTORY_REPO_VARS stays valid.
+            assert f'"{name}": ${{{{ toJSON(vars.{name}) }}}}' in settings.workflow_env_value()
+        else:
+            assert f'"{name}": "${{{{ vars.{name} }}}}"' in settings.workflow_env_value()
 
 
 def test_lists_parse_aliases_and_drop_values_that_could_break_the_payload():

@@ -107,7 +107,13 @@ def test_unset_workers_per_provider_variable_means_default(monkeypatch):
 def test_every_reader_accepts_the_exact_workflow_payload_when_nothing_is_set(monkeypatch):
     """Render the real workflow value with every variable unset, as GitHub does."""
     import re as regex
-    payload = regex.sub(r'\$\{\{ vars\.[A-Z_]+ \}\}', '', settings.workflow_env_value())
+    raw = settings.workflow_env_value()
+    payload = regex.sub(r'\$\{\{ vars\.[A-Z_]+ \}\}', '', raw)
+    payload = regex.sub(
+        r'\$\{\{ toJSON\(vars\.FACTORY_BOOSTED_MODELS\) \}\}', '""', payload
+    )
+    assert payload.count('${{') == 0
+    json.loads(payload)
     monkeypatch.setenv(settings.REPO_VARS_ENV, payload)
     for name in settings.BY_NAME:
         monkeypatch.delenv(name, raising=False)
@@ -116,3 +122,13 @@ def test_every_reader_accepts_the_exact_workflow_payload_when_nothing_is_set(mon
     # A registered setting always resolves through the registry default.
     assert policy.env_positive_int('FACTORY_PR_WIP_LIMIT', 8) == 12
     assert policy.env_positive_int('FACTORY_UNREGISTERED_EXAMPLE', 8) == 8
+
+
+def test_workflow_payload_escapes_a_json_boost_value():
+    """The boost is JSON; toJSON must escape it so FACTORY_REPO_VARS stays valid."""
+    value = '[{"source":"opencode-free","model":"subq-savant-1.4-free"}]'
+    payload = settings.workflow_env_value().replace(
+        '${{ toJSON(vars.FACTORY_BOOSTED_MODELS) }}', json.dumps(value)
+    )
+    payload = re.sub(r'\$\{\{ vars\.[A-Z_]+ \}\}', '', payload)
+    assert json.loads(payload)['FACTORY_BOOSTED_MODELS'] == value

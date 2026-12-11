@@ -200,3 +200,21 @@ def test_authenticated_catalog_rejects_a_catalog_without_opencode_or_go(monkeypa
                         lambda *_args, **_kwargs: Response())
     with pytest.raises(GoCatalogError, match="catalog"):
         catalog({"OPENCODE_API_KEY": "dummy-test-key"})
+
+
+def test_a_boosted_offer_wins_the_free_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An eager offer is tried before the per-slot spread, not after it."""
+    from factory_model_boost import active
+
+    payload = sample()
+    payload["opencode-go"]["models"]["subq-free"] = free_model()
+    monkeypatch.setenv(
+        "FACTORY_BOOSTED_MODELS",
+        json.dumps([{"source": "opencode-free", "model": "subq-free"}]),
+    )
+    boosted = {model for _source, model in active()}
+    picks = {
+        choose(payload, worker, boosted=boosted)["model"]
+        for worker in ("1000000000041", "1000000000042", "1000000000043")
+    }
+    assert picks == {"subq-free"}
