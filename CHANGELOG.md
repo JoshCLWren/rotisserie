@@ -20,6 +20,11 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- CI-repair sessions start with the failing required checks matched to
+  the assigned commit, direct job links, and bounded available annotation
+  diagnostics. Missing or stale evidence is identified as pending rather than
+  a reason to make a placeholder commit.
+
 - Trusted checkpoint snapshots exclude dependency stores, Rust build outputs,
   and generated test reports independently of worker-edited ignore rules.
   New local ancestry containing reserved artifact changes is refused before
