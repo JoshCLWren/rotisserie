@@ -127,8 +127,8 @@ def test_active_entry_reuses_one_ci_mission_in_both_provider_paths():
     primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
     assert worker.count('factory_ci_repair_mission "$NUMBER" "${EXPECTED_HEAD:-}"') == 1
     assert 'factory_ci_repair_mission "$NUMBER" "${EXPECTED_HEAD:-}"' not in primitives
-    assert "${mission} ${FACTORY_CI_REPAIR_MISSION:-}" in worker
-    assert "${mission} ${FACTORY_CI_REPAIR_MISSION:-}" in primitives
+    assert "${mission}${FACTORY_CI_REPAIR_MISSION:+ ${FACTORY_CI_REPAIR_MISSION}}" in worker
+    assert "${mission}${FACTORY_CI_REPAIR_MISSION:+ ${FACTORY_CI_REPAIR_MISSION}}" in primitives
 
 
 def test_ci_mission_only_selected_for_ci_and_head_matched_jev_actions():
