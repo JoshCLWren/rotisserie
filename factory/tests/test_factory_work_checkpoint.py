@@ -297,3 +297,87 @@ def test_pr_repair_snapshots_never_move_the_assigned_pr_branch(tmp_path: Path) -
     assert remote_ref(work) != saved  # later snapshot fast-forwarded the tracking ref
     assert git(work, 'merge-base', '--is-ancestor', saved, remote_ref(work)) == ''
     assert git(work, 'ls-remote', 'origin', f'refs/heads/{source}').split()[0] == original
+
+
+def test_checkpoint_excludes_artifacts_when_worker_replaces_ignore_file(tmp_path: Path) -> None:
+    """Production incidents: missing pnpm-store ignore and overwritten .gitignore."""
+    work = repo(tmp_path)
+    base = git(work, 'rev-parse', 'HEAD')
+    (work / '.gitignore').write_text('frontend/pnpm-lock.yaml\n')
+    artifacts = (
+        '.opencode-tools/pnpm-store/v10/files/cache-exec',
+        'target/debug/build/tokio/out/libtokio.rlib',
+        'native/service/target/release/library.rlib',
+        'frontend/.vitest-reports/report.json',
+        'playwright-report/data/trace.zip',
+        'frontend/node_modules/package/index.js',
+        'test-results/test/trace.zip',
+    )
+    for name in artifacts:
+        path = work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('transient build output\n')
+    # A worker's own index may contain artifacts as well.
+    git(work, 'add', '-f', artifacts[0])
+    (work / 'tracked.rs').write_text('fn edited() {}\n')
+    (work / 'new.rs').write_text('fn added() {}\n')
+    evidence = work / 'docs/evidence/fixture.txt'
+    evidence.parent.mkdir(parents=True)
+    evidence.write_text('intentional evidence\n')
+    before = git(work, 'status', '--porcelain')
+    proc = start(work)
+    try:
+        sha = wait_for_ref(work)
+        stop(proc)
+        paths = git(work, 'ls-tree', '-r', '--name-only', sha).splitlines()
+        assert not set(paths).intersection(artifacts)
+        assert git(work, 'show', f'{sha}:tracked.rs') == 'fn edited() {}'
+        assert git(work, 'show', f'{sha}:new.rs') == 'fn added() {}'
+        assert git(work, 'show', f'{sha}:docs/evidence/fixture.txt') == 'intentional evidence'
+        assert git(work, 'rev-parse', 'HEAD') == base
+        assert git(work, 'status', '--porcelain') == before
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_checkpoint_artifact_only_changes_do_not_create_remote_ref(tmp_path: Path) -> None:
+    work = repo(tmp_path)
+    artifact = work / 'target/debug/library.rlib'
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text('generated output\n')
+    proc = start(work)
+    try:
+        time.sleep(1.4)
+        stop(proc)
+        assert remote_ref(work) == ''
+        assert artifact.exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def test_checkpoint_refuses_contaminated_new_ancestor_even_if_tree_is_clean(tmp_path: Path) -> None:
+    work = repo(tmp_path)
+    (work / 'tracked.rs').write_text('fn saved() {}\n')
+    proc = start(work)
+    try:
+        saved = wait_for_ref(work)
+        git(work, 'reset', '--mixed', saved)
+        artifact = work / 'target/debug/library.rlib'
+        artifact.parent.mkdir(parents=True)
+        artifact.write_text('generated output\n')
+        git(work, 'add', '-f', str(artifact))
+        git(work, 'commit', '-m', 'contaminated local commit')
+        git(work, 'rm', str(artifact))
+        git(work, 'commit', '-m', 'remove transient output')
+        (work / 'new.rs').write_text('fn local_only() {}\n')
+        stop(proc)
+        assert remote_ref(work) == saved
+        assert (work / 'new.rs').exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
