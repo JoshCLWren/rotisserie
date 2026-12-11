@@ -215,27 +215,15 @@ def select_next_fleet(
     # The worker's assigned source leads. Another source is a fallback, not a
     # universal default: OpenCode is no longer tried before every other lane.
     # Try a proven model at the assigned source, then any eligible model there,
-    # before considering another source at all.
-    # An operator boost is an eager offer: try the boosted pair before the
-    # worker's assigned source, then the assigned source, then everyone else.
-    # Other models at the boosted source are not promoted: they remain a
-    # fallback so an assigned worker is not stolen from a delivering provider.
-    from factory_model_boost import active as active_boosts
-
-    boosted_pairs = set(active_boosts())
-    boosted_sources = {source for (source, _model) in boosted_pairs}
+    # before considering another source at all. An eager offer changes which
+    # source is assigned (factory_worker_slots.offer), never the assigned
+    # source's models.
     groups: list[list[str]] = []
-    eager = [source for source in sources if source in boosted_sources]
-    if eager:
-        groups.append(eager)
-    if original_source in sources and original_source not in eager:
+    if original_source in sources:
         groups.append([original_source])
-    others = [
-        source for source in sources if source != original_source and source not in eager
-    ]
+    others = [source for source in sources if source != original_source]
     if others:
         groups.append(others)
-    fallback: dict[str, Any] | None = None
     for group in groups:
         for proven_only in (True, False):
             for source in group:
@@ -250,20 +238,9 @@ def select_next_fleet(
                     )
                 except ExhaustedCandidatesError:
                     continue
-                pair = (candidate["source"], candidate["model"])
-                if pair in attempted:
+                if (candidate["source"], candidate["model"]) in attempted:
                     raise ValueError("selector returned an attempted canonical pair")
-                if source in boosted_sources and pair not in boosted_pairs:
-                    # The eager pair is taken or cooling. The assigned source
-                    # keeps its own normal choice; any other source waits as a
-                    # fallback so it does not steal an assigned worker.
-                    if source == original_source:
-                        return candidate
-                    fallback = fallback or candidate
-                    continue
                 return candidate
-    if fallback is not None:
-        return fallback
     raise ExhaustedCandidatesError("no eligible provider/model combination remains")
 
 

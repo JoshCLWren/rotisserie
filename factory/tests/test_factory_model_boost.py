@@ -100,27 +100,16 @@ def test_a_boosted_pair_overrides_its_cooldown_and_is_chosen(
     assert selected["model"] == candidates[2]
 
 
-def test_a_boosted_source_is_tried_before_the_assigned_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from factory_model_failover import select_next_fleet
+def test_a_boost_puts_its_source_first_in_the_offer() -> None:
+    """The assignment switches to the eager model's source; the model does not."""
+    from factory_worker_slots import offer, resolve
 
-    catalog = _catalog("sample/alpha", "sample/beta")
-    monkeypatch.setenv(
-        boost.BOOSTS_VAR,
-        json.dumps([{"source": "nvidia", "model": "sample/alpha"}]),
-    )
-    selected = select_next_fleet(
-        "567",
-        "orcarouter",
-        set(),
-        set(),
-        {},
-        {"nvidia": catalog, "orcarouter": catalog},
-        {"nvidia", "orcarouter"},
-    )
-    assert selected["source"] == "nvidia"
-    assert selected["model"] == "sample/alpha"
+    env = {
+        "FACTORY_SLOTS_PER_PROVIDER": "2",
+        boost.BOOSTS_VAR: json.dumps([{"source": "nvidia", "model": "sample/alpha"}]),
+    }
+    first = resolve(offer(0, env)[0], env)
+    assert first.source == "nvidia"
 
 
 def _go(*models: str) -> dict:
