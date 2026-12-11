@@ -154,10 +154,19 @@ def workflow_env_value() -> str:
     Only registered settings are passed (never every repository variable, which
     would print unrelated configuration into public workflow logs). Unset
     variables arrive as empty strings and are treated as unset.
+
+    ``FACTORY_BOOSTED_MODELS`` is JSON and is embedded with ``toJSON`` so its
+    quotes are escaped inside this JSON string. Every other value is a plain
+    limit or comma list and is embedded directly.
     """
     names = [setting.name for setting in SETTINGS] + list(SWITCHES)
-    pairs = ", ".join(f'"{name}": "${{{{ vars.{name} }}}}"' for name in names)
-    return "{" + pairs + "}"
+
+    def pair(name: str) -> str:
+        if name == "FACTORY_BOOSTED_MODELS":
+            return f'"{name}": ${{{{ toJSON(vars.{name}) }}}}'
+        return f'"{name}": "${{{{ vars.{name} }}}}"'
+
+    return "{" + ", ".join(pair(name) for name in names) + "}"
 
 
 def repository_variables(env: Mapping[str, str] | None = None) -> dict[str, str]:
