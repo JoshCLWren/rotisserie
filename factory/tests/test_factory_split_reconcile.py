@@ -17,6 +17,8 @@ from tests.test_factory_split_plan import PARENT
     (["ralph-priority:low"], ["bug", "factory:split-user-bug"]),
     (["documentation"], ["ralph-priority:high"]),
     (["agent:one"], []),
+    *[([name], []) for name in ["ralph-status:blocked", "invalid", "duplicate", "wontfix"]],
+    (["live:wontfix"], []),
 ])
 def test_reconcile_respects_overrides_leases_and_idempotency(env, existing, expected):  # noqa: F811
     _, repo = env
@@ -30,7 +32,8 @@ def test_reconcile_respects_overrides_leases_and_idempotency(env, existing, expe
     class Local(Hub):
         def __init__(self):
             super().__init__(repo)
-            self.names = ["factory", "factory:unowned", *existing]
+            self.names = ["factory", "factory:unowned", *[name for name in existing if not name.startswith("live:")]]
+            self.reads = 0
 
         def graphql(self, query, **variables):
             assert "totalCount" in query and "stateReason" in query
@@ -47,8 +50,10 @@ def test_reconcile_respects_overrides_leases_and_idempotency(env, existing, expe
             if path == f"issues/{PARENT}":
                 return {"number": PARENT, "labels": [{"name": n} for n in ("bug", "user-reported", "ralph-priority:high")]}
             if path == f"issues/{number}":
+                self.reads += 1
+                fresh = self.names + [name.removeprefix("live:") for name in existing if name.startswith("live:")]
                 return {"number": number, "state": "open", "user": {"login": "github-actions[bot]"},
-                        "body": plans.child_marker(PARENT, 1), "labels": [{"name": n} for n in self.names]}
+                        "body": plans.child_marker(PARENT, 1), "labels": [{"name": n} for n in fresh]}
             if path == "labels":
                 return {}
             assert path == f"issues/{number}/labels" and args == ("--method", "POST")
@@ -74,3 +79,7 @@ def test_reconcile_respects_overrides_leases_and_idempotency(env, existing, expe
     sweep()
     assert len(hub.writes) == bool(expected)
     assert not leases.target_lease(repo, number)
+    if existing and existing[0].startswith("live:"):
+        assert hub.reads == 2
+    elif existing and not expected:
+        assert hub.reads == 0

@@ -133,7 +133,10 @@ def _order(blockers: Mapping[int, Sequence[int]]) -> list[int]:
 
 def compose(parent: int, index: int, child: Mapping[str, Any], numbers: Mapping[int, int]) -> str:
     """The child issue body; ``numbers`` maps each blocking sibling index to its issue."""
-    lines = [child_marker(parent, index), "", f"Part of #{parent}.", "", f"Work type: {child['work_type']}", "", child["body"], ""]
+    lines = [child_marker(parent, index), "", f"Part of #{parent}.", ""]
+    if (kind := child.get("work_type")) is not None:
+        lines += [f"Work type: {kind}", ""]
+    lines += [child["body"], ""]
     lines += ["## Acceptance criteria", ""]
     lines += [f"- {criterion}" for criterion in child["acceptance"]]
     lines += ["", "## Files", ""] + [f"- `{path}`" for path in child["files"]]
@@ -154,7 +157,7 @@ def check_body(body: str, blockers: set[int], limit: int) -> None:
         raise PlanError("a child declares dependencies other than its siblings")
 
 
-def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, Any]:
+def validate(raw: object, parent: int, limit: int | None = None, *, stored: bool = False) -> dict[str, Any]:
     """The normalized plan, with ``order`` (blockers first); raises ``PlanError``."""
     cap = body_limit() if limit is None else limit
     rows = raw.get("children") if isinstance(raw, Mapping) else None
@@ -178,7 +181,7 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
         ):
             raise PlanError(f"child {position} names a blocker that is not a sibling")
         work_type = row.get("work_type")
-        if work_type not in WORK_TYPES:
+        if work_type not in WORK_TYPES and not (stored and "work_type" not in row):
             raise PlanError(f"child {position} requires an explicit supported work_type")
         children.append(
             {
@@ -188,7 +191,7 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
                     " ".join(_text(item, f"child {position} criterion", 500).split())
                     for item in criteria
                 ],
-                "work_type": work_type,
+                **({"work_type": work_type} if work_type is not None else {}),
                 "files": list(dict.fromkeys(files)),
                 "blocked_by": sorted(set(blocked)),
             }
@@ -198,19 +201,21 @@ def validate(raw: object, parent: int, limit: int | None = None) -> dict[str, An
         numbers = {blocker: PLACEHOLDER - blocker for blocker in child["blocked_by"]}
         body = compose(parent, index, child, numbers)
         check_body(body, set(numbers.values()), cap - 64)
-        from factory_implementation_delivery import _is_docs_path, _is_test_path, is_implementation_issue, substantive_changed_files
-        from factory_verification_evidence import is_verification_only
+        # Historical controller records retain their original contract; never infer a type.
+        if "work_type" in child:
+            from factory_implementation_delivery import _is_docs_path, _is_test_path, is_implementation_issue, substantive_changed_files
+            from factory_verification_evidence import is_verification_only
 
-        if (len(TYPE_HEADER.findall(body)) != 1
-                or is_verification_only(body) != (child["work_type"] in {"acceptance-only", "investigation"})
-                or is_implementation_issue(body) != (child["work_type"] not in {"docs-only", "planning", "test-only"})):
-            raise PlanError(f"child {index} has an ambiguous work type")
-        files = child["files"]
-        kind = child["work_type"]
-        if (kind in {"docs-only", "planning"} and not all(_is_docs_path(path) for path in files)
-                or kind == "test-only" and not all(_is_test_path(path) for path in files)
-                or kind == "implementation" and not substantive_changed_files(files, files)):
-            raise PlanError(f"child {index} Files do not support its work type")
+            if (len(TYPE_HEADER.findall(body)) != 1
+                    or is_verification_only(body) != (child["work_type"] in {"acceptance-only", "investigation"})
+                    or is_implementation_issue(body) != (child["work_type"] not in {"docs-only", "planning", "test-only"})):
+                raise PlanError(f"child {index} has an ambiguous work type")
+            files = child["files"]
+            kind = child["work_type"]
+            if (kind in {"docs-only", "planning"} and not all(_is_docs_path(path) for path in files)
+                    or kind == "test-only" and not all(_is_test_path(path) for path in files)
+                    or kind == "implementation" and not substantive_changed_files(files, files)):
+                raise PlanError(f"child {index} Files do not support its work type")
         # The delivery stage is the authority: do not let the model shadow its Files section.
         if declared_files(body) != child["files"]:
             raise PlanError(f"child {index} has an ambiguous Files contract")

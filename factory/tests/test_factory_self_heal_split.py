@@ -68,7 +68,7 @@ class Hub:
             wanted = set(unquote(path.split("=", 1)[1].split("&", 1)[0]).split(","))
             return [row for row in self.held if wanted <= {x["name"] for x in row["labels"]}]
         if path.startswith("issues?creator="):
-            return [{"number": row["number"], "body": row["body"]} for row in self.created]
+            return [{"number": row["number"], "body": row["body"], "user": {"login": "github-actions[bot]"}} for row in self.created]
         if path == "issues" and payload is not None:
             if self.fail_at and len(self.created) + 1 == self.fail_at:
                 self.fail_at = 0

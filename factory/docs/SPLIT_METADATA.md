@@ -30,9 +30,14 @@ label is added only for a recorded parent/index/child relationship with the
 exact marker and controller author. The sweep acquires the child's target
 operation lease and re-reads its state before writing. Explicit class and
 priority overrides, held issues and human-authored or title-only matches
-are left alone. It never patches issue bodies or runs a new workflow.
+are left alone. Child modifications consume the existing sweep action
+budget. Defining the provenance label, if needed, is a separate repository
+operation, attempted at most once per sweep process. The sweep never
+patches issue bodies or runs a new workflow.
 
-Previously persisted plans without an explicit type cannot be safely
-reclassified from paths alone. Missing types on old bodies require owner
-review; do not delete split events, recreate children, or infer an
-evidence-only contract. The operator diagnostic preserves all recorded IDs.
+Previously persisted, trusted plans without an explicit type resume under
+their original contract after revalidation. The controller retains their
+recorded child IDs and does not infer a type, rewrite a body or authorize
+evidence-only closure. Newly submitted plans always require explicit types.
+Recovery without a recorded ID requires an exact marker on a bot-authored
+issue; an unrelated issue is never adopted just because its title matches.

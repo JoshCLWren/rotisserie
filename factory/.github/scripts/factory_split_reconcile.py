@@ -13,7 +13,7 @@ import factory_self_heal as heal
 import factory_split_plan as plans
 import factory_turso_leases as leases
 from factory_state_labels import ensure
-from factory_work_policy_base import eligibility, item_is_unowned
+from factory_work_policy_base import BLOCKED_LABELS, eligibility, item_is_unowned
 from factory_work_policy_priority import SPLIT_USER_BUG, priority_rank, split_labels
 
 
@@ -30,7 +30,7 @@ def snapshot_names(row: Any) -> set[str] | None:
 
 
 def missing(inherited: set[str], names: set[str]) -> list[str]:
-    if ("factory" not in names or not item_is_unowned(names) or
+    if ("factory" not in names or names & BLOCKED_LABELS or not item_is_unowned(names) or
             any(n.startswith("factory:") and n not in {"factory:unowned", SPLIT_USER_BUG} for n in names)):
         return []
     wanted = inherited - names
@@ -62,7 +62,7 @@ def reconcile_open(github: heal.GitHub, store: heal.Store, parent: int, children
                 or author.get("__typename") != "Bot" or author.get("login") not in {"github-actions", "github-actions[bot]"}
                 or not missing(inherited, names) or store.holder(number)):
             continue
-        # Do not spend a lease/event or exceed the existing controller's write budget.
+        # Budget child changes; ensure() can separately define one repo label per process.
         if not budget.take():
             return
         token = leases.acquire_operation_lease(github.repo, "split-metadata", number)
