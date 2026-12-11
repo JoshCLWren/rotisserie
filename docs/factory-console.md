@@ -1544,6 +1544,23 @@ The local overnight scripts (`factory/scripts/opencode-factory.sh` and
 `opencode-model-scout.sh`) run on your own machine with their own
 `FACTORY_ALLOWED_PROVIDERS` list. They do not read repository variables.
 
+### Auditing providers that never deliver
+
+`baste providers audit` reads the published reliability snapshot and lists
+providers that ran at least `--min-runs` times (default 10) and delivered no PR
+in `--window` (`24h` or `7d`, default `7d`), worst waste first.
+
+```sh
+baste providers audit
+baste providers audit --window 24h --min-runs 5
+baste providers audit --apply --reason "0 delivered in 7d"
+```
+
+Without `--apply` it only reports; it prints each candidate and the total runs
+they burned. `--apply` turns every candidate off through the same switch as
+`providers disable`, with the given `--reason`. Providers already turned off are
+counted, not re-written. Running work is not cancelled.
+
 ### Adding a provider
 
 A new provider is a Rotisserie code change, not a switch. The former

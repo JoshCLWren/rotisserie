@@ -470,6 +470,8 @@ def add_parser(
         fleet.add_argument("--reason", default="", help="why it is turned off (shown in listings)")
         if name == "models":
             fleet.add_argument("--billing", **_shared.BILLING_OPTION)
+        elif name == "providers":
+            _shared.add_provider_audit_arguments(fleet)
         _common(fleet)
     incident.add_parser(commands)
     backoffs.add_parser(commands)

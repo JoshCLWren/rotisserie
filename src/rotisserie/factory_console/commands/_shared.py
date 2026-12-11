@@ -17,6 +17,7 @@ shows the past items behind each figure. Human output is the default.
 
 from __future__ import annotations
 
+import argparse
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -83,6 +84,9 @@ List providers, or turn one off or on for the whole fleet.
   baste providers
   baste providers disable local-ollama --reason "fans too loud"
   baste providers enable local-ollama
+  baste providers audit
+  baste providers audit --window 24h --min-runs 5
+  baste providers audit --apply --reason "0 delivered in 7d"
 
 A turned-off provider is skipped by every lane on the next dispatcher tick:
 roster offers, automatic targets, unstick, cross-provider failover, the local
@@ -90,6 +94,10 @@ Ollama review offer and PR-Agent advisory review. Only a run that names the
 provider explicitly ('baste run PROVIDER ...') may still use it.
 Work already running is not cancelled; stop it with
 'baste cancel issue:N' (or pr:N).
+
+'baste providers audit' lists providers that ran at least --min-runs times and
+delivered no PR in --window (24h or 7d), worst waste first. It changes nothing
+unless you pass --apply, which turns each one off with the given --reason.
 
 Adding a provider is a Rotisserie code change, not a switch: add its entry to
 factory/.github/scripts/factory_provider_registry.py, add a FACTORY_HAS_<SECRET>
@@ -123,3 +131,17 @@ BILLING_OPTION: dict[str, Any] = {
     "metavar": "CATALOG",
     "help": "group by paid, free and unknown price (optional saved catalog file)",
 }
+
+
+def add_provider_audit_arguments(parser: argparse.ArgumentParser) -> None:
+    """The flags for ``baste providers audit``."""
+    parser.add_argument(
+        "--apply", action="store_true", help="audit: turn every no-delivery provider off"
+    )
+    parser.add_argument(
+        "--window",
+        choices=("24h", "7d"),
+        default="7d",
+        help="audit: delivery window (default 7d)",
+    )
+    parser.add_argument("--min-runs", type=int, default=10, help="audit: minimum runs (default 10)")
