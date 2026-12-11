@@ -829,32 +829,9 @@ def choose_worker_order(
         return workers, report
     if not api_key:
         return workers, {**report, "reason": "missing dedicated key"}
-    from factory_worker_slots import resolve
+    from factory_model_boost import worker_evidence
 
-    roster = {}
-    for worker in window:
-        try:
-            roster[worker] = (resolve(worker).source, "")
-        except ValueError:
-            roster[worker] = ("unknown", "")
-    metrics = {}
-    for row in health.get("workers", []):
-        if isinstance(row, dict) and str(row.get("worker")) in window:
-            worker = str(row["worker"])
-            metrics.setdefault(worker, []).append(row)
-    evidence = {}
-    for worker in window:
-        source, _ = roster.get(worker, ("unknown", ""))
-        rows = metrics.get(worker, [])
-        # Model identity is observed from execution records, never a source pin.
-        model = next((str(row.get("model")) for row in rows if row.get("model")), "")
-        evidence[worker] = {
-            "source": source, "model": model,
-            "attempts": sum(int(row.get("attempts") or 0) for row in rows),
-            "productive": sum(int(row.get("productive") or 0) for row in rows),
-            "completed": sum(int(row.get("completed") or 0) for row in rows),
-            "failures": sum(int(row.get("failures") or 0) for row in rows),
-        }
+    evidence, options = worker_evidence(window, health)
     payload = {
         "model": MODEL,
         "state": {"workers": evidence},
@@ -864,15 +841,17 @@ def choose_worker_order(
                 "Choose the next eligible coding worker most likely to deliver useful code "
                 "given observed attempts, productive deliveries and failures. Consider "
                 "provider diversity and sparse samples. All workers are already filtered "
-                "for hard quota and cooldown constraints. Select exactly one listed ID."
+                "for hard quota and cooldown constraints. A worker marked 'boosted' is an "
+                "operator-selected eager offer and outranks the rest. Select exactly one "
+                "listed ID."
             ),
-            "criteria": {worker: f"Dispatch eligible worker {worker}" for worker in window},
+            "criteria": {worker: f"Dispatch eligible worker {worker}" for worker in options},
         }},
     }
     try:
         response = client(payload, api_key)
         choice, confidence, probabilities = validated_choice(
-            [type("WorkerOption", (), {"action_id": worker})() for worker in window],
+            [type("WorkerOption", (), {"action_id": worker})() for worker in options],
             response,
         )
         top = probabilities[choice]
