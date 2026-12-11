@@ -45,6 +45,7 @@ IGNORED_BY_WORKFLOWS = (
     DUPLICATE,
     COOLING,
     INCIDENT_WORK,
+    "factory:split-user-bug",
 )
 # The owner's incident label (factory_incident.LABEL) starts work; it is an input, not a mirror.
 OWNER_INPUTS = ("factory:incident",)
