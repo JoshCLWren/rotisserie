@@ -13,6 +13,7 @@ def child_body(*files: str) -> str:
         "title": "Point route fragments at native_api",
         "body": "Change the route fragments so they name native_api.",
         "acceptance": ["Every fragment names native_api"],
+        "work_type": "implementation",
         "files": list(files),
         "blocked_by": [],
     }

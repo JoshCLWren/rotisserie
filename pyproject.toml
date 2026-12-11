@@ -57,6 +57,7 @@ include = [
   "/factory/.github/scripts/factory_work_policy.py",
   "/factory/.github/scripts/factory_acceptance_criteria.py",
   "/factory/.github/scripts/factory_split_plan.py",
+  "/factory/.github/scripts/factory_split_reconcile.py",
   "/factory/.github/scripts/factory_work_policy_assignment.py",
   "/factory/.github/scripts/factory_work_policy_backlog.py",
   "/factory/.github/scripts/factory_work_policy_base.py",
@@ -70,11 +71,13 @@ include = [
   "/factory/.github/scripts/factory_forced_model.py",
   "/factory/.github/scripts/factory_health_cooldown.py",
   "/factory/.github/scripts/factory_implementation_delivery.py",
+  "/factory/.github/scripts/factory_verification_evidence.py",
   "/factory/.github/scripts/factory_kilo_catalog.py",
   "/factory/.github/scripts/factory_lease_owners.py",
   "/factory/.github/scripts/factory_libsql.py",
   "/factory/.github/scripts/factory_memory.py",
   "/factory/.github/scripts/factory_model_attempt_events.py",
+  "/factory/.github/scripts/factory_model_boost.py",
   "/factory/.github/scripts/factory_review_infra.py",
   "/factory/.github/scripts/factory_model_reservation.py",
   "/factory/.github/scripts/factory_model_failover.py",
@@ -181,6 +184,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_work_policy.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy.py"
 "factory/.github/scripts/factory_acceptance_criteria.py" = "rotisserie/factory_console/factory_runtime/factory_acceptance_criteria.py"
 "factory/.github/scripts/factory_split_plan.py" = "rotisserie/factory_console/factory_runtime/factory_split_plan.py"
+"factory/.github/scripts/factory_split_reconcile.py" = "rotisserie/factory_console/factory_runtime/factory_split_reconcile.py"
 "factory/.github/scripts/factory_work_policy_assignment.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_assignment.py"
 "factory/.github/scripts/factory_work_policy_backlog.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_backlog.py"
 "factory/.github/scripts/factory_work_policy_base.py" = "rotisserie/factory_console/factory_runtime/factory_work_policy_base.py"
@@ -194,11 +198,13 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_forced_model.py" = "rotisserie/factory_console/factory_runtime/factory_forced_model.py"
 "factory/.github/scripts/factory_health_cooldown.py" = "rotisserie/factory_console/factory_runtime/factory_health_cooldown.py"
 "factory/.github/scripts/factory_implementation_delivery.py" = "rotisserie/factory_console/factory_runtime/factory_implementation_delivery.py"
+"factory/.github/scripts/factory_verification_evidence.py" = "rotisserie/factory_console/factory_runtime/factory_verification_evidence.py"
 "factory/.github/scripts/factory_kilo_catalog.py" = "rotisserie/factory_console/factory_runtime/factory_kilo_catalog.py"
 "factory/.github/scripts/factory_lease_owners.py" = "rotisserie/factory_console/factory_runtime/factory_lease_owners.py"
 "factory/.github/scripts/factory_libsql.py" = "rotisserie/factory_console/factory_runtime/factory_libsql.py"
 "factory/.github/scripts/factory_memory.py" = "rotisserie/factory_console/factory_runtime/factory_memory.py"
 "factory/.github/scripts/factory_model_attempt_events.py" = "rotisserie/factory_console/factory_runtime/factory_model_attempt_events.py"
+"factory/.github/scripts/factory_model_boost.py" = "rotisserie/factory_console/factory_runtime/factory_model_boost.py"
 "factory/.github/scripts/factory_review_infra.py" = "rotisserie/factory_console/factory_runtime/factory_review_infra.py"
 "factory/.github/scripts/factory_model_reservation.py" = "rotisserie/factory_console/factory_runtime/factory_model_reservation.py"
 "factory/.github/scripts/factory_model_failover.py" = "rotisserie/factory_console/factory_runtime/factory_model_failover.py"

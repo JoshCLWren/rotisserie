@@ -68,8 +68,30 @@ def _reserve_external(
     return result.get("claim_id") if result["status"] == "reserved" else None
 
 
-def test_two_workers_cannot_reserve_the_same_model_pair(env) -> None:
+def test_a_model_pair_serves_model_concurrency_workers_then_stops(env) -> None:
+    """Two claims share one pair at the default concurrency; the rest wait."""
     environment, db, repo = env
+    workers = support.uncapped_workers(RACERS)
+    calls = [
+        (_reserve_model, repo, worker, f"claim-{worker}", "nvidia", "shared", 600)
+        for worker in workers
+    ]
+    won = _race(environment, calls)
+    assert sum(1 for value in won if value) == 2
+    assert (
+        support.count(
+            db,
+            "SELECT count(*) AS n FROM factory_model_reservation"
+            " WHERE repo = :r AND source = 'nvidia' AND model = 'shared'",
+            r=repo,
+        )
+        == 2
+    )
+
+
+def test_concurrency_one_keeps_the_pair_exclusive(env, monkeypatch) -> None:
+    environment, db, repo = env
+    monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "1")
     workers = support.uncapped_workers(RACERS)
     calls = [
         (_reserve_model, repo, worker, f"claim-{worker}", "nvidia", "shared", 600)

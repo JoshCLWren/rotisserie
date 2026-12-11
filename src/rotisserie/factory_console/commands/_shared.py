@@ -17,6 +17,7 @@ shows the past items behind each figure. Human output is the default.
 
 from __future__ import annotations
 
+import argparse
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -83,6 +84,9 @@ List providers, or turn one off or on for the whole fleet.
   baste providers
   baste providers disable local-ollama --reason "fans too loud"
   baste providers enable local-ollama
+  baste providers audit
+  baste providers audit --window 24h --min-runs 5
+  baste providers audit --apply --reason "0 delivered in 7d"
 
 A turned-off provider is skipped by every lane on the next dispatcher tick:
 roster offers, automatic targets, unstick, cross-provider failover, the local
@@ -90,6 +94,12 @@ Ollama review offer and PR-Agent advisory review. Only a run that names the
 provider explicitly ('baste run PROVIDER ...') may still use it.
 Work already running is not cancelled; stop it with
 'baste cancel issue:N' (or pr:N).
+
+'baste providers audit' lists providers that ran at least --min-runs times and
+delivered no PR in --window (24h or 7d), worst waste first. A zero-delivery
+provider is still eligible for work: a free offer can turn hot at any time.
+The audit changes nothing unless you pass --apply, which turns each one off
+with the given --reason. Turning one off is a hard stop, not a tune-up.
 
 Adding a provider is a Rotisserie code change, not a switch: add its entry to
 factory/.github/scripts/factory_provider_registry.py, add a FACTORY_HAS_<SECRET>
@@ -104,9 +114,18 @@ List a provider's models, or turn one model off or on for the whole fleet.
   baste models orcarouter --billing factory-fleet-catalogs.json
   baste models disable opencode-go opencode-go/hy4-flash-free --reason "loops"
   baste models enable opencode-go opencode-go/hy4-flash-free
+  baste models boost opencode-go opencode-go/subq-savant-1.4-free --until 72h --reason "free promo"
+  baste models unboost opencode-go opencode-go/subq-savant-1.4-free
 
 MODEL is the ID the listing shows. Automatic model choice, failover and
 unstick never pick a turned-off model; a run that names that exact model may.
+
+A boost is the opposite of a switch: the next assignments try that model first,
+even ahead of the worker's assigned provider, and its ordinary failure cooldowns
+do not bench it. One worker per provider/model pair still holds, so a boost
+keeps that pair continuously busy instead of stacking workers on it. Capacity
+cooldowns (throttle, quota) still apply. Expire it with --until so a promo does
+not outlive its free window.
 
 --billing groups the catalog into paid-credit, free and unknown-price models,
 the rule a worker uses to stop trying paid models after an out-of-credits
@@ -123,3 +142,26 @@ BILLING_OPTION: dict[str, Any] = {
     "metavar": "CATALOG",
     "help": "group by paid, free and unknown price (optional saved catalog file)",
 }
+
+
+def add_provider_audit_arguments(parser: argparse.ArgumentParser) -> None:
+    """The flags for ``baste providers audit``."""
+    parser.add_argument(
+        "--apply", action="store_true", help="audit: turn every no-delivery provider off"
+    )
+    parser.add_argument(
+        "--window",
+        choices=("24h", "7d"),
+        default="7d",
+        help="audit: delivery window (default 7d)",
+    )
+    parser.add_argument("--min-runs", type=int, default=10, help="audit: minimum runs (default 10)")
+
+
+def add_model_boost_arguments(parser: argparse.ArgumentParser) -> None:
+    """The expiry flag for ``baste models boost``."""
+    parser.add_argument(
+        "--until",
+        default="",
+        help="boost: expiry (72h, 3d, an ISO date, or a timestamp; default no expiry)",
+    )

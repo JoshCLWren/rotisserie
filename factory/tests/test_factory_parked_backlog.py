@@ -170,3 +170,28 @@ def test_a_store_failure_marks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(factory_state_operations, "holds", broken)
     prs = [pr(number) for number in TONIGHT]
     assert holds.stamp("acme/widgets", prs) == prs
+
+
+def test_roster_stamps_skip_retry_reads_and_live_pool_shares_only_abort_history(
+    env, monkeypatch, tmp_path
+) -> None:
+    db, repo = env
+    observed = []
+    original = type(db).read
+
+    def record(store, sql, *args, **kwargs):
+        observed.append(sql)
+        return original(store, sql, *args, **kwargs)
+
+    monkeypatch.setattr(type(db), "read", record)
+    monkeypatch.setenv("FACTORY_ROSTER_REVIEW_ABORT_CACHE", str(tmp_path / "roster.json"))
+    prs = [pr(41, "factory:review")]
+    assert holds.stamp(repo, prs) == prs
+    assert not any("factory_pr_stage_retry" in q or "pre-session-abort" in q for q in observed)
+    from factory_state_operations import cooling_prs
+
+    for _ in range(12):
+        assert holds.stamp(repo, prs) == prs
+        assert cooling_prs(repo, {41: (HEAD, "factory:review")}) == set()
+    assert sum("factory_pr_stage_retry" in q for q in observed) == 12
+    assert sum("pre-session-abort" in q for q in observed) == 1

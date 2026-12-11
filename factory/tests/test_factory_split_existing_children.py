@@ -30,7 +30,7 @@ def sweep(repo: str, hub: Hub) -> list[dict[str, Any]]:
     return split.advance_splits(hub, heal.LedgerStore(repo), [], heal_budget())
 
 
-def test_children_with_the_same_titles_and_no_marker_are_reused(env) -> None:  # noqa: F811
+def test_unrelated_same_title_issues_are_not_adopted(env) -> None:  # noqa: F811
     _, repo = env
     plan = record_plan(repo)
     old = [
@@ -40,9 +40,9 @@ def test_children_with_the_same_titles_and_no_marker_are_reused(env) -> None:  #
     old.append({"number": 5, "title": "Reader", "body": "x", "pull_request": {}})
     hub = Existing(repo, old)
     found = sweep(repo, hub)
-    assert hub.created == []
+    assert len(hub.created) == 3
     assert found[0]["status"] == "split done"
-    assert found[0]["children"] == [6087, 6088, 6089]
+    assert found[0]["children"] == [5001, 5002, 5003]
 
 
 def test_a_child_carrying_the_marker_is_reused_whatever_its_title(env) -> None:  # noqa: F811
@@ -52,6 +52,7 @@ def test_a_child_carrying_the_marker_is_reused_whatever_its_title(env) -> None: 
     marked = {
         "number": 6200,
         "title": "Renamed by a human",
+        "user": {"login": "github-actions[bot]"},
         "body": plans.child_marker(PARENT, 1) + "\n\nbody",
     }
     hub = Existing(repo, [marked])
@@ -65,8 +66,30 @@ def test_only_missing_children_are_created_and_the_parent_is_never_its_own_child
     record_plan(repo)
     rows = [
         {"number": PARENT, "title": "Reader", "body": "the parent itself"},
-        {"number": 6300, "title": "Schema", "body": "old"},
+        {"number": 6300, "title": "Schema", "body": plans.child_marker(PARENT, 1),
+         "user": {"login": "ordinary-user"}},
     ]
     hub = Existing(repo, rows)
     sweep(repo, hub)
-    assert [row["title"] for row in hub.created] == ["Reader", "Writer"]
+    assert [row["title"] for row in hub.created] == ["Reader", "Schema", "Writer"]
+
+
+def test_trusted_untyped_history_resumes_without_inventing_a_type(env) -> None:  # noqa: F811
+    from tests.test_factory_split_plan import raw
+
+    _, repo = env
+    historical = plans.validate(raw(), PARENT)
+    for child in historical["children"]:
+        del child["work_type"]
+    with pytest.raises(plans.PlanError, match="work_type"):
+        plans.validate(historical, PARENT)
+    store = heal.LedgerStore(repo)
+    store.record([plans.plan_event(historical, "1")])
+    store.record([split.event("child", PARENT, "2", index=2, child=4899)])
+    hub = Existing(repo, [])
+    assert sweep(repo, hub)[0]["children"] == [4899, 5001, 5002]
+    assert all("Work type:" not in row["body"] for row in hub.created)
+    assert "#4899" in hub.created[0]["body"]
+    assert all(row["title"] != "Reader" for row in hub.created)
+    assert "invalid stored split plan" not in str(sweep(repo, hub))
+    assert len(hub.created) == 2

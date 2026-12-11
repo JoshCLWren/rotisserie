@@ -36,6 +36,7 @@ RUNTIME_MODULES = (
     "factory_split_plan",
     "factory_work_policy_base",
     "factory_issue_intake_guard",
+    "factory_model_boost",
 )
 
 # Siblings the modules above import, at load or inside functions; never loaded by name.
@@ -50,6 +51,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_forced_model",
     "factory_health_cooldown",
     "factory_implementation_delivery",
+    "factory_verification_evidence",
     "factory_kilo_catalog",
     "factory_lease_owners",
     "factory_libsql",
@@ -80,6 +82,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_jev_shadow",
     "factory_self_heal_self_review",
     "factory_self_heal_split",
+    "factory_split_reconcile",
     "factory_self_heal_state",
     "factory_source_budget",
     "factory_state_ledger",

@@ -29,37 +29,37 @@ SOURCE_SUFFIXES = (
     ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg",
 )
 TYPE_LINE = re.compile(
-    r"(?im)^\s*(?:\*\*)?(?:issue\s+type|deliverable\s+type|"
-    r"work\s+type)\s*:(?:\*\*)?\s*(?:\*\*)?"
-    r"(docs-only|documentation-only|documentation|"
-    r"planning|prd|test-only)(?:\*\*)?\s*$"
+    r"(?i)^ {0,3}(?:[-+*][ \t]+)?(?:\*\*)?(?:issue|deliverable|work)[ \t]+type"
+    r"(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(?:\*\*)?(docs-only|documentation-only|documentation|planning|prd|test-only)(?:\*\*)?[ \t]*$"
 )
 UNPARSED = "__UNPARSED_SOURCE__"
 PATCH_HEADER = re.compile(r"^diff --git a/(.+) b/(.+)$")
 
-
 def is_implementation_issue(issue_body: str | None) -> bool:
-    """Classify using a structured declaration, not arbitrary issue prose.
-
-    Args:
-        issue_body: Authoritative linked issue description.
-
-    Returns:
-        True by default, or False for an explicitly typed non-code ticket.
-    """
-    body = issue_body or ""
-    match = TYPE_LINE.search(body)
-    return match is None
-
+    """Only standalone work-type declarations outside code and HTML comments count."""
+    fence, comment = "", False
+    for line in (issue_body or "").splitlines():
+        marker = None if comment else re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            delimiter, suffix = marker.groups()
+            if fence and delimiter.startswith(fence) and not suffix.strip():
+                fence = ""
+            elif not fence and (delimiter[0] == "~" or "`" not in suffix):
+                fence = delimiter
+        elif not fence and (comment or not line.expandtabs(4).startswith("    ")):
+            visible = ""
+            while line:
+                prefix, split, line = line.partition("-->" if comment else "<!--")
+                visible += "" if comment else prefix
+                comment ^= bool(split)
+            if TYPE_LINE.fullmatch(visible):
+                return False
+    return True
 
 def _is_docs_path(path: str) -> bool:
-    """Whether the file can only serve as documentation."""
-    normalized = path.lower().strip()
-    return normalized.startswith("docs/") or normalized.endswith(DOC_SUFFIXES)
-
+    return path.lower().strip().startswith("docs/") or path.lower().strip().endswith(DOC_SUFFIXES)
 
 def _is_test_path(path: str) -> bool:
-    """Whether a file contains tests rather than deliverable production code."""
     normalized = path.lower()
     name = normalized.rsplit("/", 1)[-1]
     return (
@@ -69,9 +69,8 @@ def _is_test_path(path: str) -> bool:
         or ".spec." in name
     )
 
-
 def substantive_changed_files(changed_files: Iterable[str], named: Iterable[str] = ()) -> list[str]:
-    """Candidate behavioral source files: no tests, and docs only when a split child ``named`` them."""
+    """Candidate source files; only named split children can opt in docs paths."""
     named = tuple(named)
     return [
         path for path in changed_files
@@ -82,7 +81,6 @@ def substantive_changed_files(changed_files: Iterable[str], named: Iterable[str]
         and (not _is_docs_path(path) or any(fnmatchcase(path, item) for item in named))
         and not _is_test_path(path)
     ]
-
 
 class _WithoutDocstrings(ast.NodeTransformer):
     """Remove only actual Python documentation expression nodes."""
@@ -102,9 +100,6 @@ class _WithoutDocstrings(ast.NodeTransformer):
                     and isinstance(node.body[0].value.value, str)):
                 node.body = node.body[1:]
         return super().visit(node)
-
-
-
 
 def _shell_tree(value: object) -> object:
     """Remove AST positions/comments while retaining literal and executable nodes."""
@@ -168,7 +163,6 @@ def _shell_tree(value: object) -> object:
                 result["Hdoc"] = _shell_tree(stripped)
     return result
 
-
 def _shell_syntax(source: str) -> str:
     """Parse Bash without execution, using the pinned formatter's typed AST."""
     binary = Path(sys.executable).parent / "shfmt"
@@ -185,13 +179,11 @@ def _shell_syntax(source: str) -> str:
     shebang = lines[0] if lines and lines[0].startswith("#!") else None
     return json.dumps((shebang, _shell_tree(json.loads(completed.stdout))), sort_keys=True)
 
-
 def _syntax_node(node: Node, source: bytes) -> object:
     """Compare grammar nodes without comments, positions, or optional separators."""
     if node.type == "comment" or not node.is_named and node.type in {";", "'", '\"'}:
         return None
     if not node.children:
-        # Empty grammar roots and roots whose comments are filtered are equal.
         if node.parent is None:
             return (node.type, [])
         return (node.type, source[node.start_byte:node.end_byte].decode())
@@ -201,9 +193,7 @@ def _syntax_node(node: Node, source: bytes) -> object:
         if signature is not None:
             children.append((node.field_name_for_child(index), signature))
     if node.type == "arrow_function":
-        # TypeScript's recovery grammar accepts an invalid newline after async.
-        # Native node boundaries still identify the exact restricted gap,
-        # including generic parameters and nested return annotations.
+        # Detect the restricted async newline that TypeScript recovery accepts.
         for index, child in enumerate(node.children[:-1]):
             if child.type == "async":
                 following = next(
@@ -216,9 +206,7 @@ def _syntax_node(node: Node, source: bytes) -> object:
                 break
     return (node.type, children)
 
-
 def _code_tokens(source: str, path: str) -> str:
-    """Compare parsed language structure while preserving literal input data."""
     suffix = Path(path.lower()).suffix
     if suffix == ".py":
         try:
@@ -249,14 +237,17 @@ def _code_tokens(source: str, path: str) -> str:
         encoded = source.encode()
         root = parser.parse(encoded).root_node
         if root.has_error:
-            # A broken/unsupported tree is not enough evidence to distinguish
-            # two edits. A repair to a fully parsed tree still has a delta.
+            # Unsupported trees compare alike; repairing one to a valid tree still has a delta.
             return UNPARSED
         return repr(_syntax_node(root, encoded))
     name = Path(path).name.lower()
     hash_comments = suffix in {".yml", ".yaml", ".toml", ".ini", ".cfg"}
     hash_comments |= name in BEHAVIORAL_FILENAMES
     comments = r"\#[^\n]*" if hash_comments else r"/\*.*?\*/|//[^\n]*"
+    if name in {"makefile", "gnumakefile"}:
+        comments = r"\#"
+    if suffix in {".yml", ".yaml"}:
+        comments = r"(?<!\S)\#[^\n]*"
     if suffix == ".sql":
         comments = r"/\*.*?\*/|--[^\n]*"
     if suffix in {".html", ".vue", ".svelte"}:
@@ -268,8 +259,21 @@ def _code_tokens(source: str, path: str) -> str:
         re.DOTALL,
     )
     if suffix in {".yml", ".yaml"} or name in {"makefile", "gnumakefile"}:
-        code = "".join(match.group() for match in pattern.finditer(source)
-                       if match.lastgroup != "comment")
+        pos, spans = 0, []
+        while match := pattern.search(source, pos):
+            pos = match.end()
+            if match.lastgroup != "comment":
+                spans.append(match.group())
+            elif name in {"makefile", "gnumakefile"}:
+                start = source.rfind("\n", 0, match.start()) + 1
+                prefix = source[start:match.start()]
+                if prefix.startswith("\t") and prefix[-1] not in " \t;|&()":
+                    spans.append("#")
+                else:
+                    pos = source.find("\n", pos)
+                    if pos < 0:
+                        break
+        code = "".join(spans)
         return repr([line.rstrip() for line in code.splitlines() if line.strip()])
     return repr([match.group() for match in pattern.finditer(source)
                  if match.lastgroup not in {"comment", "space"}])
@@ -281,8 +285,7 @@ def _has_code_delta(patch: str, path: str) -> bool:
     in_hunk = False
     for line in patch.splitlines():
         if line.startswith("@@"):
-            # Production callers provide complete-file context. A partial
-            # hunk cannot establish whether its first line is inside a comment.
+            # Partial hunks cannot establish whether the first line is inside a comment.
             if in_hunk or not re.match(r"@@ -[01](?:,\d+)? \+[01](?:,\d+)? @@", line):
                 return False
             in_hunk = True
@@ -302,7 +305,6 @@ def _has_code_delta(patch: str, path: str) -> bool:
     except (SyntaxError, ValueError):
         return False
 
-
 def _file_patches(diff_text: str) -> dict[str, str]:
     """Split a unified Git diff into authoritative per-file patches."""
     patches: dict[str, str] = {}
@@ -321,7 +323,6 @@ def _file_patches(diff_text: str) -> dict[str, str]:
         patches[current] = "\n".join(lines)
     return patches
 
-
 def declared_split_files(body: str | None) -> list[str]:
     """A split child's ``## Files`` list, parsed here: the trusted review stage copies this module alone."""
     text = str(body or "")
@@ -329,7 +330,6 @@ def declared_split_files(body: str | None) -> list[str]:
         return []
     section = text.split("\n## Files\n", 1)[1].split("\n## ", 1)[0].split("\nBlocked by:", 1)[0]
     return re.findall(r"(?m)^- `([^`]+)`\s*$", section)
-
 
 def pr_delivers_implementation(
     issue_body: str | None,
@@ -357,8 +357,6 @@ def pr_delivers_implementation(
         "only documentation, comments, docstrings or formatting changed "
         "in production source files; executable delivery is unverified",
     )
-
-
 
 def _previous_source(current: str, patch: str) -> str:
     """Reverse GitHub's patch against complete head source, validating every hunk."""
@@ -398,7 +396,6 @@ def _previous_source(current: str, patch: str) -> str:
     previous.extend(lines[cursor:])
     return "\n".join(previous)
 
-
 def _base_source(
     repo: str, path: str, source_sha: str,
     run: Callable[[list[str]], str],
@@ -427,7 +424,6 @@ def _base_source(
         f"repos/{repo}/contents/{quote(path, safe='/')}?ref={source_sha}",
     ])
 
-
 def _unified_file_diff(path: str, old: str, new: str) -> str:
     """Render one complete unified diff between two whole file versions.
 
@@ -450,7 +446,6 @@ def _unified_file_diff(path: str, old: str, new: str) -> str:
             n=context_lines,
         ))
     )
-
 
 def complete_pr_diff(
     pr_number: int, expected_head: str, repo: str,
@@ -492,12 +487,10 @@ def complete_pr_diff(
         ])
         patch = record.get("patch")
         if isinstance(patch, str) and patch:
-            # Reverse the original PR patch rather than comparing against current
-            # main, which can already contain the merged head during closure.
+            # Reverse the patch; current main may already contain the merged head.
             old = _previous_source(new, patch)
         else:
-            # GitHub omits patches for oversized changes. Only a verified merge
-            # base identifies the pre-change file: base.sha moves as main advances.
+            # Without a patch, use a verified merge base: base.sha moves with main.
             if not isinstance(base_sha, str) or not base_sha:
                 raise RuntimeError(f"source patch unavailable for {path}")
             base_path = record.get("previous_filename") or path

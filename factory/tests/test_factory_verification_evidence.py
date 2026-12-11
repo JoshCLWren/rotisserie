@@ -45,7 +45,7 @@ def observations(context):
 
 
 def test_previously_delivered_split_child_requires_no_new_diff(context):
-    previous = PriorDelivery(context.repo, 5939, "b" * 40, HEAD, True, True)
+    previous = PriorDelivery(context.repo, 5939, "b" * 40, HEAD, True, True, "d" * 40)
     assert is_verification_only(context.body)
     assert delivery.is_implementation_issue(context.body)
     assert decide(context, observations(context), prior_delivery=previous).status == "verified"

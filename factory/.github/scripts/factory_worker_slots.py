@@ -152,10 +152,25 @@ def resolve(worker: str, env: Mapping[str, str] | None = None) -> WorkerSlot:
 
 
 def offer(tick: int, env: Mapping[str, str] | None = None) -> list[str]:
-    """Rotate by source, then slot; capability and health filters run afterward."""
+    """Rotate by source, then slot; capability and health filters run afterward.
+
+    An active operator boost puts its source first, so the assignment itself
+    switches to the source of the eager model. Model selection still happens
+    inside the assigned source.
+    """
     count = slot_count(env)
-    source_names = offered_sources(env)
+    source_names = list(offered_sources(env))
     rotated = source_names[tick % len(source_names):] + source_names[:tick % len(source_names)]
+    try:
+        from factory_model_boost import active as active_boosts
+
+        boosted = {source for (source, _model) in active_boosts(env=env)}
+    except ImportError:  # trusted staged copies may carry only this module
+        boosted = set()
+    if boosted:
+        rotated = [source for source in rotated if source in boosted] + [
+            source for source in rotated if source not in boosted
+        ]
     offset = (tick // len(source_names)) % count
     return [
         worker_id(source, (offset + index) % count)

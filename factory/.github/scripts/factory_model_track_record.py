@@ -253,9 +253,16 @@ def has_history(source: str, models: Sequence[str]) -> bool:
 
 
 def proven_bad(source: str, models: Sequence[str]) -> set[str]:
+    from factory_model_boost import active as active_boosts
+
+    boosted = active_boosts()
     found = records()
     return {
-        model for model in models if (r := found.get((source, model))) is not None and r.proven_bad
+        model
+        for model in models
+        if (source, model) not in boosted
+        and (r := found.get((source, model))) is not None
+        and r.proven_bad
     }
 
 

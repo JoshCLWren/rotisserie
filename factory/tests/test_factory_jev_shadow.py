@@ -482,3 +482,4 @@ def test_issue_selection_cli_still_requires_issues_and_prs(
     )
     assert completed.returncode == 2
     assert "--issues and --prs are required for work selection" in completed.stderr
+

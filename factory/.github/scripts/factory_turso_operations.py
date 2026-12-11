@@ -8,7 +8,10 @@ capacity checks run inside the batch itself (``factory_turso_leases``).
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import factory_turso_core as core
@@ -192,17 +195,22 @@ def daily_usage(repo: str, sources: list[str]) -> dict[str, int] | None:
     return counts
 
 
-def _review_churn(db: core.Store, repo: str, heads: dict[int, tuple[str, str]]) -> set[int]:
-    review = {number: head for number, (head, stage) in heads.items()
-              if stage == "factory:review" and HEAD_RE.fullmatch(head)}
-    if not review:
-        return set()
-    from factory_settings import integer
-
-    window = integer("FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS", 1800)
-    counts: dict[int, int] = {}
-    latest: dict[int, int] = {}
-    for row in db.read(
+def _review_abort_rows(db: core.Store, repo: str, now: float) -> list[dict[str, Any]]:
+    """Only historical advisory evidence is shared, in the trusted roster step's temp dir."""
+    filename = os.environ.get("FACTORY_ROSTER_REVIEW_ABORT_CACHE")
+    cache = Path(filename) if filename else None
+    if cache is not None:
+        try:
+            saved = json.loads(cache.read_text())
+            rows = saved["rows"]
+            if (saved["repo"] == repo and 0 <= now - saved["at"] < 60
+                    and isinstance(rows, list)
+                    and all(isinstance(r, dict) and "pr" in r and "head" in r
+                            and type(r.get("created_at")) is int for r in rows)):
+                return rows
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    rows = db.read(
         "SELECT a.detail ->> '$.assignment.pr' AS pr, a.detail ->> '$.assignment.head' AS head,"
         " r.created_at FROM factory_state_events AS r"
         " JOIN factory_state_events AS a ON a.event_id = 'assigned:' || r.claim_id"
@@ -213,12 +221,37 @@ def _review_churn(db: core.Store, repo: str, heads: dict[int, tuple[str, str]]) 
         " AND substr(r.detail ->> 'reason', 1, 17) = 'pre-session-abort'"
         " AND a.detail ->> '$.assignment.stage' = 'factory:review'",
         {"repo": repo, "lookback": REVIEW_ABORT_LOOKBACK_SECONDS},
-    ):
+    )
+    if cache is not None:
+        # No artifacts, database writes or inter-job sharing. Failures fall back
+        # to normal live reads; never cache a failed read as an empty result.
+        try:
+            staging = cache.with_suffix(".tmp")
+            staging.write_text(json.dumps({"at": now, "repo": repo, "rows": rows}))
+            staging.replace(cache)
+        except (OSError, ValueError, TypeError):
+            pass
+    return rows
+
+
+def _review_churn(db: core.Store, repo: str, heads: dict[int, tuple[str, str]]) -> set[int]:
+    review = {number: head for number, (head, stage) in heads.items()
+              if stage == "factory:review" and HEAD_RE.fullmatch(head)}
+    if not review:
+        return set()
+    from factory_settings import integer
+
+    window = integer("FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS", 1800)
+    counts: dict[int, int] = {}
+    latest: dict[int, int] = {}
+    now = datetime.now(UTC).timestamp()
+    for row in _review_abort_rows(db, repo, now):
+        if row["created_at"] <= int(now) - REVIEW_ABORT_LOOKBACK_SECONDS:
+            continue
         number = row["pr"]
         if type(number) is int and number in review and review[number] == row["head"]:
             counts[number] = counts.get(number, 0) + 1
             latest[number] = max(latest.get(number, 0), int(row["created_at"]))
-    now = datetime.now(UTC).timestamp()
     return {
         number
         for number, count in counts.items()
@@ -239,6 +272,8 @@ def holds(
     heads: dict[int, tuple[str, str]],
     issues: frozenset[int] = frozenset(),
     exempt: frozenset[int] = frozenset(),
+    *,
+    loop_only: bool = False,
 ) -> dict[int, str]:
     """Why each held PR or issue gets no pool worker; the loop breaker's reason wins.
 
@@ -252,7 +287,7 @@ def holds(
 
     db = core.store()
     found: dict[int, str] = {}
-    if heads:
+    if heads and not loop_only:
         rows = db.read(
             "SELECT pr_number, head_sha, stage FROM factory_pr_stage_retry"
             " WHERE repo = :repo AND retry_after > unixepoch()",
