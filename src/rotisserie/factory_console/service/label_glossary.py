@@ -211,7 +211,7 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:split-user-bug",
         "state",
-        "Derived provenance: this split child belongs to a user-reported bug, but was not itself reported.",
+        "Derived provenance: child of a user-reported bug; not itself reported.",
         "The trusted split creation or reconciliation controller.",
         "The child is no longer related to that parent defect.",
         "Keeps the user-bug scheduling lane; it is not a claim, stage, or incident.",
