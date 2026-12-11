@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import factory_review_policy as policy
 import factory_state_ledger as ledger
 import factory_verification_contract as checks
 import factory_verification_controller as controller
@@ -41,8 +42,12 @@ def body(checks_list: list[dict] | None = None, *, prior: bool = True) -> str:
 
 
 class GitHub:
-    def __init__(self, repo: str, head: str, merge: str, worker: str) -> None:
+    def __init__(self, repo: str, head: str, merge: str, worker: str, pr_head: str) -> None:
         self.repo, self.head, self.merge = repo, head, merge
+        self.pr_head = pr_head
+        stamp = "2026-01-01T00:00:00Z"
+        self.review = {"user": {"login": "github-actions[bot]"}, "created_at": stamp, "updated_at": stamp,
+                       "body": policy.review_marker(pr=PR, head=pr_head, reviewer="31", producer="17", verdict="approve")}
         self.row = {"number": ISSUE, "state": "open", "body": body(),
                     "labels": [{"name": n} for n in ("factory", f"factory:{worker}", "factory:building")]}
         self.comments: list[dict] = []
@@ -63,8 +68,14 @@ class GitHub:
         if path.startswith("pulls?state=open"):
             return [[{"head": {"ref": "factory/17-5955-existing"}, "body": "Part of #5955."}]] if self.successor else [[]]
         if path == f"pulls/{PR}":
-            return {"number": PR, "merged": True, "merge_commit_sha": self.merge,
+            return {"number": PR, "merged": True, "merge_commit_sha": self.merge, "merged_at": "2026-01-02T00:00:00Z",
+                    "head": {"sha": self.pr_head, "ref": "factory/17-5955-existing"},
                     "base": {"ref": "main", "repo": {"full_name": self.repo}}}
+        if path.startswith(f"issues/{PR}/comments"):
+            return [[self.review]]
+        if path == f"commits/{self.pr_head}":
+            return {"sha": self.pr_head, "parents": [{"sha": git("rev-parse", self.pr_head + "^")}],
+                    "commit": {"message": git("log", "-1", "--format=%B", self.pr_head)}}
         if path == f"compare/{self.merge}...{self.head}":
             return {"status": "ahead", "merge_base_commit": {"sha": self.merge}}
         if path.startswith("actions/workflows/ci.yml/runs?"):
@@ -110,18 +121,25 @@ def env(request, tmp_path: Path, monkeypatch):
         git("init", "-q")
         git("config", "user.email", "test@example.invalid")
         git("config", "user.name", "Verification test")
+        git("checkout", "-qb", "main")
+        git("commit", "--allow-empty", "-qm", "Initial main")
+        git("checkout", "-qb", "topic")
         source = checkout / "frontend/src/service.py"
         source.parent.mkdir(parents=True)
         source.write_text('path = "/v2/bugReports"\n')
         git("add", ".")
         git("commit", "-qm", "Previously merged caller migration")
+        pr_head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        git("merge", "--squash", "topic")
+        git("commit", "-qm", "Squashed caller migration")
         merge = git("rev-parse", "HEAD")
         git("commit", "--allow-empty", "-qm", "Later main revision")
         head = git("rev-parse", "HEAD")
         worker = support.uncapped_workers(1)[0]
         claim = ledger.acquire_lease(repo, worker, [ISSUE])
         assert claim
-        host = GitHub(repo, head, merge, worker)
+        host = GitHub(repo, head, merge, worker, pr_head)
         monkeypatch.setattr(controller.closure, "_declared_dependency_blockers",
                             lambda *_: (host.open_dependencies, host.dependencies_known))
         monkeypatch.setattr(controller.closure, "_reopened_by_person", lambda *_: False)
@@ -161,6 +179,9 @@ def test_verified_child_closes_without_code_or_pr_and_releases_dependent(env):
     result = execute(env, assignment)
     assert result["status"] == "verified"
     assert result["prior_delivery"]["merge_revision"] == host.merge
+    assert result["prior_delivery"]["reviewed_head"] == host.pr_head
+    assert git("merge-base", host.merge, host.head) == host.merge
+    assert git("merge-base", host.pr_head, host.head) != host.pr_head
     assert len(result["observations"]) == 2
     comment = host.comments[0]["body"]
     assert host.head in comment and host.merge in comment
@@ -291,3 +312,28 @@ def test_contract_authority_is_live_and_split_model_cannot_authorize_closure(
     ))
     assert controller._trusted_body("owner/repo", ISSUE, value) is expected
     assert not controller._trusted_body("owner/repo", ISSUE, value + "changed")
+
+
+@pytest.mark.parametrize("defect", ["stale-head", "after-merge", "untrusted", "self-review", "repair"])
+def test_prior_review_must_authorize_the_exact_squashed_head(env, defect):
+    _, _, host, _ = env
+    if defect == "stale-head":
+        host.review["body"] = host.review["body"].replace(host.pr_head, host.merge)
+    elif defect == "after-merge":
+        host.review["created_at"] = host.review["updated_at"] = "2026-02-01T00:00:00Z"
+    elif defect == "untrusted":
+        host.review["user"]["login"] = "untrusted-worker"
+    elif defect == "self-review":
+        host.review["body"] = host.review["body"].replace("reviewer-31", "reviewer-17")
+    else:
+        host.review["body"] = host.review["body"].replace("verdict-approve", "verdict-repair")
+    result = execute(env, assign(env))
+    assert result["status"] == "unverified"
+    assert not result["prior_delivery"]["reviewed_head"]
+    assert dependent_blocked(host) and host.close_calls == 0
+
+def test_review_that_predates_merge_but_was_edited_afterwards_cannot_authorize(env):
+    _, _, host, _ = env
+    host.review["updated_at"] = "2026-02-01T00:00:00Z"
+    assert execute(env, assign(env))["status"] == "capability-blocked"
+    assert dependent_blocked(host) and host.close_calls == 0

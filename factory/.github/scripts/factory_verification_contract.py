@@ -14,6 +14,8 @@ import subprocess
 from collections.abc import Mapping
 from typing import Any
 
+import factory_review_exclusion as exclusion
+import factory_review_policy as policy
 from factory_verification_evidence import (
     Observation, PriorDelivery, VerificationContext, verification_criteria,
 )
@@ -174,6 +176,53 @@ def ci_check(api: Any, repo: str, item: dict[str, Any], head: str) -> tuple[str,
     return status, "ci", f"Actions run {run['id']} job {job.get('id')} ({item['job']}): {conclusion}"
 
 
+def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
+    """Replay trusted, pre-merge exact-head review evidence, never today's PR labels."""
+    when = row.get("merged_at")
+    stamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+    if not isinstance(when, str) or not stamp.fullmatch(when):
+        return False
+    pages = api(f"issues/{pr}/comments?per_page=100", "--paginate", "--slurp")
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise ContractError("prior review history unavailable")
+    rows = []
+    for page in pages:
+        for comment in page:
+            if not isinstance(comment, dict):
+                raise ContractError("invalid prior review history")
+            if not policy.trusted_comment_bodies([comment]):
+                continue
+            created, updated = comment.get("created_at"), comment.get("updated_at")
+            if not all(isinstance(v, str) and stamp.fullmatch(v) for v in (created, updated)):
+                raise ContractError("prior review timestamp unavailable")
+            if created > when:
+                continue
+            if not created <= updated <= when:
+                raise ContractError("pre-merge review history was edited or is inconsistent")
+            rows.append(comment)
+    trusted, models = policy.trusted_comment_bodies(rows), policy.controller_comment_bodies(rows)
+    # Review order matters. A newer exact-head repair/terminal verdict invalidates
+    # earlier approvals. Do not treat a later edit as historical authorization.
+    approvers = set()
+    for body in trusted:
+        marker = policy.parse_review_marker(body.splitlines()[0]) if body else None
+        if marker and int(marker["pr"]) == pr and marker["head"] == head:
+            if marker["verdict"] == "approve":
+                approvers.add(marker["reviewer"])
+            else:
+                approvers.clear()
+    if not approvers:
+        return False
+    producer = policy.producer_worker_from_pr(branch=str(row["head"].get("ref") or ""), body=row.get("body") or "")
+    contributors, _ = policy.head_contributor_provenance(trusted, pr=pr, head=head, producer=producer)
+    found = exclusion.resolve(api, pr=pr, head=head, base_branch="main", comments=models)
+    if found.source in exclusion.FAIL_CLOSED:
+        return False
+    gate = policy.evaluate_review_eligibility(models, pr=pr, head=head, approvers=approvers, excluded=found.excluded)
+    return gate.eligible and policy.head_has_authorized_approval(
+        approvers=approvers, contributors=contributors, model_cleared=gate.cleared_agents)
+
+
 def previous(api: Any, context: VerificationContext, pr: int) -> PriorDelivery:
     """Read actual merged PR and compare merge commit to exact verification revision."""
     row = api(f"pulls/{pr}")
@@ -181,6 +230,8 @@ def previous(api: Any, context: VerificationContext, pr: int) -> PriorDelivery:
     merged = (row.get("number") == pr and row.get("merged") is True
               and (row.get("base") or {}).get("ref") == "main"
               and ((row.get("base") or {}).get("repo") or {}).get("full_name") == context.repo)
+    head = str((row.get("head") or {}).get("sha") or "")
+    reviewed = bool(merged and SHA.fullmatch(head) and _authorized_head(api, row, pr, head))
     ancestor = False
     if merged and SHA.fullmatch(merge):
         comparison = api(f"compare/{merge}...{context.revision}")
@@ -188,7 +239,7 @@ def previous(api: Any, context: VerificationContext, pr: int) -> PriorDelivery:
             comparison.get("status") in {"ahead", "identical"}
             and (comparison.get("merge_base_commit") or {}).get("sha") == merge
         )
-    return PriorDelivery(context.repo, pr, merge, context.revision, merged, ancestor)
+    return PriorDelivery(context.repo, pr, merge, context.revision, merged, ancestor, head if reviewed else "")
 
 
 def observe(api: Any, context: VerificationContext, contract: dict[str, Any]) -> list[Observation]:
