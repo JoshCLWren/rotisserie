@@ -82,3 +82,14 @@ def test_html_comment_syntax_inside_a_fence_does_not_hide_following_declaration(
 
 def test_html_comment_syntax_inside_indented_code_does_not_hide_real_declaration():
     assert not delivery.is_implementation_issue("    <!-- sample\n\n- Issue type: docs-only")
+
+
+def test_adjacent_comment_spans_keep_hidden_declarations_out_of_delivery_policy():
+    body = "<!-- first\n--><!-- second --> <!-- third\nIssue type: docs-only\n-->"
+    assert delivery.is_implementation_issue(body)
+    assert not delivery.is_implementation_issue(body + "\n\nIssue type: docs-only")
+
+
+def test_visible_suffix_after_adjacent_inline_comments_is_still_read():
+    assert not delivery.is_implementation_issue("<!-- first --><!-- second -->Issue type: docs-only")
+    assert delivery.is_implementation_issue("Text <!-- comment -->Issue type: docs-only")

@@ -39,20 +39,20 @@ def is_implementation_issue(issue_body: str | None) -> bool:
     """Only standalone work-type declarations outside code and HTML comments count."""
     fence, comment = "", False
     for line in (issue_body or "").splitlines():
-        if comment:
-            comment = "-->" not in line
-            continue
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        marker = None if comment else re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
         if marker:
             delimiter, suffix = marker.groups()
             if fence and delimiter.startswith(fence) and not suffix.strip():
                 fence = ""
             elif not fence and (delimiter[0] == "~" or "`" not in suffix):
                 fence = delimiter
-        elif not fence and not line.expandtabs(4).startswith("    "):
-            if "<!--" in line:
-                comment = line.rfind("<!--") > line.rfind("-->")
-            elif TYPE_LINE.fullmatch(line):
+        elif not fence and (comment or not line.expandtabs(4).startswith("    ")):
+            visible = ""
+            while line:
+                prefix, split, line = line.partition("-->" if comment else "<!--")
+                visible += "" if comment else prefix
+                comment ^= bool(split)
+            if TYPE_LINE.fullmatch(visible):
                 return False
     return True
 
