@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -203,6 +204,18 @@ def mark_assignment(context: dict[str, object]) -> dict[str, object]:
     target = worker_targets().get(str(context.get("worker")))
     if target is None or context.get("action") == "verify":
         return context
+    if context.get("stage") == "factory:review":
+        authors = context.get("head_author_models")
+        if isinstance(authors, (list, tuple, set, frozenset)) and authors:
+            from factory_review_policy import same_actual_model
+
+            if any(same_actual_model(target.model, str(author)) for author in authors):
+                print(
+                    f"[factory-boost] review for {context.get('kind')}:{context.get('number')} "
+                    f"skips redline {target.model}: a recorded author holds it",
+                    file=sys.stderr,
+                )
+                return context
     return {**context, "redline": {
         "source": target.source, "model": target.model, "until": target.until,
     }}

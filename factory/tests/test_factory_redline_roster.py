@@ -46,6 +46,34 @@ def test_bounded_targets_and_real_assignment_payload(monkeypatch):
         assert boost.mark_assignment(verify) == verify
 
 
+def test_review_assignment_skips_redline_when_a_recorded_author_holds_the_model(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/widgets")
+    monkeypatch.setenv(boost.BOOSTS_VAR, json.dumps([entry(SUBQ), entry(MUSE)]))
+    monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "2")
+    review = {
+        "worker": ids(4)[0], "kind": "pr", "number": 12, "stage": "factory:review",
+        "claim_id": "a", "head_author_models": [SUBQ],
+    }
+    # The review cannot run on a model that authored the head, even when that
+    # author is on another slot or no longer boosted.
+    assert boost.mark_assignment(review) == review
+    # Zen is the same actual model as the Go route.
+    zen = {**review, "head_author_models": ["opencode/subq-savant-1.4-free"]}
+    assert boost.mark_assignment(zen) == zen
+    # A different author model keeps the exact redline.
+    assert boost.mark_assignment(
+        {**review, "head_author_models": [MUSE]}
+    )["redline"]["model"] == SUBQ
+    # Only independent review skips; coding still redlines.
+    assert boost.mark_assignment(
+        {**review, "stage": "factory:building"}
+    )["redline"]["model"] == SUBQ
+    # No author record keeps the redline; the trusted guard still decides.
+    assert boost.mark_assignment(
+        {**review, "head_author_models": []}
+    )["redline"]["model"] == SUBQ
+
+
 def test_positive_roster_proof_and_partial_exact_capacity(monkeypatch):
     monkeypatch.setenv(boost.BOOSTS_VAR, json.dumps([entry(SUBQ), entry(MUSE)]))
     monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "2")

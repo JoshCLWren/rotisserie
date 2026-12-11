@@ -395,7 +395,7 @@ def replace_factory_labels(number: int, owner: str, stage: str | None = None) ->
     stage = stage or existing_stage or "factory:building"
     labels = [label for label in current if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label != FACTORY_LABEL]
     labels.extend([FACTORY_LABEL, owner, stage])
-    run_gh(["api", "--method", "PUT", f"repos/{REPO}/issues/{number}/labels", "--input", "-"],
+    run_gh(["api", "--method", "PUT", f"repos/{REPO}/issues/{number}/labels", "--input", "-", "--silent"],
            input_json={"labels": sorted(set(labels))})
 
 
