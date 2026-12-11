@@ -28,6 +28,7 @@ CLAIMED = "factory:claimed"
 BYPASS = frozenset({OVERRIDE, CLAIMED})
 
 DEFINITIONS: dict[str, tuple[str, str]] = {
+    "factory:split-user-bug": ("bfdadc", "Child of a user-reported defect, not an independently reported bug"),
     PARKED: ("5319e7", "Loop breaker stopped sending workers; see the Parked comment"),
     NEEDS_SPLIT: NEEDS_SPLIT_DEFINITION,
     GATE_REJECTED: GATE_REJECTED_DEFINITION,
@@ -44,6 +45,7 @@ IGNORED_BY_WORKFLOWS = (
     DUPLICATE,
     COOLING,
     INCIDENT_WORK,
+    "factory:split-user-bug",
 )
 # The owner's incident label (factory_incident.LABEL) starts work; it is an input, not a mirror.
 OWNER_INPUTS = ("factory:incident",)

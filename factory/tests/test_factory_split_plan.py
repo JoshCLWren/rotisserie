@@ -28,6 +28,7 @@ def child(title: str, *blocked: int) -> dict[str, Any]:
         "title": title,
         "body": f"Change {title.lower()} so it does one thing well.",
         "acceptance": [f"{title} has a focused test", f"{title} passes the existing suite"],
+        "work_type": "implementation",
         "files": [f"app/{title.lower().replace(' ', '_')}.py"],
         "blocked_by": list(blocked),
     }
@@ -306,3 +307,33 @@ def test_the_split_history_reads_requests_runs_reasons_and_the_result() -> None:
     done = f"{done_marker}\n\n- [ ] #5001 A\n- [x] #5002 B\n"
     finished = plans.history([*comments, bot(done, "2026-11-26T14:00:00Z")], PARENT)
     assert finished["done_at"] == "2026-11-26T14:00:00Z" and finished["children"] == 2
+
+
+@pytest.mark.parametrize(("kind", "path"), [
+    ("docs-only", "docs/help.md"), ("test-only", "tests/test_router.py"),
+    ("implementation", "app/router.py"), ("acceptance-only", "app/router.py"),
+    ("investigation", "docs/incident.md"),
+])
+def test_structured_type_survives_both_real_delivery_classifiers(kind, path):
+    from factory_implementation_delivery import is_implementation_issue
+    from factory_verification_evidence import is_verification_only
+
+    record = raw()
+    record["children"][0].update(work_type=kind, files=[path])
+    plan = plans.validate(record, PARENT)
+    body = plans.compose(PARENT, 1, plan["children"][0], {2: 55})
+    assert is_implementation_issue(body) == (kind not in {"docs-only", "test-only"})
+    assert is_verification_only(body) == (kind in {"acceptance-only", "investigation"})
+    assert plans.declared_files(body) == [path]
+
+
+@pytest.mark.parametrize("change", [
+    {"work_type": None}, {"work_type": "unknown"}, {"work_type": "docs-only"},
+    {"work_type": "test-only"}, {"body": "First line\n**Deliverable type:** docs-only"},
+    {"work_type": "implementation", "files": ["docs/overview.md"]},
+])
+def test_missing_contradictory_or_undeliverable_types_fail_before_persistence(change):
+    record = raw()
+    record["children"][0].update(change)
+    with pytest.raises(plans.PlanError, match="work.type"):
+        plans.validate(record, PARENT)

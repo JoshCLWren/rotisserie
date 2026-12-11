@@ -209,6 +209,14 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "A mirror only. Incident work ranks first and is never parked.",
     ),
     (
+        "factory:split-user-bug",
+        "state",
+        "Derived provenance: child of a user-reported bug; not itself reported.",
+        "The trusted split creation or reconciliation controller.",
+        "The child is no longer related to that parent defect.",
+        "Keeps the user-bug scheduling lane; it is not a claim, stage, or incident.",
+    ),
+    (
         "factory:incident",
         "owner input",
         "The owner declared an incident on this issue.",

@@ -255,3 +255,144 @@ def test_a_failed_variable_read_changes_nothing(
     assert data["exit_code"] == 5
     assert not github.writes
     assert github.values["FACTORY_DISABLED_PROVIDERS"] == "local-ollama"
+
+
+def provider_stats(*rows: tuple[str, int, int, int, int]) -> dict[str, str]:
+    """Published snapshot with per-provider 24h and 7d run/delivery counts."""
+    entries = [
+        {
+            "source": source,
+            "windows": {
+                "24h": {"runs": day, "delivered": day_delivered},
+                "7d": {"runs": week, "delivered": week_delivered},
+            },
+        }
+        for source, day, day_delivered, week, week_delivered in rows
+    ]
+    payload = {
+        "generated_at": "2026-11-23T21:00:00Z",
+        "models": [],
+        "providers": entries,
+        "model_exclusions": {"generated_at": "2026-11-23T21:50:00Z", "sources": {}},
+    }
+    return {"content": base64.b64encode(json.dumps(payload).encode()).decode()}
+
+
+def test_providers_audit_lists_only_no_delivery_providers(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.values["FACTORY_DISABLED_PROVIDERS"] = "nvidia"
+    github.stats = provider_stats(
+        ("vercel-ai-gateway", 52, 0, 245, 0),
+        ("routeway-free", 37, 0, 240, 0),
+        ("nvidia", 5, 0, 20, 0),
+        ("opencode-free", 10, 5, 97, 33),
+        ("requesty-free", 58, 0, 395, 1),
+    )
+    data = run(github, ["providers", "audit"], monkeypatch)
+    assert data["exit_code"] == 0
+    assert [row["provider"] for row in data["providers"]] == [  # type: ignore[attr-defined]
+        "vercel-ai-gateway",
+        "routeway-free",
+    ]
+    assert data["wasted_runs"] == 485
+    assert data["already_disabled"] == 1
+    assert data["applied"] == []
+    assert not github.writes
+
+
+def test_providers_audit_apply_turns_every_candidate_off_with_the_reason(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.stats = provider_stats(
+        ("vercel-ai-gateway", 52, 0, 245, 0),
+        ("routeway-free", 37, 0, 240, 0),
+    )
+    data = run(
+        github,
+        ["providers", "audit", "--apply", "--reason", "no deliveries in 7d"],
+        monkeypatch,
+    )
+    assert data["exit_code"] == 0
+    assert data["applied"] == ["vercel-ai-gateway", "routeway-free"]
+    disabled = github.values["FACTORY_DISABLED_PROVIDERS"].split(",")
+    assert "vercel-ai-gateway" in disabled and "routeway-free" in disabled
+    notes = json.loads(github.values["FACTORY_DISABLED_REASONS"])
+    assert notes["provider:routeway-free"]["reason"] == "no deliveries in 7d"
+
+
+def test_providers_audit_window_and_min_runs_bound_the_report(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.stats = provider_stats(
+        ("vercel-ai-gateway", 52, 0, 245, 0),
+        ("routeway-free", 37, 0, 240, 0),
+    )
+    daily = run(github, ["providers", "audit", "--window", "24h"], monkeypatch)
+    assert [row["provider"] for row in daily["providers"]] == [  # type: ignore[attr-defined]
+        "vercel-ai-gateway",
+        "routeway-free",
+    ]
+    strict = run(github, ["providers", "audit", "--min-runs", "244"], monkeypatch)
+    assert [row["provider"] for row in strict["providers"]] == [  # type: ignore[attr-defined]
+        "vercel-ai-gateway"
+    ]
+    refused = run(github, ["providers", "audit", "--min-runs", "0"], monkeypatch)
+    assert refused["exit_code"] == 2
+    assert not github.writes
+
+
+def test_providers_audit_says_so_when_every_provider_delivers(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.stats = provider_stats(("opencode-free", 10, 5, 97, 33))
+    data = run(github, ["providers", "audit"], monkeypatch)
+    assert data["exit_code"] == 0
+    assert data["providers"] == []
+    assert data["wasted_runs"] == 0
+
+
+def test_models_boost_writes_an_expiring_offer_and_lists_it(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.stats = stats(("opencode-free", "opencode-go/subq-savant-1.4-free", 20, 9))
+    data = run(
+        github,
+        [
+            "models",
+            "boost",
+            "opencode-go",
+            "opencode-go/subq-savant-1.4-free",
+            "--until",
+            "72h",
+            "--reason",
+            "free promo",
+        ],
+        monkeypatch,
+    )
+    assert data["exit_code"] == 0
+    stored = json.loads(github.values["FACTORY_BOOSTED_MODELS"])
+    assert stored == [
+        {
+            "source": "opencode-free",
+            "model": "opencode-go/subq-savant-1.4-free",
+            "until": int(NOW.timestamp()) + 3 * 86400,
+            "reason": "free promo",
+        }
+    ]
+    listing = run(github, ["models", "opencode-go"], monkeypatch)
+    rows = {row["model"]: row for row in listing["models"]}  # type: ignore[attr-defined]
+    assert rows["opencode-go/subq-savant-1.4-free"]["boosted_until"] == stored[0]["until"]
+    removed = run(
+        github,
+        ["models", "unboost", "opencode-go", "opencode-go/subq-savant-1.4-free"],
+        monkeypatch,
+    )
+    assert removed["exit_code"] == 0
+    assert "FACTORY_BOOSTED_MODELS" not in github.values
+
+
+def test_models_boost_refuses_bad_usage(github: Variables, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert run(github, ["models", "boost", "opencode-go"], monkeypatch)["exit_code"] == 2
+    assert run(github, ["models", "unboost", "nope", "x"], monkeypatch)["exit_code"] == 2
+    assert not github.writes

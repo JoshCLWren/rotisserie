@@ -76,10 +76,10 @@ SESSION_TIMEOUT_RE = re.compile(
     re.I,
 )
 # Trust the actual work-session exit as the model proof. No separate prompt.
-WORK_SESSION_OK_RE = re.compile(
-    r"\[factory:(?P<worker>\d+)\](?:\[[^\]\n]+\])*\s+"
-    r"agent exit status 0 for (?P<kind>issue|pr) #(?P<number>\d+)\b",
-    re.I,
+WORK_SESSION_EXIT_RE = re.compile(
+    r"^(?:\d{4}-\d{2}-\d{2}T\S+Z[ \t]+)?\[factory:(?P<worker>\d+)\](?P<scope>(?:\[[^\]\n]+\])*)[ \t]+"
+    r"agent exit status (?P<status>\d+) for (?P<kind>issue|pr) #(?P<number>\d+)\b",
+    re.I | re.M,
 )
 NO_ASSIGNMENT_RE = re.compile(
     r"\[factory:\d+\].*no control-plane assignment is leased to this worker",
