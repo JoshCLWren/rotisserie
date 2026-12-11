@@ -6,6 +6,26 @@ from classify_fixed_model_testing import ClassifierCase, classify
 
 
 class ClassifierProviderTests(ClassifierCase):
+    def test_terminal_session_decides_if_a_provider_refusal_recovered(self) -> None:
+        checkout = self.BASE + "[factory:32] checked out issue #437 on branch\n"
+        for error, capacity in (("Error: daily usage limit", "provider_quota"),
+                                ("HTTP 429 Too Many Requests", "provider_throttle")):
+            with self.subTest(error=error):
+                log = checkout + error + "\n"
+                ok = "2026-12-11T01:02:03Z [factory:32] agent exit status 0 for issue #437\n"
+                fail = "[factory:32] agent exit status 1 for issue #437\n"
+                self.assertEqual(classify(log + fail + ok).outcome_class, "no_work")
+                self.assertEqual(classify(log + ok + error + "\n" + fail).outcome_class, capacity)
+                self.assertEqual(classify(log + ok + fail).outcome_class, "unknown_failure")
+                self.assertEqual(classify(log + ok.replace("#437", "#99")).outcome_class, capacity)
+
+    def test_failed_session_with_quota_prose_is_not_a_provider_failure(self) -> None:
+        log = (self.BASE + "Factory fixed-model smoke\n"
+               "[factory:32] checked out issue #437 on branch\n"
+               "Docs updated for quota exceeded and HTTP 429\n"
+               "[factory:32] agent exit status 1 for issue #437\n")
+        self.assertEqual(classify(log).outcome_class, "unknown_failure")
+
     def test_mistral_budget_exhausted_is_provider_quota(self) -> None:
         """Mistral 402 budget exhaustion is quota, not unknown_failure or throttle."""
         result = classify(
