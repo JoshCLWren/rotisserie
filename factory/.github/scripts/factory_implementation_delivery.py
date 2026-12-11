@@ -29,17 +29,19 @@ SOURCE_SUFFIXES = (
     ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg",
 )
 TYPE_LINE = re.compile(
-    r"(?i)^(?:[-+*][ \t]+)?(?:\*\*)?(?:issue|deliverable|work)[ \t]+type"
-    r"(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(?:\*\*)?"
-    r"(docs-only|documentation-only|documentation|planning|prd|test-only)(?:\*\*)?[ \t]*$"
+    r"(?i)^ {0,3}(?:[-+*][ \t]+)?(?:\*\*)?(?:issue|deliverable|work)[ \t]+type"
+    r"(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(?:\*\*)?(docs-only|documentation-only|documentation|planning|prd|test-only)(?:\*\*)?[ \t]*$"
 )
 UNPARSED = "__UNPARSED_SOURCE__"
 PATCH_HEADER = re.compile(r"^diff --git a/(.+) b/(.+)$")
 
 def is_implementation_issue(issue_body: str | None) -> bool:
-    """Only standalone work-type declarations outside Markdown code are authority."""
-    fence = ""
+    """Only standalone work-type declarations outside code and HTML comments count."""
+    fence, comment = "", False
     for line in (issue_body or "").splitlines():
+        if comment:
+            comment = "-->" not in line
+            continue
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
         if marker:
             delimiter, suffix = marker.groups()
@@ -47,13 +49,15 @@ def is_implementation_issue(issue_body: str | None) -> bool:
                 fence = ""
             elif not fence and (delimiter[0] == "~" or "`" not in suffix):
                 fence = delimiter
-        elif not fence and TYPE_LINE.fullmatch(line):
-            return False
+        elif not fence and not line.expandtabs(4).startswith("    "):
+            if "<!--" in line:
+                comment = line.rfind("<!--") > line.rfind("-->")
+            elif TYPE_LINE.fullmatch(line):
+                return False
     return True
 
 def _is_docs_path(path: str) -> bool:
-    normalized = path.lower().strip()
-    return normalized.startswith("docs/") or normalized.endswith(DOC_SUFFIXES)
+    return path.lower().strip().startswith("docs/") or path.lower().strip().endswith(DOC_SUFFIXES)
 
 def _is_test_path(path: str) -> bool:
     normalized = path.lower()
@@ -233,8 +237,7 @@ def _code_tokens(source: str, path: str) -> str:
         encoded = source.encode()
         root = parser.parse(encoded).root_node
         if root.has_error:
-            # A broken/unsupported tree is not enough evidence to distinguish
-            # two edits. A repair to a fully parsed tree still has a delta.
+            # Unsupported trees compare alike; repairing one to a valid tree still has a delta.
             return UNPARSED
         return repr(_syntax_node(root, encoded))
     name = Path(path).name.lower()
@@ -282,8 +285,7 @@ def _has_code_delta(patch: str, path: str) -> bool:
     in_hunk = False
     for line in patch.splitlines():
         if line.startswith("@@"):
-            # Production callers provide complete-file context. A partial
-            # hunk cannot establish whether its first line is inside a comment.
+            # Partial hunks cannot establish whether the first line is inside a comment.
             if in_hunk or not re.match(r"@@ -[01](?:,\d+)? \+[01](?:,\d+)? @@", line):
                 return False
             in_hunk = True
@@ -485,12 +487,10 @@ def complete_pr_diff(
         ])
         patch = record.get("patch")
         if isinstance(patch, str) and patch:
-            # Reverse the original PR patch rather than comparing against current
-            # main, which can already contain the merged head during closure.
+            # Reverse the patch; current main may already contain the merged head.
             old = _previous_source(new, patch)
         else:
-            # GitHub omits patches for oversized changes. Only a verified merge
-            # base identifies the pre-change file: base.sha moves as main advances.
+            # Without a patch, use a verified merge base: base.sha moves with main.
             if not isinstance(base_sha, str) or not base_sha:
                 raise RuntimeError(f"source patch unavailable for {path}")
             base_path = record.get("previous_filename") or path

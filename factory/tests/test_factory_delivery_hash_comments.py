@@ -56,3 +56,29 @@ def test_code_examples_cannot_select_a_nonimplementation_type(body):
 
 def test_declaration_after_closing_fence_is_still_authoritative():
     assert not delivery.is_implementation_issue("~~~\nexample\n~~~~\n\n- **Issue type:** docs-only")
+
+
+@pytest.mark.parametrize("body", [
+    "<!-- Issue type: docs-only -->",
+    "<!--\n- **Issue type:** docs-only\n-->",
+    "Some text <!-- invisible note\n**Issue type**: docs-only\n-->",
+    "<!--\n```\n-->\n<!--\nWork type: planning",
+])
+def test_invisible_comments_cannot_select_a_nonimplementation_type(body):
+    assert delivery.is_implementation_issue(body)
+    assert not delivery.is_implementation_issue("  Work type: docs-only\n\n" + body)
+
+
+@pytest.mark.parametrize("spaces", [1, 2, 3])
+def test_valid_markdown_indentation_for_top_level_types(spaces):
+    assert not delivery.is_implementation_issue(
+        "<!-- old example\nWork type: implementation\n-->\n\n" + " " * spaces + "- **Issue type:** docs-only"
+    )
+
+
+def test_html_comment_syntax_inside_a_fence_does_not_hide_following_declaration():
+    assert not delivery.is_implementation_issue("```html\n<!--\n```\nWork type: docs-only")
+
+
+def test_html_comment_syntax_inside_indented_code_does_not_hide_real_declaration():
+    assert not delivery.is_implementation_issue("    <!-- sample\n\n- Issue type: docs-only")
