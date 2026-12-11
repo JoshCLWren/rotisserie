@@ -173,3 +173,14 @@ def test_other_opencode_models_still_run_on_their_own_lane(
     )
     assert selected["source"] == "opencode-free"
     assert selected["model"] in {"beam-contributor", "iceman-contributor-free"}
+
+
+def test_active_matches_the_shown_and_bare_model_id() -> None:
+    """The console stores the shown provider/model ID; the runtime pair is bare."""
+    env = {
+        boost.BOOSTS_VAR: json.dumps(
+            [{"source": "opencode-free", "model": "opencode-go/subq-savant-1.4-free"}]
+        )
+    }
+    assert boost.is_boosted("opencode-free", "subq-savant-1.4-free", NOW, env)
+    assert boost.is_boosted("opencode-free", "opencode-go/subq-savant-1.4-free", NOW, env)

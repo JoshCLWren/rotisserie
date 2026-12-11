@@ -141,11 +141,22 @@ def snapshot(env: Mapping[str, str] | None = None) -> tuple[Boost, ...]:
     return parse(raw_value(env))
 
 
+def model_forms(model: str) -> frozenset[str]:
+    """The shown ``provider/model`` ID and the bare catalog ID the runtime uses."""
+    return frozenset({model, model.split("/", 1)[1]}) if "/" in model else frozenset({model})
+
+
 def active(
     now_epoch: int | None = None, env: Mapping[str, str] | None = None
 ) -> dict[tuple[str, str], Boost]:
     now = int(time.time()) if now_epoch is None else now_epoch
-    return {(item.source, item.model): item for item in snapshot(env) if item.active(now)}
+    found: dict[tuple[str, str], Boost] = {}
+    for item in snapshot(env):
+        if not item.active(now):
+            continue
+        for form in model_forms(item.model):
+            found[(item.source, form)] = item
+    return found
 
 
 def is_boosted(
