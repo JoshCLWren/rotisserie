@@ -70,7 +70,7 @@ def test_unknown_provider_and_runtime_prefix_fail_without_leasing(monkeypatch):
     with pytest.raises(ValueError, match='does not support exact-model selection'):
         exact.validate_model_syntax('not-a-provider', 'not-a-provider/some-model')
     with pytest.raises(ValueError, match='does not belong'):
-        exact.validate_model_syntax('opencode-free', 'opencode/paid')
+        exact.validate_model_syntax('opencode-free', 'vercel/paid')
 
 
 def test_opencode_go_live_catalog_must_be_zero_cost_and_outside_neon_cooldown(monkeypatch):

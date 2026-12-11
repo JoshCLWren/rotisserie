@@ -260,7 +260,7 @@ def _pick_model(context: Context, provider: runtime.Provider) -> str:
     if index == 0:
         return "auto"
     if index == len(options) - 1:
-        return context.prompt.ask(f"Exact model ID (starts with {provider.model_prefix}):")
+        return context.prompt.ask(f"Exact model ID (starts with {' or '.join(provider.prefixes)}):")
     return options[index]
 
 

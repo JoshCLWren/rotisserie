@@ -15,6 +15,53 @@ from factory_opencode_go import GoCatalogError, choose
 from tests.workflow_files import adopter_view
 
 
+def test_opencode_accepts_go_and_zen_exact_routes():
+    import factory_manual_model as manual
+
+    assert manual.runtime_prefixes("opencode-free") == ("opencode-go/", "opencode/")
+    assert manual.runtime_prefix("opencode-free") == "opencode-go/"
+    manual.validate_model_syntax("opencode-free", "opencode-go/subq-savant-1.4-free")
+    manual.validate_model_syntax("opencode-free", "opencode/subq-savant-1.4-free")
+    with pytest.raises(manual.ManualModelUnavailable):
+        manual.validate_model_syntax("opencode-free", "opencode/")
+    with pytest.raises(manual.ManualModelUnavailable):
+        manual.validate_model_syntax("opencode-free", "vercel/subquadratic/subq-savant-1.4")
+
+
+def test_exact_selection_requires_the_requested_route_to_be_free(monkeypatch):
+    import factory_manual_model as manual
+    import factory_opencode_go
+
+    zero = {
+        "type": "chat",
+        "capabilities": {"tools": {"supported": True}},
+        "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}},
+    }
+    paid = {
+        "type": "chat",
+        "capabilities": {"tools": {"supported": True}},
+        "cost": {"text": {"input": {"price": 1}, "output": {"price": 1}}},
+    }
+    monkeypatch.setattr(
+        factory_opencode_go,
+        "catalog",
+        lambda: {
+            "opencode-go": {"models": {"go-free": zero, "both-free": zero, "zen-free": paid}},
+            "opencode": {"models": {"zen-free": zero, "both-free": zero, "go-free": paid}},
+        },
+    )
+    for route in (
+        "opencode-go/go-free",
+        "opencode/zen-free",
+        "opencode-go/both-free",
+        "opencode/both-free",
+    ):
+        assert manual.select_exact("opencode-free", route, {})["runtime_model"] == route
+    for route in ("opencode-go/zen-free", "opencode/go-free"):
+        with pytest.raises(manual.ManualModelUnavailable, match="zero-price"):
+            manual.select_exact("opencode-free", route, {})
+
+
 def sample():
     zero = {"type": "chat", "capabilities": {"tools": {"supported": True}},
             "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}}}

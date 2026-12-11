@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste models` accepts both OpenCode Go and Zen exact-model routes for the
+  `opencode-free` source. Operators can boost, unboost, disable, list and pin a
+  Zen `opencode/<model>` pair without hand-editing `FACTORY_BOOSTED_MODELS`;
+  bare IDs still qualify to the primary Go route.
+
 - `baste prs` explains the open factory pull-request backlog: each PR's next
   blocker from the factory labels, the newest acceptance-gate rejection at its
   current head, and the window's opened, merged and closed-without-merge counts.

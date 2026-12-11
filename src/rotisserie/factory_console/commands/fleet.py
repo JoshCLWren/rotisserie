@@ -111,6 +111,7 @@ def cmd_providers(context: Context, arguments: argparse.Namespace) -> Outcome:
                 "disabled_reason": off.reason if off else None,
                 "working_now": working.get(provider.name, 0),
                 "model_prefix": provider.model_prefix or None,
+                "model_prefixes": list(provider.prefixes) or None,
             }
         )
     for name, title in sorted(fleet.extra_lanes().items()):
@@ -125,6 +126,7 @@ def cmd_providers(context: Context, arguments: argparse.Namespace) -> Outcome:
                 "disabled_reason": off.reason if off else None,
                 "working_now": None,
                 "model_prefix": None,
+                "model_prefixes": None,
             }
         )
     console.heading("Providers")
@@ -331,6 +333,22 @@ def _unboost_model(context: Context, arguments: argparse.Namespace) -> Outcome:
     return Outcome(Result.COMPLETED, EXIT_OK, change.to_dict())
 
 
+def _qualify(provider: runtime.Provider, model: str) -> str:
+    """The full provider-qualified model ID for a recorded model."""
+    prefixes = provider.prefixes
+    if not prefixes or any(model.startswith(prefix) for prefix in prefixes):
+        return model
+    return prefixes[0] + model
+
+
+def _bare(provider: runtime.Provider, model: str) -> str:
+    """Strip whichever exact-model prefix the provider uses."""
+    for prefix in provider.prefixes:
+        if model.startswith(prefix):
+            return model[len(prefix) :]
+    return model
+
+
 def _list_models(context: Context, provider_name: str) -> Outcome:
     console = context.console
     provider = runtime.resolve_provider(provider_name)
@@ -341,12 +359,9 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
             if string(entry, "source") == provider.source:
                 counts = _window(entry, "7d")
                 model = string(entry, "model")
-                full = (
-                    model
-                    if model.startswith(provider.model_prefix)
-                    else provider.model_prefix + model
+                record[_qualify(provider, model)] = (
+                    f"{_count(counts, 'delivered')} PRs / {_count(counts, 'runs')} runs"
                 )
-                record[full] = f"{_count(counts, 'delivered')} PRs / {_count(counts, 'runs')} runs"
     models = discover_models(provider)
     known = {model for model, _ in models}
     rows = [[model, record.get(model, ""), origin] for model, origin in models]
@@ -367,7 +382,7 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
     excluded = model_exclusions.read(stats, context.clock.now()) if stats is not None else None
 
     def refused(model: str) -> str | None:
-        recorded = model.removeprefix(provider.model_prefix)
+        recorded = _bare(provider, model)
         return excluded.reason(provider, recorded, model) if excluded else None
 
     console.heading(f"{provider.name} models")
