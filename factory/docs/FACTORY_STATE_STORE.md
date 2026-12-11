@@ -383,3 +383,17 @@ New factory claims pause while the published usage report (`db_usage` in
 `FACTORY_DB_USAGE_FILE`, and `acquire_lease` and `acquire_slot` raise
 `ClaimsPaused`. An operator's explicit target is not paused by usage. Renewal
 and release never pause. A `BLOCKED` store refuses every request on its own.
+
+
+### Dispatcher review-abort history
+
+The trusted roster step keeps the review-abort query result inside its private
+job temp directory for at most 60 seconds. New historical aborts can take that
+long to affect **advisory** cooling; each worker still matches its exact current
+head, stage, lookback and cooldown deadline. Other jobs and standalone calls
+read the store directly. Claims, budgets, WIP, parks and stage-retry reads are
+not served by this cache. Backlog stamping queries loop and park evidence only.
+
+Use the dispatch job’s per-statement metrics to check review-abort joins per
+roster, then compare 24-hour reads and writes alongside assignments and completed
+work. A lower statement count in a local fixture is not a billed-row measurement.

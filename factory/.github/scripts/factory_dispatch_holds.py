@@ -244,7 +244,7 @@ def stamp(
         exempt = frozenset(
             int(pr["number"]) for pr in prs if OVERRIDE_LABEL in labels_of(pr)
         ) | incident.incident_prs(prs, incident.active(issues, incidents))
-        found = holds(repo, heads, frozenset(), exempt)
+        found = holds(repo, heads, frozenset(), exempt, loop_only=True)
     except Exception as exc:  # noqa: BLE001 - a failed read keeps the old backlog count
         print(
             f"[factory-controller] loop hold read deferred ({type(exc).__name__})",
