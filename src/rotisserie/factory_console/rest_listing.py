@@ -20,6 +20,9 @@ type Row = dict[str, JSON]
 type Fetch = Callable[[str], JSON]
 
 PAGE = 100
+# REST provides mergeability only on the individual PR endpoint. Preserve the
+# full list, but don't spend hundreds of additional calls enriching a board.
+MAX_PR_DETAILS = 20
 FLAGS = {
     "--repo": "repo",
     "-R": "repo",
@@ -48,6 +51,11 @@ PR_ONLY = frozenset(
     {"headRefName", "headRefOid", "baseRefName", "isDraft", "isCrossRepository", "mergedAt"}
 )
 NEEDS_DETAIL = frozenset({"mergeable", "mergeStateStatus"})
+
+
+def merge_state_unavailable(row: Row) -> bool:
+    """Whether the fallback lacks the full mergeability evidence a policy needs."""
+    return any(row.get(field) in (None, "UNKNOWN") for field in NEEDS_DETAIL)
 
 
 def _parse(args: Sequence[str]) -> tuple[str, str, dict[str, str], list[str]] | None:
@@ -121,7 +129,7 @@ def _repo_name(ref: Row) -> JSON:
     return repo.get("full_name") if isinstance(repo, dict) else None
 
 
-def _field(field: str, row: Row, kind: str, detail: Callable[[], Row]) -> JSON:
+def _field(field: str, row: Row, kind: str) -> JSON:
     simple: dict[str, str] = {
         "number": "number",
         "title": "title",
@@ -156,24 +164,33 @@ def _field(field: str, row: Row, kind: str, detail: Callable[[], Row]) -> JSON:
         return bool(row.get("draft"))
     if field == "isCrossRepository":
         return _repo_name(_ref(row, "head")) != _repo_name(_ref(row, "base"))
-    full = detail()
     if field == "mergeable":
-        mergeable = full.get("mergeable")
-        if mergeable is None:
+        mergeable = row.get("mergeable")
+        if not isinstance(mergeable, bool):
             return "UNKNOWN"
         return "MERGEABLE" if mergeable else "CONFLICTING"
-    return MERGE_STATES.get(str(full.get("mergeable_state") or ""), "UNKNOWN")
+    return MERGE_STATES.get(str(row.get("mergeable_state") or ""), "UNKNOWN")
 
 
-def _convert(fields: list[str], row: Row, kind: str, detail: Callable[[], Row]) -> Row:
-    cached: list[Row] = []
+def _convert(fields: list[str], row: Row, kind: str) -> Row:
+    return {field: _field(field, row, kind) for field in fields}
 
-    def once() -> Row:
-        if not cached:
-            cached.append(detail())
-        return cached[0]
 
-    return {field: _field(field, row, kind, once) for field in fields}
+def _pr_snapshot(row: Row, detail: JSON = None) -> Row:
+    """Use one exact-head snapshot, or retain the list row without merge evidence."""
+    head = _ref(row, "head").get("sha")
+    base = _ref(row, "base").get("sha")
+    if (
+        isinstance(detail, dict)
+        and head
+        and base
+        and _ref(detail, "head").get("sha") == head
+        and _ref(detail, "base").get("sha") == base
+        and detail.get("state") == row.get("state")
+        and detail.get("number") == row.get("number")
+    ):
+        return detail
+    return {key: value for key, value in row.items() if key not in ("mergeable", "mergeable_state")}
 
 
 def run(args: Sequence[str], fetch: Fetch) -> str:
@@ -190,20 +207,13 @@ def run(args: Sequence[str], fetch: Fetch) -> str:
     fields = [field for field in options["json"].split(",") if field]
     collection = "pulls" if kind == "pr" else "issues"
 
-    def detail_for(number: JSON) -> Callable[[], Row]:
-        def read() -> Row:
-            value = fetch(f"repos/{repo}/pulls/{number}")
-            return value if isinstance(value, dict) else {}
-
-        return read
-
     if verb == "view":
         number = positional[0].rsplit("/", 1)[-1].lstrip("#")
         if not number.isdigit():
             raise ValueError("view needs an issue or pull request number")
         value = fetch(f"repos/{repo}/{collection}/{number}")
         row = value if isinstance(value, dict) else {}
-        return json.dumps(_convert(fields, row, kind, lambda: row))
+        return json.dumps(_convert(fields, row, kind))
 
     limit = int(options.get("limit", "30"))
     author = options.get("author", "")
@@ -223,5 +233,15 @@ def run(args: Sequence[str], fetch: Fetch) -> str:
         if len(values) < PAGE:
             break
         page += 1
-    result = [_convert(fields, row, kind, detail_for(row.get("number"))) for row in rows[:limit]]
-    return json.dumps(result)
+    selected = rows[:limit]
+    if kind == "pr" and NEEDS_DETAIL.intersection(fields):
+        selected = [
+            _pr_snapshot(
+                row,
+                fetch(f"repos/{repo}/pulls/{row['number']}")
+                if index < MAX_PR_DETAILS and isinstance(row.get("number"), int)
+                else None,
+            )
+            for index, row in enumerate(selected)
+        ]
+    return json.dumps([_convert(fields, row, kind) for row in selected])

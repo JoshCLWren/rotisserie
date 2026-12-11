@@ -26,6 +26,9 @@ such change must be called out here and in its release notes.
   are rebuilt from REST after the first GraphQL refusal; any other call still
   reports the refusal. `why`, `next`, `leases`, `report`, `sync` and the
   incident and external-check reads were failing with HTTP 403 there.
+  REST preserves the whole requested list, but reads at most 20 individual
+  PRs for mergeability. Missing or changed-head evidence stays unknown, and
+  the console will not admit new work from an incomplete merge-state snapshot.
 
 - Trusted checkpoint snapshots exclude dependency stores, Rust build outputs,
   and generated test reports independently of worker-edited ignore rules.
