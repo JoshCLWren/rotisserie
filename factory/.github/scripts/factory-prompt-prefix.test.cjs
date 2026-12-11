@@ -5,13 +5,16 @@ const { test } = require('node:test');
 
 const files = ['free-model-factory-worker-primitives.sh', 'free-model-factory-worker.sh',
   'nvidia-factory-worker.sh', 'omniroute-factory-worker.sh', 'factory-fork-execute.sh'];
-function render(file, suffix) {
+function render(file, suffix, stage = 'factory:changes-requested') {
   const source = readFileSync(`.github/scripts/${file}`, 'utf8');
   const assignment = source.match(/^\s*prompt=".*"$/m)[0];
   const vars = ['WORKER', 'WORKER_ID', 'SOURCE', 'MODEL', 'RUNTIME_MODEL', 'target', 'mission',
     'REQUESTED_PR', 'EXPECTED_HEAD', 'RUNNER_TEMP', 'PROVIDER', 'CALL_SIGN'];
-  const result = spawnSync('bash', ['-c', `${assignment}\nprintf '%s' "$prompt"`], {
-    encoding: 'utf8', env: Object.fromEntries(vars.map(key => [key, `${key}-${suffix}`])),
+  const result = spawnSync('bash', ['-c',
+    `source .github/scripts/factory-review-mission.sh\n${assignment}\nprintf '%s' "$prompt"`], {
+    encoding: 'utf8',
+    env: { ...Object.fromEntries(vars.map(key => [key, `${key}-${suffix}`])),
+      ASSIGNED_PR_STAGE: stage },
   });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
@@ -31,5 +34,15 @@ for (const file of files) {
       assert.match(first.slice(0, boundary), /alter automation schedules/);
       assert.ok(first.endsWith('mission-first'));
     }
+  });
+}
+for (const file of files.filter(name => !name.startsWith('factory-fork'))) {
+  test(`${file}: the review lane asks for an independent read-only review`, () => {
+    const first = render(file, 'first', 'factory:review');
+    const boundary = first.indexOf(' Run context:');
+    const prefix = first.slice(0, boundary);
+    assert.match(prefix, /independent semantic review lane: it is read-only/i);
+    assert.match(prefix, /Do not edit repository files, run builds or tests/);
+    assert.doesNotMatch(prefix, /Edit only the assigned target, run focused validation/);
   });
 }

@@ -51,6 +51,7 @@ REQUIRED_CHECK_FAILURE_STATES = frozenset({'CANCELLED', 'ERROR', 'FAILURE', 'STA
 TRANSIENT_REVIEW_FAILURE_REASONS = (
     'transient-model-interruption',
     'review-agent-failed',
+    'repair-agent-failed',
     'controller-assignment-read-failed',
     'semantic-review-head-read-failed',
     'missing-semantic-verdict',
@@ -69,6 +70,7 @@ TRANSIENT_REVIEW_FAILURE_REASONS = (
 INFRASTRUCTURE_REVIEW_FAILURE_REASONS = frozenset({
     'transient-model-interruption',
     'review-agent-failed',
+    'repair-agent-failed',
     'controller-assignment-read-failed',
     'semantic-review-head-read-failed',
     'missing-semantic-verdict',

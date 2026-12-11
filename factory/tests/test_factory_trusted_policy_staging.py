@@ -181,6 +181,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_review_findings.py",
         ".github/scripts/factory_review_blockers.py",
         ".github/scripts/factory_review_line_gate.py",
+        ".github/scripts/factory_review_lease.py",
         ".github/scripts/factory_worker_slots.py",
         ".github/scripts/factory_provider_registry.py",
         ".github/scripts/factory_work_policy.py",

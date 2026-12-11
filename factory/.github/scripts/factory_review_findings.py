@@ -152,7 +152,6 @@ def _record_texts(text: str) -> list[str]:
             ]
     return found
 
-
 def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:
     """The single findings record for this head, or why there is none."""
     records: list[dict[str, Any]] = []
@@ -168,6 +167,8 @@ def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:
     if not records:
         return None, "no findings record"
     if len(records) > 1:
+        records = [item for item in records if item.get("head") == head] or records[:1]
+    if len(records) > 1:
         return None, "more than one different findings record"
     data = records[0]
     if data.get("head") != head:
@@ -179,7 +180,6 @@ def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:
     if not isinstance(blockers, list):
         return None, "findings record has no blockers list"
     return Record(head=head, items=tuple(items), blockers=tuple(blockers)), ""
-
 
 def right_lines(patch: str) -> list[range]:
     """Right-side (head) line ranges of each hunk in one file's unified patch."""
@@ -459,7 +459,7 @@ def mission(head: str) -> str:
         "path is a file changed by this PR; line (and optional start_line) are line numbers in "
         "the head version of that file and must fall inside one diff hunk of this PR. "
         "severity is blocking (must change before merge) or non-blocking (advice). "
-        "Use an empty findings list when nothing blocks. The factory decides the verdict from "
+        "Use an empty findings list when nothing blocks. ALWAYS print this line, even for an approval with an empty findings list; a record only written to a file is never read and fails the run. The factory decides the verdict from "
         "these findings and blockers alone: zero blocking findings and zero blockers "
         "approves, any blocking finding or blocker requests changes, and a blocking finding "
         "off the diff becomes a blocker that requires repair, so mark problems in code this PR "
