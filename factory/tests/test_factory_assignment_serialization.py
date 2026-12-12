@@ -8,7 +8,7 @@ wide serialization group.
 
 from pathlib import Path
 
-from tests.workflow_files import adopter_view
+from tests.workflow_files import adopter_view, read_only
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -49,13 +49,7 @@ def _ingress_cancel(workflow: dict) -> bool:
 
 def _writer_jobs(workflow: dict) -> list[dict]:
     """Jobs that can write; a job granted only read scopes holds no lease."""
-    writers = []
-    for job in (workflow.get("jobs") or {}).values():
-        permissions = job.get("permissions")
-        if isinstance(permissions, dict) and "write" not in permissions.values():
-            continue
-        writers.append(job)
-    return writers
+    return [job for job in (workflow.get("jobs") or {}).values() if not read_only(job)]
 
 
 def _job_group(workflow: dict) -> str:
