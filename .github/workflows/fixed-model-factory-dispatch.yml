@@ -120,8 +120,46 @@ permissions:
   pull-requests: write
 
 jobs:
+  # Lock-free and read-only: drop targeted wakeups the pool would only defer
+  # (closed or merged target, manual-only, acceptance parent, open declared
+  # prerequisite) before they queue for the dispatch lock. Operator-forced and
+  # model-first requests carry a provider and always reach the dispatcher.
+  precheck:
+    if: inputs.target != '' && inputs.provider == '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Set up factory Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Check out Rotisserie factory runtime
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .rotisserie/runtime
+          persist-credentials: false
+      - name: Build the shared eligibility parser
+        run: python3 .rotisserie/runtime/factory/native/build_extension.py .rotisserie/runtime/factory/scripts
+      - name: Skip targets the pool would defer
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+        run: python3 .rotisserie/runtime/factory/.github/scripts/factory_dispatch_precheck.py --target "$TARGET"
+
   dispatch:
-    if: "!(inputs.target || inputs.provider) || github.ref == 'refs/heads/main'"
+    needs: precheck
+    # Fails open: a skipped or failed precheck leaves run unset, so only an
+    # explicit run=false keeps a targeted wakeup away from the lock.
+    if: "!cancelled() && needs.precheck.outputs.run != 'false' && (!(inputs.target || inputs.provider) || github.ref == 'refs/heads/main')"
     env:
       FACTORY_DISCOVERY_TARGET: ${{ inputs.target }}
       FACTORY_READER_APP_ID: ${{ secrets.FACTORY_READER_APP_ID }}
