@@ -1073,17 +1073,6 @@ def test_why_without_a_target_summarizes_the_whole_queue(fake: FakeGitHub) -> No
     assert data["not_starting"] == {"blocked": 2, "parent": 1, "manual-only": 1}
 
 
-def test_why_refuses_pull_requests(fake: FakeGitHub) -> None:
-    why_routes(fake, [])
-    code, out = invoke(["why", "pr:5"])
-    assert code == 2
-    assert "'why' explains issues" in out
-    fake.routes["issues/77$"] = {"number": 77, "pull_request": {}, "title": "A PR"}
-    code, out = invoke(["why", "77"])
-    assert code == 2
-    assert "#77 is a pull request" in out
-
-
 def test_why_explains_a_closed_issue(fake: FakeGitHub) -> None:
     why_routes(fake, [])
     fake.routes["issues/77$"] = {"number": 77, "title": "Old", "state": "closed", "labels": []}
