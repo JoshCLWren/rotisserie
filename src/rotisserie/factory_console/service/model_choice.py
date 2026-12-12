@@ -49,11 +49,20 @@ def choose_models(
     step("Checking which providers are set up", phase="models")
     setup = providers.provider_setup(github, variables)
     named = runtime.resolve_provider(provider).key if provider else None
+    # A login that cannot list secrets (a fine-grained token, a sandboxed
+    # session) still sees the published track record. A provider whose models
+    # delivered pull requests in that window was set up when it ran, and the
+    # worker checks its credentials again at start, so it stays a candidate.
+    unverified = {
+        item.provider.key
+        for item in setup
+        if not item.known and not item.missing and not item.disabled
+    }
     ready = {
         item.provider.key
         for item in setup
         if item.ready or (item.provider.key == named and item.known and not item.missing)
-    }
+    } | unverified
     if named:
         ready &= {named}
     switched = fleet.state(variables)
@@ -95,8 +104,11 @@ def choose_models(
     ranked: list[tuple[str, str, str]] = []
     pinned: set[str] = set()
     for item in choices:
+        why = item.why
+        if item.provider.key in unverified:
+            why += "; secrets are not readable here, so the worker checks setup at start"
         if excluded is not None and not excluded.unverifiable(item.provider):
-            ranked.append((item.provider.key, item.model, item.why))
+            ranked.append((item.provider.key, item.model, why))
         elif item.provider.key not in pinned:
             pinned.add(item.provider.key)
             cause = (
@@ -105,7 +117,7 @@ def choose_models(
                 else "its paid models are cooling and the snapshot does not say which are free"
             )
             ranked.append(
-                (item.provider.key, "auto", f"{item.why}; the worker picks the model: {cause}")
+                (item.provider.key, "auto", f"{why}; the worker picks the model: {cause}")
             )
     return f"best track record: {ranked[0][2]}", ranked, (), tuple(summary)
 
