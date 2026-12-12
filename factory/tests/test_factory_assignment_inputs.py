@@ -56,8 +56,8 @@ def test_assignment_rejects_stale_or_ineligible_context(controller, assignment, 
         'head': {'sha': ('b' if change == 'head' else 'a') * 40, 'ref': 'local/continue'},
         'labels': [{'name': 'factory:changes-requested' if change == 'stage' else 'factory:review'}]})
     monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _: change != 'ci')
-    if change == 'ci':
-        skipped = controller.validate_assignment('54', json.dumps(assignment))
+    if change in ('ci', 'claim'):
+        skipped = controller.validate_assignment('55' if change == 'worker' else '54', json.dumps(assignment))
         assert skipped['kind'] == 'none'
         assert skipped['reason'] == 'assignment_not_executable'
         return

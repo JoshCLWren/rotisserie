@@ -1644,7 +1644,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
         raise ValueError('Invalid assignment target')
     claim = _active_claim(worker, number, context.get('claim_id'))
     if claim is None or claim[0] != context.get('claim_id') or number not in claim[1]:
-        raise ValueError('Assignment claim expired or was replaced')
+        return assignment_skip('claim expired or was replaced', number)
     target = target_json(number)
     if target.get('state') != 'open' or owner_of(labels_of(target)) != f'factory:{worker}':
         raise ValueError('Assignment target is no longer owned')
