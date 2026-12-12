@@ -165,8 +165,13 @@ jobs:
       FACTORY_READER_APP_ID: ${{ secrets.FACTORY_READER_APP_ID }}
     outputs:
       rescue_delay: ${{ steps.chain.outputs.rescue_delay }}
+    # Lease safety lives in the store: every claim is one guarded batch that
+    # refuses a held worker, a held target, a spent cap or a WIP overshoot. So a
+    # plain targeted wakeup (target, no provider) queues only behind runs for the
+    # same target, not behind every roster and completion run. Roster, provider
+    # and force-slot runs keep the one shared group.
     concurrency:
-      group: fixed-model-factory-dispatch
+      group: ${{ inputs.target && !inputs.provider && format('fixed-model-factory-dispatch-target-{0}', inputs.target) || 'fixed-model-factory-dispatch' }}
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest

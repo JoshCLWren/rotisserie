@@ -108,7 +108,7 @@ def test_skip_is_written_to_outputs_and_summary(tmp_path: Path, monkeypatch: pyt
 def test_workflow_runs_the_precheck_outside_the_lock_and_fails_open() -> None:
     import yaml
 
-    from tests.workflow_files import adopter_view
+    from tests.workflow_files import adopter_view, resolved_group
 
     jobs = yaml.safe_load(adopter_view("fixed-model-factory-dispatch.yml"))["jobs"]
     gate, dispatch = jobs["precheck"], jobs["dispatch"]
@@ -116,7 +116,7 @@ def test_workflow_runs_the_precheck_outside_the_lock_and_fails_open() -> None:
     assert set(gate["permissions"].values()) == {"read"}
     assert "inputs.provider == ''" in gate["if"]
     assert dispatch["needs"] == "precheck"
-    assert dispatch["concurrency"]["group"] == "fixed-model-factory-dispatch"
+    assert resolved_group(dispatch["concurrency"]["group"], {}) == "fixed-model-factory-dispatch"
     assert "!cancelled()" in dispatch["if"]
     assert "needs.precheck.outputs.run != 'false'" in dispatch["if"]
     assert jobs["chain_rescue"]["needs"] == "dispatch"

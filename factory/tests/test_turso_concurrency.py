@@ -212,6 +212,26 @@ def test_worker_and_operation_race_exactly_one_holds_the_target(env) -> None:
     assert len([token for token in _race(environment, calls) if token]) == 1
 
 
+def test_one_worker_raced_by_independent_targets_holds_exactly_one(env) -> None:
+    """Targeted dispatches for different targets no longer share a workflow lock.
+
+    Each picks the same idle worker; only the store's guarded batch may admit one.
+    """
+    environment, db, repo = env
+    (worker,) = support.uncapped_workers(1)
+    targets = [TARGET + offset for offset in range(RACERS)]
+    won = _race(environment, [(leases.acquire_lease, repo, worker, [t]) for t in targets])
+    assert len([token for token in won if token]) == 1
+    assert (
+        support.count(
+            db,
+            "SELECT count(*) AS n FROM factory_lease WHERE repo = :r AND kind = 'target'",
+            r=repo,
+        )
+        == 1
+    )
+
+
 def test_linked_issue_and_pr_claims_are_rejected_atomically(env) -> None:
     _, db, repo = env
     first, second = support.uncapped_workers(2)
