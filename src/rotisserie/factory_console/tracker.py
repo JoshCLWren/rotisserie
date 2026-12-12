@@ -22,6 +22,7 @@ from enum import StrEnum
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
+    GitHubNotFoundError,
     Obj,
     integer,
     items,
@@ -361,12 +362,20 @@ class Tracker:
     def run(self, run_id: int) -> Obj:
         return obj(self.github.repo_api(f"actions/runs/{run_id}"))
 
-    def jobs(self, run_id: int, *, version: str = "") -> list[Obj]:
+    def jobs(self, run_id: int, *, version: str = "", attempts: int = 3) -> list[Obj]:
         path = f"actions/runs/{run_id}/jobs?per_page=100"
-        return items(
-            self.github.repo_api(path, final=version) if version else self.github.repo_api(path),
-            "jobs",
-        )
+        if version:
+            return items(self.github.repo_api(path, final=version), "jobs")
+        # A run GitHub just created can answer 404 for a few seconds before its
+        # jobs exist; read again instead of failing a request that was sent.
+        for attempt in range(attempts):
+            try:
+                return items(self.github.repo_api(path), "jobs")
+            except GitHubNotFoundError:
+                if attempt == attempts - 1:
+                    raise
+                self.clock.sleep(2.0 * (attempt + 1))
+        return []
 
     def annotations(self, job_id: int, *, final: bool = False) -> list[Obj]:
         path = f"check-runs/{job_id}/annotations"

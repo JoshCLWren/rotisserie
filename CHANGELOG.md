@@ -25,6 +25,10 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste run` no longer reports "GitHub says that does not exist" right after
+  "Request sent": a dispatch run GitHub just created can answer 404 for its jobs
+  for a few seconds, so the console reads them again before giving up.
+
 - CI-repair sessions start with the failing required checks matched to
   the assigned commit, direct job links, and bounded available annotation
   diagnostics. Missing or stale evidence is identified as pending rather than
