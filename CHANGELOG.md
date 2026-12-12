@@ -11,6 +11,10 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste cache-trim --config disk.toml [--apply]` trims shared `CARGO_TARGET_DIR`
+  caches by age (issue #502): `incremental/` and `examples/` go, `deps/` artifacts
+  idle for the `[disk]` `idle_hours` go, and a cache a running cargo or rustc uses,
+  or any path outside `target_roots`, is never touched.
 - `baste models` accepts both OpenCode Go and Zen exact-model routes for the
   `opencode-free` source. Operators can boost, unboost, disable, list and pin a
   Zen `opencode/<model>` pair without hand-editing `FACTORY_BOOSTED_MODELS`;
