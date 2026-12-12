@@ -18,6 +18,7 @@ from rotisserie.factory_console.commands.approval import cmd_approve
 from rotisserie.factory_console.commands.assign import cmd_assign, cmd_assigned
 from rotisserie.factory_console.commands.attempts import cmd_attempts, cmd_splits
 from rotisserie.factory_console.commands.backoffs import cmd_backoffs
+from rotisserie.factory_console.commands.cache_trim import cmd_cache_trim
 from rotisserie.factory_console.commands.claims import (
     cmd_claim,
     cmd_finish,
@@ -207,6 +208,7 @@ def _help_text() -> str:
             "  baste backoffs      what keeps each provider waiting, and until when",
             "  baste health reset MODEL --via github  clear one model's health and backoffs",
             "  baste db-usage      Turso rows, storage and quota this month",
+            "  baste cache-trim    trim shared cargo target caches by age (--apply deletes)",
             "  baste labels [N]    what each factory label means; --audit runs the label doctor",
             "  baste store selftest  test the factory store; store export backs it up",
             "  baste schema        store tables, indexes and the last schema upgrade",
@@ -296,6 +298,7 @@ HANDLERS = {
     "incident": cmd_incident,
     "backoffs": cmd_backoffs,
     "db-usage": cmd_db_usage,
+    "cache-trim": cmd_cache_trim,
     "crashes": cmd_crashes,
     "schema": cmd_schema,
     "recap": cmd_recap,

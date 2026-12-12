@@ -77,6 +77,7 @@ CLI_ONLY: dict[str, str] = {
         "publishes store history inside the label claim workflow; only trusted Actions "
         "may run it, and Exact estimate (store) starts that workflow"
     ),
+    "cache-trim": "deletes files on the operator's own disk; the hosted control room never may",
     "use": "saves this machine's default repository; each control room serves one repository",
     "next": _AGENT,
     "wait-for-work": _AGENT,
