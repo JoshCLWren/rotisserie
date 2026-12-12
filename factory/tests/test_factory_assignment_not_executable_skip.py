@@ -70,6 +70,21 @@ def test_operator_forced_claim_still_validates(monkeypatch):
     assert controller.validate_assignment('9', json.dumps(context)) == context
 
 
+def test_expired_claim_is_a_skip_not_a_crash(monkeypatch):
+    """A lease replaced between dispatch and validation must not become a control failure."""
+    controller = load_controller(monkeypatch, 'factory_controller_claim_expired')
+    _pin_live_pr(monkeypatch, controller)
+    monkeypatch.setattr(controller, '_active_claim', lambda *a: ('other', [77]))
+    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: True)
+    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
+
+    result = controller.validate_assignment('9', json.dumps(_context()))
+
+    assert result['kind'] == 'none'
+    assert result['reason'] == 'assignment_not_executable'
+    assert 'claim expired or was replaced' in str(result['detail'])
+
+
 def test_workflow_releases_and_skips_without_starting_a_model():
     reusable = (ROOT.parent / '.github/workflows/free-model-factory-run.yml').read_text()
     assert 'value: ${{ jobs.validate_assignment.outputs.skip }}' in reusable
