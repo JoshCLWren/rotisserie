@@ -19,6 +19,8 @@ RUNTIME_MODULES = (
     "factory_review_model_guard",
     "factory_self_heal_rules",
     "factory_review_exclusion",
+    "factory_outside_approval",
+    "factory_outside_verdict",
     "factory_self_review_allowance",
     "factory_label_policy",
     "factory_adopter",

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
 from rotisserie.factory_console.commands.settings import _variables
 from rotisserie.factory_console.context import Context, UsageError
-from rotisserie.factory_console.service import bridge, claimops, frontier, queue
+from rotisserie.factory_console.service import bridge, claimops, frontier, pr_why, queue
 from rotisserie.factory_console.service import ready as ready_service
 from rotisserie.factory_console.service.category_words import CATEGORY_WORDS
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
@@ -18,10 +18,14 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
     if arguments.what:
         if arguments.what.isdecimal():
             number = int(arguments.what)
+            if pr_why.is_pull_request(context.github, number):
+                return _why_pr(context, number)
         else:
             kind, number = _split_target(arguments.what)
+            if kind == "pr":
+                return _why_pr(context, number)
             if kind != "issue":
-                raise UsageError("'why' explains issues. For pull requests, see 'baste status'.")
+                raise UsageError("'why' takes issue:N or pr:N.")
     now = int(context.clock.now().timestamp())
     variables = _variables(context.github)
     if number is None:
@@ -67,6 +71,36 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
             if not rows:
                 context.console.line("  No store lease holds it.")
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def _why_pr(context: Context, number: int) -> Outcome:
+    """What stands between a pull request and a merge, at its exact head."""
+    answer = pr_why.explain_pr(context.github, number)
+    console = context.console
+    console.heading(f"PR #{number}  {answer.title}" if answer.title else f"PR #{number}")
+    if answer.status in ("merged", "closed"):
+        console.line(f"It is {answer.status}; nothing more to do.")
+    else:
+        if answer.status == "mergeable":
+            console.ok("Ready to merge", "approved at this head and every check passes")
+        elif answer.status == "waiting":
+            console.warn("Waiting: it merges once the running checks pass")
+        else:
+            console.fail("Not mergeable yet")
+        console.line(
+            f"  Head {answer.head[:9]} on {answer.base}; checks: "
+            f"{answer.checks.get('passed', 0)} passed, {answer.checks.get('failing', 0)} failing, "
+            f"{answer.checks.get('pending', 0)} running"
+        )
+        approval = answer.approval
+        if approval.get("approved") is True:
+            console.line(f"  Approved at this head by {approval.get('model')}")
+        for reason in answer.reasons:
+            console.line(f"  {console.dot} {reason.text}")
+        if answer.next:
+            console.line(f"  Labels say: {answer.next}")
+    console.link("Pull request", answer.url or context.url(f"/pull/{number}"))
+    return Outcome(Result.COMPLETED, EXIT_OK, answer.to_dict())
 
 
 def _show_links(
