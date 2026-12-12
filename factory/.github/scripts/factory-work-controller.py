@@ -48,7 +48,7 @@ import factory_dispatch_holds
 import factory_ready, factory_verification_controller
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, ready_conflict_is_live
-from factory_assignment_scope import AssignmentSkipped, attest_or_skip, live_pr_stage, owned_assignment
+from factory_assignment_scope import AssignmentSkipped, assignment_skip, attest_or_skip, live_pr_stage, owned_assignment
 REPO = repository()
 GH_TIMEOUT_SECONDS = env_positive_int("FACTORY_GH_TIMEOUT_SECONDS", 120)
 ASSIGNMENT_WRITER_WORKFLOW_PATH = ".github/workflows/fixed-model-factory-dispatch.yml"
@@ -1667,7 +1667,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
             conflicted=live_conflicted,
         )
         if not candidate_is_live_executable(candidate) and not operator_forced_claim(number, worker):
-            raise ValueError('Assignment PR is waiting or no longer executable')
+            return assignment_skip('PR is waiting or no longer executable', number)
     return context | ({'operator_forced': operator_forced_claim(number, worker)} if context.get('operator_forced') is True else {})
 
 

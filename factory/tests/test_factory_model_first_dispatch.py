@@ -314,8 +314,9 @@ def test_worker_preflight_preserves_live_conflict_state_from_leased_pr(monkeypat
     assert inspected[-1].conflicted is True
     live['mergeable'] = True
     live['mergeable_state'] = 'clean'
-    with pytest.raises(ValueError, match='waiting or no longer executable'):
-        controller.validate_assignment(worker, json.dumps(ctx))
+    skipped = controller.validate_assignment(worker, json.dumps(ctx))
+    assert skipped['kind'] == 'none'
+    assert skipped['reason'] == 'assignment_not_executable'
     assert inspected[-1].conflicted is False
     live['mergeable'] = False
     live['mergeable_state'] = 'dirty'
