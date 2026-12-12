@@ -25,6 +25,16 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste` keeps working where GitHub GraphQL is refused but the REST API
+  answers (fine-grained tokens, sandboxed agent sessions). `gh issue list`,
+  `gh pr list` and `gh pr view` calls with fields REST can reproduce exactly
+  are rebuilt from REST after the first GraphQL refusal; any other call still
+  reports the refusal. `why`, `next`, `leases`, `report`, `sync` and the
+  incident and external-check reads were failing with HTTP 403 there.
+  REST preserves the whole requested list, but reads at most 20 individual
+  PRs for mergeability. Missing or changed-head evidence stays unknown, and
+  the console will not admit new work from an incomplete merge-state snapshot.
+
 - CI-repair sessions start with the failing required checks matched to
   the assigned commit, direct job links, and bounded available annotation
   diagnostics. Missing or stale evidence is identified as pending rather than
