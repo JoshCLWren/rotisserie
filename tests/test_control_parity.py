@@ -56,6 +56,7 @@ WRITE_SAMPLES: dict[str, dict[str, Any]] = {
     "claim": {"target": "issue:4"},
     "finish": {"target": "issue:4"},
     "close": {"target": "pr:4", "reason": "duplicate"},
+    "approve": {"target": "pr:4", "model": "m", "note": "ok"},
     "backoffs_reset": {},
     "estimate_neon": {"target": "issue:4"},
     "assign": {"target": "pr:4", "agent": "claude"},
