@@ -47,7 +47,7 @@ def test_assignment_validation_reads_only_target(controller, assignment, monkeyp
 
 @pytest.mark.parametrize('change', ['worker', 'claim', 'head', 'ci', 'owner', 'stage'])
 def test_assignment_rejects_stale_or_ineligible_context(controller, assignment, monkeypatch, change):
-    """Neither stale inputs nor a running CI job may allocate a model session."""
+    """Stale inputs never allocate a session; a PR that entered CI is a clean skip."""
     monkeypatch.setattr(controller, 'worker_claim', lambda *_, **__: (
         'newer' if change == 'claim' else 'original', [9001]))
     monkeypatch.setattr(controller, 'target_json', lambda _: {
@@ -56,6 +56,11 @@ def test_assignment_rejects_stale_or_ineligible_context(controller, assignment, 
         'head': {'sha': ('b' if change == 'head' else 'a') * 40, 'ref': 'local/continue'},
         'labels': [{'name': 'factory:changes-requested' if change == 'stage' else 'factory:review'}]})
     monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _: change != 'ci')
+    if change == 'ci':
+        skipped = controller.validate_assignment('54', json.dumps(assignment))
+        assert skipped['kind'] == 'none'
+        assert skipped['reason'] == 'assignment_not_executable'
+        return
     with pytest.raises(ValueError):
         controller.validate_assignment('55' if change == 'worker' else '54', json.dumps(assignment))
 

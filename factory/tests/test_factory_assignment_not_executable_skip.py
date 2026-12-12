@@ -1,0 +1,84 @@
+"""A leased PR that stops being executable is a clean skip, never a crash.
+
+Dispatch leases from a snapshot. Between that write and trusted validation the
+PR can start CI, gain a conflict, or move stage, so ``validate_assignment`` must
+report ``kind: none`` instead of raising a ValueError that the crash tracker
+reports as a control failure (comic-pile run 48915090357).
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / '.github/scripts'))
+
+
+def load_controller(monkeypatch, name):
+    spec = importlib.util.spec_from_file_location(
+        name, ROOT / '.github/scripts/factory-work-controller.py'
+    )
+    assert spec and spec.loader
+    controller = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, controller)
+    spec.loader.exec_module(controller)
+    return controller
+
+
+def _context():
+    return {
+        'worker': '9', 'kind': 'pr', 'number': 77, 'claim_id': 'c',
+        'stage': 'factory:review', 'head': 'a' * 40, 'branch': 'factory/9-x',
+    }
+
+
+def _pin_live_pr(monkeypatch, controller):
+    monkeypatch.setattr(controller, '_active_claim', lambda *a: ('c', [77]))
+    monkeypatch.setattr(controller, 'target_json', lambda n: {
+        'state': 'open', 'labels': [{'name': 'factory:9'}, {'name': 'factory:review'}],
+    })
+    monkeypatch.setattr(controller, 'live_pr_state', lambda n: {
+        'head': {'sha': 'a' * 40, 'ref': 'factory/9-x'},
+        'labels': [{'name': 'factory:9'}, {'name': 'factory:review'}],
+        'mergeable': True,
+    })
+
+
+def test_waiting_pr_returns_a_skip_instead_of_raising(monkeypatch):
+    controller = load_controller(monkeypatch, 'factory_controller_not_executable')
+    _pin_live_pr(monkeypatch, controller)
+    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: False)
+    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
+
+    result = controller.validate_assignment('9', json.dumps(_context()))
+
+    assert result['kind'] == 'none'
+    assert result['reason'] == 'assignment_not_executable'
+    assert result['number'] == 77
+    assert 'waiting or no longer executable' in str(result['detail'])
+
+
+def test_operator_forced_claim_still_validates(monkeypatch):
+    controller = load_controller(monkeypatch, 'factory_controller_not_executable_forced')
+    _pin_live_pr(monkeypatch, controller)
+    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: False)
+    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: True)
+    context = _context()
+
+    assert controller.validate_assignment('9', json.dumps(context)) == context
+
+
+def test_workflow_releases_and_skips_without_starting_a_model():
+    reusable = (ROOT.parent / '.github/workflows/free-model-factory-run.yml').read_text()
+    assert 'value: ${{ jobs.validate_assignment.outputs.skip }}' in reusable
+    assert 'skip: ${{ steps.prepare.outputs.skip }}' in reusable
+    assert ".kind // empty" in reusable
+    assert 'echo "skip=true" >> "$GITHUB_OUTPUT"' in reusable
+    assert "if: ${{ needs.validate_assignment.outputs.skip != 'true' }}" in reusable
+    assert "if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' && steps.prepare.outputs.skip != 'true' }}" in reusable
+
+    entry = (ROOT.parent / '.github/workflows/free-model-factory-entry.yml').read_text()
+    assert "needs.run.outputs.skip == 'true'" in entry
+    assert 'outcome_class: "no_work"' in entry

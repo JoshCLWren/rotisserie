@@ -222,7 +222,7 @@ jobs:
         run: python3 .github/scripts/factory_verification_controller.py
 
       - name: Classify and persist this completed worker
-        if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' }}
+        if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' && needs.run.outputs.skip != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -408,6 +408,38 @@ jobs:
             echo "::error::$message"
             exit 1
           fi
+
+      - name: Persist a skipped (not executable) assignment
+        if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' && needs.run.outputs.skip == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_WORKER: ${{ inputs.worker }}
+        run: |
+          set -Eeuo pipefail
+          # The trusted validation released the lease without starting a model.
+          # Record a clean no-work outcome so the run is not a worker failure.
+          [[ "$INPUT_WORKER" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::Invalid trusted worker ID"
+            exit 1
+          }
+          jq -n --arg worker "$INPUT_WORKER" '
+            {worker: $worker, outcome: "HEALTHY / IDLE", outcome_class: "no_work",
+             detail: "assignment was no longer executable before the model started"}
+          ' > "$RUNNER_TEMP/worker-outcome.json"
+          for attempt in 1 2 3 4; do
+            if python3 .github/scripts/factory_state_ledger.py runtime-outcome \
+              --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+              --file "$RUNNER_TEMP/worker-outcome.json"; then
+              exit 0
+            fi
+            if (( attempt == 4 )); then
+              echo "::error::Unable to persist the skipped assignment outcome after 4 attempts"
+              exit 1
+            fi
+            echo "::warning::Store write failed; retrying attempt $((attempt + 1))/4" >&2
+            sleep "$((1 << attempt))"
+          done
 
       # The signed-in Actions run, not the store, owns this durable handoff record.
       # A failed agent remains failed; this artifact never upgrades the verdict.

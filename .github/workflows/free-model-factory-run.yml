@@ -21,6 +21,10 @@ on:
         required: false
         default: auto
         type: string
+    outputs:
+      skip:
+        description: The assignment was no longer executable; the lease was released without a model run
+        value: ${{ jobs.validate_assignment.outputs.skip }}
     secrets:
       FACTORY_TURSO_URL:
         required: false
@@ -135,6 +139,7 @@ jobs:
       memory: ${{ steps.memory.outputs.memory }}
       reserved_pairs: ${{ steps.reserve.outputs.reserved_pairs }}
       reserved_mode: ${{ steps.reserve.outputs.reserved_mode }}
+      skip: ${{ steps.prepare.outputs.skip }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -175,6 +180,16 @@ jobs:
         run: |
           set -Eeuo pipefail
           validated="$(printf '%s' "$FACTORY_ASSIGNMENT" | python3 .github/scripts/factory-work-controller.py validate-assignment --worker "$FACTORY_WORKER")"
+          # Dispatch leases from a snapshot; a PR can enter CI or change stage
+          # before this trusted read. That race is a clean skip: the pre-session
+          # cleanup discharges the lease and no model starts.
+          if [[ "$(jq -r '.kind // empty' <<< "$validated")" == none ]]; then
+            skip_reason="$(jq -r '.detail // "assignment is no longer executable"' <<< "$validated")"
+            echo "::notice::Skipping the assignment: $skip_reason"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=$skip_reason" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # Only a verified operator claim (baste run --force, baste unstick) is forced.
           operator_forced="$(jq -r 'if .operator_forced == true then "true" else "false" end' <<< "$validated" 2>/dev/null || echo false)"
           if [[ "$REQUESTED_MODEL" != auto || "$REQUESTED_PROVIDER" != auto ]]; then
@@ -230,7 +245,7 @@ jobs:
       # only run the pairs in this output.
       - name: Reserve provider/model pair(s)
         id: reserve
-        if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' }}
+        if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' && steps.prepare.outputs.skip != 'true' }}
         shell: bash
         env:
           FACTORY_WORKER: ${{ inputs.worker }}
@@ -300,6 +315,7 @@ jobs:
       # model job never holds the store token, so this trusted job reads them.
       - name: Gather related closed-issue memories
         id: memory
+        if: ${{ steps.prepare.outputs.skip != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_ASSIGNMENT: ${{ inputs.assignment }}
@@ -316,6 +332,7 @@ jobs:
       # It replaces the retired issue #1093 heartbeat comments; the model job
       # never receives the DSN and no GitHub comment is read or written.
       - name: Record trusted worker start in the factory store
+        if: ${{ steps.prepare.outputs.skip != 'true' }}
         continue-on-error: true
         env:
           FACTORY_WORKER: ${{ inputs.worker }}
@@ -333,6 +350,7 @@ jobs:
 
   factory:
     needs: validate_assignment
+    if: ${{ needs.validate_assignment.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write
