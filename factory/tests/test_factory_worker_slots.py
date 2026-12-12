@@ -40,6 +40,27 @@ def test_source_diverse_offer_and_rotation() -> None:
     assert len(sources) == len(offered)
 
 
+def test_bounded_offer_caps_candidates_before_store_filters() -> None:
+    """99 slots must not send thousands of pairs through per-pair eligibility reads."""
+    env = {"FACTORY_SLOTS_PER_PROVIDER": "99"}
+    offered = SLOTS.offered_sources(env)
+    full = SLOTS.offer(0, env)
+    assert len(full) == 99 * len(offered)
+
+    bounded = SLOTS.offer(0, env, limit=len(offered) + 3)
+    assert len(bounded) == len(offered) + 3
+    assert bounded == full[:len(offered) + 3]
+    assert {SLOTS.resolve(worker, env).source for worker in bounded[:len(offered)]} == set(offered)
+    assert SLOTS.offer(len(offered), env, limit=len(offered)) != SLOTS.offer(0, env, limit=len(offered))
+
+
+def test_dispatch_bounds_the_offer_before_the_store_filter() -> None:
+    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/fixed-model-factory-dispatch.yml").read_text()
+    assert workflow.count('offer --tick "${GITHUB_RUN_NUMBER:-0}"') == 2
+    assert workflow.count("--limit \"$((max_per_tick * 3))\"") == 1
+    assert workflow.count("--limit \"$((source_count * 3))\"") == 1
+
+
 def test_disabled_native_source_does_not_consume_offer_or_rotation(monkeypatch) -> None:
     """An explicitly gated source stays out of the offer while it is off."""
     monkeypatch.delenv("FACTORY_OMNIROUTE_ENABLED", raising=False)
