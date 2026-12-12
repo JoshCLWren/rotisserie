@@ -1310,6 +1310,10 @@ def test_factory_control_plane_installs_parser_runtime(workflow: str) -> None:
         )
         if not any(marker in body for marker in gate_markers):
             continue
+        # A job granted only read scopes cannot deliver, merge or release.
+        permissions = job.get('permissions')
+        if isinstance(permissions, dict) and 'write' not in permissions.values():
+            continue
         gated += 1
         assert any(step.get('uses') == './.github/actions/factory-syntax' for step in steps), name
     assert gated
