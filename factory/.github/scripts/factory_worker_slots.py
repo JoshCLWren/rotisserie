@@ -151,20 +151,25 @@ def resolve(worker: str, env: Mapping[str, str] | None = None) -> WorkerSlot:
     raise ValueError("unknown or inactive worker slot")
 
 
-def offer(tick: int, env: Mapping[str, str] | None = None) -> list[str]:
+def offer(tick: int, env: Mapping[str, str] | None = None, limit: int = 0) -> list[str]:
     """Rotate by source, then slot; capability and health filters run afterward.
 
-    Redline priority is applied after hard admission and ordinary ranking.
+    Redline priority is applied after hard admission and ordinary ranking. A
+    positive ``limit`` bounds the candidate window *before* the store-backed
+    filters: at 99 slots per source a full offer is thousands of workers, and
+    eligibility reads one model-health row set per distinct pair. Rotation still
+    advances the offset each tick, so every slot is offered over time.
     """
     count = slot_count(env)
     source_names = list(offered_sources(env))
     rotated = source_names[tick % len(source_names):] + source_names[:tick % len(source_names)]
     offset = (tick // len(source_names)) % count
-    return [
+    values = [
         worker_id(source, (offset + index) % count)
         for index in range(count)
         for source in rotated
     ]
+    return values[:limit] if limit > 0 else values
 
 
 def main() -> int:
@@ -172,6 +177,7 @@ def main() -> int:
     parser.add_argument("command", choices=("list", "resolve", "offer", "sources"))
     parser.add_argument("--worker")
     parser.add_argument("--tick", type=int, default=0)
+    parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
     try:
         if args.command == "sources":
@@ -183,7 +189,7 @@ def main() -> int:
                 parser.error("--resolve requires --worker")
             value = resolve(args.worker).as_record()
         else:
-            value = offer(args.tick)
+            value = offer(args.tick, limit=args.limit)
     except ValueError as exc:
         parser.error(str(exc))
     print(json.dumps(value, separators=(",", ":"), sort_keys=True))

@@ -773,6 +773,7 @@ jobs:
             # The source-diverse offer is generated, not frozen in a TSV.
             # Credential, quota and health checks run before the dispatch cap.
             workers="$(python3 "$slots" offer --tick "${GITHUB_RUN_NUMBER:-0}" \
+              --limit "$((max_per_tick * 3))" \
               | python3 .github/scripts/factory_dispatch_credential_filter.py filter \
               | python3 .github/scripts/factory_quota_pause.py filter \
               | python3 .github/scripts/factory_source_budget.py filter \
@@ -783,6 +784,7 @@ jobs:
           else
             source_count="$(python3 "$slots" sources | jq -r length)"
             workers="$(python3 "$slots" offer --tick "${GITHUB_RUN_NUMBER:-0}" \
+              --limit "$((source_count * 3))" \
               | python3 .github/scripts/factory_dispatch_credential_filter.py filter \
               | python3 .github/scripts/factory_quota_pause.py filter \
               | python3 .github/scripts/factory_source_budget.py filter \
