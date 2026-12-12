@@ -347,6 +347,18 @@ def add_parser(
     shut.add_argument("--yes", "-y", action="store_true", help="do not ask first")
     _common(shut)
 
+    ok = commands.add_parser(
+        "approve",
+        help="record an outside approval at a PR's current head",
+        description="Post the owner-account approval comment the merge gate accepts; the reviewer "
+        "model must differ from the head author (GitHub rejects a formal self-approval).",
+    )
+    ok.add_argument("what", help="pr:N")
+    ok.add_argument("--model", required=True, help="reviewer model id")
+    ok.add_argument("--note", default="", help="review note; the head SHA is added")
+    ok.add_argument("--dry-run", action="store_true", help="print without posting")
+    _common(ok)
+
     health = commands.add_parser(
         "doctor", help="is the factory itself healthy (stats, dashboard, scheduler, gates)"
     )

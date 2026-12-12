@@ -34,6 +34,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "unstick": ("read:unstick", "write:unstick"),
     "outcomes": ("read:outcomes",),
     "close": ("write:close",),
+    "approve": ("write:approve",),
     "doctor": ("read:doctor", "write:doctor_fix"),
     "limits": ("read:limits",),
     "failures": ("read:failures",),
