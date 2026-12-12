@@ -166,7 +166,9 @@ def _approval(github: GitHub, number: int) -> dict[str, object]:
     fetch: Callable[[str], object] = github.repo_api
     owner = github.repo.split("/", 1)[0]
     try:
-        found: dict[str, object] = gate.evaluate(fetch, number, owner=owner).to_dict()
+        found: dict[str, object] = gate.evaluate(
+            fetch, number, owner=owner, diff=github.diff
+        ).to_dict()
     except (GitHubError, RuntimeError, ValueError) as exc:
         return {"approved": False, "reason": f"the approval could not be read ({exc})"}
     return found

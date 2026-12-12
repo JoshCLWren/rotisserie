@@ -231,6 +231,16 @@ class GitHub:
         args = ["api", "--allow-escape-sequences", f"repos/{self.repo}/{path}"]
         return ANSI.sub("", self._call(args, final=final))
 
+    def diff(self, number: int) -> str:
+        """The pull request's own diff against its current base, byte for byte."""
+        args = [
+            "api",
+            "-H",
+            "Accept: application/vnd.github.diff",
+            f"repos/{self.repo}/pulls/{number}",
+        ]
+        return self._call(args)
+
     def gh(self, *args: str, stdin: str | None = None, allow_exit_one: bool = False) -> str:
         if allow_exit_one:
             return self._call(list(args), stdin=stdin, allow_exit_one=True)
