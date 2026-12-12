@@ -110,14 +110,23 @@ def test_blocker_precedence_stops_at_the_first_thing_that_blocks_a_merge() -> No
     assert pull_backlog.blocker_of(set(), "MERGEABLE", "SUCCESS") == "unowned"
 
 
-def test_notes_flag_limits_that_are_far_above_the_backlog_and_a_growing_backlog() -> None:
+def test_leased_pr_counts_owner_labels_like_the_work_policy() -> None:
+    """The console must count the same leases FACTORY_PR_WIP_LIMIT gates."""
+    assert pull_backlog.leased_pr({"factory", "factory:review", "factory:1234"})
+    assert not pull_backlog.leased_pr({"factory", "factory:review"})
+    assert not pull_backlog.leased_pr({"factory:ready", "factory:1234"})
+    assert not pull_backlog.leased_pr({"factory:parked", "factory:1234"})
+    assert not pull_backlog.leased_pr({"factory:unowned", "factory:1234"})
+
+
+def test_notes_flag_a_growing_backlog_without_prescribing_limit_values() -> None:
     loose = {
         "FACTORY_PR_WIP_LIMIT": {"value": 10000, "default": 8},
         "FACTORY_REVIEW_BACKLOG_LIMIT": {"value": 10000, "default": 6},
         "FACTORY_ENTRY_CAP": {"value": 100000, "default": 6},
     }
     found = pull_backlog.notes_for(loose, 20, 30, 10, 5)
-    assert any("open pull request limit is 10000 (default 8)" in note for note in found)
+    assert not any("limit is" in note for note in found)
     assert any("more pull requests entered than left" in note for note in found)
 
     healthy = {
@@ -161,7 +170,7 @@ def test_read_groups_pulls_by_blocker_and_counts_the_window(
         ),
         node(6557, ["factory:changes-requested"], age_hours=4),
         node(6560, ["factory:review"], checks="FAILURE", age_hours=2),
-        node(6553, ["factory:review"], age_hours=1),
+        node(6553, ["factory:review", "factory:1234"], age_hours=1),
         node(6551, [], age_hours=0.5),
     )
     fake.routes[r"search/issues\?q=.*created"] = {"total_count": 12}
@@ -195,8 +204,11 @@ def test_read_groups_pulls_by_blocker_and_counts_the_window(
         "unowned": 1,
     }
     assert backlog.created == 12 and backlog.merged == 5 and backlog.closed == 3
+    assert backlog.leased == 1
+    assert backlog.completion_backlog == 5
     assert backlog.pulls[1].gate_reason == ("the criterion cites a file this PR does not change")
     assert backlog.pulls[1].gate_rejections == 1
     data = backlog.to_dict()
+    assert data["leased"] == 1 and data["completion_backlog"] == 5
     assert data["open"] == 6 and data["net_open"] == 4
-    assert any("no longer slows new work" in note for note in backlog.notes)
+    assert not any("limit is" in note for note in backlog.notes)

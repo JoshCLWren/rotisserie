@@ -368,11 +368,23 @@ def _show_backlog(console: Console, backlog: pull_backlog.Backlog) -> None:
     wip = limits["FACTORY_PR_WIP_LIMIT"]
     backlog_limit = limits["FACTORY_REVIEW_BACKLOG_LIMIT"]
     console.note(
-        f"Limits: open pull requests {wip['value']} (default {wip['default']}), "
-        f"review backlog {backlog_limit['value']} (default {backlog_limit['default']})"
+        f"Limits: leased PRs {backlog.leased}/{wip['value']} (default {wip['default']}), "
+        f"completion backlog {backlog.completion_backlog}/{backlog_limit['value']} "
+        f"(default {backlog_limit['default']})"
     )
     for note in backlog.notes:
         console.warn(note)
+    if backlog.leased >= wip["value"]:
+        console.note(
+            f"New issue intake is paused: leased PRs {backlog.leased}/{wip['value']} "
+            f"(FACTORY_PR_WIP_LIMIT). Raise the limit or let the PRs drain."
+        )
+    if backlog.completion_backlog >= backlog_limit["value"]:
+        console.note(
+            f"New issue intake is paused: completion backlog "
+            f"{backlog.completion_backlog}/{backlog_limit['value']} "
+            f"(FACTORY_REVIEW_BACKLOG_LIMIT). Raise the limit or let the PRs drain."
+        )
     if backlog.truncated:
         console.warn("GitHub has more open pull requests than one page; the counts are a floor.")
     for pull in backlog.pulls:
@@ -386,4 +398,3 @@ def _show_backlog(console: Console, backlog: pull_backlog.Backlog) -> None:
             console.line(f"      {pull.gate_reason[:180]}{times}")
     console.line()
     console.note("One PR: baste checks pr:N, baste review pr:N, baste conflicts pr:N")
-    console.note("Lower the limits: baste settings FACTORY_PR_WIP_LIMIT 8")
