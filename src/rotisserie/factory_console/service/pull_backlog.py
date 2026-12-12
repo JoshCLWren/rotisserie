@@ -64,6 +64,28 @@ BLOCKER_ORDER = (
     "review",
     "unowned",
 )
+# Completion stages consume fleet time before a merge, so they count toward
+# FACTORY_REVIEW_BACKLOG_LIMIT. A parked/unowned PR holds no lease.
+COMPLETION_BLOCKERS = frozenset(
+    {
+        "merge-conflict",
+        "gate-rejected",
+        "changes-requested",
+        "checks-failing",
+        "review",
+    }
+)
+_OWNER = re.compile(r"factory:\d+")
+
+
+def leased_pr(labels: Iterable[str]) -> bool:
+    """Whether this PR holds a worker lease, the count FACTORY_PR_WIP_LIMIT limits."""
+    names = set(labels)
+    if names & {"factory:unowned", "factory:ready", "factory:parked", "factory:blocked"}:
+        return False
+    return any(_OWNER.fullmatch(name) for name in names)
+
+
 BLOCKER_TEXT = {
     "merge-conflict": "resolve the conflict with main",
     "gate-rejected": "the acceptance gate rejected the review evidence",
@@ -103,6 +125,8 @@ class Backlog:
     closed: int
     limits: dict[str, dict[str, int]]
     notes: tuple[str, ...]
+    leased: int = 0
+    completion_backlog: int = 0
     truncated: bool = False
 
     @property
@@ -120,6 +144,8 @@ class Backlog:
             "net_open": self.created - self.merged - self.closed,
             "limits": self.limits,
             "notes": list(self.notes),
+            "leased": self.leased,
+            "completion_backlog": self.completion_backlog,
             "truncated": self.truncated,
             "pulls": [pull.to_dict() for pull in self.pulls],
         }
@@ -231,16 +257,13 @@ def notes_for(
     merged: int,
     closed: int,
 ) -> tuple[str, ...]:
-    """Plain statements about why the backlog grows, strongest first."""
+    """Plain statements about why the backlog grows, strongest first.
+
+    Limit values are not advice: the caller renders the live count against each
+    configured limit, so a deliberately disabled backpressure limit stays
+    neutral instead of producing a permanent warning.
+    """
     found: list[str] = []
-    for name, label in LIMIT_NAMES:
-        value = limits_now[name]["value"]
-        default = limits_now[name]["default"]
-        if default and value > default and value >= max(default * 10, opens * 3):
-            found.append(
-                f"the {label} limit is {value} (default {default}), so it no longer slows new "
-                f"work while {opens} pull requests wait"
-            )
     if created > merged + closed:
         found.append(
             f"{created} opened, {merged} merged and {closed} closed without merging in the "
@@ -294,5 +317,7 @@ def read(github: GitHub, *, now: datetime, since: datetime) -> Backlog:
         closed=closed,
         limits=limits_now,
         notes=notes_for(limits_now, len(found), created, merged, closed),
+        leased=sum(1 for pull in found if leased_pr(pull.labels)),
+        completion_backlog=sum(1 for pull in found if pull.blocker in COMPLETION_BLOCKERS),
         truncated=truncated,
     )
