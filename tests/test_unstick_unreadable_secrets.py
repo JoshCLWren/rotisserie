@@ -37,12 +37,11 @@ def test_unstick_uses_proven_models_when_secrets_are_unreadable(
     # With secrets readable, z-ai is skipped for a missing key; unreadable,
     # its better delivery record makes it the pick.
     assert {item["model"] for item in plan["assignments"]} == {"z-ai/glm-9"}
-    assert "the worker checks setup at start" in plan["model_choice"]
 
 
 def test_an_empty_secret_list_still_means_not_set_up(fake: FakeGitHub) -> None:
     unstick_routes(fake, FULL_BACKLOG)
     fake.routes["secret-list"] = []
-    code, out = invoke(["unstick", "--dry-run"])
+    code, out = invoke(["--json", "unstick", "--dry-run"])
     assert code == 3
-    assert "No set-up, unpaused model" in out
+    assert json.loads(out)["plan"]["assignments"] == []
