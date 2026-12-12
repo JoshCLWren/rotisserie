@@ -25,6 +25,13 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste unstick` and model choice no longer stop with "No set-up, unpaused
+  model has a track record" when the login can read the published track record
+  but cannot list repository secrets. A provider whose model delivered pull
+  requests in the window stays a candidate, and the plan says setup was not
+  verified because the worker checks credentials at start. An empty secret list
+  still means the provider is not set up.
+
 - CI-repair sessions start with the failing required checks matched to
   the assigned commit, direct job links, and bounded available annotation
   diagnostics. Missing or stale evidence is identified as pending rather than
