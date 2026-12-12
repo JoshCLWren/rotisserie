@@ -1,7 +1,7 @@
 """An explicit store measurement run never shares or evicts the dispatch ingress queue."""
 
 import yaml
-from tests.workflow_files import adopter_view
+from tests.workflow_files import adopter_view, resolved_group
 
 
 def test_explicit_measurement_cannot_be_evicted_by_unrelated_ingress():
@@ -13,4 +13,4 @@ def test_explicit_measurement_cannot_be_evicted_by_unrelated_ingress():
     assert "inputs.target && format('factory-target-{0}-{1}', inputs.target" in group
     assert group.endswith("|| 'fixed-model-factory-dispatch-ingress' }}")
     assert workflow["concurrency"]["cancel-in-progress"] is False
-    assert workflow["jobs"]["dispatch"]["concurrency"]["group"] == "fixed-model-factory-dispatch"
+    assert resolved_group(workflow["jobs"]["dispatch"]["concurrency"]["group"], {}) == "fixed-model-factory-dispatch"

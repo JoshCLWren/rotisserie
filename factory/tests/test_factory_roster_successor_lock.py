@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.workflow_files import adopter_view, own_steps
+from tests.workflow_files import adopter_view, own_steps, resolved_group
 
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -34,7 +34,7 @@ def timer_step() -> dict:
 def test_dispatcher_releases_both_locks_before_roster_delay() -> None:
     dispatcher = load_workflow(DISPATCHER_PATH)
     job = dispatcher["jobs"]["dispatch"]
-    assert job["concurrency"]["group"] == LEASE_GROUP
+    assert resolved_group(job["concurrency"]["group"], {}) == LEASE_GROUP
 
     steps = own_steps(job)
     cadence = next(

@@ -8,7 +8,7 @@ wide serialization group.
 
 from pathlib import Path
 
-from tests.workflow_files import adopter_view, read_only
+from tests.workflow_files import adopter_view, read_only, resolved_group
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -116,6 +116,28 @@ def test_all_shared_assignment_workflows_preserve_pending_reconciliation() -> No
         assert _ingress_cancel(workflow) is False, filename
         # The shared assignment group must not be used at workflow ingress level; it is only allowed in the job section.
         assert ingress != ASSIGNMENT_GROUP, filename
-        assert writer == ASSIGNMENT_GROUP, filename
+        assert resolved_group(writer, {}) == ASSIGNMENT_GROUP, filename
         assert _job_queue(workflow) == "max", filename
         assert _job_cancel(workflow) is False, filename
+
+
+def _dispatch_group(**inputs: str) -> str:
+    workflow = _load_workflow("fixed-model-factory-dispatch.yml")
+    group = str(workflow["jobs"]["dispatch"]["concurrency"]["group"])
+    return resolved_group(group, inputs)
+
+
+def test_roster_provider_and_force_slot_dispatches_share_the_global_lock() -> None:
+    """Anything that picks workers from the pool stays serialized with every writer."""
+    assert _dispatch_group() == ASSIGNMENT_GROUP
+    assert _dispatch_group(provider="openai", model="auto") == ASSIGNMENT_GROUP
+    assert _dispatch_group(provider="openai", target="issue:5") == ASSIGNMENT_GROUP
+
+
+def test_plain_targeted_dispatches_queue_per_target_not_globally() -> None:
+    """Independent targets run in parallel; the same target still serializes."""
+    first = _dispatch_group(target="issue:5")
+    assert first != ASSIGNMENT_GROUP
+    assert first == _dispatch_group(target="issue:5", action="advance")
+    assert first != _dispatch_group(target="issue:6")
+    assert first != _dispatch_group(target="pr:5")
