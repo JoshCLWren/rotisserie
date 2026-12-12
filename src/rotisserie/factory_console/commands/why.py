@@ -33,8 +33,14 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
     board = queue.read_board(context.github, dict(variables), now)
     answer = queue.answer_issue(context.github, number, now=now, variables=variables, board=board)
     links = ready_service.dependencies(context.github.repo, board.issues, number)
+    open_numbers = {
+        candidate
+        for row in board.issues
+        if isinstance((candidate := row.get("number")), int)
+        and str(row.get("state") or "OPEN").upper() == "OPEN"
+    }
     _show_answer(context, answer)
-    _show_links(context.console, number, links)
+    _show_links(context.console, number, links, open_numbers)
     data = answer.to_dict()
     data["ref"] = f"issue:{number}"
     reasons = [reason.text for reason in answer.verdict.reasons]
@@ -63,19 +69,39 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 
 
-def _show_links(console: Console, number: int, found: dict[str, object]) -> None:
+def _show_links(
+    console: Console,
+    number: int,
+    found: dict[str, object],
+    open_numbers: set[int],
+) -> None:
     links = found.get("links")
+    closed_gate = False
     for link in links if isinstance(links, list) else []:
         src, dst, kind = link["src"], link["dst"], link["kind"]
         origin = "issue body" if link["origin"] == "body" else "factory"
         other = src if dst == number else dst
+        live = other in open_numbers
         if kind == "blocks":
-            words = f"Blocked by #{other}" if dst == number else f"Blocks #{other}"
+            if dst == number:
+                words = (
+                    f"Blocked by #{other}"
+                    if live
+                    else f"Closed blocker #{other} (no longer blocking)"
+                )
+            else:
+                words = f"Blocks #{other}" if live else f"Blocked #{other}, now closed"
+            closed_gate = closed_gate or not live
         elif kind == "parent-child":
             words = f"Child of #{other}" if dst == number else f"Parent of #{other}"
+            if not live:
+                words += " (closed)"
+                closed_gate = True
         else:
-            words = f"{kind} #{other}"
+            words = f"{kind} #{other}" if live else f"{kind} #{other} (closed)"
         console.line(f"  {words} ({kind}, from the {origin})")
+    if closed_gate:
+        console.note("A closed blocker does not hold this issue; check the verdict above.")
     if found.get("reason"):
         console.fail(f"Dependencies hold it: {found['reason']}")
     _show_cycles(console, found)
