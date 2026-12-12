@@ -11,7 +11,12 @@ import pytest
 from test_factory_console import invoke  # type: ignore[import-not-found]
 
 from rotisserie.factory_console import rest_listing
-from rotisserie.factory_console.github import GitHub, GitHubGraphQLUnavailableError
+from rotisserie.factory_console.github import (
+    GitHub,
+    GitHubAuthError,
+    GitHubGraphQLUnavailableError,
+    _classify,
+)
 
 REPO = "acme/widgets"
 
@@ -166,40 +171,95 @@ def test_pr_list_does_not_attach_mergeability_from_a_changed_revision(changed_re
     ]
 
 
-def test_pr_list_caps_detail_reads_without_dropping_rows() -> None:
-    pages: list[int] = []
+def test_pr_list_reads_detail_for_every_listed_row_up_to_the_caller_limit() -> None:
     detail_numbers: list[int] = []
 
     def fetch(path: str) -> rest_listing.JSON:
         if "?" in path:
-            page = int(path.rsplit("=", 1)[-1])
-            pages.append(page)
-            start = (page - 1) * 100 + 1
-            return cast(
-                rest_listing.JSON, [{**PULL, "number": n} for n in range(start, start + 100)]
-            )
+            return cast(rest_listing.JSON, [{**PULL, "number": n} for n in range(1, 101)])
         number = int(path.rsplit("/", 1)[-1])
         detail_numbers.append(number)
         return cast(rest_listing.JSON, {**DETAIL, "number": number})
 
-    args = [
-        "pr",
-        "list",
-        "-R",
-        REPO,
-        "--limit",
-        "500",
-        "--json",
-        "number,headRefOid,mergeable,mergeStateStatus",
-    ]
+    args = ["pr", "list", "-R", REPO, "--limit", "30", "--json", "number,mergeable"]
     rows = json.loads(rest_listing.run(args, fetch))
-    assert pages == [1, 2, 3, 4, 5]
-    assert detail_numbers == list(range(1, 21))
-    assert [row["number"] for row in rows] == list(range(1, 501))
-    assert {row["headRefOid"] for row in rows} == {"a" * 40}
-    assert {row["mergeable"] for row in rows[:20]} == {"CONFLICTING"}
-    assert {row["mergeable"] for row in rows[20:]} == {"UNKNOWN"}
-    assert {row["mergeStateStatus"] for row in rows[20:]} == {"UNKNOWN"}
+    assert detail_numbers == list(range(1, 31))
+    assert [row["number"] for row in rows] == detail_numbers
+    assert {row["mergeable"] for row in rows} == {"CONFLICTING"}
+
+
+def _author_fetch(path: str) -> rest_listing.JSON:
+    if path == "user":
+        return {"login": "josh"}
+    mine = {**PULL, "number": 1, "user": {"login": "josh", "type": "User"}}
+    app = {**PULL, "number": 2, "user": {"login": "dependabot[bot]", "type": "Bot"}}
+    other = {**PULL, "number": 3, "user": {"login": "someone", "type": "User"}}
+    return cast(rest_listing.JSON, [mine, app, other])
+
+
+@pytest.mark.parametrize(
+    ("author", "expected"), [("@me", [1]), ("app/dependabot", [2]), ("someone", [3])]
+)
+def test_author_forms_resolve_to_the_rest_login(author: str, expected: list[int]) -> None:
+    args = ["pr", "list", "-R", REPO, "--author", author, "--json", "number"]
+    rows = json.loads(rest_listing.run(args, _author_fetch))
+    assert [row["number"] for row in rows] == expected
+
+
+def test_author_me_that_cannot_resolve_fails_loudly() -> None:
+    args = ["pr", "list", "-R", REPO, "--author", "@me", "--json", "number"]
+    with pytest.raises(ValueError):
+        rest_listing.run(args, lambda _path: [])
+
+
+def refusal_gh(tmp_path: Path, message: str, *, refuse_once: bool) -> Path:
+    """A fake ``gh`` whose GraphQL call is refused (once, or always) and whose REST works."""
+    counter = tmp_path / "graphql-calls"
+    script = tmp_path / "gh-refusing"
+    script.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = api ]; then echo \'[{"number": 7, "title": "Seven"}]\'; exit 0; fi\n'
+        f'echo x >> "{counter}"\n'
+        f'if [ {1 if refuse_once else 0} -eq 1 ] && [ "$(wc -l < "{counter}")" -gt 1 ]; then\n'
+        '  echo \'[{"number": 7, "title": "Seven"}]\'; exit 0\n'
+        "fi\n"
+        f"echo '{message}' >&2\n"
+        "exit 1\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+LIST = ("issue", "list", "--repo", REPO, "--json", "number,title")
+
+
+def test_a_transient_refusal_does_not_pin_later_reads_to_rest(tmp_path: Path) -> None:
+    client = GitHub(
+        REPO, executable=str(refusal_gh(tmp_path, "HTTP 403: GraphQL denied", refuse_once=True))
+    )
+    assert json.loads(client.gh(*LIST)) == [{"number": 7, "title": "Seven"}]
+    assert client.rest_only
+    assert json.loads(client.gh(*LIST)) == [{"number": 7, "title": "Seven"}]
+    assert not client.rest_only
+    assert len((tmp_path / "graphql-calls").read_text().splitlines()) == 2
+
+
+def test_a_definitive_refusal_latches_rest(tmp_path: Path) -> None:
+    client = GitHub(
+        REPO,
+        executable=str(refusal_gh(tmp_path, "GitHub GraphQL is not available", refuse_once=False)),
+    )
+    client.gh(*LIST)
+    client.gh(*LIST)
+    assert client.rest_only
+    assert len((tmp_path / "graphql-calls").read_text().splitlines()) == 1
+
+
+def test_graphql_permission_errors_stay_auth_errors() -> None:
+    message = "HTTP 403: Resource not accessible by integration (https://api.github.com/graphql)"
+    assert isinstance(_classify(message), GitHubAuthError)
+    refusal = _classify("HTTP 403: GraphQL access is blocked (https://api.github.com/graphql)")
+    assert isinstance(refusal, GitHubGraphQLUnavailableError)
 
 
 def test_rest_board_preserves_rows_but_refuses_unverified_intake(

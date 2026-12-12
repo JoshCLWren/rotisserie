@@ -20,9 +20,8 @@ type Row = dict[str, JSON]
 type Fetch = Callable[[str], JSON]
 
 PAGE = 100
-# REST provides mergeability only on the individual PR endpoint. Preserve the
-# full list, but don't spend hundreds of additional calls enriching a board.
-MAX_PR_DETAILS = 20
+# REST provides mergeability only on the individual PR endpoint, so each listed
+# PR costs one detail read; the caller's own --limit already bounds that.
 FLAGS = {
     "--repo": "repo",
     "-R": "repo",
@@ -193,6 +192,19 @@ def _pr_snapshot(row: Row, detail: JSON = None) -> Row:
     return {key: value for key, value in row.items() if key not in ("mergeable", "mergeable_state")}
 
 
+def _login(author: str, fetch: Fetch) -> str:
+    """The REST login for a ``gh --author`` value, or fail rather than match nothing."""
+    if author == "@me":
+        user = fetch("user")
+        login = user.get("login") if isinstance(user, dict) else None
+        if not isinstance(login, str) or not login:
+            raise ValueError("GitHub did not say who @me is")
+        return login
+    if author.startswith("app/"):
+        return f"{author[len('app/') :]}[bot]"
+    return author
+
+
 def run(args: Sequence[str], fetch: Fetch) -> str:
     """Answer a :func:`supported` ``gh`` call with REST reads through ``fetch``.
 
@@ -216,7 +228,7 @@ def run(args: Sequence[str], fetch: Fetch) -> str:
         return json.dumps(_convert(fields, row, kind))
 
     limit = int(options.get("limit", "30"))
-    author = options.get("author", "")
+    author = _login(options.get("author", ""), fetch)
     state = options.get("state", "open")
     rows: list[Row] = []
     page = 1
@@ -239,9 +251,9 @@ def run(args: Sequence[str], fetch: Fetch) -> str:
             _pr_snapshot(
                 row,
                 fetch(f"repos/{repo}/pulls/{row['number']}")
-                if index < MAX_PR_DETAILS and isinstance(row.get("number"), int)
+                if isinstance(row.get("number"), int)
                 else None,
             )
-            for index, row in enumerate(selected)
+            for row in selected
         ]
     return json.dumps([_convert(fields, row, kind) for row in selected])
