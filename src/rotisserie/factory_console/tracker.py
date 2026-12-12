@@ -22,6 +22,7 @@ from enum import StrEnum
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
+    GitHubNotFoundError,
     Obj,
     integer,
     items,
@@ -332,6 +333,10 @@ def parse_result(log: str) -> DispatchOutcome | None:
 
 # Polling -----------------------------------------------------------------
 
+# How long GitHub may take to show a run it just created.
+SUBMITTED_RUN_ATTEMPTS = 20
+SUBMITTED_RUN_PAUSE = 3.0
+
 
 @dataclass
 class Clock:
@@ -361,12 +366,20 @@ class Tracker:
     def run(self, run_id: int) -> Obj:
         return obj(self.github.repo_api(f"actions/runs/{run_id}"))
 
-    def jobs(self, run_id: int, *, version: str = "") -> list[Obj]:
+    def jobs(self, run_id: int, *, version: str = "", fresh: bool = False) -> list[Obj]:
+        """Read a run's jobs. ``fresh`` (a run just created) waits out a 404 like
+        ``find_submitted_run``; every other caller fails at once."""
         path = f"actions/runs/{run_id}/jobs?per_page=100"
-        return items(
-            self.github.repo_api(path, final=version) if version else self.github.repo_api(path),
-            "jobs",
-        )
+        if version:
+            return items(self.github.repo_api(path, final=version), "jobs")
+        for attempt in range(SUBMITTED_RUN_ATTEMPTS if fresh else 1):
+            try:
+                return items(self.github.repo_api(path), "jobs")
+            except GitHubNotFoundError:
+                if not fresh or attempt == SUBMITTED_RUN_ATTEMPTS - 1:
+                    raise
+                self.clock.sleep(SUBMITTED_RUN_PAUSE)
+        raise AssertionError("unreachable")
 
     def annotations(self, job_id: int, *, final: bool = False) -> list[Obj]:
         path = f"check-runs/{job_id}/annotations"
@@ -388,7 +401,7 @@ class Tracker:
             return ""
 
     def find_submitted_run(
-        self, submitted_at: datetime, title: str, *, attempts: int = 20
+        self, submitted_at: datetime, title: str, *, attempts: int = SUBMITTED_RUN_ATTEMPTS
     ) -> int | None:
         """Find the scheduler run GitHub created for our request."""
         since = (submitted_at - timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -404,7 +417,7 @@ class Tracker:
                     run_id = integer(run, "id")
                     if run_id is not None:
                         return run_id
-            self.clock.sleep(3)
+            self.clock.sleep(SUBMITTED_RUN_PAUSE)
         return None
 
     def find_worker_run(self, worker: str, after: datetime) -> int | None:

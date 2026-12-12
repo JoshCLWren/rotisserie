@@ -55,7 +55,7 @@ def _watch_scheduler(
     jobs: list[Obj] = []  # poll yields at least once; initialized for the type checker
     for now in tracker.poll(4):
         run = tracker.run(run_id)
-        jobs = tracker.jobs(run_id)
+        jobs = tracker.jobs(run_id, fresh=True)
         view = read_dispatcher(run, jobs)
         if view.stage != last.stage and view.stage not in shown and not view.finished:
             console.note(view.text)
@@ -205,7 +205,7 @@ def _watch_worker(
     run: Obj = {}  # poll yields at least once; initialized for the type checker
     for now in tracker.poll(10 if not follow else 15):
         run = tracker.run(run_id)
-        jobs = tracker.jobs(run_id)
+        jobs = tracker.jobs(run_id, fresh=True)
         view = read_worker(run, jobs, assignment.number)
         if view.text not in shown and view.stage not in (Stage.WORKING, Stage.DONE):
             console.note(view.text)
