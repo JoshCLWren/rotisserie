@@ -98,6 +98,7 @@ WRITE_OPERATIONS = frozenset(
         "labels",
         "estimate_neon",
         "close",
+        "approve",
         "backoffs_reset",
         "allow_self_review",
         "store_selftest",
@@ -320,6 +321,18 @@ def _close(data: Mapping[str, Any]) -> list[str]:
     return args
 
 
+def _approve(data: Mapping[str, Any]) -> list[str]:
+    target = _match(_string(data, "target", required=True), PR, "target")
+    model = _match(_string(data, "model", required=True), MODEL, "model")
+    note = _string(data, "note") or ""
+    if len(note) > MAX_BODY:
+        raise InvalidRequest("Approval note is too long")
+    args = ["approve", target, f"--model={model}"]
+    if note.strip():
+        args.append(f"--note={note.strip()}")
+    return args
+
+
 def _assign(data: Mapping[str, Any]) -> list[str]:
     target = _match(_string(data, "target", required=True), TARGET, "target")
     agent = _match(_string(data, "agent", required=True), AGENT, "agent")
@@ -381,6 +394,8 @@ def write_command(data: Mapping[str, Any]) -> list[str]:
         return [name, _match(_string(data, "target", required=True), TARGET, "target"), "--no-wait"]
     if name == "close":
         return _close(data)
+    if name == "approve":
+        return _approve(data)
     if name == "schema_apply":
         return ["schema", "--apply", "--via", "github"]
     if name == "backoffs_reset":

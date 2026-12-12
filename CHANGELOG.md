@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste models` accepts both OpenCode Go and Zen exact-model routes for the
+  `opencode-free` source. Operators can boost, unboost, disable, list and pin a
+  Zen `opencode/<model>` pair without hand-editing `FACTORY_BOOSTED_MODELS`;
+  bare IDs still qualify to the primary Go route.
+
 - `baste prs` explains the open factory pull-request backlog: each PR's next
   blocker from the factory labels, the newest acceptance-gate rejection at its
   current head, and the window's opened, merged and closed-without-merge counts.
@@ -23,6 +28,12 @@ such change must be called out here and in its release notes.
 - `baste run` no longer reports "GitHub says that does not exist" right after
   "Request sent": a dispatch run GitHub just created can answer 404 for its jobs
   for a few seconds, so the console reads them again before giving up.
+- `baste unstick` and model choice no longer stop with "No set-up, unpaused
+  model has a track record" when the login can read the published track record
+  but cannot list repository secrets. A provider whose model delivered pull
+  requests in the window stays a candidate, and the plan says setup was not
+  verified because the worker checks credentials at start. An empty secret list
+  still means the provider is not set up.
 
 - CI-repair sessions start with the failing required checks matched to
   the assigned commit, direct job links, and bounded available annotation

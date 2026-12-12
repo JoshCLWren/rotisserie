@@ -1545,29 +1545,46 @@ The local overnight scripts (`factory/scripts/opencode-factory.sh` and
 `opencode-model-scout.sh`) run on your own machine with their own
 `FACTORY_ALLOWED_PROVIDERS` list. They do not read repository variables.
 
-### Boosting an eager offer
+### Redlining an exact free offer
 
-A free promo or a hot launch should not wait behind the normal rotation. Boost
-one exact model to try it first:
+Use a boost when a particular model is free for a limited window and you want
+the factory to keep it busy. Name the exact provider and model, not just the
+provider or a family of models:
 
 ```sh
 baste models boost opencode-go opencode-go/subq-savant-1.4-free \
   --until 72h --reason "free promo"
+baste models opencode-go
 baste models unboost opencode-go opencode-go/subq-savant-1.4-free
 ```
 
-A boost is a preference, not a switch:
+While the boost is active, ordinary Rotisserie provider/model cooldowns and a
+poor delivery record do not bench the designated pair. A boost never re-enables
+an operator-disabled provider or model. It is not a way to override denied
+access, exhausted free quota, provider-imposed retry limits, or the configured
+number of simultaneous reservations. Other eligible workers can do ordinary
+work; a redline attempt must not quietly become an ordinary fallback attempt.
 
-- fleet selection visits a boosted source before the worker's assigned source;
-- the source selector narrows to the boosted model while its lane is free;
-- the model is not treated as proven bad, and its ordinary failure cooldowns do
-  not bench it (provider throttle and quota still do).
+The command records an instruction, not proof that a model is available or
+free. At selection time the factory must establish that the **exact** route is
+currently free. A similarly named model at another provider, an unknown price,
+or a route that can consume paid credits is not a substitute. If the requested
+offer cannot be used, that redline attempt does not run a different model.
+The supported routes are fully qualified OpenCode Go/Zen models verified
+against the authenticated catalog and named OpenRouter `:free` variants,
+not OpenRouter's automatic free router or generic free-tier allowances.
+A redline also declines an attempt if project OpenCode settings could
+override the pinned route. That restriction does not apply to normal work.
 
-The one-worker-per-provider/model invariant still holds (ADR 0001), so a boost
-keeps that pair continuously busy instead of stacking workers on it. `--until`
-accepts `72h`, `3d`, `30m`, an ISO date or a timestamp; without it the boost
-does not expire. The list lives in `FACTORY_BOOSTED_MODELS` and `baste models
-PROVIDER` shows it.
+Redlining requires a finite `--until` in the future. Set it to the end of
+the free window (for example `72h`, `3d`, `30m`, an ISO date, or a Unix
+timestamp). After expiry or `unboost`, new assignments use normal rotation
+and cooldowns again; this does not cancel a running worker. A stored entry
+without an expiry does **not** redline. Set a future expiry on the same pair
+to opt in. `baste models PROVIDER` shows the configured boost from
+`FACTORY_BOOSTED_MODELS`. To verify use, look for the exact pair in the
+worker's execution evidence: a boost entry or a reservation is not evidence
+that the model ran or delivered a PR.
 
 ### Auditing providers that never deliver
 

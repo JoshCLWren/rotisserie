@@ -19,6 +19,8 @@ RUNTIME_MODULES = (
     "factory_review_model_guard",
     "factory_self_heal_rules",
     "factory_review_exclusion",
+    "factory_outside_approval",
+    "factory_outside_verdict",
     "factory_self_review_allowance",
     "factory_label_policy",
     "factory_adopter",
@@ -37,6 +39,9 @@ RUNTIME_MODULES = (
     "factory_work_policy_base",
     "factory_issue_intake_guard",
     "factory_model_boost",
+    "factory_model_redline",
+    "factory_redline_cooldown",
+    "factory_redline_project",
 )
 
 # Siblings the modules above import, at load or inside functions; never loaded by name.

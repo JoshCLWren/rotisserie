@@ -34,9 +34,13 @@ def test_unstaged_conflicted_pr_gets_building_stage_and_attests(monkeypatch):
     seen = []
     monkeypatch.setattr(c.factory_state_ledger, 'attest_assignment',
                         lambda repo, ctx: seen.append(dict(ctx)) or ctx)
-    cand = c.Candidate('pr', 6365, 3, 0, '', stage=None, conflicted=True)
+    cand = c.Candidate('pr', 6365, 3, 0, '', stage=None, conflicted=True,
+                       head_contributors=frozenset({'w1'}),
+                       head_author_models=frozenset({'opencode-go/subq-savant-1.4-free'}))
     ctx = c.assignment_context(cand, '1034397229600')
     assert ctx['stage'] == 'factory:building' and ctx['head'] == HEAD
+    assert ctx['head_contributors'] == ['w1']
+    assert ctx['head_author_models'] == ['opencode-go/subq-savant-1.4-free']
     assert seen and seen[0]['stage'] == 'factory:building'
 
 

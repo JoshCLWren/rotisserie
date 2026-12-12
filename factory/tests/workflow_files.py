@@ -21,6 +21,12 @@ def own_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for step in job.get("steps") or [] if step.get("name") not in RUNTIME_STEPS]
 
 
+def read_only(job: dict[str, Any]) -> bool:
+    """Whether a job is granted only read scopes, so it cannot write leases or deliver."""
+    permissions = job.get("permissions")
+    return isinstance(permissions, dict) and "write" not in permissions.values()
+
+
 def _sections(text: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for line in text.splitlines(keepends=True):

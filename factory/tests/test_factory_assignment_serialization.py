@@ -8,7 +8,7 @@ wide serialization group.
 
 from pathlib import Path
 
-from tests.workflow_files import adopter_view
+from tests.workflow_files import adopter_view, read_only
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -47,28 +47,30 @@ def _ingress_cancel(workflow: dict) -> bool:
     return bool(concurrency.get("cancel-in-progress", True))
 
 
+def _writer_jobs(workflow: dict) -> list[dict]:
+    """Jobs that can write; a job granted only read scopes holds no lease."""
+    return [job for job in (workflow.get("jobs") or {}).values() if not read_only(job)]
+
+
 def _job_group(workflow: dict) -> str:
-    """Return the first job's concurrency group expression, or ""."""
-    jobs = workflow.get("jobs") or {}
-    for job in jobs.values():
+    """Return the first writing job's concurrency group expression, or ""."""
+    for job in _writer_jobs(workflow):
         concurrency = job.get("concurrency") or {}
         return str(concurrency.get("group", ""))
     return ""
 
 
 def _job_queue(workflow: dict) -> str:
-    """Return the first job's concurrency queue mode, or ""."""
-    jobs = workflow.get("jobs") or {}
-    for job in jobs.values():
+    """Return the first writing job's concurrency queue mode, or ""."""
+    for job in _writer_jobs(workflow):
         concurrency = job.get("concurrency") or {}
         return str(concurrency.get("queue", ""))
     return ""
 
 
 def _job_cancel(workflow: dict) -> bool:
-    """Return the first job's cancel-in-progress flag, defaulting True."""
-    jobs = workflow.get("jobs") or {}
-    for job in jobs.values():
+    """Return the first writing job's cancel-in-progress flag, defaulting True."""
+    for job in _writer_jobs(workflow):
         concurrency = job.get("concurrency") or {}
         return bool(concurrency.get("cancel-in-progress", True))
     return True

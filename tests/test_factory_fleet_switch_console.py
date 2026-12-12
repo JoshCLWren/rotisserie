@@ -392,7 +392,75 @@ def test_models_boost_writes_an_expiring_offer_and_lists_it(
     assert "FACTORY_BOOSTED_MODELS" not in github.values
 
 
+def test_models_boost_accepts_the_zen_route(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.stats = stats(("opencode-free", "opencode/subq-savant-1.4-free", 20, 9))
+    data = run(
+        github,
+        [
+            "models",
+            "boost",
+            "opencode-go",
+            "opencode/subq-savant-1.4-free",
+            "--until",
+            "72h",
+            "--reason",
+            "zen promo",
+        ],
+        monkeypatch,
+    )
+    assert data["exit_code"] == 0
+    stored = json.loads(github.values["FACTORY_BOOSTED_MODELS"])
+    assert stored == [
+        {
+            "source": "opencode-free",
+            "model": "opencode/subq-savant-1.4-free",
+            "until": int(NOW.timestamp()) + 3 * 86400,
+            "reason": "zen promo",
+        }
+    ]
+    listing = run(github, ["models", "opencode-go"], monkeypatch)
+    rows = {row["model"]: row for row in listing["models"]}  # type: ignore[attr-defined]
+    assert rows["opencode/subq-savant-1.4-free"]["boosted_until"] == stored[0]["until"]
+    removed = run(
+        github,
+        ["models", "unboost", "opencode-go", "opencode/subq-savant-1.4-free"],
+        monkeypatch,
+    )
+    assert removed["exit_code"] == 0
+    assert "FACTORY_BOOSTED_MODELS" not in github.values
+
+
 def test_models_boost_refuses_bad_usage(github: Variables, monkeypatch: pytest.MonkeyPatch) -> None:
     assert run(github, ["models", "boost", "opencode-go"], monkeypatch)["exit_code"] == 2
     assert run(github, ["models", "unboost", "nope", "x"], monkeypatch)["exit_code"] == 2
     assert not github.writes
+
+
+@pytest.mark.parametrize(
+    ("expiry", "message"),
+    [
+        ([], "Not redlining"),
+        (["--until", "0m"], "Not redlining"),
+        (["--until", "72h"], "this exact free route"),
+    ],
+)
+def test_saved_boost_explains_the_redline_boundary(
+    github: Variables, expiry: list[str], message: str
+) -> None:
+    args = cli.parser().parse_args(
+        ["factory", "--repo", REPO, "models", "boost", "opencode-go", "promo", *expiry]
+    )
+    out = io.StringIO()
+    code = commands.main(
+        args,
+        env={"TERM": "dumb"},
+        stdout=out,
+        stdin=io.StringIO(),
+        clock=Clock(now=lambda: NOW, sleep=lambda _: None),
+        executable="sh",
+    )
+    assert code == 0
+    assert "Saved boost" in out.getvalue() and message in out.getvalue()
+    assert "one worker per model" not in out.getvalue()

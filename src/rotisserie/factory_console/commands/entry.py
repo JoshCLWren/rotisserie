@@ -14,6 +14,7 @@ from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import EXIT_INTERRUPTED, EXIT_OK, EXIT_USAGE
 from rotisserie.factory_console.commands.agents import cmd_external, cmd_wait_for_work
 from rotisserie.factory_console.commands.alerts import cmd_alerts
+from rotisserie.factory_console.commands.approval import cmd_approve
 from rotisserie.factory_console.commands.assign import cmd_assign, cmd_assigned
 from rotisserie.factory_console.commands.attempts import cmd_attempts, cmd_splits
 from rotisserie.factory_console.commands.backoffs import cmd_backoffs
@@ -268,6 +269,7 @@ HANDLERS = {
     "unstick": cmd_unstick,
     "outcomes": cmd_outcomes,
     "close": cmd_close,
+    "approve": cmd_approve,
     "checks": cmd_checks,
     "review": cmd_review,
     "allow-self-review": cmd_allow_self_review,

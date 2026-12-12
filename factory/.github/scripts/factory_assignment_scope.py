@@ -16,6 +16,22 @@ class AssignmentSkipped(RuntimeError):
     """One candidate cannot be handed off; skip it, never crash the pass."""
 
 
+def assignment_skip(reason: str, number: int) -> dict[str, object]:
+    """A validated-but-unexecutable assignment: a skip, never a crash.
+
+    Dispatch leases from a snapshot; the PR can start or finish CI, gain a
+    conflict, or move stage before trusted validation reads it again. That race
+    is expected, so the run reports ``kind: none`` and the workflow releases the
+    lease without starting a model or recording a factory crash.
+    """
+    return {
+        'kind': 'none',
+        'reason': 'assignment_not_executable',
+        'detail': f'{reason}; target #{number} was released before a model run',
+        'number': number,
+    }
+
+
 def live_pr_stage(live: dict[str, Any]) -> str:
     """Stage of a live PR; an owned PR with no stage label is still being built.
 

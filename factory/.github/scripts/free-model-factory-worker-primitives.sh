@@ -504,7 +504,7 @@ run_agent() {
     return "${status:-0}"
   fi
 
-  # A failing log tee must not hide the model's status.
+  if declare -F factory_verify_redline >/dev/null; then factory_verify_redline; fi
   timeout --signal=TERM --kill-after=30s "${timeout_seconds}s" \
     opencode run --standalone -m "$RUNTIME_MODEL" --agent build \
     "$prompt" \

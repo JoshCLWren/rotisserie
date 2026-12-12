@@ -294,7 +294,7 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
     keep = sorted(labels - stages - owners - {"factory:available", "factory:approved"})
     next_labels = [*keep, *(sorted(owners) or ["factory:unowned"])[:1], "factory:ready"]
     subprocess.run(
-        ["gh", "api", "--method", "PUT", f"repos/{repo}/issues/{pr}/labels", "--input", "-"],
+        ["gh", "api", "--method", "PUT", f"repos/{repo}/issues/{pr}/labels", "--input", "-", "--silent"],
         input=json.dumps({"labels": next_labels}),
         text=True,
         capture_output=True,
