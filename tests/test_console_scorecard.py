@@ -17,6 +17,7 @@ from test_factory_console import (  # type: ignore[import-not-found]
 
 from rotisserie import baste
 from rotisserie.factory_console.commands import scorecard as command
+from rotisserie.factory_console.service import scorecard_detail
 
 __all__ = ["fake"]
 
@@ -127,6 +128,7 @@ def graphql_pull(
     comments: list[dict[str, Any]],
     labels: list[str],
 ) -> dict[str, Any]:
+    """One GraphQL PR node. ``commits`` is oldest-first, as GitHub returns it."""
     return {
         "headRefOid": row["head"]["sha"],
         "commits": {
@@ -140,7 +142,7 @@ def graphql_pull(
                         "parents": {"totalCount": len(item["parents"])},
                     }
                 }
-                for item in reversed(commits)
+                for item in commits
             ],
         },
         "comments": {
@@ -149,7 +151,15 @@ def graphql_pull(
             "nodes": [
                 {
                     "body": item["body"],
-                    "author": {"login": item["user"]["login"]},
+                    # GitHub's GraphQL spells the Actions bot without [bot];
+                    # the service normalizes it back to the policy's login.
+                    "author": {
+                        "login": (
+                            "github-actions"
+                            if item["user"]["login"] == "github-actions[bot]"
+                            else item["user"]["login"]
+                        )
+                    },
                     "authorAssociation": item["author_association"],
                 }
                 for item in comments
@@ -238,6 +248,37 @@ def merged_routes(fake: FakeGitHub) -> None:
 
 def metric(data: dict[str, Any], key: str) -> dict[str, Any]:
     return next(row for row in data["metrics"] if row["key"] == key)
+
+
+def graphql_detail(
+    commits: list[dict[str, Any]], approvals: tuple[str, ...], head: str
+) -> scorecard_detail.Detail:
+    row: dict[str, Any] = {"number": 1, "title": "order fixture", "head": {"sha": head}}
+    comments = [marker(1, approved) for approved in approvals]
+    return scorecard_detail._detail_from_graphql(row, graphql_pull(row, commits, comments, []))
+
+
+@pytest.mark.parametrize(
+    ("approved", "length", "expected"),
+    [
+        ((0,), 2, True),  # approved authored commit, then a main-sync merge
+        ((0,), 3, False),  # an authored commit after the approval
+        ((1,), 2, False),  # approved at the final head
+        ((), 2, False),  # no approval at all
+    ],
+    ids=("no-op-sync", "authored-after-approval", "approval-at-head", "no-approval"),
+)
+def test_invalidated_walks_oldest_first_as_github_returns_commits(
+    approved: tuple[int, ...], length: int, expected: bool
+) -> None:
+    # GitHub's commits connection (GraphQL `last:` and REST `pulls/N/commits`)
+    # is oldest-first; feeding the same order must make the proxy count only a
+    # sync-only gap. A future reversal of these nodes fails this test.
+    commits = [commit(1, 0), commit(1, 1, merge=True), commit(1, 2)][:length]
+    head = commits[-1]["sha"]
+    found = graphql_detail(commits, tuple(commits[index]["sha"] for index in approved), head)
+    assert found.invalidated is expected
+    assert found.syncs == 1
 
 
 def test_every_metric_is_computed_from_the_fixture(fake: FakeGitHub) -> None:

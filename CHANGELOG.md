@@ -25,6 +25,13 @@ such change must be called out here and in its release notes.
   Zen `opencode/<model>` pair without hand-editing `FACTORY_BOOSTED_MODELS`;
   bare IDs still qualify to the primary Go route.
 
+- `baste scorecard [--since 24h|7d]` prints the factory's leading indicators in
+  one table: time to merge, oldest open PR and issue with their stage label,
+  re-merge rounds per PR, approvals invalidated by a no-op sync, collision
+  repair rounds, dispatcher crashes by fingerprint, and quota exhaustion
+  (unknown until the rate-limit lane instruments it). Every number names its
+  window and method; missing data is `unknown`, never zero. Reads are bounded
+  and shrink the sample rather than failing when quota is low.
 - `baste prs` explains the open factory pull-request backlog: each PR's next
   blocker from the factory labels, the newest acceptance-gate rejection at its
   current head, and the window's opened, merged and closed-without-merge counts.

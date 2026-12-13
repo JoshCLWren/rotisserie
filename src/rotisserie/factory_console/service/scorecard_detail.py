@@ -221,6 +221,18 @@ def _rest_details(github: GitHub, pulls: list[Obj]) -> list[Detail]:
         return list(pool.map(one, pulls))
 
 
+def _login(row: Obj) -> str:
+    """The login the shared review policy trusts.
+
+    GraphQL spells the Actions identity ``github-actions``; REST spells it
+    ``github-actions[bot]``, which is what ``trusted_comment_bodies`` checks.
+    Without this normalization every factory marker on the GraphQL path was
+    untrusted and approvals read as a false zero.
+    """
+    login = string(obj(row.get("author")), "login")
+    return "github-actions[bot]" if login == "github-actions" else login
+
+
 def _detail_from_graphql(pull: Obj, node: Obj) -> Detail:
     number = integer(pull, "number") or 0
     title = string(pull, "title")
@@ -229,24 +241,23 @@ def _detail_from_graphql(pull: Obj, node: Obj) -> Detail:
     head = string(node, "headRefOid").lower() or string(obj(pull.get("head")), "sha").lower()
     commits_conn = obj(node.get("commits"))
     commits_capped = obj(commits_conn.get("pageInfo")).get("hasPreviousPage") is True
+    # GitHub returns pull-request commits oldest-first for both `last: N` and
+    # REST `pulls/N/commits` (verified live against a sync-merge history and a
+    # single-commit history). `invalidated()` walks forward from an approval.
     seen = tuple(
-        reversed(
-            [
-                Commit(
-                    sha=string(obj(row.get("commit")), "oid"),
-                    parents=integer(obj(obj(row.get("commit")).get("parents")), "totalCount") or 0,
-                    message=string(obj(row.get("commit")), "message"),
-                )
-                for row in items(commits_conn, "nodes")
-            ]
+        Commit(
+            sha=string(obj(row.get("commit")), "oid"),
+            parents=integer(obj(obj(row.get("commit")).get("parents")), "totalCount") or 0,
+            message=string(obj(row.get("commit")), "message"),
         )
+        for row in items(commits_conn, "nodes")
     )
     comments_conn = obj(node.get("comments"))
     comments_capped = obj(comments_conn.get("pageInfo")).get("hasPreviousPage") is True
     rows: list[Obj] = [
         {
             "body": string(row, "body"),
-            "user": {"login": string(obj(row.get("author")), "login")},
+            "user": {"login": _login(row)},
             "author_association": string(row, "authorAssociation"),
         }
         for row in items(comments_conn, "nodes")
