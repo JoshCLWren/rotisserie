@@ -39,9 +39,11 @@ import argparse
 import json
 import sys
 import unittest
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import factory_acceptance_criteria as acceptance_criteria
+import factory_gh_budget
 import factory_implementation_delivery as implementation_delivery
 import factory_post_merge_closure_github as github
 from factory_merge_linkage import explain, linkage
@@ -416,25 +418,19 @@ def decide(
     return outcome, explain(pr_number, outcome, link)
 
 
-def sweep_stranded_closures(*, dry_run: bool = False, max_age_hours: int = SWEEP_MAX_AGE_HOURS) -> list[str]:
+def sweep_stranded_closures(*, dry_run: bool = False, max_age_hours: int = SWEEP_MAX_AGE_HOURS,
+                            emit: Callable[[str], None] | None = None) -> list[str]:
     """Heal issues stranded open by recent merges; one line per examined PR.
 
-    Only a PR whose linked issue is still open costs a decision: one listing
-    of open factory issues replaces two reads per merged PR on every drain.
+    Only a PR whose linked issue is still open costs a decision: one listing of
+    open factory issues replaces two reads per merged PR on every drain. Each
+    closure is emitted as it lands, so a budget refusal part-way keeps (and
+    shows) the closures that already finished instead of losing the pass.
     """
     raw = github._run_gh(
-        "pr",
-        "list",
-        "--repo",
-        github._repo_slug(),
-        "--state",
-        "merged",
-        "--label",
-        FACTORY_LABEL,
-        "--limit",
-        "100",
-        "--json",
-        "number,headRefName,body,mergedAt",
+        "pr", "list", "--repo", github._repo_slug(), "--state", "merged",
+        "--label", FACTORY_LABEL, "--limit", "100",
+        "--json", "number,headRefName,body,mergedAt",
     )
     listed = github._run_gh("issue", "list", "--repo", github._repo_slug(), "--state", "open",
                             "--label", FACTORY_LABEL, "--limit", "1000", "--json", "number")
@@ -450,6 +446,8 @@ def sweep_stranded_closures(*, dry_run: bool = False, max_age_hours: int = SWEEP
             continue
         _outcome, line = decide(pr_number, dry_run=dry_run, require_quiescent=True)
         outcomes.append(line)
+        if emit is not None:
+            emit(line)
     return outcomes
 
 
@@ -479,9 +477,11 @@ def main() -> int:
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 
     if args.sweep:
-        outcomes = sweep_stranded_closures(dry_run=args.dry_run)
-        for line in outcomes:
-            print(line)
+        try:
+            sweep_stranded_closures(dry_run=args.dry_run, emit=print)
+        except factory_gh_budget.GitHubBudgetExhausted as error:
+            # Each closure already printed as it landed; only the rest is missing.
+            error.announce()
         return 0
 
     if args.pr is None:
