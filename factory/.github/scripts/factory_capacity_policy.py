@@ -153,3 +153,90 @@ def completion_worker_target(demand: FleetDemand) -> int:
 def production_worker_target(demand: FleetDemand) -> int:
     """Return idle capacity left for fresh implementation work."""
     return max(0, demand.idle_workers - completion_worker_target(demand))
+
+
+def guaranteed_lane_slots(
+    *,
+    waiting_review: int,
+    review_cap: int,
+    waiting_findings: int,
+    findings_cap: int,
+    waiting_implement: int,
+    implement_cap: int,
+) -> int:
+    """Slots guaranteed to higher-priority lanes before normal repairs.
+
+    Derivation order is review first, then findings, then normal
+    implementation refill: each lane is guaranteed its waiting demand up to
+    its existing cap, ``min(waiting, cap)``. Main-breakage intake is part of
+    implementation waiting and ranks first inside that lane by the existing
+    candidate order; main-breakage repairs are handled before this guarantee
+    is subtracted (see ``factory_work_policy_wip.budgets``). Repairs receive
+    only capacity remaining after these guarantees -- never a carve-out taken
+    off the top -- so elastic repair capacity cannot starve other delivery.
+
+    Raises:
+        ValueError: If any input is negative.
+    """
+    counts = {
+        "waiting_review": waiting_review,
+        "review_cap": review_cap,
+        "waiting_findings": waiting_findings,
+        "findings_cap": findings_cap,
+        "waiting_implement": waiting_implement,
+        "implement_cap": implement_cap,
+    }
+    for name, value in counts.items():
+        if value < 0:
+            raise ValueError(f"guaranteed lane {name} cannot be negative")
+    return (
+        min(waiting_review, review_cap)
+        + min(waiting_findings, findings_cap)
+        + min(waiting_implement, implement_cap)
+    )
+
+
+def repair_worker_target(
+    *,
+    waiting_repair: int,
+    idle_slots: int,
+    ceiling: int,
+    hard_ceiling: int,
+    guaranteed_slots: int = 0,
+) -> int:
+    """Return new CI-repair slots justified by live queue depth and idle capacity.
+
+    Work-conserving counterpart of ``completion_worker_target``, following the
+    same pattern (pure function, bounded by queue depth and idle capacity,
+    zero queue -> zero) without its proportional share: a red queue must not
+    starve behind the old static repair cap while capacity sits idle, and
+    repair is completion-stage work already sized upstream by the completion
+    allocator. The caller passes ``ceiling`` and ``hard_ceiling`` as remaining
+    headroom (configured caps minus repairs already holding leases), so:
+
+    - no waiting repairs or no idle slots -> 0 new slots;
+    - otherwise ``min(waiting_repair, max(0, idle_slots - guaranteed_slots),
+      ceiling, hard_ceiling)`` where ``guaranteed_slots`` comes from
+      ``guaranteed_lane_slots`` for the lanes ahead of normal repairs.
+
+    ``ceiling`` is the operator setting (``FACTORY_WIP_REPAIR``) read as a
+    maximum, never a guarantee; ``hard_ceiling`` is the review WIP cap as a
+    sanity bound no derivation may cross.
+
+    Raises:
+        ValueError: If any input is negative.
+    """
+    counts = {
+        "waiting_repair": waiting_repair,
+        "idle_slots": idle_slots,
+        "ceiling": ceiling,
+        "hard_ceiling": hard_ceiling,
+        "guaranteed_slots": guaranteed_slots,
+    }
+    for name, value in counts.items():
+        if value < 0:
+            raise ValueError(f"repair {name} cannot be negative")
+    if waiting_repair == 0 or idle_slots == 0:
+        return 0
+    remainder = max(0, idle_slots - guaranteed_slots)
+    return min(waiting_repair, remainder, ceiling, hard_ceiling)

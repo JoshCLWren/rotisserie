@@ -134,11 +134,14 @@ FACTORY_PR_WIP_LIMIT = env_positive_int('FACTORY_PR_WIP_LIMIT', 12)
 # at 96% (implement) the same as one it completes about once in twenty attempts
 # (ci-repair), so red PRs hold the queue while proven implementation work waits.
 # Each budget counts only active leases of that action class; the total
-# FACTORY_PR_WIP_LIMIT still caps leased PRs as a hard ceiling.
+# FACTORY_PR_WIP_LIMIT still caps leased PRs as a hard ceiling. Repair is the
+# exception: FACTORY_WIP_REPAIR is a ceiling, not a fixed count. The effective
+# repair limit is derived per pass from red-queue depth and idle PR-WIP slots
+# (factory_work_policy_wip), bounded by this ceiling and by FACTORY_WIP_REVIEW.
 FACTORY_WIP_IMPLEMENT = env_positive_int('FACTORY_WIP_IMPLEMENT', 6)
 FACTORY_WIP_REVIEW = env_positive_int('FACTORY_WIP_REVIEW', 8)
 FACTORY_WIP_FINDINGS = env_positive_int('FACTORY_WIP_FINDINGS', 4)
-FACTORY_WIP_REPAIR = env_positive_int('FACTORY_WIP_REPAIR', 2)
+FACTORY_WIP_REPAIR = env_positive_int('FACTORY_WIP_REPAIR', 8)
 # Incident #2309: engage completion-stage backpressure earlier so review/repair
 # drain wins before open PRs pile into conflicts.
 FACTORY_REVIEW_BACKLOG_LIMIT = env_positive_int('FACTORY_REVIEW_BACKLOG_LIMIT', 6)

@@ -149,6 +149,48 @@ reported in the assignment trace and on the dispatcher's stderr as
 Other PRs and other stages keep their own budgets, so one unhealthy PR never
 throttles the repository.
 
+## Work-conserving CI-repair slots
+
+Repair concurrency is derived each pass from the same queue snapshot the
+dispatcher already read, not from a fixed count, and elastic repair capacity
+must not starve other delivery work. Derivation order in
+`factory_work_policy_wip.budgets` is explicit:
+
+1. Main-breakage repairs claim first (existing priority category), bounded
+   by idle PR-WIP slots, operator-ceiling headroom and review-cap
+   hard-ceiling headroom.
+2. Review, then findings, then normal implementation refill are guaranteed
+   their waiting demand up to their existing caps
+   (`factory_capacity_policy.guaranteed_lane_slots`). Main-breakage intake
+   sits inside the implementation guarantee and ranks first there.
+3. Normal repairs receive only the idle remainder after 1-2, bounded by the
+   same ceiling and hard ceiling (`repair_worker_target`).
+
+Idle PR-WIP slots are `FACTORY_PR_WIP_LIMIT` minus leased factory PRs and
+external WIP in that snapshot, so no extra store read is needed. An empty
+red queue derives zero slots; a deep red queue with idle review, findings
+and implementation demand derives up to the ceiling; when those lanes are
+at their caps, normal repairs derive zero. The dispatcher re-pools per
+assignment, so the derived limit binds across sequential claims in a tick.
+
+`FACTORY_WIP_REPAIR` is that ceiling (default 8): the maximum concurrent
+repairs, never a guarantee. Setting it lower is authoritative -- the
+derived value never exceeds it -- and the review WIP limit
+(`FACTORY_WIP_REVIEW`, default 8) is the hard sanity ceiling above even a
+raised operator ceiling. Loop-held PRs and exact-head no-diff holds are
+unchanged: held PRs do not count as waiting repairs and still create no
+slots. Within the derived slots, ordering is the existing priority order,
+so a main-breakage repair ranks ahead of normal repairs via its priority
+lane; it does not bypass the ceiling.
+
+Enforcement note: this derivation is the pass-level prefilter. The atomic
+counterpart belongs in the store claim batch, whose boundary is defined by
+the dispatcher lock-shrink lane; that lane lands first and this change is
+rebased onto it before merge, at which point the derived limit is encoded
+as a claim-batch guard (counted from current store rows inside the batch,
+mirroring that lane's entry-cap guard) rather than trusted from the
+snapshot alone.
+
 ## Queue diagnostics
 
 To ask why a specific issue is or is not eligible:

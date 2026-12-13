@@ -87,8 +87,11 @@ SETTINGS: tuple[Setting, ...] = (
         group="capacity",
     ),
     Setting(
-        "FACTORY_WIP_REPAIR", 2, "CI-repair WIP limit",
-        "How many pull requests may be repairing red checks or merge conflicts at once.",
+        "FACTORY_WIP_REPAIR", 8, "CI-repair WIP ceiling",
+        "Maximum pull requests that may repair red checks or merge conflicts "
+        "at once. Repair concurrency is derived from the red queue and idle "
+        "capacity each pass; this setting is the operator ceiling on that "
+        "derivation, and the review WIP limit bounds it further.",
         group="capacity",
     ),
     Setting(
