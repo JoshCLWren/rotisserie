@@ -179,12 +179,13 @@ emit_with_optional_jq() {
 
 # shellcheck disable=SC2034  # namerefs write the caller's variables
 parse_list_args() {
-  local -n out_repo=$1 out_state=$2 out_limit=$3 out_jq=$4 out_labels=$5
-  shift 5
+  local -n out_repo=$1 out_state=$2 out_limit=$3 out_jq=$4 out_labels=$5 out_json=$6
+  shift 6
   out_repo="${GITHUB_REPOSITORY:-}"
   out_state='open'
   out_limit=100
   out_jq=''
+  out_json=''
   out_labels=()
   while (( $# )); do
     case "$1" in
@@ -197,7 +198,7 @@ parse_list_args() {
       --label)
         out_labels+=("$2"); shift 2 ;;
       --json)
-        shift 2 ;;
+        out_json="$2"; shift 2 ;;
       --jq)
         out_jq="$2"; shift 2 ;;
       *)
@@ -207,11 +208,42 @@ parse_list_args() {
   [[ -n "$out_repo" && "$out_limit" =~ ^[0-9]+$ ]] || return 2
 }
 
+# GitHub's own CLI stops at ``--limit``; the REST list endpoints have no such
+# argument, so one ``--limit 100`` read used to download every open page. Fetch
+# only the pages the limit can consume: a bounded backlog read is the contract
+# callers already expect, and a 1000-issue backlog costs 3 requests, not 10.
+factory_bounded_pages() {
+  local endpoint="$1" limit="$2" page=1 raw='' body='' issues=0 batch=0
+  # One page at a time: `gh api` returns the page array itself, and the Link
+  # header says whether another page exists at all, so a full final page never
+  # costs the extra empty request `--paginate` avoided. Only the pages the
+  # caller's --limit needs are read, and pull-request rows do not count toward
+  # an issue limit. Pages reach jq on stdin, never in argv: a page of issues is
+  # past the argument-size limit.
+  while (( issues < limit )); do
+    raw="$(factory_api -i "${endpoint}&page=${page}")" || return 1
+    if [[ "$raw" == HTTP/* ]]; then
+      # Response headers, one blank line, then the page: print only the page.
+      body="$(awk 'body { print } !body && ($0 == "" || $0 == "\r") { body = 1 }' <<< "$raw")"
+      printf '%s\n' "$body"
+      batch="$(jq '[.[] | select(.pull_request == null)] | length' <<< "$body")"
+      grep -qi '^link:.*rel="next"' <<< "$raw" || break
+    else
+      # A backend that omits response headers can only be paged by row count.
+      printf '%s\n' "$raw"
+      batch="$(jq '[.[] | select(.pull_request == null)] | length' <<< "$raw")"
+      (( batch < 100 )) && break
+    fi
+    issues=$(( issues + batch ))
+    page=$(( page + 1 ))
+  done | jq -s '.'
+}
+
 if [[ "$command_group" == issue && "$command_name" == list ]]; then
   shift 2
-  repo='' state='' limit='' jq_expr=''
+  repo='' state='' limit='' jq_expr='' json_fields=''
   labels=()
-  if ! parse_list_args repo state limit jq_expr labels "$@"; then
+  if ! parse_list_args repo state limit jq_expr labels json_fields "$@"; then
     factory_gh_real "${original[@]}"; exit $?
   fi
   # Let GitHub narrow worker-owned issue queries server-side. Otherwise each
@@ -228,10 +260,14 @@ if [[ "$command_group" == issue && "$command_name" == list ]]; then
   if [[ -n "$snapshot" ]]; then
     pages="$(jq -c '[.]' <<< "$snapshot")"
   else
-    pages="$(factory_api --paginate --slurp "$endpoint")"
+    pages="$(factory_bounded_pages "$endpoint" "$limit")"
   fi
+  # A caller that did not ask for the body does not pay for it in its output.
+  with_body=false
+  [[ ",${json_fields}," == *",body,"* ]] && with_body=true
   labels_json="$(printf '%s\n' "${labels[@]:-}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
-  payload="$(jq -c --argjson labels "$labels_json" --argjson limit "$limit" '
+  payload="$(jq -c --argjson labels "$labels_json" --argjson limit "$limit" \
+      --argjson with_body "$with_body" '
     [
       .[][]
       | select(.pull_request == null)
@@ -240,12 +276,12 @@ if [[ "$command_group" == issue && "$command_name" == list ]]; then
       | {
           number,
           title,
-          body,
           labels,
           createdAt: (.createdAt // .created_at),
           updatedAt: (.updatedAt // .updated_at),
           state: (if .state == "open" then "OPEN" else "CLOSED" end)
         }
+        + (if $with_body then {body} else {} end)
     ][: $limit]
   ' <<< "$pages")"
   emit_with_optional_jq "$payload" "$jq_expr"
@@ -254,9 +290,9 @@ fi
 
 if [[ "$command_group" == pr && "$command_name" == list ]]; then
   shift 2
-  repo='' state='' limit='' jq_expr=''
+  repo='' state='' limit='' jq_expr='' json_fields=''
   labels=()
-  if ! parse_list_args repo state limit jq_expr labels "$@"; then
+  if ! parse_list_args repo state limit jq_expr labels json_fields "$@"; then
     factory_gh_real "${original[@]}"; exit $?
   fi
   snapshot=''
@@ -267,7 +303,7 @@ if [[ "$command_group" == pr && "$command_name" == list ]]; then
   if [[ -n "$snapshot" ]]; then
     pages="$(jq -c '[.]' <<< "$snapshot")"
   elif [[ "$state" == open ]]; then
-    pages="$(factory_api --paginate --slurp "repos/${repo}/pulls?state=open&per_page=100")"
+    pages="$(factory_bounded_pages "repos/${repo}/pulls?state=open&per_page=100" "$limit")"
   else
     # REST has no merged state, and paging every closed PR is thousands of
     # requests; the newest-updated page holds every recent merge or close.
@@ -275,8 +311,11 @@ if [[ "$command_group" == pr && "$command_name" == list ]]; then
     [[ "$state" == all ]] || state=closed
     pages="[$(factory_api "repos/${repo}/pulls?state=${state}&sort=updated&direction=desc&per_page=100")]"
   fi
+  with_body=false
+  [[ ",${json_fields}," == *",body,"* ]] && with_body=true
   labels_json="$(printf '%s\n' "${labels[@]:-}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
-  payload="$(jq -c --argjson labels "$labels_json" --argjson limit "$limit" --argjson merged "$merged_only" '
+  payload="$(jq -c --argjson labels "$labels_json" --argjson limit "$limit" --argjson merged "$merged_only" \
+      --argjson with_body "$with_body" '
     [
       .[][]
       | select(($merged | not) or ((.mergedAt // .merged_at) != null))
@@ -285,7 +324,6 @@ if [[ "$command_group" == pr && "$command_name" == list ]]; then
       | {
           number,
           title,
-          body,
           labels,
           headRefName: (.headRefName // .head.ref),
           headRefOid: (.headRefOid // .head.sha),
@@ -304,6 +342,7 @@ if [[ "$command_group" == pr && "$command_name" == list ]]; then
           state: (if (.mergedAt // .merged_at) != null then "MERGED"
                   elif .state == "open" then "OPEN" else "CLOSED" end)
         }
+        + (if $with_body then {body} else {} end)
     ][: $limit]
   ' <<< "$pages")"
   emit_with_optional_jq "$payload" "$jq_expr"
