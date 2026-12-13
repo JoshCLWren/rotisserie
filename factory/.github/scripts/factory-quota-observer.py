@@ -17,8 +17,10 @@ from urllib.request import Request, urlopen
 BUCKETS = ("core", "graphql", "search")
 
 PROVIDER_NOTE = (
-    "Free-promo Go models (muse-ember, subq-savant, iceman, beam) are outside the "
-    "paid allowance these meters describe; their own caps are not published."
+    "Free-promo models are the zero-price OpenCode models with no published paid "
+    "allowance (for example muse-ember-1.1-free), so these meters never describe "
+    "them. Classification uses the published price and allowance, never the "
+    "model name; their own caps are not published."
 )
 
 

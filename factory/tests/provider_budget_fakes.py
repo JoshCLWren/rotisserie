@@ -1,4 +1,4 @@
-"""Shared fake HTTP layer and fixtures for the provider budget tests."""
+"""Shared fake HTTP layer and catalog fixtures for the provider budget tests."""
 
 from __future__ import annotations
 
@@ -8,24 +8,55 @@ import factory_provider_usage as usage_module
 
 SECRET = "sk-live-8f4b1d-never-print"
 
+PAID_ALLOWANCE = {"go": 100, "go-plus": 200, "go-teams": 105}
+CONTRIBUTOR_ALLOWANCE = {"go": 60, "go-plus": 120, "go-teams": 65}
+
+
+def chat_row(
+    *,
+    price: float | None = 0.0,
+    cache: float | None = 0.0,
+    allowance: dict | None | bool = False,
+) -> dict:
+    """One published catalog row: price is the class signal, never the name.
+
+    ``allowance`` keeps the row's published ``go.monthly_usage``: a dict, an
+    explicit ``None`` (the API's free-model shape) or ``False`` (no ``go``
+    block at all).
+    """
+    entry: dict = {"price": price}
+    if cache is not None:
+        entry["cache"] = {"read": cache}
+    row: dict = {
+        "type": "chat",
+        "capabilities": {"tools": {"supported": True}},
+        "cost": {"text": {"input": dict(entry), "output": {"price": price}}},
+    }
+    if allowance is not False:
+        row["go"] = {"monthly_usage": allowance}
+    return row
+
+
 GO_CATALOG = {
     "object": "list",
     "data": [
+        {"id": "deepseek-v4.1-flash", **chat_row(price=0.15, cache=0.003,
+                                                  allowance=PAID_ALLOWANCE)},
+        {"id": "muse-ember-1.1-free", **chat_row(allowance=None)},
+        {"id": "subq-savant-1.4-free", **chat_row()},
         {
-            "id": "deepseek-v4.1-flash",
-            "type": "chat",
-            "go": {"monthly_usage": {"go": 100, "go-plus": 200, "go-teams": 105}},
+            "id": "muse-spark-1.3-contributor",
+            **chat_row(price=0.1, cache=0.002, allowance=CONTRIBUTOR_ALLOWANCE),
         },
-        {"id": "muse-ember-1.1-free", "type": "chat", "go": {"training": False}},
-        {"id": "subq-savant-1.4-free", "type": "chat", "go": {}},
+        {"id": "price-missing", "type": "chat", "cost": {"text": {}}},
     ],
 }
 
 ZEN_CATALOG = {
     "object": "list",
     "data": [
-        {"id": "gpt-6-luna", "type": "chat", "cost": {"text": {}}},
-        {"id": "deepseek-v4.1-flash-free", "type": "chat", "cost": {"text": {}}},
+        {"id": "big-pickle", **chat_row()},
+        {"id": "gpt-6-luna", **chat_row(price=0.1)},
     ],
 }
 
@@ -107,12 +138,22 @@ def blocked(*meters: str) -> dict:
             "observed_at": "2026-12-13T17:00:00Z", "values": values}
 
 
-def free_catalog() -> dict:
-    def model() -> dict:
-        return {
-            "type": "chat",
-            "capabilities": {"tools": {"supported": True}},
-            "cost": {"text": {"input": {"price": 0, "cache": {}}, "output": {"price": 0}}},
-        }
+def lane_catalog(*, paid: bool = False) -> dict:
+    """Console-shaped catalog the ``opencode-free`` lane actually reads.
 
-    return {"opencode-go": {"models": {"free-a": model(), "free-b": model()}}}
+    Zen publishes ``big-pickle`` at zero price with no name marker, and the Go
+    provider publishes zero-price free-promo models. ``paid`` adds a genuinely
+    paid Go model (non-zero price plus a published allowance).
+    """
+    go_models = {
+        "muse-ember-1.1-free": chat_row(allowance=None),
+        "subq-savant-1.4-free": chat_row(),
+    }
+    if paid:
+        go_models["deepseek-v4.1-flash"] = chat_row(
+            price=0.15, cache=0.003, allowance=PAID_ALLOWANCE
+        )
+    return {
+        "opencode": {"models": {"big-pickle": chat_row()}},
+        "opencode-go": {"models": go_models},
+    }

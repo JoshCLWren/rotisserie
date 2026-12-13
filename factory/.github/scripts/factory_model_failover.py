@@ -115,11 +115,19 @@ def select_next(
         raise ExhaustedCandidatesError(f"no eligible unattempted {source} models")
 
     # Paid OpenCode Go models are skipped while a Go account meter is
-    # rate-limited; free-promo models and every other provider are untouched.
-    # The consult fails open, so unavailable budget data never stalls dispatch.
+    # rate-limited. The lane's catalog decides the class from published price
+    # and allowance, never the model name, so zero-price and Zen models are
+    # untouched. The consult fails open, so unavailable budget data never
+    # stalls dispatch.
     from factory_provider_budget import blocked_paid_models
+    from factory_provider_usage import classify_catalog
 
-    skipped_by_budget = blocked_paid_models(sorted(available), source=source)
+    classification = (
+        classify_catalog(catalog_json) if source == "opencode-free" else {}
+    )
+    skipped_by_budget = blocked_paid_models(
+        sorted(available), classification=classification
+    )
     if skipped_by_budget:
         excluded |= set(skipped_by_budget)
         available -= set(skipped_by_budget)
@@ -166,7 +174,8 @@ def select_next(
     if skipped_by_budget:
         selected["skipped_by_budget"] = sorted(skipped_by_budget)
         selected["budget_note"] = (
-            "paid OpenCode Go allowance is rate-limited; free-promo models are unaffected"
+            "paid OpenCode Go allowance is rate-limited; free, Zen and "
+            "unclassified models are unaffected"
         )
     return selected
 

@@ -16,8 +16,9 @@ Rotisserie supplies tested, portable aggregation and sanitization code.
 The same hourly artifact carries `provider_go_usage`: the account meters
 (`rolling`, `weekly`, `monthly`, each with `status`, `percent` and `resets_at`),
 an overall `status` of `ok`, `rate-limited`, `missing`, `expired` or `error`, the
-reason in `detail`, and a note that free-promo models (muse-ember, subq-savant,
-iceman, beam) sit outside the paid allowance. A missing, expired or unreachable
+reason in `detail`, and a note that zero-price models without a published paid
+allowance (for example muse-ember-1.1-free, subq-savant-1.4-free) sit outside
+the paid allowance. A missing, expired or unreachable
 key is recorded, never fatal, so the GitHub quota part still publishes. The
 provider section stays private: the publisher's allowlist covers the GitHub
 buckets only.
@@ -37,15 +38,30 @@ payload is `schema_version`, `generated_at`, `plan`, `meters`, `models[]`,
 `notes`.
 
 Dispatch consults the same short-TTL cache (`--max-age`, default 60 seconds)
-before offering a model: paid Go models are skipped while an account meter is
-rate-limited, free-promo models are never skipped, and unavailable budget data
-fails open instead of stalling dispatch. `FACTORY_PROVIDER_BUDGET=off` disables
-the consult.
+before offering a model. The class comes from the lane's catalog data, never
+the model name:
 
-Authoritative: the account meters and the published per-model
-`go.monthly_usage`. Unknown, and reported instead of guessed: per-model
-consumption (no endpoint), the subscription plan (assumed from `--plan`), Zen
-consumption (pay-as-you-go, no documented meter), and free-promo caps.
+| Provider | Published price | `go.monthly_usage` | Class | Skipped when a meter is rate-limited? |
+| --- | --- | --- | --- | --- |
+| `opencode` (Zen) | any | — | `zen` | never |
+| other providers | any | — | `other` | never |
+| `opencode-go` | non-zero | any | `paid-go` | yes |
+| `opencode-go` | zero | absent or null | `free` | never |
+| `opencode-go` | zero | positive | `paid-go` | yes |
+| `opencode-go` | missing/non-numeric | — | `unknown` | never (fails open) |
+
+A caller without catalog data classifies nothing and therefore skips nothing.
+Unavailable budget data (missing or expired key, transport or parse failure, an
+unexpected error) also fails open instead of stalling dispatch.
+`FACTORY_PROVIDER_BUDGET=off` disables the consult. The OpenCode factory lane
+currently offers only zero-price models, so no candidate is paid today; the
+filter applies as soon as a paid Go model enters the lane catalog.
+
+Authoritative: the account meters, the published per-model `go.monthly_usage`,
+and the `class` derived from the published price plus that allowance. Unknown,
+and reported instead of guessed: per-model consumption (no endpoint), the
+subscription plan (assumed from `--plan`), Zen consumption (pay-as-you-go, no
+documented meter), and free-model caps.
 
 ## Provisioning (must be done by a GitHub account administrator)
 

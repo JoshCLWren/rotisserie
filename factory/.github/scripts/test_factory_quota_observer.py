@@ -140,8 +140,9 @@ class FactoryQuotaObserverTests(unittest.TestCase):
         )
         provider = artifact["provider_go_usage"]
         self.assertEqual(provider["status"], "error")
+        self.assertIn("provider budget read failed", provider["detail"])
         self.assertIn("RuntimeError", provider["detail"])
-        self.assertEqual(summary.count("_") >= 0, True)
+        self.assertIn("Status: `error`", summary)
         self.assertEqual(set(artifact["resources"]), {"core", "graphql", "search"})
 
     def test_artifact_shape_keeps_the_github_sections(self):
@@ -161,7 +162,8 @@ class FactoryQuotaObserverTests(unittest.TestCase):
         )
         note = artifact["provider_go_usage"]["notes"][0]
         self.assertIn("free-promo", note.lower())
-        self.assertIn("outside the paid allowance", note)
+        self.assertIn("never describe", note)
+        self.assertIn("never the model name", note)
         self.assertIn(note, summary)
 
     def test_provider_usage_does_not_leak_a_credential(self):

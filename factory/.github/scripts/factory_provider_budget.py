@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from factory_provider_usage import (
+    CLASSIFICATION_NOTE,
     CONSUMPTION_NOTE,
     DEFAULT_MAX_AGE,
     DEFAULT_TIMEOUT,
@@ -34,11 +35,12 @@ from factory_provider_usage import (
     METERS,
     PLAN_NOTE,
     PLANS,
+    PROVIDER_IDS,
     ZEN_NOTE,
     ZEN_PREFIX,
     Budget,
     ProviderError,
-    is_free_promo,
+    classify_model,
     iso,
     local_time,
     model_id,
@@ -54,13 +56,15 @@ EXIT_CREDENTIAL = 3
 EXIT_ERROR = 4
 
 
-def _verdict(
-    runtime_model: str, meters: Mapping[str, Any], *, free_promo: bool
-) -> tuple[str, str]:
-    """Return the ``usable`` verdict and its reason for one model."""
-    if provider_class(runtime_model) == "zen":
+def _verdict(meters: Mapping[str, Any], *, kind: str) -> tuple[str, str]:
+    """Return the ``usable`` verdict and its reason for one classified model."""
+    if kind == "zen":
         return "unknown", "Zen consumption is not published; the Go meters do not apply"
-    if free_promo:
+    if kind == "other":
+        return "unknown", "not an OpenCode Go or Zen model; the Go meters do not apply"
+    if kind == "unknown":
+        return "unknown", "no published price or allowance metadata; never treated as paid"
+    if kind == "free":
         return "usable", "free-promo model outside the paid Go allowance; its own caps are separate"
     if meters.get("status") not in ("ok", "rate-limited"):
         return "unknown", f"account meters unavailable ({meters.get('status')})"
@@ -78,7 +82,12 @@ def _verdict(
         )
     if not isinstance(values, Mapping) or not values:
         return "unknown", "account meters unavailable (empty)"
-    peak = max(float(meter["percent"]) for meter in values.values())
+    percents = [
+        float(meter["percent"])
+        for meter in values.values()
+        if isinstance(meter, Mapping) and type(meter.get("percent")) in (int, float)
+    ]
+    peak = max(percents) if percents else 0.0
     return "usable", f"paid Go allowance below its limits (peak {peak:g}%)"
 
 
@@ -94,7 +103,8 @@ def model_record(
     identifier = model_id(runtime_model)
     go_meta = row.get("go") if isinstance(row, Mapping) else None
     go_meta = go_meta if isinstance(go_meta, Mapping) else {}
-    free_promo = is_free_promo(runtime_model, go_meta)
+    kind = classify_model(PROVIDER_IDS[provider], row)
+    free_promo = kind == "free"
     by_plan: dict[str, float] = {}
     raw_usage = go_meta.get("monthly_usage")
     if provider == "go" and isinstance(raw_usage, Mapping):
@@ -103,30 +113,34 @@ def model_record(
             for name, limit in raw_usage.items()
             if name in PLANS and type(limit) in (int, float)
         }
-    if provider == "zen":
+    if kind == "zen":
         limit: float | None = None
         limit_note = "Zen publishes no per-model monthly allowance"
-    elif free_promo:
+    elif kind == "free":
         limit = None
-        limit_note = "free-promo model publishes no paid monthly allowance"
+        limit_note = "zero-price model with no published paid allowance"
+    elif kind == "unknown":
+        limit = None
+        limit_note = "no published price metadata"
     elif by_plan:
         limit = by_plan.get(plan)
         limit_note = "published Go allowance for the selected plan"
     else:
         limit = None
         limit_note = "model is not in the published Go catalog"
-    usable, reason = _verdict(runtime_model, meters, free_promo=free_promo)
+    usable, reason = _verdict(meters, kind=kind)
     return {
         "id": identifier,
         "runtime_model": runtime_model,
         "provider": provider,
+        "class": kind,
         "free_promo": free_promo,
         "catalog_listed": row is not None,
         "monthly_limit_usd": limit,
         "monthly_limit_by_plan": by_plan,
         "monthly_limit_note": limit_note,
         "consumption": "unknown",
-        "applicable_meters": [] if free_promo or provider == "zen" else list(METERS),
+        "applicable_meters": list(METERS) if kind == "paid-go" else [],
         "usable": usable,
         "reason": reason,
     }
@@ -172,7 +186,7 @@ def report(
         "plan": {"name": plan, "assumed": True, "note": PLAN_NOTE},
         "meters": meters,
         "models": models,
-        "notes": [FREE_PROMO_NOTE, ZEN_NOTE, CONSUMPTION_NOTE],
+        "notes": [CLASSIFICATION_NOTE, FREE_PROMO_NOTE, ZEN_NOTE, CONSUMPTION_NOTE],
     }
 
 
@@ -201,32 +215,30 @@ def exit_code(payload: Mapping[str, Any]) -> int:
 def blocked_paid_models(
     runtime_models: Iterable[str],
     *,
-    source: str | None = None,
+    classification: Mapping[str, str] | None = None,
     budget: Budget | None = None,
 ) -> dict[str, str]:
     """Paid Go models to skip while an account meter is rate-limited.
 
-    ``source`` names the dispatching source so bare OpenCode model names (the
-    ``opencode-free`` lane publishes unprefixed ids) are classified as OpenCode
-    models instead of another provider's models.
+    ``classification`` is the catalog-derived map from
+    :func:`factory_provider_usage.classify_catalog`. Only models classified
+    ``paid-go`` are skipped; unknown, free, Zen and other models are never
+    skipped, so a caller without catalog data (or an adopter that never
+    shipped it) keeps old behaviour. The model name is never consulted.
 
     Fail-open: a missing or expired credential, an endpoint error, or a model
     set without paid Go models returns no exclusions, so dispatch never stalls
-    on unavailable budget data. Free-promo models are never excluded. Setting
-    ``FACTORY_PROVIDER_BUDGET=off`` disables the consult entirely.
+    on unavailable budget data. Setting ``FACTORY_PROVIDER_BUDGET=off``
+    disables the consult entirely.
     """
     if os.environ.get("FACTORY_PROVIDER_BUDGET") == "off":
         return {}
-    classified: dict[str, str] = {}
-    for identifier in runtime_models:
-        candidate = identifier
-        if source == "opencode-free" and not candidate.startswith(GO_PREFIX):
-            candidate = GO_PREFIX + candidate.removeprefix(ZEN_PREFIX)
-        if not candidate.startswith(GO_PREFIX):
-            continue
-        if not is_free_promo(candidate):
-            classified[identifier] = candidate
-    if not classified:
+    classes = classification or {}
+    paid = [
+        identifier for identifier in runtime_models
+        if classes.get(identifier) == "paid-go"
+    ]
+    if not paid:
         return {}
     try:
         meters = (budget or Budget()).usage()
@@ -243,8 +255,11 @@ def blocked_paid_models(
     if not blocked:
         return {}
     first = next(name for name in METERS if name in blocked)
-    reason = f"Go {first} allowance is rate-limited; free-promo models are unaffected"
-    return {identifier: reason for identifier in classified}
+    reason = (
+        f"Go {first} allowance is rate-limited; free, Zen and unclassified models "
+        "are unaffected"
+    )
+    return {identifier: reason for identifier in paid}
 
 
 def human_table(payload: Mapping[str, Any]) -> str:

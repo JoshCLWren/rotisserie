@@ -13,8 +13,12 @@ sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 
 import factory_provider_usage as usage_module  # noqa: E402
 from tests.provider_budget_fakes import (  # noqa: E402
+    CONTRIBUTOR_ALLOWANCE,
+    PAID_ALLOWANCE,
     SECRET,
     Fake,
+    chat_row,
+    lane_catalog,
     routes,
     usage_body,
 )
@@ -27,22 +31,69 @@ def test_classifies_go_and_zen_selectors() -> None:
         usage_module.provider_class("groq-free/llama")
 
 
-def test_free_promo_classification_uses_markers_and_missing_allowance() -> None:
-    markers = [
-        "opencode-go/muse-ember-1.1-free",
-        "opencode-go/subq-savant-1.4-free",
-        "opencode-go/iceman-contributor-free",
-        "opencode-go/beam-contributor",
-    ]
-    assert all(usage_module.is_free_promo(model) for model in markers)
-    assert not usage_module.is_free_promo("opencode-go/deepseek-v4.1-flash")
-    # A Go row without a published monthly usage is still free-promo.
-    assert usage_module.is_free_promo("opencode-go/unknown-model", {})
-    assert not usage_module.is_free_promo(
-        "opencode-go/unknown-model", {"monthly_usage": {"go": 10}}
-    )
-    # Zen free models are not part of the Go allowance question at all.
-    assert not usage_module.is_free_promo("opencode/deepseek-v4.1-flash-free")
+def test_classification_uses_published_price_and_allowance_not_the_name() -> None:
+    contributor = chat_row(price=0.1, cache=0.002, allowance=CONTRIBUTOR_ALLOWANCE)
+    assert usage_module.classify_model(
+        "opencode-go", chat_row(price=0.15, cache=0.003, allowance=PAID_ALLOWANCE)
+    ) == "paid-go"
+    # A "contributor" name is irrelevant: the published allowance makes it paid.
+    assert usage_module.classify_model("opencode-go", contributor) == "paid-go"
+    # Zero price with no published allowance is free, marker or not.
+    assert usage_module.classify_model("opencode-go", chat_row()) == "free"
+    assert usage_module.classify_model("opencode-go", chat_row(allowance=None)) == "free"
+
+
+def test_zero_price_go_model_with_a_published_allowance_is_paid() -> None:
+    assert usage_module.classify_model(
+        "opencode-go", chat_row(price=0.0, allowance={"go": 15})
+    ) == "paid-go"
+
+
+def test_zen_and_other_providers_are_never_go_paid() -> None:
+    # A marker-less zero-price Zen model such as big-pickle is Zen, not paid Go.
+    assert usage_module.classify_model("opencode", chat_row()) == "zen"
+    assert usage_module.classify_model(
+        "opencode", chat_row(price=1.5, allowance=PAID_ALLOWANCE)
+    ) == "zen"
+    assert usage_module.classify_model("nvidia", chat_row(price=1.5)) == "other"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        None,
+        {"type": "chat", "cost": {"text": {}}},
+        {"type": "chat"},
+        {"cost": {"text": {"input": {"price": "0"}, "output": {"price": 0}}}},
+        chat_row(price=None),
+    ],
+)
+def test_missing_price_metadata_is_unknown_and_never_paid(row: object) -> None:
+    assert usage_module.classify_model("opencode-go", row) == "unknown"
+
+
+def test_classify_catalog_reads_the_console_lane_shape() -> None:
+    classes = usage_module.classify_catalog(lane_catalog(paid=True))
+    assert classes["big-pickle"] == "zen"
+    assert classes["muse-ember-1.1-free"] == "free"
+    assert classes["subq-savant-1.4-free"] == "free"
+    assert classes["deepseek-v4.1-flash"] == "paid-go"
+    assert usage_module.classify_catalog({}) == {}
+    assert usage_module.classify_catalog(None) == {}
+
+
+def test_catalog_collision_keeps_the_go_class() -> None:
+    """An id published by both providers takes the Go class the lane uses."""
+    catalog = {
+        "opencode-go": {"models": {"shared": chat_row(price=0.1, allowance={"go": 15})}},
+        "opencode": {"models": {"shared": chat_row()}},
+    }
+    assert usage_module.classify_catalog(catalog)["shared"] == "paid-go"
+    zen_only = {
+        "opencode-go": {"models": {"free-shared": chat_row(allowance=None)}},
+        "opencode": {"models": {"free-shared": chat_row()}},
+    }
+    assert usage_module.classify_catalog(zen_only)["free-shared"] == "free"
 
 
 def test_meters_parse_skips_unrecognized_rows() -> None:

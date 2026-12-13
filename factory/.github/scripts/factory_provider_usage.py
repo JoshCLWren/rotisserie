@@ -11,8 +11,9 @@ dispatch candidate filtering:
   Go and Zen model catalogs; Go rows carry ``go.monthly_usage`` per plan.
 
 Honesty rules. No documented endpoint reports per-model consumption, and the
-Go meters describe the paid allowance only, so free-promo Go models and Zen
-models are reported as ``unknown`` rather than a fabricated zero.
+Go meters describe the paid allowance only. Models are classified from the
+published provider, price and allowance, never from the model name; a model
+without usable price metadata is unknown and is never skipped.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ METERS = ("rolling", "weekly", "monthly")
 PLANS = ("go", "go-plus", "go-teams")
 GO_PREFIX = "opencode-go/"
 ZEN_PREFIX = "opencode/"
-FREE_MARKERS = ("-free", "contributor")
+PROVIDER_IDS = {"go": "opencode-go", "zen": "opencode"}
 DEFAULT_MAX_AGE = 60.0
 DEFAULT_TIMEOUT = 10.0
 MAX_BODY = 5_000_000
@@ -46,9 +47,15 @@ CACHE_NAME = "factory-provider-budget.json"
 USER_AGENT = "rotisserie-provider-budget/1"
 
 FREE_PROMO_NOTE = (
-    "Free-promo Go models (for example muse-ember, subq-savant, iceman, beam) sit "
-    "outside the paid Go allowance: the account meters never describe them and "
-    "their own caps are not published by this API."
+    "Free-promo Go models are the zero-price models with no published paid allowance "
+    "(for example muse-ember-1.1-free, subq-savant-1.4-free). They sit outside the "
+    "paid Go allowance: the account meters never describe them and their own caps "
+    "are not published by this API."
+)
+CLASSIFICATION_NOTE = (
+    "Classification is data-driven: the published price and the published "
+    "go.monthly_usage decide paid/free, never the model name. A model without "
+    "usable price metadata is `unknown` and is never skipped."
 )
 ZEN_NOTE = (
     "Zen (`opencode/*`) is pay-as-you-go: there is no documented Zen usage meter, "
@@ -116,16 +123,99 @@ def model_id(runtime_model: str) -> str:
     return runtime_model.split("/", 1)[1]
 
 
-def is_free_promo(runtime_model: str, go_meta: Mapping[str, Any] | None = None) -> bool:
-    """Whether a Go model is free-promo rather than part of the paid allowance."""
-    if provider_class(runtime_model) != "go":
+def price_class(row: Mapping[str, Any] | None) -> str:
+    """Published cost class from the catalog row: zero, paid, or unknown.
+
+    ``unknown`` covers a missing catalog row, a missing ``cost.text`` block and
+    any non-numeric price. Unknown is never treated as paid.
+    """
+    text = None
+    if isinstance(row, Mapping):
+        cost_block = row.get("cost")
+        text = cost_block.get("text") if isinstance(cost_block, Mapping) else None
+    if not isinstance(text, Mapping):
+        return "unknown"
+    prices: list[float] = []
+    for field in ("input", "output"):
+        entry = text.get(field)
+        if not isinstance(entry, Mapping):
+            return "unknown"
+        price = entry.get("price")
+        if type(price) not in (int, float):
+            return "unknown"
+        prices.append(float(price))
+        cache = entry.get("cache")
+        if isinstance(cache, Mapping):
+            for value in cache.values():
+                if type(value) not in (int, float):
+                    return "unknown"
+                prices.append(float(value))
+    return "paid" if any(price > 0 for price in prices) else "zero"
+
+
+def published_allowance(row: Mapping[str, Any] | None) -> bool:
+    """Whether the row publishes a positive Go monthly allowance for any plan."""
+    go_meta = row.get("go") if isinstance(row, Mapping) else None
+    usage = go_meta.get("monthly_usage") if isinstance(go_meta, Mapping) else None
+    if not isinstance(usage, Mapping):
         return False
-    identifier = model_id(runtime_model)
-    if any(marker in identifier for marker in FREE_MARKERS):
-        return True
-    if not isinstance(go_meta, Mapping):
-        return False
-    return not isinstance(go_meta.get("monthly_usage"), Mapping)
+    return any(
+        type(limit) in (int, float) and limit > 0
+        for limit in usage.values()
+    )
+
+
+def classify_model(provider_id: str, row: Mapping[str, Any] | None) -> str:
+    """Classify one published model as zen, other, paid-go, free, or unknown.
+
+    Provider and published price decide, never the model name:
+
+    * Zen (``opencode``) and every other provider are never subject to the Go
+      meters.
+    * A Go model with a non-zero published price draws from the paid Go
+      allowance, as does a zero-price Go model that still publishes one.
+    * A zero-price Go model with no published allowance is free-promo and its
+      own caps govern it.
+    * Missing price metadata is unknown and must fail open, never be skipped.
+    """
+    if provider_id == "opencode":
+        return "zen"
+    if provider_id != "opencode-go":
+        return "other"
+    if row is None:
+        return "unknown"
+    priced = price_class(row)
+    if priced == "unknown":
+        return "unknown"
+    if priced == "paid" or published_allowance(row):
+        return "paid-go"
+    return "free"
+
+
+def classify_catalog(payload: Mapping[str, Any] | None) -> dict[str, str]:
+    """Classify every model in a console-style catalog (``{provider: {models}}``).
+
+    The ``opencode-free`` lane reads this shape, so dispatch can classify its
+    candidates from the same published data the report uses. An id published by
+    both providers keeps the Go class, matching the lane's own provider choice
+    (``free_models_with_provider`` prefers ``opencode-go``); that is the
+    conservative direction because it subjects a shared id to the meters.
+    """
+    classes: dict[str, str] = {}
+    if not isinstance(payload, Mapping):
+        return classes
+    for provider_id in ("opencode-go", "opencode"):
+        provider = payload.get(provider_id)
+        models = provider.get("models") if isinstance(provider, Mapping) else None
+        if not isinstance(models, Mapping):
+            continue
+        for identifier, row in models.items():
+            if isinstance(identifier, str) and identifier:
+                classes.setdefault(
+                    identifier,
+                    classify_model(provider_id, row if isinstance(row, Mapping) else None),
+                )
+    return classes
 
 
 def http_get(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, bytes]:
