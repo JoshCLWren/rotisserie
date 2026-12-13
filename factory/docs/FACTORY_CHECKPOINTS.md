@@ -45,20 +45,29 @@ Measure of success: delivered, correct software — not the volume of
 activity required to produce it.
 
 Checkpoint snapshots are the first worked application (principles 4, and
-1/3): a checkpoint publishes the worker's contributions — only the paths
-it changed versus current main — never a stale whole-tree snapshot that
-would reverse deletions and edits others delivered after dispatch.
+1/3/10): a checkpoint publishes the worker's contributions — only the paths
+it changed versus its merge-base with current main, applied onto canonical
+current main — never a stale whole-tree snapshot that would reverse
+deletions and edits others delivered after dispatch.
 
 The trusted wrapper stages the writer, handoff helper and review controller
 (with its dependencies) from `main` before loading model-editable PR code. It
 uses a private Git index, commits and pushes snapshots every 45 seconds, and
 flushes synchronously on finalization or handled signals. Each snapshot is
-seeded from the merge-base with current `origin/main` (fetched first) and
-applies only paths changed versus that merge-base — tracked changes plus
-non-ignored new files — so untouched paths always carry canonical main
-bytes and files deleted on main cannot reappear. If the merge-base is not
-current `origin/main`, the writer refuses to publish and tells the worker
-to rebase or merge main first; it never rebases silently. Nested lockfiles
+a changed-paths-only patch: the private index is seeded from canonical
+current `origin/main` (fetched first; a fetch failure fails closed, because
+publishing from a stale local seed could resurrect main-side deletions)
+and only paths changed versus the worker's merge-base with current main
+are applied — tracked changes plus non-ignored new files — so untouched
+paths always carry canonical main bytes and files deleted on main cannot
+reappear. There is no currency gate: a snapshot publishes from any base,
+because paths the worker never touched are never carried in the patch, so
+a stale base cannot resurrect anything. At high merge velocity a base goes
+stale within minutes; refusing to publish until it is current would only
+manufacture refusal churn and force pointless rebases (principles 1/4/10).
+Conflicts on files both sides touched still surface honestly at merge and
+PR-head advancement, which keep their existing guards. The writer never
+rebases silently. Nested lockfiles
 below the repo root (`package-lock.json`, `pnpm-lock.yaml`) are never swept
 in. The trusted writer independently excludes conventional transient paths
 at any level: `target`, `node_modules`, `.pnpm-store`,
