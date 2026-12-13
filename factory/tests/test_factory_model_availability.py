@@ -90,6 +90,9 @@ def test_x_ratelimit_reset_epoch_milliseconds_is_the_exact_boundary() -> None:
         (403, {}, "blocked"),
         (429, {"Retry_After": "-5"}, "unknown"),
         (429, {"Retry_After": str(40 * 24 * 3600)}, "unknown"),
+        (429, {"Retry_After": "1" + "0" * 30}, "unknown"),
+        (429, {"Retry_After": "soon"}, "unknown"),
+        (429, {"X_RateLimit_Reset": str(10**30)}, "unknown"),
     ],
 )
 def test_missing_absurd_or_blocked_is_unknown_without_a_duration(
@@ -98,6 +101,33 @@ def test_missing_absurd_or_blocked_is_unknown_without_a_duration(
     found = probe_pair(opener=opener(code=code, **values))
     assert found.basis == basis
     assert found.reset is None
+
+
+def test_microsecond_epoch_is_accepted_without_overflow() -> None:
+    until = OBSERVED + timedelta(hours=3)
+    micro = int(until.timestamp() * 1_000_000)
+    found = probe_pair(opener=opener(code=429, **{"X_RateLimit_Reset": str(micro)}))
+    assert found.basis == "x-ratelimit-reset" and found.reset is not None
+    assert int(found.reset.until.timestamp()) == int(until.timestamp())
+
+
+def test_zero_retry_after_is_available_now_not_an_error() -> None:
+    found = probe_pair(opener=opener(code=429, Retry_After="0"))
+    assert found.basis == "retry-after" and found.reset is not None
+    assert found.reset.until == OBSERVED
+
+
+def test_automatic_inference_probe_keeps_its_one_hour_throttle_ceiling() -> None:
+    found = probe._inference(
+        "nvidia",
+        "vendor/model",
+        "throttle",
+        {"NVIDIA_API_KEY": "test-key"},
+        OBSERVED,
+        opener(code=429, Retry_After="84692"),
+    )
+    assert found is not None and found.kind == "throttle"
+    assert found.until == OBSERVED + timedelta(hours=1)
 
 
 def test_success_means_available_now() -> None:
@@ -171,7 +201,7 @@ def test_timed_answer_keeps_the_stored_capacity_end(store) -> None:
                 "model": "subq-savant-1.4-free",
                 "status": "limited",
                 "available_after": until.isoformat(),
-                "basis": "retry-after",
+                "basis": "x-ratelimit-reset",
                 "kind": "daily",
             }
         ],
@@ -187,6 +217,7 @@ def test_timed_answer_keeps_the_stored_capacity_end(store) -> None:
     assert stored == int(until.timestamp())
     published = exports.export_backoffs(repo)
     assert published["providers"]["opencode-free"]["health"][0]["until"] == until.isoformat()
+    assert published["providers"]["opencode-free"]["health"][0]["basis"] == "x-ratelimit-reset"
 
 
 def test_unknown_answer_stores_the_basis_and_no_boundary(store) -> None:

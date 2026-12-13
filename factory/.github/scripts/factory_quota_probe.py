@@ -34,6 +34,8 @@ from factory_quota_reset import (
     THROTTLE,
     Reset,
     clamp,
+    epoch_hint,
+    finite_number,
     next_daily_reset,
     policy,
 )
@@ -62,8 +64,8 @@ def _open(request: urllib.request.Request) -> Any:
     return urllib.request.urlopen(request, timeout=TIMEOUT)
 
 
-def _bounded_seconds(value: float) -> float | None:
-    if value != value or value in (float("inf"), float("-inf")):
+def _bounded_seconds(value: float | None) -> float | None:
+    if value is None or value != value or value in (float("inf"), float("-inf")):
         return None
     return value if 0 <= value <= MAX_RESET_SECONDS else None
 
@@ -74,49 +76,35 @@ def reset_from_headers_with_basis(
     """The header's reset time and which header supplied it.
 
     A negative, non-finite or absurd value is not evidence: it returns no time
-    and the caller records ``unknown`` rather than guessing a duration.
+    with basis ``unknown`` rather than guessing a duration. No input raises.
     """
     lowered = {str(k).lower(): str(v).strip() for k, v in headers.items()}
     retry_after = lowered.get("retry-after", "")
     if retry_after:
+        seconds = _bounded_seconds(finite_number(retry_after))
+        if seconds is not None:
+            return observed + timedelta(seconds=seconds), BASIS_RETRY_AFTER
         try:
-            seconds = _bounded_seconds(float(retry_after))
-        except ValueError:
-            try:
-                until = parsedate_to_datetime(retry_after).astimezone(UTC)
-            except (TypeError, ValueError):
-                return None, ""
-            if 0 <= (until - observed).total_seconds() <= MAX_RESET_SECONDS:
-                return until, BASIS_RETRY_AFTER
-            return None, ""
-        if seconds is None:
-            return None, ""
-        return observed + timedelta(seconds=seconds), BASIS_RETRY_AFTER
+            until = parsedate_to_datetime(retry_after).astimezone(UTC)
+        except (OverflowError, TypeError, ValueError):
+            return None, BASIS_UNKNOWN
+        if 0 <= (until - observed).total_seconds() <= MAX_RESET_SECONDS:
+            return until, BASIS_RETRY_AFTER
+        return None, BASIS_UNKNOWN
     for name in ("x-ratelimit-reset", "x-ratelimit-reset-requests"):
         value = lowered.get(name, "")
         if not value:
             continue
-        try:
-            number = float(value)
-        except ValueError:
+        number = finite_number(value)
+        if number is None:
             from factory_quota_reset import wait_seconds
 
-            seconds = wait_seconds(f"try again in {value}")
-            if seconds is not None and _bounded_seconds(seconds) is not None:
+            seconds = _bounded_seconds(wait_seconds(f"try again in {value}"))
+            if seconds is not None:
                 return observed + timedelta(seconds=seconds), BASIS_RESET_HEADER
-            continue
-        if number > 1e12:
-            until = datetime.fromtimestamp(number / 1000, UTC)
-        elif number > 1e9:
-            until = datetime.fromtimestamp(number, UTC)
-        else:
-            bounded = _bounded_seconds(number)
-            if bounded is None:
-                return None, ""
-            until = observed + timedelta(seconds=bounded)
-        if 0 <= (until - observed).total_seconds() <= MAX_RESET_SECONDS:
-            return until, BASIS_RESET_HEADER
-        return None, ""
+            return None, BASIS_UNKNOWN
+        until = epoch_hint(number, observed)
+        return (until, BASIS_RESET_HEADER) if until is not None else (None, BASIS_UNKNOWN)
     return None, ""
 
 
@@ -153,6 +141,12 @@ def _openrouter(env: Mapping[str, str], observed: datetime, opener: Opener) -> R
 def _inference(
     source: str, model: str, kind: str, env: Mapping[str, str], observed: datetime, opener: Opener
 ) -> Reset | None:
+    """The automatic worker probe, unchanged: long waits still clamp to the kind ceiling.
+
+    The on-demand ``probe_once`` path uses the source period so a free-tier
+    daily end is preserved; this automatic path keeps its existing one-hour
+    throttle ceiling by design.
+    """
     from factory_provider_registry import PROVIDERS, missing_credentials
 
     spec = PROVIDERS.get(source)

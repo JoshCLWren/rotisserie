@@ -19,6 +19,7 @@ from factory_state_operations_quota import POOL_PREFIX, PROVIDER_PREFIX
 from factory_track_record_cooldown import outcome_cap
 
 STATE_TTL_SECONDS = 90 * 86400
+AVAILABILITY_KEY_PREFIX = "factory-model-availability-v1"
 MAX_STREAK_ROW = 40
 DELAYS = json.dumps([fibonacci_worker_delay(n) for n in range(1, MAX_STREAK_ROW + 1)])
 Guard = tuple[str, Mapping[str, Any]]
@@ -258,7 +259,10 @@ def record_availability(
         basis = str(answer.get("basis") or "unknown")
         kind = str(answer.get("kind") or "")
         until_raw = answer.get("available_after")
-        until = datetime.fromisoformat(str(until_raw)) if until_raw else None
+        try:
+            until = datetime.fromisoformat(str(until_raw)) if until_raw else None
+        except (TypeError, ValueError):
+            until = None
         if not source or not model or not core.REPO_RE.fullmatch(repo):
             continue
         outcome = "provider_throttle" if kind == "throttle" else "provider_quota"
@@ -272,6 +276,41 @@ def record_availability(
             statements += capacity_statements(
                 repo, source, model, outcome, "model", hint, at, run_id, ("1", {})
             )
+            if scope(source, kind) == "model":
+                # The health row keeps the capacity cause; this separate,
+                # non-blocking audit row keeps the exact basis for display.
+                statements.append(
+                    (
+                        "INSERT INTO factory_backoff (backoff_key, repo, kind, source, model,"
+                        " outcome, run_id, next_retry_at, expires_at, updated_at, detail)"
+                        " VALUES (:key, :repo, 'model', :source, :model, :outcome, :run_id,"
+                        " unixepoch(), unixepoch() + :ttl, unixepoch(), :detail)"
+                        " ON CONFLICT(backoff_key) DO UPDATE SET outcome = excluded.outcome,"
+                        " run_id = excluded.run_id, next_retry_at = excluded.next_retry_at,"
+                        " expires_at = excluded.expires_at, updated_at = excluded.updated_at,"
+                        " detail = excluded.detail"
+                        " WHERE factory_backoff.run_id <= excluded.run_id",
+                        {
+                            "key": f"{AVAILABILITY_KEY_PREFIX}:{repo}:source:{source}:model:{model}",
+                            "repo": repo,
+                            "source": source,
+                            "model": model,
+                            "outcome": outcome,
+                            "run_id": run_id,
+                            "ttl": STATE_TTL_SECONDS,
+                            "detail": json.dumps(
+                                {
+                                    "availability": "timed",
+                                    "basis": basis,
+                                    "kind": kind,
+                                    "scope": "model",
+                                    "reset_source": "header",
+                                },
+                                sort_keys=True,
+                            ),
+                        },
+                    )
+                )
             timed += 1
         elif status == "available":
             statements.append(

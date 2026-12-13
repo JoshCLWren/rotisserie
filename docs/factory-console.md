@@ -1638,7 +1638,10 @@ its masked Actions secrets; the direct path reads a local key such as
 available_after | basis**:
 
 - `basis=retry-after` or `x-ratelimit-reset`: the exact provider time; it is
-  stored and the scheduler honors it until then.
+  stored and the scheduler honors it until then. Retry-After may be seconds or
+  an HTTP date; X-RateLimit-Reset may be microseconds (the plugin relays it
+  verbatim), milliseconds, seconds or a delta. Zero means now; negative,
+  non-finite or beyond-32-days values are `unknown`, and no input raises.
 - `basis=available`: a 200 proved the model runs now.
 - `basis=blocked`: 401/403; access, not capacity.
 - `basis=unknown`: a 429 without a duration. No wait is invented, and the

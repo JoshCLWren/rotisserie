@@ -9,11 +9,13 @@ suffix in ``last_outcome`` (``provider_quota:unknown``, ``:blocked`` and so on).
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
 import factory_turso_core as core
 from factory_health_cooldown import end_sql
+from factory_turso_backoff import AVAILABILITY_KEY_PREFIX
 
 CAPACITY = ("provider_quota", "provider_throttle")
 
@@ -39,13 +41,28 @@ def read_availability(db: Any, repo: str) -> dict[tuple[str, str], dict[str, Any
         {"repo": repo},
     )
     found: dict[tuple[str, str], dict[str, Any]] = {}
+    bases: dict[tuple[str, str], str] = {}
+    audits = db.read(
+        "SELECT source, model, detail FROM factory_backoff WHERE repo = :repo"
+        " AND backoff_key LIKE :prefix",
+        {"repo": repo, "prefix": f"{AVAILABILITY_KEY_PREFIX}:%"},
+    )
+    for row in audits:
+        try:
+            detail = json.loads(row.get("detail") or "{}")
+        except ValueError:
+            continue
+        basis = detail.get("basis") if isinstance(detail, dict) else None
+        if isinstance(basis, str) and basis:
+            bases[(str(row["source"]), str(row["model"]))] = basis
     for row in rows:
         outcome = str(row.get("last_outcome") or "")
         until = _when(row.get("cooldown_until"))
-        found[(str(row["source"]), str(row["model"]))] = {
+        key = (str(row["source"]), str(row["model"]))
+        found[key] = {
             "status": str(row.get("status") or "unknown"),
             "available_after": until.isoformat() if until else None,
-            "basis": _basis(outcome),
+            "basis": bases.get(key) or _basis(outcome),
             "outcome": outcome,
         }
     return found

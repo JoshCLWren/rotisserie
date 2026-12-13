@@ -25,6 +25,7 @@ was attested: fallback means the bounded default period was used.
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 from dataclasses import dataclass
@@ -203,37 +204,80 @@ def _sane_reset(observed: datetime, until: datetime) -> datetime | None:
     return until
 
 
+EPOCH_MAX_SECONDS = 253402300799  # 9999-12-31T23:59:59Z: the last representable date
+
+
+def finite_number(text: str) -> float | None:
+    """A finite float from a provider field, or None; never raises."""
+    try:
+        value = float(text)
+    except (OverflowError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def epoch_hint(number: float, observed: datetime) -> datetime | None:
+    """A provider epoch (microseconds, milliseconds or seconds) or a delta.
+
+    The magnitude tier is chosen only after the raw number is finite and
+    non-negative. Every converted value is range-checked before it reaches
+    ``datetime``/``timedelta``, so a hostile value returns None instead of
+    raising. A microsecond epoch is accepted unambiguously at >1e15 (divide by
+    1e6); a value that lands outside the plausible window is unknown.
+    """
+    if not math.isfinite(number) or number < 0:
+        return None
+    if number > 1e15:
+        seconds = number / 1_000_000
+    elif number > 1e12:
+        seconds = number / 1_000
+    elif number > 1e9:
+        seconds = number
+    else:
+        if number > MAX_RESET_SECONDS:
+            return None
+        return observed + timedelta(seconds=number)
+    if not 1 <= seconds <= EPOCH_MAX_SECONDS:
+        return None
+    try:
+        until = datetime.fromtimestamp(seconds, UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return _sane_reset(observed, until)
+
+
 def header_hint(text: str, observed: datetime) -> tuple[datetime | None, str]:
     """The provider time a refusal line relays, or no evidence.
 
     Accepts the OpenCode audit plugin's ``retry_after_ms``, a header-style
     ``retry-after`` (seconds or HTTP date), and ``x-ratelimit-reset`` (epoch
-    milliseconds, epoch seconds or a delta). A negative or absurd value is not
-    evidence: the caller stores ``unknown`` rather than guessing a duration.
+    microseconds, milliseconds, seconds or a delta). A negative, non-finite or
+    absurd value is not evidence: the caller stores ``unknown`` rather than
+    guessing a duration. No input raises.
     """
     if match := RETRY_AFTER_MS_RE.search(text):
-        return _sane_reset(observed, observed + timedelta(seconds=float(match.group(1)) / 1000)), (
-            "header"
-        )
+        value = finite_number(match.group(1))
+        if value is None or value > MAX_RESET_SECONDS * 1000:
+            return None, ""
+        return _sane_reset(observed, observed + timedelta(seconds=value / 1000)), "header"
     if match := RETRY_AFTER_RE.search(text):
-        seconds = float(match.group(1))
-        until = observed + timedelta(seconds=seconds)
-        return _sane_reset(observed, until), "header"
+        value = finite_number(match.group(1))
+        if value is None or not 0 <= value <= MAX_RESET_SECONDS:
+            return None, ""
+        return _sane_reset(observed, observed + timedelta(seconds=value)), "header"
     if match := RETRY_AFTER_DATE_RE.search(text):
         try:
             until = parsedate_to_datetime(match.group(1).strip()).astimezone(UTC)
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             return None, ""
-        return _sane_reset(observed, until), "header"
+        sane = _sane_reset(observed, until)
+        return (sane, "header") if sane is not None else (None, "")
     if match := RATE_LIMIT_RESET_RE.search(text):
-        number = float(match.group(1))
-        if number > 1e12:
-            until = datetime.fromtimestamp(number / 1000, UTC)
-        elif number > 1e9:
-            until = datetime.fromtimestamp(number, UTC)
-        else:
-            until = observed + timedelta(seconds=number)
-        return _sane_reset(observed, until), "header"
+        value = finite_number(match.group(1))
+        if value is None:
+            return None, ""
+        until = epoch_hint(value, observed)
+        return (until, "header") if until is not None else (None, "")
     return None, ""
 
 

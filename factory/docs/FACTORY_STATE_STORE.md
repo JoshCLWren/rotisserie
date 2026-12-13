@@ -265,7 +265,14 @@ function:
 The table columns are **model | source | status | available_after | basis**.
 `available_after` is the exact stored boundary. `basis` is `retry-after`,
 `x-ratelimit-reset`, `available` (a 200), `blocked` (401/403), `unknown` (a 429
-with no duration), or an HTTP/transport reason. A timed answer is written to
+with no duration), or an HTTP/transport reason. The parser accepts Retry-After
+seconds or an HTTP date, and X-RateLimit-Reset as a microsecond epoch (the
+audit plugin relays it verbatim), millisecond epoch, second epoch or delta.
+Every value is range-checked before any date conversion: zero means now, and
+anything negative, non-finite or beyond the 32-day bound is `unknown`. No input
+raises from the parser. The automatic worker probe still caps a long throttle
+at one hour by design; the on-demand path uses the source's period so a
+free-tier daily end is preserved. A timed answer is written to
 the existing `factory_model_health` cooldown with a capacity cause, whose
 stored end wins; a 429 without a duration writes health `unknown`, the basis
 suffix in `last_outcome`, and no cooldown. `unknown` is a legitimate answer:

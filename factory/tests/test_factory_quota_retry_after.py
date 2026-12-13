@@ -51,3 +51,51 @@ def test_refusal_evidence_keeps_relayed_headers():
         }
     )
     assert "FreeUsageLimitError" in detail and "retry-after=7913" in detail
+
+
+def test_header_hint_bounds_before_converting_any_value():
+    import factory_quota_probe as probe
+
+    micro = int((OBSERVED + timedelta(hours=3)).timestamp() * 1_000_000)
+    assert reset.header_hint(f"x-ratelimit-reset: {micro}", OBSERVED) == (
+        OBSERVED + timedelta(hours=3),
+        "header",
+    )
+    assert reset.header_hint(f"x-ratelimit-reset: {10**30}", OBSERVED) == (None, "")
+    assert reset.header_hint("retry-after: " + "1" + "0" * 30, OBSERVED) == (None, "")
+    assert reset.header_hint("retry-after: -5", OBSERVED) == (None, "")
+    assert reset.header_hint("retry-after: 0", OBSERVED) == (OBSERVED, "header")
+    assert reset.header_hint("retry-after: soon", OBSERVED) == (None, "")
+    assert reset.header_hint(
+        "retry-after: Sun, 13 Dec 9999 13:00:00 GMT", OBSERVED
+    ) == (None, "")
+    assert probe.reset_from_headers_with_basis({"retry-after": "1" + "0" * 30}, OBSERVED) == (
+        None,
+        probe.BASIS_UNKNOWN,
+    )
+    assert probe.reset_from_headers_with_basis({"retry-after": "-5"}, OBSERVED) == (
+        None,
+        probe.BASIS_UNKNOWN,
+    )
+    assert probe.reset_from_headers_with_basis({"retry-after": "soon"}, OBSERVED) == (
+        None,
+        probe.BASIS_UNKNOWN,
+    )
+    assert probe.reset_from_headers_with_basis({"retry-after": "0"}, OBSERVED) == (
+        OBSERVED,
+        probe.BASIS_RETRY_AFTER,
+    )
+
+
+def test_header_hint_never_raises_for_any_magnitude():
+    import factory_quota_probe as probe
+
+    for exponent in range(0, 41):
+        huge = "1" + "0" * exponent
+        reset.header_hint(f"retry-after: {huge}", OBSERVED)
+        reset.header_hint(f"retry_after_ms={huge}", OBSERVED)
+        reset.header_hint(f"x-ratelimit-reset={huge}", OBSERVED)
+    for value in ("", "soon", "-", "nan", "inf", "1e999", "9" * 400, "-1", "0"):
+        probe.reset_from_headers_with_basis({"retry-after": value}, OBSERVED)
+        probe.reset_from_headers_with_basis({"x-ratelimit-reset": value}, OBSERVED)
+        reset.from_text("opencode-free", "provider_quota", f"retry-after: {value}", OBSERVED)
