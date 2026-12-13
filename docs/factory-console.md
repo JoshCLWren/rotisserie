@@ -207,6 +207,8 @@ baste --help
 
 Upgrade with `uv tool upgrade rotisserie`.
 
+### Is this build made from current main?
+
 An install with a local checkout records where it came from at build time.
 `baste --version` prints the package version and one provenance line: the
 source revision, its branch, whether the checkout was dirty, and the build's
@@ -214,8 +216,18 @@ age. `baste doctor` adds an `install provenance` row that warns when the
 source checkout's `origin/main` has moved past that revision, or when the
 checkout had uncommitted changes at build. When the build came from a wheel
 with no checkout on this machine, the row says staleness is unknown instead of
-guessing. Reinstall after updating the checkout; merged fixes are invisible
-until then.
+guessing.
+
+A stale build reproduces behaviour main already fixed — a hang, a refused
+argument, a failed `--version` — and that is a stale console, not factory
+state. Check provenance before trusting a surprising result, then refresh:
+
+```bash
+git -C <rotisserie> checkout main && git -C <rotisserie> pull --ff-only
+uv tool install --reinstall --offline <rotisserie>
+```
+
+Leave the shared checkout clean on `main` and run lanes in its worktrees.
 
 ## Starting work
 
@@ -1128,7 +1140,10 @@ the merge finished it. Both control rooms show the same rows.
 ## Is the factory itself healthy?
 
 `baste doctor` runs the checks behind problems that were first
-found by hand. It exits 4 when any check fails.
+found by hand. It exits 4 when any check fails. A check that fails with a
+traceback, hangs, or rejects an argument the docs print is usually a stale
+install rather than factory state — see
+[Is this build made from current main?](#is-this-build-made-from-current-main).
 
 | Check | Fails when |
 |---|---|
