@@ -170,6 +170,7 @@
 .github/scripts/factory_libsql.py
 .github/scripts/factory_turso_backoff.py
 .github/scripts/factory_turso_backup.py
+.github/scripts/factory_turso_claims.py
 .github/scripts/factory_turso_core.py
 .github/scripts/factory_turso_cursors.py
 .github/scripts/factory_turso_events.py
