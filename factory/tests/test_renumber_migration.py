@@ -128,6 +128,23 @@ def test_next_free_reads_a_baste_migrations_document(tmp_path: Path) -> None:
     assert code == 0 and data["to_version"] == 13
 
 
+def test_verification_failure_rolls_back_rename_and_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = make_repo(tmp_path)
+
+    def boom(_plan: object) -> list[int]:
+        raise RuntimeError("verification failed: boom")
+
+    monkeypatch.setattr(renumber, "_verify", boom)
+    code, data = run(root, f"{DIRECTORY}/V9__worker.sql", "--to", "10", "--execute", "--json")
+    assert code == 4
+    assert "rolled back" in data["error"]
+    assert (root / DIRECTORY / "V9__worker.sql").is_file()
+    assert not (root / DIRECTORY / "V10__worker.sql").exists()
+    assert "V9__worker.sql" in (root / "src" / "lib.rs").read_text(encoding="utf-8")
+
+
 def test_refuses_to_overwrite_an_existing_version(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     code, data = run(root, f"{DIRECTORY}/V9__worker.sql", "--to", "2", "--execute", "--json")

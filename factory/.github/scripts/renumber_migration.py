@@ -363,15 +363,12 @@ def apply_plan(plan: Plan, *, run_fixture: bool = True) -> None:
         for path, text in sorted(plan.contents.items()):
             path.write_text(text, encoding="utf-8")
             written.append(path)
-    except OSError:
+        _verify(plan)
+    except (OSError, RuntimeError, Refusal) as exc:
         for path in written:
             path.write_text(backups[path], encoding="utf-8")
         plan.new_path.rename(plan.old_path)
-        raise
-    try:
-        _verify(plan)
-    except Refusal as exc:
-        raise RuntimeError(str(exc)) from None
+        raise RuntimeError(f"{exc}; rename and reference updates rolled back") from None
     if run_fixture and plan.fixture_command:
         argv = shlex.split(plan.fixture_command)
         if not argv:

@@ -133,6 +133,7 @@ def test_lane_instruction_is_read_only_only_for_review(tmp_path: Path) -> None:
     # The one shared edit-lane instruction tells workers to allocate the
     # migration version up front instead of colliding and parking later.
     assert "baste migrations" in repair
+    assert "allocation scheme" in repair
     assert "baste migrations" not in review
 
 

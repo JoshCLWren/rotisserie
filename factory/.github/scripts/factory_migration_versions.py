@@ -59,8 +59,9 @@ def conflicts(
         existing = base.get(family.name, {})
         top = max(existing, default=0)
         hint = (
-            " (run `baste migrations` first, then renumber with "
-            "`.github/scripts/renumber_migration.py --execute`)"
+            " (run `baste migrations` first, then dry-run "
+            f"`.github/scripts/renumber_migration.py {change.path} --to {top + 1}` "
+            "and re-run it with `--execute`)"
         )
         if change.version in existing and existing[change.version] != change.path:
             reasons.append(

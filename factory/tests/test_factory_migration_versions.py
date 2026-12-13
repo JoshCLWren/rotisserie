@@ -84,6 +84,7 @@ def test_two_concurrent_v9_prs_pass_first_and_send_the_second_to_repair(declare)
     assert "renumber it to 10" in second["reason"]
     assert "baste migrations" in second["reason"]
     assert "renumber_migration.py" in second["reason"]
+    assert "--to 10" in second["reason"] and "--execute" in second["reason"]
 
 
 def test_distinct_new_versions_pass(declare) -> None:

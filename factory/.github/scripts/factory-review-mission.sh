@@ -19,7 +19,7 @@ factory_lane_instruction() {
   if factory_review_lane "${1:-}"; then
     printf '%s' 'This is the independent semantic review lane: it is read-only. Do not edit repository files, run builds or tests, commit, push, or change any factory label. Inspect the exact head read-only and produce only the review records and terminal marker described below.'
   else
-    printf '%s' 'Edit only the assigned target, run focused validation, and use GitHub for review context. Before adding a migration, run baste migrations; use a unique version for the family (timestamp-based where it allows) instead of taking the next sequential number, and a later number than any migration yours depends on.'
+    printf '%s' 'Edit only the assigned target, run focused validation, and use GitHub for review context. Before adding a migration, run baste migrations and follow the family'\''s allocation scheme: the next free version it shows for sequential families, or a fresh unique timestamp number where the family allows it — and a later number than any migration yours depends on.'
   fi
 }
 
