@@ -229,8 +229,9 @@ dispatch.
 After a quota or throttle failover the worker writes one trusted marker:
 `FACTORY_QUOTA_RESET: source= model= outcome= kind= reset_at= reset_source=`.
 `reset_source` is `text` (the refusal named the wait), `header` (Retry-After or
-X-RateLimit-Reset from the probe), `key_endpoint` (OpenRouter key endpoint) or
-`policy` (the default above). Parsed resets are clamped between now and a
+X-RateLimit-Reset from the probe or a relayed plugin line), `key_endpoint`
+(OpenRouter key endpoint), `policy` (the default above) or `unknown` (a free
+lane with no published allowance and no duration: no cooldown is invented). Parsed resets are clamped between now and a
 ceiling per kind: 1 hour for a throttle, 2 days for a daily quota, 7 days for an
 empty balance, 32 days for a monthly quota. Only provider refusal lines of the
 OpenCode log count as text evidence (JSON error events, or lines that start as
@@ -241,10 +242,36 @@ worker shell and never from the model. It prints only parsed numbers. A 401 or
 403 is a blocked probe and never a reset signal. OpenCode sends per-session
 `x-opencode-*` headers and its own User-Agent to every provider; they carry no
 credential and the probe does not copy them. It does copy the registry headers
-and the HTTP-Referer and X-Title that OpenCode adds for NVIDIA. The OpenCode Zen
-and Go lane (`opencode-free`), `kilo-auto` and `omniroute-free` are never probed
-and use the policy default. `export-backoffs` shows each provider's probe
-method (`key_endpoint`, `inference` or `none`).
+and the HTTP-Referer and X-Title that OpenCode adds for NVIDIA. The automatic
+worker probe never probes the OpenCode Zen and Go lane (`opencode-free`),
+`kilo-auto` and `omniroute-free`; they use the policy default. `export-backoffs`
+shows each provider's probe method (`key_endpoint`, `inference` or `none`).
+
+### Asking when a model is usable on demand
+
+Free-tier allowances are not published upstream, so the only authoritative
+answer is a 429 carrying `Retry-After` (seconds or an HTTP date) or
+`X-RateLimit-Reset`. Two paths use the same `factory_quota_probe.probe_once`
+function:
+
+- Run the adopter's **Factory Model Availability** workflow with `models`
+  (`provider/model` ids, comma separated) and/or `providers`. With neither, it
+  probes the configured free-promo boosts. It uses the masked Actions secrets,
+  one request per model, and uploads `factory-model-availability` JSON.
+- Run `baste models availability PROVIDER/MODEL ...` locally. It reads a local
+  key such as `~/.config/opencode/go-key`; `--via github` runs the workflow
+  instead.
+
+The table columns are **model | source | status | available_after | basis**.
+`available_after` is the exact stored boundary. `basis` is `retry-after`,
+`x-ratelimit-reset`, `available` (a 200), `blocked` (401/403), `unknown` (a 429
+with no duration), or an HTTP/transport reason. A timed answer is written to
+the existing `factory_model_health` cooldown with a capacity cause, whose
+stored end wins; a 429 without a duration writes health `unknown`, the basis
+suffix in `last_outcome`, and no cooldown. `unknown` is a legitimate answer:
+never read it as "available now". `baste models PROVIDER` publishes the same
+boundary in its Available column, and `baste backoffs` prints it relative to
+now and in local time.
 
 ### Dispatch eligibility
 

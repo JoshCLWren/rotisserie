@@ -78,6 +78,7 @@ include = [
   "/factory/.github/scripts/factory_memory.py",
   "/factory/.github/scripts/factory_model_attempt_events.py",
   "/factory/.github/scripts/factory_model_boost.py",
+  "/factory/.github/scripts/factory_model_availability.py",
   "/factory/.github/scripts/factory_model_redline.py",
   "/factory/.github/scripts/factory_redline_cooldown.py",
   "/factory/.github/scripts/factory_redline_project.py",
@@ -121,6 +122,7 @@ include = [
   "/factory/.github/scripts/factory_state_operations_slots.py",
   "/factory/.github/scripts/factory_track_record_cooldown.py",
   "/factory/.github/scripts/factory_turso_backoff.py",
+  "/factory/.github/scripts/factory_turso_availability.py",
   "/factory/.github/scripts/factory_turso_core.py",
   "/factory/.github/scripts/factory_turso_cursors.py",
   "/factory/.github/scripts/factory_turso_events.py",
@@ -210,6 +212,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_memory.py" = "rotisserie/factory_console/factory_runtime/factory_memory.py"
 "factory/.github/scripts/factory_model_attempt_events.py" = "rotisserie/factory_console/factory_runtime/factory_model_attempt_events.py"
 "factory/.github/scripts/factory_model_boost.py" = "rotisserie/factory_console/factory_runtime/factory_model_boost.py"
+"factory/.github/scripts/factory_model_availability.py" = "rotisserie/factory_console/factory_runtime/factory_model_availability.py"
 "factory/.github/scripts/factory_model_redline.py" = "rotisserie/factory_console/factory_runtime/factory_model_redline.py"
 "factory/.github/scripts/factory_redline_cooldown.py" = "rotisserie/factory_console/factory_runtime/factory_redline_cooldown.py"
 "factory/.github/scripts/factory_redline_project.py" = "rotisserie/factory_console/factory_runtime/factory_redline_project.py"
@@ -253,6 +256,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_state_operations_slots.py" = "rotisserie/factory_console/factory_runtime/factory_state_operations_slots.py"
 "factory/.github/scripts/factory_track_record_cooldown.py" = "rotisserie/factory_console/factory_runtime/factory_track_record_cooldown.py"
 "factory/.github/scripts/factory_turso_backoff.py" = "rotisserie/factory_console/factory_runtime/factory_turso_backoff.py"
+"factory/.github/scripts/factory_turso_availability.py" = "rotisserie/factory_console/factory_runtime/factory_turso_availability.py"
 "factory/.github/scripts/factory_turso_core.py" = "rotisserie/factory_console/factory_runtime/factory_turso_core.py"
 "factory/.github/scripts/factory_turso_cursors.py" = "rotisserie/factory_console/factory_runtime/factory_turso_cursors.py"
 "factory/.github/scripts/factory_turso_events.py" = "rotisserie/factory_console/factory_runtime/factory_turso_events.py"

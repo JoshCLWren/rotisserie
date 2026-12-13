@@ -159,6 +159,8 @@ def capacity_statements(
         prefix = PROVIDER_PREFIX if where == "account" else POOL_PREFIX
         kind = "provider" if where == "account" else "pool"
         detail = {"kind": reset.kind, "scope": where, "reset_source": reset.reset_source}
+        if hint and hint.get("basis"):
+            detail["basis"] = hint["basis"]
         statements.append(
             (
                 "INSERT INTO factory_backoff (backoff_key, repo, kind, source, model, outcome,"
@@ -221,6 +223,106 @@ def capacity_statements(
         )
     )
     return statements
+
+
+def record_availability(
+    repo: str, answers: list[dict[str, Any]], observed: datetime | None = None
+) -> dict[str, int]:
+    """Persist on-demand answers through the existing health/cooldown rows.
+
+    A timed refusal uses ``capacity_statements``: a capacity cause keeps the
+    stored end (``factory_health_cooldown``), so a free-tier daily reset that is
+    hours or most of a day away is not shortened. A refusal without a duration
+    writes health ``unknown`` with the basis in ``last_outcome`` and no
+    cooldown, so nothing gates on an invented time.
+    """
+    import factory_turso_core as core
+
+    if not core.REPO_RE.fullmatch(repo):
+        raise ValueError("invalid repository")
+    at = observed or datetime.now(UTC)
+    db = core.store()
+    rows = db.read(
+        "SELECT coalesce((SELECT max(last_run_id) FROM factory_model_health WHERE repo = :repo), 0)"
+        " AS health_run, coalesce((SELECT max(run_id) FROM factory_backoff WHERE repo = :repo), 0)"
+        " AS backoff_run",
+        {"repo": repo},
+    )
+    run_id = max(int(rows[0]["health_run"] or 0), int(rows[0]["backoff_run"] or 0)) + 1
+    statements: list[tuple[str, dict[str, Any]]] = []
+    timed = unknown = available = 0
+    for answer in answers:
+        source = str(answer.get("source") or "")
+        model = str(answer.get("model") or "")
+        status = str(answer.get("status") or "unknown")
+        basis = str(answer.get("basis") or "unknown")
+        kind = str(answer.get("kind") or "")
+        until_raw = answer.get("available_after")
+        until = datetime.fromisoformat(str(until_raw)) if until_raw else None
+        if not source or not model or not core.REPO_RE.fullmatch(repo):
+            continue
+        outcome = "provider_throttle" if kind == "throttle" else "provider_quota"
+        if status == "limited" and until is not None and kind:
+            hint = {
+                "kind": kind,
+                "reset_at": int(until.timestamp()),
+                "reset_source": "header",
+                "basis": basis,
+            }
+            statements += capacity_statements(
+                repo, source, model, outcome, "model", hint, at, run_id, ("1", {})
+            )
+            timed += 1
+        elif status == "available":
+            statements.append(
+                (
+                    "UPDATE factory_model_health SET status = 'healthy', last_outcome = 'success',"
+                    " cooldown_until = NULL, updated_at = unixepoch(), last_run_id = :run_id"
+                    " WHERE repo = :repo AND source = :source AND model = :model"
+                    " AND last_run_id <= :run_id AND status != 'retired'"
+                    " AND (last_outcome IN ('provider_quota', 'provider_throttle')"
+                    " OR substr(last_outcome, 1, 14) = 'provider_quota'"
+                    " OR substr(last_outcome, 1, 17) = 'provider_throttle')",
+                    {
+                        "repo": repo,
+                        "source": source,
+                        "model": model,
+                        "run_id": run_id,
+                    },
+                )
+            )
+            available += 1
+        else:
+            statements.append(
+                (
+                    "INSERT INTO factory_model_health (repo, source, model, status, last_outcome,"
+                    " cooldown_until, last_run_id, updated_at)"
+                    " SELECT :repo, :source, :model, 'unknown', :outcome, NULL, :run_id,"
+                    " unixepoch() WHERE 1"
+                    " ON CONFLICT(repo, source, model) DO UPDATE SET status = 'unknown',"
+                    " last_outcome = excluded.last_outcome, cooldown_until = NULL,"
+                    " updated_at = unixepoch(), last_run_id = excluded.last_run_id"
+                    " WHERE factory_model_health.last_run_id <= excluded.last_run_id"
+                    " AND factory_model_health.status != 'retired'"
+                    " AND coalesce(factory_model_health.cooldown_until, 0) <= unixepoch()",
+                    {
+                        "repo": repo,
+                        "source": source,
+                        "model": model,
+                        "outcome": f"{outcome}:{basis}"[:80],
+                        "run_id": run_id,
+                    },
+                )
+            )
+            unknown += 1
+    if statements:
+        db.batch(statements)
+    return {
+        "timed": timed,
+        "available": available,
+        "unknown": unknown,
+        "rows": len(answers),
+    }
 
 
 def active_capacity_cooldowns(db: Any, repo: str) -> dict[str, dict[str, dict[str, Any]]]:

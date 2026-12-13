@@ -40,6 +40,7 @@ RUNTIME_MODULES = (
     "factory_issue_intake_guard",
     "factory_model_boost",
     "factory_model_redline",
+    "factory_model_availability",
     "factory_redline_cooldown",
     "factory_redline_project",
 )
@@ -103,6 +104,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_state_operations_slots",
     "factory_track_record_cooldown",
     "factory_turso_backoff",
+    "factory_turso_availability",
     "factory_turso_core",
     "factory_turso_cursors",
     "factory_turso_events",

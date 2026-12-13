@@ -111,6 +111,7 @@ MODELS_HELP = """\
 List a provider's models, or turn one model off or on for the whole fleet.
 
   baste models opencode-go
+  baste models availability opencode-go/subq-savant-1.4-free
   baste models orcarouter --billing factory-fleet-catalogs.json
   baste models disable opencode-go opencode-go/hy4-flash-free --reason "loops"
   baste models enable opencode-go opencode-go/hy4-flash-free
@@ -132,6 +133,13 @@ not prove that a worker ran the model.
 the rule a worker uses to stop trying paid models after an out-of-credits
 refusal. Give it a saved provider catalog or worker fleet snapshot when the
 provider has no public catalog.
+
+availability asks the provider once per named model and shows the stored
+boundary (relative and local time) plus its basis: retry-after,
+x-ratelimit-reset, or unknown. Free-tier allowances are undocumented upstream,
+so unknown is a legitimate answer and no duration is invented. Use --via
+github to run the adopter's workflow with its masked Actions secrets; the
+direct path reads a local key such as ~/.config/opencode/go-key.
 """
 VIA_HELP = (
     "direct: use this machine's claim store connection (default); github: run the "

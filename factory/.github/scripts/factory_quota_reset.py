@@ -15,8 +15,9 @@ ends when the capacity returns:
 
 A hint from the provider (refusal text, a Retry-After or X-RateLimit-Reset
 header, or the OpenRouter key endpoint) wins over the policy default, clamped
-to [now, now + a per-kind ceiling]. An oversized request (input larger than a
-per-minute token limit) is not a quota and sets no cooldown.
+to [now, now + a per-kind ceiling]. A free lane with no published allowance and
+no duration is ``unknown`` and gets no cooldown. An oversized request (input
+larger than a per-minute token limit) is not a quota and sets no cooldown.
 The reset_source describes the reset period, not whether the refusal class
 was attested: fallback means the bounded default period was used.
 """
@@ -28,6 +29,7 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -42,7 +44,7 @@ DAILY, MONTHLY, NEEDS_CREDITS, THROTTLE, OVERSIZE = (
 )
 KINDS = frozenset({DAILY, MONTHLY, NEEDS_CREDITS, THROTTLE, OVERSIZE})
 CAPACITY_OUTCOMES = frozenset({"provider_quota", "provider_throttle"})
-RESET_SOURCES = frozenset({"text", "header", "key_endpoint", "policy", "fallback"})
+RESET_SOURCES = frozenset({"text", "header", "key_endpoint", "policy", "fallback", "unknown"})
 THROTTLE_DEFAULT_SECONDS = 300
 THROTTLE_MAX_SECONDS = 3600
 NEEDS_CREDITS_SECONDS = 24 * 3600
@@ -113,11 +115,29 @@ OVERSIZE_RE = re.compile(
     r"per minute \((?:ITPM|TPM)\): Limit (\d+), (?:Used \d+, )?Requested (\d+)",
     re.I,
 )
-DAILY_RE = re.compile(r"per[ -]day|\(RPD\)|free-models-per-day|daily (?:usage )?(?:limit|quota)", re.I)
+DAILY_RE = re.compile(
+    r"per[ -]day|\(RPD\)|free-models-per-day|(?:daily|free) (?:usage )?(?:limit|quota)|"
+    r"FreeUsageLimitError",
+    re.I,
+)
 MONTHLY_RE = re.compile(r"monthly (?:usage )?limit|per month", re.I)
 WAIT_RE = re.compile(
     r"(?:try again|retry) in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:(\d+(?:\.\d+)?)s)?",
     re.I,
+)
+# A refusal may relay the provider's own Retry-After. The OpenCode audit plugin
+# prints retry_after_ms; JSON error events may carry a retry-after header.
+RETRY_AFTER_MS_RE = re.compile(
+    r"retry[-_ ]?after[-_ ]?ms[\"']?\s*[:=]\s*[\"']?(\d+(?:\.\d+)?)", re.I
+)
+RETRY_AFTER_RE = re.compile(
+    r"retry[-_ ]?after(?![-_ ]?ms)[\"']?\s*[:=]\s*[\"']?(-?\d+(?:\.\d+)?)", re.I
+)
+RETRY_AFTER_DATE_RE = re.compile(
+    r"retry[-_ ]?after[\"']?\s*[:=]\s*[\"']?([A-Z][a-z]{2},[^\n\"',}]{10,60})", re.I
+)
+RATE_LIMIT_RESET_RE = re.compile(
+    r"x[-_]?ratelimit[-_]?reset[\"']?\s*[:=]\s*[\"']?(\d+(?:\.\d+)?)", re.I
 )
 
 
@@ -175,6 +195,48 @@ def wait_seconds(text: str) -> float | None:
     return None
 
 
+def _sane_reset(observed: datetime, until: datetime) -> datetime | None:
+    """A provider time inside the factory's bound; anything else is not evidence."""
+    seconds = (until - observed).total_seconds()
+    if not 0 <= seconds <= MAX_RESET_SECONDS:
+        return None
+    return until
+
+
+def header_hint(text: str, observed: datetime) -> tuple[datetime | None, str]:
+    """The provider time a refusal line relays, or no evidence.
+
+    Accepts the OpenCode audit plugin's ``retry_after_ms``, a header-style
+    ``retry-after`` (seconds or HTTP date), and ``x-ratelimit-reset`` (epoch
+    milliseconds, epoch seconds or a delta). A negative or absurd value is not
+    evidence: the caller stores ``unknown`` rather than guessing a duration.
+    """
+    if match := RETRY_AFTER_MS_RE.search(text):
+        return _sane_reset(observed, observed + timedelta(seconds=float(match.group(1)) / 1000)), (
+            "header"
+        )
+    if match := RETRY_AFTER_RE.search(text):
+        seconds = float(match.group(1))
+        until = observed + timedelta(seconds=seconds)
+        return _sane_reset(observed, until), "header"
+    if match := RETRY_AFTER_DATE_RE.search(text):
+        try:
+            until = parsedate_to_datetime(match.group(1).strip()).astimezone(UTC)
+        except (TypeError, ValueError):
+            return None, ""
+        return _sane_reset(observed, until), "header"
+    if match := RATE_LIMIT_RESET_RE.search(text):
+        number = float(match.group(1))
+        if number > 1e12:
+            until = datetime.fromtimestamp(number / 1000, UTC)
+        elif number > 1e9:
+            until = datetime.fromtimestamp(number, UTC)
+        else:
+            until = observed + timedelta(seconds=number)
+        return _sane_reset(observed, until), "header"
+    return None, ""
+
+
 def refusal_kind(outcome: str, text: str) -> str:
     """Which capacity the refusal text says ran out."""
     oversize = OVERSIZE_RE.search(text)
@@ -202,14 +264,38 @@ class Reset:
         return f"kind={self.kind} reset_at={epoch} reset_source={self.reset_source}"
 
 
+UNDOCUMENTED_SOURCES = frozenset({"opencode-free"})
+"""Free lanes whose allowance is not published, so a refusal without a duration is unknown."""
+
+
+def kind_for_hint(source: str, kind: str, seconds: float) -> str:
+    """The period whose ceiling can hold the provider's own duration.
+
+    A duration longer than a throttle's ceiling cannot be a throttle recheck.
+    It uses the source's published period when that is daily or monthly; the
+    duration itself still comes only from the provider.
+    """
+    if kind == THROTTLE and seconds > THROTTLE_MAX_SECONDS:
+        return MONTHLY if policy(source).period == MONTHLY else DAILY
+    return kind
+
+
 def from_text(source: str, outcome: str, text: str, observed: datetime) -> Reset:
-    """The cooldown a refusal's own text supports, else the policy default."""
+    """The cooldown a refusal's own text or relayed headers support."""
     kind = refusal_kind(outcome, text) or THROTTLE
     if kind == OVERSIZE:
         return Reset(OVERSIZE, None, "text")
+    hinted, _basis = header_hint(text, observed)
+    if hinted is not None and kind in {THROTTLE, DAILY, MONTHLY}:
+        seconds = (hinted - observed).total_seconds()
+        kind = kind_for_hint(source, kind, seconds)
+        return Reset(kind, clamp(observed, hinted, kind), "header")
     wait = wait_seconds(text)
     if wait is not None and kind in {THROTTLE, DAILY}:
         return Reset(kind, clamp(observed, observed + timedelta(seconds=wait), kind), "text")
+    if source in UNDOCUMENTED_SOURCES and kind in {THROTTLE, DAILY}:
+        # The refusal proves capacity is gone; it does not prove when it returns.
+        return Reset(kind, None, "unknown")
     reset_source = "fallback" if kind == THROTTLE else "policy"
     return Reset(kind, policy_reset(source, kind, observed), reset_source)
 
@@ -222,6 +308,8 @@ def resolve(source: str, outcome: str, hint: dict[str, object] | None, observed:
         epoch = hint.get("reset_at")
         if kind == OVERSIZE:
             return Reset(OVERSIZE, None, reset_source)
+        if reset_source == "unknown" and kind in KINDS:
+            return Reset(kind, None, "unknown")
         if kind in KINDS and isinstance(epoch, int) and epoch > 0:
             until = datetime.fromtimestamp(epoch, UTC)
             return Reset(kind, clamp(observed, until, kind), reset_source)

@@ -38,6 +38,8 @@ from factory_state_operations_reliability import (  # noqa: F401
     RELIABILITY_WINDOWS,
     summarize_reliability,
 )
+from factory_turso_availability import export_model_availability  # noqa: F401
+from factory_turso_backoff import record_availability  # noqa: F401
 from factory_turso_core import HEAD_RE, REPO_RE, enabled, required  # noqa: F401
 from factory_turso_exports import (  # noqa: F401
     export_backoffs,
@@ -52,9 +54,9 @@ from factory_turso_exports import (  # noqa: F401
 from factory_turso_model_reset import reset_one_model  # noqa: F401
 from factory_turso_operations import (  # noqa: F401
     cooling_prs,
-    holds,
     daily_usage,
     filter_workers,
+    holds,
     ingest_check,
     rank_workers,
     record_runtime,
@@ -70,6 +72,8 @@ COMMANDS = (
     "stats",
     "ingest-check",
     "export-model-exclusions",
+    "export-model-availability",
+    "record-model-availability",
     "export-candidate-health",
     "export-fleet-failover-sources",
     "reset-model-health",
@@ -181,6 +185,15 @@ def main() -> int:
             print(_compact(export_model_exclusions(args.repo, args.worker, args.requested_model)))
     elif args.command == "export-reliability":
         print(_compact(export_reliability(args.repo)))
+    elif args.command == "export-model-availability":
+        print(_compact(export_model_availability(args.repo)))
+    elif args.command == "record-model-availability":
+        if args.file is None:
+            parser.error("--file required")
+        found = json.loads(args.file.read_text(encoding="utf-8"))
+        if not isinstance(found, list) or not all(isinstance(item, dict) for item in found):
+            parser.error("--file must hold a JSON array of availability objects")
+        print(_compact(record_availability(args.repo, found)))
     elif args.command == "export-candidate-health":
         print(_compact(export_candidate_health(args.repo)))
     elif args.command == "filter":
