@@ -62,6 +62,12 @@ def test_bulk_issue_scan_requests_no_body(controller, inventory, monkeypatch):
          "createdAt": "2026-01-02T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z"},
         {"number": 13, "title": "blocked", "labels": [{"name": "factory"}, {"name": "factory:blocked"}],
          "createdAt": "2026-01-03T00:00:00Z", "updatedAt": "2026-01-03T00:00:00Z"},
+        {"number": 14, "title": "owned", "labels": [{"name": "factory:7"}, {"name": "factory:review"}],
+         "createdAt": "2026-01-04T00:00:00Z", "updatedAt": "2026-01-04T00:00:00Z"},
+        {"number": 15, "title": "staged", "labels": [{"name": "factory:unowned"}, {"name": "factory:building"}],
+         "createdAt": "2026-01-05T00:00:00Z", "updatedAt": "2026-01-05T00:00:00Z"},
+        {"number": 16, "title": "in progress", "labels": [{"name": "factory:unowned"}, {"name": "ralph-status:in-progress"}],
+         "createdAt": "2026-01-06T00:00:00Z", "updatedAt": "2026-01-06T00:00:00Z"},
     ]
 
     def gh(args):
@@ -77,8 +83,69 @@ def test_bulk_issue_scan_requests_no_body(controller, inventory, monkeypatch):
     fields = calls[0][calls[0].index("--json") + 1]
     assert fields == "number,title,labels,createdAt,updatedAt"
     assert "body" not in fields.split(",")
-    # Only the row a decision can reach is detailed; terminal rows are never fetched.
-    assert hydrated == [[11]]
+    # Every row a controller consumer can read a body for is detailed; terminal rows are not.
+    # `factory:blocked` without an owner is skipped by label rule before any repair
+    # write (and its stored dependency links are kept as unknown), so it is not read.
+    assert hydrated == [[11, 14, 15, 16]]
+
+
+def test_a_manual_only_repair_guard_still_sees_the_body(controller, monkeypatch):
+    """Owned/staged rows keep their manual-only hold, so no repair writes to them."""
+    writes: list[tuple] = []
+    monkeypatch.setattr(controller, "replace_factory_labels",
+                        lambda *args, **kwargs: writes.append(args) or True)
+    held = {"number": 41, "body": "<!-- factory-execution:manual-only -->",
+            "labels": [{"name": "factory:unowned"}, {"name": "factory:building"}]}
+    ordinary = {"number": 42, "body": "Ordinary work.",
+                "labels": [{"name": "factory:unowned"}, {"name": "factory:building"}]}
+
+    repaired = controller.reconcile_contradictory_labels([held, ordinary], [])
+
+    assert repaired == [42]
+    assert [call[0] for call in writes] == [42]
+
+
+def test_split_checks_still_fire_on_the_hydrated_candidate(controller, inventory, monkeypatch):
+    """The size check reads a real body, so an oversized candidate is still asked."""
+    row = {"number": 51, "title": "huge",
+           "labels": [{"name": "factory:unowned"}],
+           "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+
+    def hydrate(repo, kind, rows, numbers, run=None):
+        rows[0]["body"] = "x" * 40_000
+        return 1
+
+    monkeypatch.setattr(controller, "gh_json", lambda args: [row])
+    monkeypatch.setattr(discovery, "hydrate", hydrate)
+
+    issue, = controller.list_issues()
+    reason = controller.factory_issue_intake_guard.split_reason(issue, limit=16_000)
+
+    assert reason is not None and "over the 16,000-character limit" in reason
+
+
+def test_a_blocked_issues_dependency_link_survives_the_body_free_pass(controller, inventory, monkeypatch):
+    """The reviewer's case: a blocked row is not hydrated, and its stored link is kept."""
+    row = {"number": 13, "title": "blocked",
+           "labels": [{"name": "factory"}, {"name": "factory:blocked"},
+                      {"name": "factory:unowned"}, {"name": "ralph-status:pending"}],
+           "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+    hydrated: list[int] = []
+    statements: list[object] = []
+    (factory_deps,) = [controller.factory_deps]
+    monkeypatch.setattr(factory_deps, "read_links", lambda repo: [factory_deps.Link(1, 13, "blocks", "body")])
+    monkeypatch.setattr(factory_deps, "_store", lambda: type(
+        "Store", (), {"batch": lambda self, rows: statements.extend(rows)})())
+    monkeypatch.setattr(controller, "gh_json", lambda args: [row])
+    monkeypatch.setattr(discovery, "hydrate", lambda repo, kind, rows, numbers, run=None: hydrated.extend(numbers) or 0)
+
+    rows = controller.list_issues()
+    reconciled = factory_deps.reconcile("o/r", rows)
+
+    # The repair skips a blocked row by label rule, so its body is never fetched.
+    assert hydrated == [] and "body" not in rows[0]
+    # And the store never treats a body-free row as "declares nothing".
+    assert reconciled["removed"] == 0 and statements == []
 
 
 def test_one_inventory_read_per_pass(controller, inventory, monkeypatch):

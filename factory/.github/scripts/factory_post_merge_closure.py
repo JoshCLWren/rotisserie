@@ -479,7 +479,7 @@ def main() -> int:
     if args.sweep:
         try:
             sweep_stranded_closures(dry_run=args.dry_run, emit=print)
-        except factory_gh_budget.GitHubBudgetExhausted as error:
+        except factory_gh_budget.GitHubBudgetRefused as error:
             # Each closure already printed as it landed; only the rest is missing.
             error.announce()
         return 0
@@ -495,4 +495,4 @@ def main() -> int:
 if __name__ == "__main__":
     with __import__("contextlib").suppress(ImportError):
         __import__("factory_crash").install()
-    sys.exit(main())
+    sys.exit(factory_gh_budget.degraded_cli(main))

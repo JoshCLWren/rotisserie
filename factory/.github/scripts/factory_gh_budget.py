@@ -141,6 +141,12 @@ def bulk_read(args: list[str]) -> bool:
         return True
     if group != "api":
         return False
+    # A method or a body makes it a write, and a write is never refused.
+    if any(
+        flag in args
+        for flag in ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
+    ):
+        return False
     joined = " ".join(args)
     return "--paginate" in args or any(
         suffix in joined for suffix in ("/comments", "/events", "/files")

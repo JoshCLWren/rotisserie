@@ -109,6 +109,15 @@ def test_guard_counts_the_calls_the_pass_makes():
     guard.check(["pr", "list"])  # exactly at the floor is still allowed
 
 
+def test_guard_never_refuses_a_write_that_touches_a_bulk_path():
+    """A comment POST lives under /comments but is a write, and writes are never refused."""
+    guard = budget.Guard(floor=450, quota=lambda: {"core": {"remaining": 1, "reset": RESET}})
+    guard.check(["api", "--method", "POST", "repos/o/r/issues/1/comments", "--input", "-"])
+    guard.check(["api", "-f", "body=x", "repos/o/r/issues/1/comments"])
+    with pytest.raises(budget.GitHubBudgetLow):
+        guard.check(["api", "repos/o/r/issues/1/comments"])
+
+
 def test_guard_allows_an_unknown_budget_and_honours_the_off_switch(monkeypatch):
     budget.Guard(floor=450, quota=lambda: None).check(["issue", "list"])
     monkeypatch.setenv(budget.GUARD_SETTING, "0")

@@ -304,17 +304,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--pr", type=int, action="append", default=[])
     parser.add_argument("--action", default="", help="the pull_request event action, if any")
     args = parser.parse_args(argv)
-    fetch = _fetch(args.repo)
-    numbers = list(args.pr)
-    if not numbers:
-        rows = fetch(f"issues?labels={LABEL}&state=all&sort=updated&per_page=50")
-        listed = [_obj(row) for row in rows] if isinstance(rows, list) else []
-        numbers = [int(row["number"]) for row in listed if row.get("pull_request")]
+    try:
+        fetch = _fetch(args.repo)
+        numbers = list(args.pr)
+        if not numbers:
+            rows = fetch(f"issues?labels={LABEL}&state=all&sort=updated&per_page=50")
+            listed = [_obj(row) for row in rows] if isinstance(rows, list) else []
+            numbers = [int(row["number"]) for row in listed if row.get("pull_request")]
+    except factory_gh_budget.GitHubBudgetRefused as error:
+        # The very first read was refused: one explicit state, not a crash.
+        error.announce()
+        print("self-review allowance: stopped before listing pull requests")
+        return 0
     status = 0
     for settled, pr in enumerate(numbers):
         try:
             print(f"PR #{pr}: {settle(args.repo, pr, fetch=fetch, action=args.action)}")
-        except factory_gh_budget.GitHubBudgetExhausted as error:
+        except factory_gh_budget.GitHubBudgetRefused as error:
             # Stop spending at once and keep the PRs already settled this pass.
             error.announce()
             print(f"self-review allowance: stopped after {settled} of {len(numbers)} pull requests")

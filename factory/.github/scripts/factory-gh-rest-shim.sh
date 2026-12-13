@@ -264,7 +264,7 @@ if [[ "$command_group" == issue && "$command_name" == list ]]; then
   fi
   # A caller that did not ask for the body does not pay for it in its output.
   with_body=false
-  [[ ",${json_fields}," == *",body,"* ]] && with_body=true
+  [[ ",${json_fields// /}," == *",body,"* ]] && with_body=true
   labels_json="$(printf '%s\n' "${labels[@]:-}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
   payload="$(jq -c --argjson labels "$labels_json" --argjson limit "$limit" \
       --argjson with_body "$with_body" '
@@ -312,7 +312,7 @@ if [[ "$command_group" == pr && "$command_name" == list ]]; then
     pages="[$(factory_api "repos/${repo}/pulls?state=${state}&sort=updated&direction=desc&per_page=100")]"
   fi
   with_body=false
-  [[ ",${json_fields}," == *",body,"* ]] && with_body=true
+  [[ ",${json_fields// /}," == *",body,"* ]] && with_body=true
   labels_json="$(printf '%s\n' "${labels[@]:-}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
   payload="$(jq -c --argjson labels "$labels_json" --argjson limit "$limit" --argjson merged "$merged_only" \
       --argjson with_body "$with_body" '

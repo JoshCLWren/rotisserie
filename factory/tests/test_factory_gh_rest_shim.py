@@ -369,6 +369,11 @@ def test_body_is_projected_only_when_the_caller_asked_for_it(tmp_path: Path) -> 
     )
     assert json.loads(with_body.stdout)[0]["body"] == "body"
 
+    spaced = _run(
+        tmp_path, "issue", "list", "--state", "open", "--limit", "100", "--json", "number, body"
+    )
+    assert json.loads(spaced.stdout)[0]["body"] == "body"
+
     pr_without = _run(tmp_path, "pr", "list", "--state", "open", "--limit", "100", "--json", "number")
     assert "body" not in json.loads(pr_without.stdout)[0]
 

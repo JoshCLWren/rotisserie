@@ -87,7 +87,8 @@ def update_labels(repo: str, kind: str, number: int, labels: list[dict[str, str]
     _write_snapshot(repo, kind, rows)
 
 
-BODY_BATCH = 50
+# One GraphQL request per 100 issues, the same unit as a REST page.
+BODY_BATCH = 100
 
 
 def _graphql_bodies(repo: str, numbers: list[int], run: Callable[..., Any] | None = None) -> dict[int, str]:
@@ -153,13 +154,46 @@ def decision_row(row: Mapping[str, Any]) -> bool:
     return issue_is_static_candidate(dict(row), set())
 
 
+def detail_row(row: Mapping[str, Any]) -> bool:
+    """Whether one pass reads this row's body, across every controller consumer.
+
+    Two consumer sets share the one batched read:
+
+    - the static candidate screen: assignment eligibility and dependency
+      ranking (``build_candidates``), and the size/marker split checks that
+      ``factory_issue_intake_guard.request_splits`` runs over the same rows;
+    - every row a repair or lease decision can touch: a factory owner, a
+      workflow stage label, or an in-progress status. Those paths check the
+      manual-only directive in the body before writing labels or paginating a
+      comment history (``reconcile_stale_leases`` at
+      ``factory-work-controller.py:977`` and ``reconcile_contradictory_labels``
+      at ``:837``), so a body they never read would silently drop that hold.
+
+    A row outside both sets is not decided on in this pass, so its body is not
+    fetched. ``factory_deps.reconcile`` treats such a row as unknown instead of
+    deleting the dependency links its body declared.
+    """
+    from factory_work_policy import BLOCKED_LABELS, STAGE_LABELS, labels_of, owner_of
+
+    labels = labels_of(dict(row))
+    # A blocked row with no owner is skipped by label rule before any write, and
+    # a blocked row with an owner is covered by the ownership test below.
+    writable_stage = bool((labels & STAGE_LABELS) - BLOCKED_LABELS)
+    return (
+        decision_row(row)
+        or writable_stage
+        or owner_of(labels) not in (None, 'factory:unowned')
+        or 'ralph-status:in-progress' in labels
+    )
+
+
 def issue_inventory(repo: str, fetch: Callable[[], list[dict[str, Any]]], *,
                     bodies: bool = True) -> list[dict[str, Any]]:
     """The bounded open-issue inventory, body-free until a decision needs bodies."""
     rows = discover(repo, 'issue', fetch, ISSUE_SCAN_LIMIT)
     if bodies:
         hydrate(repo, 'issue', rows,
-                [int(row['number']) for row in rows if decision_row(row)])
+                [int(row['number']) for row in rows if detail_row(row)])
     return rows
 
 

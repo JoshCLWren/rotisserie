@@ -69,6 +69,39 @@ def test_allowance_stops_at_the_refusal_and_keeps_earlier_work(monkeypatch, caps
     assert "retry after 2027-01-15T08:00:00Z" in captured.err
 
 
+def test_allowance_degrades_when_the_first_read_is_low_budget(monkeypatch, capsys):
+    """A low-budget refusal on the first read is a pass state, not a per-item error."""
+
+    def refuse(*args, **kwargs):
+        raise budget.GitHubBudgetLow("issues --limit 50", 10, 450, RESET)
+
+    monkeypatch.setattr(allowance, "_fetch", lambda repo: refuse)
+    assert allowance.main(["--repo", "o/r"]) == 0
+    captured = capsys.readouterr()
+    assert "stopped before listing pull requests" in captured.out
+    assert "budget low: skipped issues --limit 50" in captured.err
+    assert "retry after 2027-01-15T08:00:00Z" in captured.err
+
+
+def test_allowance_stops_the_loop_when_a_settle_read_is_low_budget(monkeypatch, capsys):
+    """A low-budget refusal inside the loop stops the sweep without exit 1."""
+    settled: list[int] = []
+
+    def settle(repo, pr, **kwargs):
+        if pr == 2:
+            raise budget.GitHubBudgetLow("api repos/o/r/issues/2/comments", 10, 450, RESET)
+        settled.append(pr)
+        return "announced"
+
+    monkeypatch.setattr(allowance, "settle", settle)
+    monkeypatch.setattr(allowance, "_fetch", lambda repo: lambda path: [])
+    assert allowance.main(["--repo", "o/r", "--pr", "1", "--pr", "2", "--pr", "3"]) == 0
+    assert settled == [1]
+    captured = capsys.readouterr()
+    assert "stopped after 1 of 3 pull requests" in captured.out
+    assert "budget low: skipped api repos/o/r/issues/2/comments" in captured.err
+
+
 def test_post_merge_sweep_emits_finished_closures_then_degrades(monkeypatch, capsys):
     """A refusal mid-sweep keeps the closure already applied, and prints it."""
     merged = [{"number": 70, "headRefName": "factory/3-7-x", "body": "Closes #7",
@@ -98,6 +131,22 @@ def test_post_merge_sweep_emits_finished_closures_then_degrades(monkeypatch, cap
     assert calls == [70, 71]
     assert "closed #7 via #70" in captured.out
     assert "retry after 2027-01-15T08:00:00Z" in captured.err
+
+
+def test_post_merge_sweep_degrades_when_the_first_listing_is_low_budget(monkeypatch, capsys):
+    """The sweep's first call is a bulk `pr list`; a low-budget refusal must not exit nonzero."""
+
+    def refuse(*args, **kwargs):
+        raise budget.GitHubBudgetLow("pr list --repo", 10, 450, RESET)
+
+    monkeypatch.setattr(closure.github, "_run_gh", refuse)
+    monkeypatch.setattr(closure.github, "_repo_slug", lambda: "o/r")
+    monkeypatch.setattr("sys.argv", ["factory_post_merge_closure.py", "--sweep"])
+    assert closure.main() == 0
+    captured = capsys.readouterr()
+    assert "budget low: skipped pr list --repo" in captured.err
+    assert "retry after 2027-01-15T08:00:00Z" in captured.err
+    assert "::warning title=GitHub budget::" in captured.err
 
 
 def test_every_sibling_transport_uses_the_shared_helper():
