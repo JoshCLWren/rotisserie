@@ -170,22 +170,26 @@ def test_worker_and_completion_dispatches_queue_per_lane() -> None:
     assert completion != _dispatch_group({"run_id": "111"}, mode="roster")
 
 
-def test_roster_completion_dispatches_share_the_single_slot_ingress() -> None:
-    """Duplicate completion signals coalesce at the dispatcher ingress.
+def test_roster_completion_signals_reach_the_entry_without_cancelling_a_pass() -> None:
+    """Duplicate completion signals reach the entry caller, not a shared ingress.
 
-    Roster dispatches carry no target/provider/measure, so every completion
-    signal -- whatever its source_run_id -- resolves to the same single-slot
-    ingress group with no cancellation of the running pass. This existing
-    coalescing is what the deleted bridge relied on downstream; the entry
-    signal now reaches it directly.
+    The deleted bridge handed completion signals to the dispatcher through one
+    `queue: single` ingress group. They now arrive per completion source, so a
+    burst of signals starts no bridge and cancels no running pass; the roster
+    chain restarts only when no completion source is already pending (pinned in
+    `test_factory_roster_successor_lock`). Nothing is cancelled into a race,
+    because the store claim batch is the only serialized admission decision.
     """
     workflow = _load_workflow("fixed-model-factory-dispatch.yml")
     ingress = workflow["concurrency"]
     group = str(ingress["group"])
     first = resolved_group(group, {"mode": "roster", "source_run_id": "111"})
     second = resolved_group(group, {"mode": "roster", "source_run_id": "222"})
-    scheduled = resolved_group(group, {})
-    assert first == second == scheduled == "fixed-model-factory-dispatch-ingress"
+    scheduled = resolved_group(group, {"mode": "roster"}, github={"run_id": "333"})
+    assert first == "factory-completion-111"
+    assert first != second
+    assert second != scheduled
+    assert scheduled == "factory-dispatch-run-333"
     assert ingress["queue"] == "single"
     assert ingress["cancel-in-progress"] is False
 
