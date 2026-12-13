@@ -23,6 +23,10 @@ class ProviderSpec:
     name: str
     additional_credentials: tuple[str, ...] = ()
     headers: tuple[tuple[str, str], ...] = ()
+    # Declarative delivery marker: proven semantic-review delivery. Flipping
+    # this only reorders targeted review dispatch; independence stays
+    # authoritative in candidate selection.
+    review_preferred: bool = False
 
 
 

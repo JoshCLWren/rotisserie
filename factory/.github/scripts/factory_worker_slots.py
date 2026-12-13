@@ -28,6 +28,14 @@ from factory_provider_registry import PROVIDERS
 # endpoints. They are not model identifiers or a list of permitted models.
 # ``omniroute-free`` is offered only while its explicit enable gate is on.
 NATIVE_SOURCES = ("opencode-free", "openrouter-free", "kilo-auto", "omniroute-free")
+# Declarative per-source delivery markers, next to the source list above.
+# A review-preferred source has proven semantic-review delivery and its
+# workers are tried first for review-stage targeted dispatch (ordering only;
+# the independence filter in candidate selection stays authoritative).
+# ``opencode-free`` is the privileged OpenCode Go/Zen lane: the factory's
+# operator-pinned manual model (``opencode-go/hy4-flash-free``) and first
+# catalog preference both draw from it (factory_opencode_go.py).
+REVIEW_PREFERRED_SOURCES = frozenset({"opencode-free"})
 IDENTITY_NAMESPACE = 1_000_000_000_000
 IDENTITY_MULTIPLIER = 100
 MAX_SLOTS_PER_SOURCE = 99
@@ -48,6 +56,14 @@ class WorkerSlot:
             "scheduler": self.scheduler,
             "display_name": f"{self.source} catalog slot {self.index + 1}",
         }
+
+
+def source_review_preferred(source: str) -> bool:
+    """Whether a source is marked proven for semantic-review delivery."""
+    spec = PROVIDERS.get(source)
+    if spec is not None:
+        return spec.review_preferred
+    return source in REVIEW_PREFERRED_SOURCES
 
 
 def sources() -> tuple[str, ...]:
