@@ -182,6 +182,7 @@ baste settings    # limits, worker counts and priority order
 baste why issue:N # why an issue is or is not being picked up
 baste unstick     # start the workers that clear the bottleneck
 baste outcomes    # did the requested work actually happen
+baste scorecard   # collisions and stalls as leading indicators, not delivery volume
 baste close pr:N --reason TEXT  # close work that should not be done
 baste checks pr:N # why its checks fail, in one line each
 baste review pr:N # whose approval counts: known self-review vs missing metadata
@@ -552,6 +553,38 @@ latest result, most-missed first. An item that missed twice or more with
 nothing done is marked "going in circles": another round on the same models
 is unlikely to help. `--limit N` reads more scheduler passes (default 40,
 newest first) for long windows.
+
+### Leading indicators: the scorecard
+
+```bash
+baste scorecard                 # the last 24 hours
+baste scorecard --since 7d      # a longer window
+baste scorecard --json          # one machine-readable document
+```
+
+The scorecard is a **leading-indicator scorecard, not a delivery report**.
+Success is collisions that never happened, so it tracks the signals that
+predict them, and every number names its window and its method. A metric it
+cannot read is `unknown`, never zero.
+
+| Metric | Window | Method |
+| --- | --- | --- |
+| Time to merge (median / p90) | `--since` | `created_at` to `merged_at` for every merged factory PR; nearest-rank p90; one listing of the 100 most recently updated closed PRs |
+| Oldest open PR | now | age and factory stage label of the oldest open factory PR from one oldest-first GraphQL read (REST fallback) |
+| Oldest open issue | now | age and factory stage label of the oldest open issue from one oldest-first GraphQL read (REST fallback) |
+| Re-merge rounds per PR (median / worst) | `--since` | merge commits (two or more parents, message starts `Merge `) on each sampled final head; a factory branch only merges its base; the newest 12 merged PRs are sampled and the worst row names its PR |
+| Approvals invalidated by a no-op sync | `--since` | trusted exact-head approval markers whose approved head is an ancestor and every later commit is a main-sync merge; a proxy, because a sync can still carry a fix from main |
+| Collision repairs per merged change | `--since` | entries onto `factory:merge-conflict` in each sampled PR's label timeline, per PR and in total; a proxy for routing into conflict repair, not proof it succeeded |
+| Dispatcher crashes (fingerprints / occurrences) | `--since` | the existing crash groups recounted over the window and grouped by fingerprint; dispatcher groups lead, other factory scripts stay in the total |
+| Quota exhaustion events | not instrumented | `unknown` until the rate-limit lane lands an explicit quota-exhaustion state; throttles are not counted as exhaustions |
+
+Reads are bounded: one closed-PR listing, one oldest-first read for open
+items, the already-published crash groups, and one batched GraphQL read for the
+newest 12 sampled PRs (commits, comments and label timeline). If GraphQL is
+unavailable, three REST reads per sampled PR replace it. When the REST quota
+left to this credential cannot pay for them, the depth sample shrinks and the
+output says so. `--compare` is not implemented: it would need a stored previous
+snapshot, and the console keeps no new persistence for it.
 
 ### What one worker run did
 
