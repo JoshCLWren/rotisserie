@@ -363,6 +363,9 @@ def add_parser(
         action="store_true",
         help="make the safe repairs it finds (e.g. re-run the stats publisher when stale)",
     )
+    health.add_argument(
+        "--preflight", action="store_true", help="the three fast trust checks for agents"
+    )
     _common(health)
 
     quota = commands.add_parser(

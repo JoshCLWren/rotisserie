@@ -16,6 +16,16 @@ such change must be called out here and in its release notes.
   row that warns when that revision is behind its source checkout's
   `origin/main` or when the checkout was dirty at build. A console reinstalled
   from a stale checkout no longer looks like a factory problem.
+- An editable `baste` install reports the live checkout instead of its frozen
+  build record: `--version` shows the current HEAD, branch and dirty state with
+  no misleading build age, and `doctor` compares that HEAD with `origin/main`.
+  Its hints tell editable users to pull (no reinstall) and wheel users to check
+  out main and reinstall.
+- `baste doctor --preflight` runs only the three fast trust checks an agent
+  needs before its first read: install provenance, the GitHub credential, and
+  store reachability. It makes one cheap authenticated GitHub call, never scans
+  or dispatches workflows, exits non-zero when the console cannot be trusted,
+  and warns without failing when no store is configured on this machine.
 - `baste cache-trim --config disk.toml [--apply]` trims shared `CARGO_TARGET_DIR`
   caches by age (issue #502): `incremental/` and `examples/` go, `deps/` artifacts
   idle for the `[disk]` `idle_hours` go, and a cache a running cargo or rustc uses,

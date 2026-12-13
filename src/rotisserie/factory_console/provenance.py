@@ -1,16 +1,23 @@
-"""Which source revision built this console, and how old that build is.
+"""Which source this console runs, and whether that source is current.
 
 The wheel build hook (``hatch_build.py``) writes ``build_provenance.json``
 beside this module: the git revision, branch, dirty state, build time and the
-source checkout a wheel came from. A source run has no such file and says so
-instead of guessing. Reading it is one small file read; no command runs git.
-Only ``baste doctor`` compares the recorded revision with the source
-checkout's current ``origin/main``, and it never fails the check.
+source checkout a wheel came from. Those values are frozen at build time, which
+is correct for a wheel. An editable install runs the checkout's code directly,
+so after ``git pull`` the code is current while that record is not. For
+editable installs this module reads the live checkout instead, using one
+bounded local git query; nothing here touches the network. A source run has no
+record and says so instead of guessing. Only ``baste doctor`` compares a
+recorded revision with the source checkout's current ``origin/main``; full
+doctor never fails the check, while ``--preflight`` treats an unknown or
+stale console as untrusted.
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
@@ -24,6 +31,26 @@ RECORD = "build_provenance.json"
 INSTALLED_RECORD = f"rotisserie/factory_console/{RECORD}"
 DISTRIBUTION = "rotisserie"
 UNRECORDED = "built from an unrecorded source (staleness unknown)"
+GIT_TIMEOUT = 15
+
+Git = Callable[[Path, tuple[str, ...]], str | None]
+
+
+def run_git(directory: Path, arguments: tuple[str, ...]) -> str | None:
+    """One read-only git query; None when git is missing, slow or the answer fails."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(directory), *arguments],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+        )
+    except OSError:
+        return None
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 @dataclass(frozen=True)
@@ -36,6 +63,15 @@ class Build:
     built_at: datetime | None = None
     source: str = ""
     origin: str = ""
+
+
+@dataclass(frozen=True)
+class Live:
+    """An editable checkout's current HEAD, read when it is asked for."""
+
+    revision: str = ""
+    branch: str = ""
+    dirty: bool = False
 
 
 def _text(value: object) -> str:
@@ -102,8 +138,8 @@ def branch_name(branch: str) -> str:
     return "a detached HEAD" if branch == "HEAD" else branch
 
 
-def state(build: Build) -> str:
-    return "dirty" if build.dirty else "clean"
+def state(dirty: bool) -> str:
+    return "dirty" if dirty else "clean"
 
 
 def age(build: Build, now: datetime) -> str:
@@ -118,25 +154,83 @@ def describe(build: Build | None, now: datetime) -> str:
         return UNRECORDED
     return (
         f"built from {short(build.revision)} on {branch_name(build.branch)}, "
-        f"{state(build)}, {age(build, now)}"
+        f"{state(build.dirty)}, {age(build, now)}"
     )
 
 
-def _direct_url() -> str:
+def _live_from_status(output: str) -> Live | None:
+    """Parse ``git status --porcelain=v2 --branch``: HEAD, branch and tracked changes."""
+    revision = ""
+    branch = ""
+    dirty = False
+    for line in output.splitlines():
+        if line.startswith("# branch.oid "):
+            revision = line.removeprefix("# branch.oid ").strip()
+        elif line.startswith("# branch.head "):
+            head = line.removeprefix("# branch.head ").strip()
+            branch = "HEAD" if head == "(detached)" else head
+        elif line and not line.startswith("#"):
+            dirty = True
+    if not revision or revision.startswith("("):
+        return None
+    return Live(revision=revision, branch=branch, dirty=dirty)
+
+
+def live(checkout: Path, git: Git | None = None) -> Live | None:
+    """The checkout's HEAD now, or None when git cannot read it.
+
+    One bounded query reads the revision, branch and dirty state together, so
+    ``--version`` stays cheap. Untracked files are ignored, matching the build
+    hook: build output is normal, a tracked edit is not.
+    """
+    query = git or run_git
+    output = query(checkout, ("status", "--porcelain=v2", "--branch", "--untracked-files=no"))
+    return _live_from_status(output) if output is not None else None
+
+
+def describe_live(current: Live) -> str:
+    """One honest line about an editable install: live HEAD, branch and state."""
+    return (
+        f"live editable install from {short(current.revision)} on "
+        f"{branch_name(current.branch)}, {state(current.dirty)}"
+    )
+
+
+def _direct_url_data() -> dict[str, object] | None:
     try:
         distribution = metadata.distribution(DISTRIBUTION)
     except metadata.PackageNotFoundError:
-        return ""
+        return None
     raw = distribution.read_text("direct_url.json")
     if not raw:
-        return ""
+        return None
     try:
         data: object = json.loads(raw)
     except json.JSONDecodeError:
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    return _text(data.get("url"))
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _direct_url() -> str:
+    data = _direct_url_data()
+    return _text(data.get("url")) if data is not None else ""
+
+
+def is_editable() -> bool:
+    """True when pip/uv installed this distribution in editable mode."""
+    data = _direct_url_data()
+    if data is None:
+        return False
+    info = data.get("dir_info")
+    return isinstance(info, dict) and info.get("editable") is True
+
+
+def editable_checkout() -> Path | None:
+    """The live source checkout an editable install runs, when it names one."""
+    if not is_editable():
+        return None
+    checkout = _file_url_path(_direct_url())
+    return checkout if checkout is not None and checkout.is_dir() else None
 
 
 def _file_url_path(url: str) -> Path | None:
@@ -165,6 +259,24 @@ def source_path(build: Build) -> Path | None:
     return direct if direct is not None and direct.is_dir() else None
 
 
-def version_text(now: datetime | None = None) -> str:
-    """The ``--version`` payload: the package version, then the provenance line."""
-    return f"{__version__}\n{describe(load(), now or datetime.now(UTC))}"
+def version_text(now: datetime | None = None, *, git: Git | None = None) -> str:
+    """The ``--version`` payload: the package version, then what actually runs.
+
+    A wheel prints its recorded build; an editable install prints the live
+    checkout instead, because its code changes without a rebuild.
+    """
+    if is_editable():
+        checkout = editable_checkout()
+        if checkout is None:
+            line = "live editable install, but its checkout is unknown (staleness unknown)"
+        else:
+            current = live(checkout, git)
+            line = (
+                describe_live(current)
+                if current is not None
+                else f"live editable install from {checkout}, but git could not read it "
+                "(staleness unknown)"
+            )
+    else:
+        line = describe(load(), now or datetime.now(UTC))
+    return f"{__version__}\n{line}"
