@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste --version` prints the source revision the console was built from, its
+  branch, dirty state and build age; `baste doctor` adds an `install provenance`
+  row that warns when that revision is behind its source checkout's
+  `origin/main` or when the checkout was dirty at build. A console reinstalled
+  from a stale checkout no longer looks like a factory problem.
 - `baste cache-trim --config disk.toml [--apply]` trims shared `CARGO_TARGET_DIR`
   caches by age (issue #502): `incremental/` and `examples/` go, `deps/` artifacts
   idle for the `[disk]` `idle_hours` go, and a cache a running cargo or rustc uses,

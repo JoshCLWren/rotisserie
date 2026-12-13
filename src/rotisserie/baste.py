@@ -11,15 +11,18 @@ import argparse
 import sys
 from collections.abc import Sequence
 
-from rotisserie import __version__, cli
+from rotisserie import cli
 from rotisserie.factory_console import commands as factory_commands
+from rotisserie.factory_console import provenance
 
 EPILOG = "Also: 'baste web' opens the local control room."
 
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="baste")
-    root.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    root.add_argument(
+        "--version", action="version", version=f"%(prog)s {provenance.version_text()}"
+    )
     factory_commands.add_parser(root.add_subparsers(dest="command"), prog="baste", epilog=EPILOG)
     return root
 
