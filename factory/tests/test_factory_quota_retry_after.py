@@ -112,7 +112,18 @@ def test_text_wait_is_bounded_before_conversion_and_never_raises():
             )
         else:
             assert found == reset.Reset("throttle", None, "unknown")
-        assert reset.wait_seconds(text) is None or 0 <= reset.wait_seconds(text) <= reset.MAX_RESET_SECONDS
+        assert (
+            reset.wait_seconds(text) is None
+            or 0 <= reset.wait_seconds(text) <= reset.MAX_RESET_SECONDS
+        )
+        for unit in ("m", "h"):
+            larger = f"try again in {10**exponent}{unit}"
+            reset.from_text("nvidia", "provider_quota", larger, OBSERVED)
+            reset.from_text("opencode-free", "provider_throttle", larger, OBSERVED)
+            assert (
+                reset.wait_seconds(larger) is None
+                or 0 <= reset.wait_seconds(larger) <= reset.MAX_RESET_SECONDS
+            )
     for value in ("", "soon", "-", "nan", "inf", "1e999", "9" * 400, "-5"):
         for suffix in ("s", "m", "h"):
             text = f"try again in {value}{suffix}"
