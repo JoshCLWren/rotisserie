@@ -1669,6 +1669,40 @@ to opt in. `baste models PROVIDER` shows the configured boost from
 worker's execution evidence: a boost entry or a reservation is not evidence
 that the model ran or delivered a PR.
 
+### Asking when a free model is usable again
+
+Free-tier allowances are not published upstream. When a provider refuses with a
+429, the authoritative answer is the response's `Retry-After` (seconds or an
+HTTP date) or `X-RateLimit-Reset`; a refusal without either is genuinely
+unknown. The factory records a timed refusal on the model's existing health
+cooldown and does not guess.
+
+```sh
+baste models availability opencode-go/subq-savant-1.4-free
+baste models availability opencode/hy4-flash-free --via github
+```
+
+With no model names, the command probes the configured free-promo boosts.
+`--via github` runs the adopter's **Factory Model Availability** workflow with
+its masked Actions secrets; the direct path reads a local key such as
+`~/.config/opencode/go-key`. The table is **model | source | status |
+available_after | basis**:
+
+- `basis=retry-after` or `x-ratelimit-reset`: the exact provider time; it is
+  stored and the scheduler honors it until then. Retry-After may be seconds or
+  an HTTP date; X-RateLimit-Reset may be microseconds (the plugin relays it
+  verbatim), milliseconds, seconds or a delta. Zero means now; negative,
+  non-finite or beyond-32-days values are `unknown`, and no input raises.
+- `basis=available`: a 200 proved the model runs now.
+- `basis=blocked`: 401/403; access, not capacity.
+- `basis=unknown`: a 429 without a duration. No wait is invented, and the
+  dispatcher is not given a false boundary.
+
+`baste models PROVIDER` publishes the same boundary in its Available column,
+and `baste backoffs` prints it relative to now and in local time. A free-promo
+boost is still skipped by its own capacity refusal. A paid provider's account
+budget filters only its own source, so it cannot skip a promo on `opencode-free`.
+
 ### Auditing providers that never deliver
 
 `baste providers audit` reads the published reliability snapshot and lists

@@ -8,7 +8,7 @@ from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import backoffs, bridge
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
-from rotisserie.factory_console.ui import local_time
+from rotisserie.factory_console.ui import duration, local_time
 
 HELP = """\
 What keeps each provider's models from running, and when they retry.
@@ -23,6 +23,9 @@ or credit cooldowns with where their reset time came from (header, key
 endpoint, refusal text, or the provider's policy default). Each health and
 Fibonacci row names the run that wrote it and the error it saw. "Kept hot"
 rows are models whose good track record shortened a work-failure cooldown.
+Next retry shows the exact stored time relative to now and in local time.
+Availability rows with no duration say unknown and name the basis; a
+free-tier refusal without a header never gets an invented wait.
 
 reset --quota-only clears the backoffs that quota and throttle refusals wrote
 before they stopped growing streaks, and caps the other streaks at one day. It
@@ -54,11 +57,14 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         )
 
 
-def _when(value: object) -> str:
+def _when(value: object, now: datetime) -> str:
     try:
-        return local_time(datetime.fromisoformat(str(value)))
+        until = datetime.fromisoformat(str(value))
     except ValueError:
         return "unknown"
+    if until <= now:
+        return "now"
+    return f"in {duration((until - now).total_seconds())} ({local_time(until)})"
 
 
 def _evidence(why: str, item: dict[str, object]) -> str:
@@ -71,8 +77,9 @@ def _evidence(why: str, item: dict[str, object]) -> str:
     return "; ".join(parts)
 
 
-def _show(context: Context, data: dict[str, object]) -> None:
+def _show(context: Context, data: dict[str, object], now: datetime | None = None) -> None:
     console = context.console
+    now = now or datetime.now().astimezone()
     providers = data.get("providers")
     console.heading("Backoffs")
     if not isinstance(providers, dict) or not providers:
@@ -84,12 +91,22 @@ def _show(context: Context, data: dict[str, object]) -> None:
         console.heading(str(source))
         rows: list[list[str]] = []
         for item in kinds.get("capacity") or []:
+            basis = f" ({item['basis']})" if item.get("basis") else ""
             rows.append(
                 [
                     f"{item.get('scope')} {item.get('kind')}",
                     str(item.get("model") or "-"),
-                    f"reset from {item.get('reset_source')}",
-                    _when(item.get("until")),
+                    f"reset from {item.get('reset_source')}{basis}",
+                    _when(item.get("until"), now),
+                ]
+            )
+        for item in kinds.get("availability") or []:
+            rows.append(
+                [
+                    "availability unknown",
+                    str(item.get("model") or "-"),
+                    f"{item.get('outcome')} ({item.get('basis') or 'unknown'})",
+                    "unknown",
                 ]
             )
         for item in kinds.get("fibonacci") or []:
@@ -99,7 +116,7 @@ def _show(context: Context, data: dict[str, object]) -> None:
                     label,
                     str(item.get("model") or item.get("key")),
                     _evidence(f"streak {item.get('streak')}", item),
-                    _when(item.get("until")),
+                    _when(item.get("until"), now),
                 ]
             )
         for item in kinds.get("kept_hot") or []:
@@ -110,18 +127,19 @@ def _show(context: Context, data: dict[str, object]) -> None:
                     str(item.get("model")),
                     f"{item.get('outcome')} streak {item.get('streak')}; "
                     f"{item.get('track_record') or 'good track record'}; "
-                    f"would wait until {_when(item.get('normal_until'))}",
-                    _when(until) if until else "now",
+                    f"would wait until {_when(item.get('normal_until'), now)}",
+                    _when(until, now) if until else "now",
                 ]
             )
         for item in kinds.get("health") or []:
+            basis = f" ({item['basis']})" if item.get("basis") else ""
             rows.append(
                 [
                     f"health {item.get('status')}"
                     + (" (kept hot)" if item.get("kept_hot") else ""),
                     str(item.get("model")),
-                    _evidence(str(item.get("outcome")), item),
-                    _when(item.get("until")),
+                    _evidence(str(item.get("outcome")), item) + basis,
+                    _when(item.get("until"), now),
                 ]
             )
         console.table(["Wait", "Model", "Why", "Next retry"], rows)

@@ -192,6 +192,31 @@ _ERROR_PREFIX = re.compile(
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
+def _retry_metadata(node: object, depth: int = 0) -> str:
+    """Relayed retry headers from an error payload, as text the quota parser reads."""
+    if depth > 4:
+        return ""
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            name = str(key).lower().replace("_", "-")
+            if name in {"retry-after", "retryafter"} and isinstance(value, str | int | float):
+                found.append(f"retry-after={value}")
+            elif name in {"retry-after-ms", "retryafterms"} and isinstance(
+                value, str | int | float
+            ):
+                found.append(f"retry_after_ms={value}")
+            elif name in {"x-ratelimit-reset", "xratelimitreset"} and isinstance(
+                value, str | int | float
+            ):
+                found.append(f"x-ratelimit-reset={value}")
+            elif isinstance(value, dict | list):
+                found.append(_retry_metadata(value, depth + 1))
+    elif isinstance(node, list):
+        found.extend(_retry_metadata(item, depth + 1) for item in node[:20])
+    return " ".join(part for part in found if part)
+
+
 def json_error_detail(event: object) -> str:
     """Return the provider message of a JSON error body, or an empty string.
 
@@ -216,7 +241,8 @@ def json_error_detail(event: object) -> str:
         return ""
     if isinstance(code, int) and not isinstance(code, bool) and 400 <= code <= 599:
         detail = f"{detail} (HTTP {code})"
-    return detail
+    metadata = _retry_metadata(event)
+    return f"{detail} {metadata}".strip() if metadata else detail
 
 
 def provider_error_evidence(log: str) -> str:
@@ -238,7 +264,7 @@ def provider_error_evidence(log: str) -> str:
                 continue
             if detail := json_error_detail(event):
                 kept.append(detail)
-        elif stamped.startswith(_RED_ERROR):
+        elif stamped.startswith(_RED_ERROR) or line.startswith("[opencode-quota-guard]"):
             kept.append(line)
         elif not coloured and _ERROR_PREFIX.match(line):
             kept.append(line)

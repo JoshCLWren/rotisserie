@@ -195,6 +195,25 @@ jobs:
             site/factory-stats.json > site/factory-stats.json.tmp
           mv site/factory-stats.json.tmp site/factory-stats.json
 
+      # The exact stored availability boundary per model, so `baste models`
+      # shows the same time the dispatcher will honor. Missing or stale means
+      # the planner shows no boundary rather than guessing.
+      - name: Add per-model availability to the published stats
+        if: steps.reliability.outcome == 'success'
+        continue-on-error: true
+        env:
+          PYTHONPATH: .github/scripts
+        run: |
+          set -Eeuo pipefail
+          python3 .github/scripts/factory_state_operations.py export-model-availability \
+            --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/model-availability.json"
+          jq -e 'type == "object" and (.sources | type == "object")' \
+            "$RUNNER_TEMP/model-availability.json" >/dev/null
+          jq --slurpfile found "$RUNNER_TEMP/model-availability.json" \
+            '.model_availability = $found[0]' \
+            site/factory-stats.json > site/factory-stats.json.tmp
+          mv site/factory-stats.json.tmp site/factory-stats.json
+
       # Counts, status and dates only: no token, URL, organization or database name.
       - name: Add Turso usage to the published stats
         continue-on-error: true
