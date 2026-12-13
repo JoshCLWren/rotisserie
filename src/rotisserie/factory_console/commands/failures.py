@@ -38,7 +38,7 @@ def _requested_target(what: str) -> failures.FailureTarget | None:
         return failures.FailureTarget(kind, number)
     if what.isdecimal() and int(what) > 0:
         return failures.FailureTarget("", int(what))
-    raise UsageError(f"failures takes pr:N, issue:N or a run number, not {what!r}.")
+    raise UsageError(f"failures takes pr:N, issue:N or a bare item number, not {what!r}.")
 
 
 def _target_label(target: failures.FailureTarget, found: list[failures.WorkerFailure]) -> str:

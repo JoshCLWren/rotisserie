@@ -237,7 +237,7 @@ def test_failures_says_when_the_item_had_no_failed_run(
 def test_failures_refuses_an_unrecognized_item(monkeypatch: pytest.MonkeyPatch) -> None:
     code, text = _cli(["failures", "not-an-item"], monkeypatch)
     assert code == 2
-    assert "pr:N, issue:N or a run number" in text
+    assert "pr:N, issue:N or a bare item number" in text
 
 
 def test_runs_window_reports_when_the_page_bound_truncated() -> None:

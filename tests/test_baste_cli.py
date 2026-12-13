@@ -47,10 +47,14 @@ def test_baste_help_names_baste(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out.startswith("usage: baste status")
 
 
-def test_baste_version_prints_the_package_version(capsys: pytest.CaptureFixture[str]) -> None:
+def test_baste_version_prints_the_package_version_and_provenance(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from rotisserie import __version__
 
     with pytest.raises(SystemExit) as raised:
         baste.main(["--version"])
     assert raised.value.code == 0
-    assert capsys.readouterr().out.strip() == f"baste {__version__}"
+    version, provenance_line = capsys.readouterr().out.strip().splitlines()
+    assert version == f"baste {__version__}"
+    assert provenance_line.startswith("built from ")
