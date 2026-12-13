@@ -99,3 +99,23 @@ def test_header_hint_never_raises_for_any_magnitude():
         probe.reset_from_headers_with_basis({"retry-after": value}, OBSERVED)
         probe.reset_from_headers_with_basis({"x-ratelimit-reset": value}, OBSERVED)
         reset.from_text("opencode-free", "provider_quota", f"retry-after: {value}", OBSERVED)
+
+
+def test_text_wait_is_bounded_before_conversion_and_never_raises():
+    for exponent in range(0, 41):
+        text = f"try again in {10**exponent}s"
+        found = reset.from_text("nvidia", "provider_quota", text, OBSERVED)
+        if exponent <= 6:
+            assert found.reset_source == "text"
+            assert found.until == reset.clamp(
+                OBSERVED, OBSERVED + timedelta(seconds=10**exponent), "throttle"
+            )
+        else:
+            assert found == reset.Reset("throttle", None, "unknown")
+        assert reset.wait_seconds(text) is None or 0 <= reset.wait_seconds(text) <= reset.MAX_RESET_SECONDS
+    for value in ("", "soon", "-", "nan", "inf", "1e999", "9" * 400, "-5"):
+        for suffix in ("s", "m", "h"):
+            text = f"try again in {value}{suffix}"
+            reset.from_text("nvidia", "provider_quota", text, OBSERVED)
+            reset.from_text("opencode-free", "provider_throttle", text, OBSERVED)
+            assert reset.wait_seconds(text) is None

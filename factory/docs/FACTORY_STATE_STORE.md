@@ -272,7 +272,11 @@ Every value is range-checked before any date conversion: zero means now, and
 anything negative, non-finite or beyond the 32-day bound is `unknown`. No input
 raises from the parser. The automatic worker probe still caps a long throttle
 at one hour by design; the on-demand path uses the source's period so a
-free-tier daily end is preserved. A timed answer is written to
+free-tier daily end is preserved. Known limitation: a millisecond-valued delta
+in X-RateLimit-Reset (for example 60000 meaning 60 seconds) is read as 60000
+seconds, because magnitude dispatch cannot tell a ms delta from a seconds
+delta; this is inherent to the header's ambiguity and pre-existing. A timed
+answer is written to
 the existing `factory_model_health` cooldown with a capacity cause, whose
 stored end wins; a 429 without a duration writes health `unknown`, the basis
 suffix in `last_outcome`, and no cooldown. `unknown` is a legitimate answer:

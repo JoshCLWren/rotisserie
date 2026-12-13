@@ -187,12 +187,22 @@ def refusal_evidence(log: str) -> str:
 
 
 def wait_seconds(text: str) -> float | None:
-    """Seconds from "try again in 1m26.4s"-style refusal text."""
+    """Seconds from "try again in 1m26.4s"-style refusal text.
+
+    Bound before conversion with the same 32-day window as a header: a
+    non-finite, negative or absurd wait is not evidence. Never raises.
+    """
     for match in WAIT_RE.finditer(text):
         hours, minutes, seconds = match.groups()
         if hours is None and minutes is None and seconds is None:
             continue
-        return int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
+        try:
+            total = int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
+        except (OverflowError, ValueError):
+            return None
+        if not math.isfinite(total) or not 0 <= total <= MAX_RESET_SECONDS:
+            return None
+        return total
     return None
 
 
@@ -223,7 +233,9 @@ def epoch_hint(number: float, observed: datetime) -> datetime | None:
     non-negative. Every converted value is range-checked before it reaches
     ``datetime``/``timedelta``, so a hostile value returns None instead of
     raising. A microsecond epoch is accepted unambiguously at >1e15 (divide by
-    1e6); a value that lands outside the plausible window is unknown.
+    1e6); a value that lands outside the plausible window is unknown. Known
+    limitation: a millisecond-valued delta at <=1e9 (60000 meaning 60s) is read
+    as a 60000s delta; magnitude dispatch cannot distinguish it.
     """
     if not math.isfinite(number) or number < 0:
         return None
@@ -337,6 +349,10 @@ def from_text(source: str, outcome: str, text: str, observed: datetime) -> Reset
     wait = wait_seconds(text)
     if wait is not None and kind in {THROTTLE, DAILY}:
         return Reset(kind, clamp(observed, observed + timedelta(seconds=wait), kind), "text")
+    if wait is None and WAIT_RE.search(text) and kind in {THROTTLE, DAILY, MONTHLY}:
+        # A stated wait that is non-finite, negative or beyond the bound is not
+        # evidence; the refusal proves capacity is gone, not when it returns.
+        return Reset(kind, None, "unknown")
     if source in UNDOCUMENTED_SOURCES and kind in {THROTTLE, DAILY}:
         # The refusal proves capacity is gone; it does not prove when it returns.
         return Reset(kind, None, "unknown")
