@@ -16,6 +16,7 @@ from urllib.parse import quote
 from factory_adopter import MARKER_PREFIX
 import factory_crash
 import factory_issue_pr_guard as guard
+import factory_lease_first as lease_first
 
 PREFIX = "factory/work-checkpoints/"
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -83,9 +84,7 @@ def checkpoint_refs(repo: str, run_id: str | None = None) -> list[dict]:
     seen_cursors: set[str] = set()
     cursor: str | None = None
     for _ in range(100):
-        payload = api("graphql", "POST", query=query, variables={
-            "owner": owner, "name": name, "after": cursor, "run": run_id,
-        })
+        payload = api("graphql", "POST", query=query, variables={"owner": owner, "name": name, "after": cursor, "run": run_id})
         if not isinstance(payload, dict) or payload.get("errors"):
             raise RuntimeError("Checkpoint GraphQL ref query failed; retaining work")
         repository = (payload.get("data") or {}).get("repository")
@@ -108,8 +107,7 @@ def checkpoint_refs(repo: str, run_id: str | None = None) -> list[dict]:
             # GitHub returns Ref.name relative to refPrefix, e.g. "44242119390".
             relative = node.get("name")
             target = node.get("target")
-            if (not isinstance(relative, str) or not relative or relative.startswith("/")
-                    or ".." in relative.split("/")
+            if (not isinstance(relative, str) or not relative or relative.startswith("/") or ".." in relative.split("/")
                     or not isinstance(target, dict) or not SHA.fullmatch(str(target.get("oid", "")))):
                 raise RuntimeError("Invalid checkpoint ref; retaining work")
             branch = PREFIX + relative
@@ -137,14 +135,9 @@ def verified_run(repo: str, run_id: str) -> dict:
     if not re.fullmatch(r"[1-9][0-9]*", run_id):
         raise ValueError("Invalid factory run ID")
     run = obj(f"repos/{repo}/actions/runs/{run_id}")
-    if (
-        run.get("path", "").split("@", 1)[0] != WORKFLOW
-        or run.get("repository", {}).get("full_name") != repo
-        or run.get("head_repository", {}).get("full_name") != repo
-        or run.get("event") != "workflow_dispatch"
-        or run.get("head_branch") != "main"
-        or str(run.get("id")) != run_id
-    ):
+    if (run.get("path", "").split("@", 1)[0] != WORKFLOW or run.get("repository", {}).get("full_name") != repo
+            or run.get("head_repository", {}).get("full_name") != repo or run.get("event") != "workflow_dispatch"
+            or run.get("head_branch") != "main" or str(run.get("id")) != run_id):
         raise ValueError("Checkpoint does not belong to a trusted same-repository worker run")
     return run
 
@@ -152,8 +145,7 @@ def verified_run(repo: str, run_id: str) -> dict:
 def checkpoint(repo: str, run_id: str) -> dict | None:
     """Read the exact named remote ref and its complete checkpoint ancestry."""
     refs = checkpoint_refs(repo, run_id)
-    refs = [ref for ref in refs if ref.get("ref") == f"refs/heads/{PREFIX}{run_id}"
-            or ref.get("ref", "").endswith(f"/{run_id}")]
+    refs = [ref for ref in refs if ref.get("ref") == f"refs/heads/{PREFIX}{run_id}" or ref.get("ref", "").endswith(f"/{run_id}")]
     if len(refs) > 1:
         raise ValueError("Ambiguous checkpoint refs for one run")
     if not refs:
@@ -177,11 +169,9 @@ def checkpoint(repo: str, run_id: str) -> dict | None:
     else:
         raise RuntimeError("Origin metadata search exceeded bound; retaining work")
     metadata = dict(re.findall(r"(?m)^([A-Za-z-]+): (.+)$", cursor.get("message", "")))
-    common = {"head": head, "tree": tip["tree"]["sha"],
-              "branch": refs[0]["ref"].removeprefix("refs/heads/"),
-              "mode": match[3], "number": int(match[4]), "worker": match[1],
-              "issue": metadata.get("Issue", ""), "model": metadata.get("Model", ""),
-              "source": metadata.get("Model-source", ""),
+    common = {"head": head, "tree": tip["tree"]["sha"], "branch": refs[0]["ref"].removeprefix("refs/heads/"),
+              "mode": match[3], "number": int(match[4]), "worker": match[1], "issue": metadata.get("Issue", ""),
+              "model": metadata.get("Model", ""), "source": metadata.get("Model-source", ""),
               "origin_head": cursor.get("sha", head), "resumed": cursor.get("sha", head) != head}
     base = metadata.get("Base-commit", "")
     if SHA.fullmatch(base):
@@ -255,7 +245,14 @@ def source_worker(run: dict) -> str:
 
 def check_write(repo: str, run_id: str, mode: str, number: int, worker: str,
                 branch: str | None = None) -> bool:
-    """Fence snapshot pushes on the actual active source assignment and owner."""
+    """Fence snapshot pushes on the actual active source assignment and owner.
+
+    Lease-first ownership: a configured factory store owns the answer, so
+    a store-held claim with no owner label blocks, an authoritatively
+    empty store wins over a stale owner label, and an unreadable
+    configured store fails closed. The worker-stage copy has no store
+    configured and falls back to owner labels, exactly as before.
+    """
     run = verified_run(repo, run_id)
     if run.get("status") == "completed" or source_worker(run) != worker:
         return False
@@ -263,15 +260,18 @@ def check_write(repo: str, run_id: str, mode: str, number: int, worker: str,
     labels = labels_of(source)
     if source.get("state") != "open" or labels & HOLDS:
         return False
-    if {label for label in labels if OWNER_RE.fullmatch(label)} != {f"factory:{worker}"}:
+    owners = {label for label in labels if OWNER_RE.fullmatch(label)}
+    if not lease_first.must_hold(lease_first.lookup(repo, number), worker, owners):
         return False
     if branch:
         for candidate in recovery_prs(repo, branch):
             if candidate.get("state") != "open":
                 continue
             current = labels_of(obj(f"repos/{repo}/issues/{candidate['number']}"))
-            if current & HOLDS or {label for label in current if OWNER_RE.fullmatch(label)} - {
-                    f"factory:{worker}"}:
+            foreign = lease_first.foreign_holder(
+                lease_first.lookup(repo, int(candidate["number"])), worker,
+                {label for label in current if OWNER_RE.fullmatch(label)})
+            if current & HOLDS or foreign:
                 return False
     if mode == "pr":
         pr = obj(f"repos/{repo}/pulls/{number}")
@@ -338,8 +338,7 @@ def validated_head(repo: str, pr: dict, run_id: str) -> bool:
     """Only a trusted exact-head wrapper record can preserve validation state."""
     wanted = validation_marker(run_id, pr["head"]["sha"])
     comments = pages(f"repos/{repo}/issues/{pr['number']}/comments")
-    return any(comment.get("user", {}).get("login") == "github-actions[bot]"
-               and comment.get("body", "").strip() == wanted for comment in comments)
+    return any(comment.get("user", {}).get("login") == "github-actions[bot]" and comment.get("body", "").strip() == wanted for comment in comments)
 
 
 def newer_worker_run(repo: str, run: dict, worker: str) -> bool:
@@ -355,24 +354,29 @@ def newer_worker_run(repo: str, run: dict, worker: str) -> bool:
     source_id = int(run["id"])
     # Titles may carry the model (``Factory N · MODEL · fixed-model entry``).
     title = re.compile(rf"Factory {re.escape(str(worker))}(?: · [^·]+?)? · fixed-model entry")
-    if any(
-        title.fullmatch(str(item.get("display_title") or "")) and int(item["id"]) > source_id
-        for item in runs
-    ):
+    if any(title.fullmatch(str(item.get("display_title") or "")) and int(item["id"]) > source_id for item in runs):
         return True
     return min(int(item["id"]) for item in runs) > source_id
 
 
 def set_work_labels(repo: str, pr: dict, issue: dict | None, saved: dict, run: dict,
                     *, validated: bool, source_ended: bool = False) -> str:
-    """Maintain one truthful owner/stage without stealing a newer live lease."""
+    """Maintain one truthful owner/stage without stealing a newer live lease.
+
+    Lease-first like ``check_write``: a configured store's holder (or an
+    unreadable configured store, fail closed) decides whose lease this
+    would steal; owner labels decide only when no store is configured.
+    """
     owner = f"factory:{saved['worker']}"
     source = issue if saved["mode"] == "issue" else obj(f"repos/{repo}/issues/{saved['number']}")
     source_labels = labels_of(source)
     source_owners = {label for label in source_labels if OWNER_RE.fullmatch(label)}
     pr_labels = labels_of(obj(f"repos/{repo}/issues/{pr['number']}"))
-    if (source_owners - {owner} or source_labels & HOLDS or pr_labels & HOLDS
-            or {label for label in pr_labels if OWNER_RE.fullmatch(label)} - {owner}):
+    pr_owners = {label for label in pr_labels if OWNER_RE.fullmatch(label)}
+    source_lease = lease_first.lookup(repo, int(source["number"]))
+    if (lease_first.foreign_holder(source_lease, saved["worker"], source_owners) or source_labels & HOLDS
+            or pr_labels & HOLDS or lease_first.foreign_holder(
+                lease_first.lookup(repo, int(pr["number"])), saved["worker"], pr_owners)):
         return "another live owner or hold preserved"
     if (run.get("status") == "completed" and (source_owners or any(
             OWNER_RE.fullmatch(label) for label in pr_labels))
@@ -383,7 +387,7 @@ def set_work_labels(repo: str, pr: dict, issue: dict | None, saved: dict, run: d
     if saved.get("resumed") or pr["head"]["sha"] != saved["head"]:
         return "resumed work and stage preserved"
     active = run.get("status") != "completed" and not source_ended
-    if active and source_owners != {owner}:
+    if active and not lease_first.must_hold(source_lease, saved["worker"], source_owners):
         return "source assignment released; no ownership inferred from old metadata"
     expected_owner = owner if active else "factory:unowned"
     stage = "factory:review" if validated else (
@@ -400,10 +404,8 @@ def set_work_labels(repo: str, pr: dict, issue: dict | None, saved: dict, run: d
         if (not active and not owners and "factory:building" not in current_labels
                 and current_labels & STAGES):
             continue
-        labels = {label for label in current_labels
-                  if label not in STAGES and label != "factory:unowned"
-                  and not OWNER_RE.fullmatch(label)
-                  and not (is_issue and label.startswith("ralph-status:"))}
+        labels = {label for label in current_labels if label not in STAGES and label != "factory:unowned"
+                  and not OWNER_RE.fullmatch(label) and not (is_issue and label.startswith("ralph-status:"))}
         labels |= {"factory", stage, expected_owner}
         if is_issue:
             labels.add("ralph-status:in-review" if not active else "ralph-status:in-progress")
@@ -425,10 +427,9 @@ def record_producer(repo: str, pr: dict, saved: dict) -> None:
     controller = os.environ.get("TRUSTED_REVIEW_CONTROLLER")
     if not controller:
         controller = str(Path(__file__).with_name("factory-review-controller.py"))
-    result = subprocess.run(
-        ["python3", controller, "record-contribution", "--worker", saved["worker"],
-         "--pr", str(pr["number"]), "--head", head], capture_output=True, text=True, timeout=90,
-        env={**os.environ, "GITHUB_REPOSITORY": repo})
+    result = subprocess.run(["python3", controller, "record-contribution", "--worker", saved["worker"],
+                             "--pr", str(pr["number"]), "--head", head], capture_output=True, text=True, timeout=90,
+                            env={**os.environ, "GITHUB_REPOSITORY": repo})
     if result.returncode:
         raise RuntimeError("Canonical exact-head producer recording failed; retry required")
 
@@ -524,9 +525,8 @@ def publish(repo: str, run_id: str, *, cleanup: bool = False, source_ended: bool
                 raise RuntimeError("Source assignment no longer owns this persisted work")
             if rival := guard.rival_pr(repo, issue["number"], saved["branch"], pages):
                 return guard.skipped(rival)
-            pr = api(f"repos/{repo}/pulls", "POST", title=issue["title"],
-                     head=saved["branch"], base="main", body=work_body(issue, saved, run, run_id),
-                     draft=False)
+            pr = api(f"repos/{repo}/pulls", "POST", title=issue["title"], head=saved["branch"], base="main",
+                     body=work_body(issue, saved, run, run_id), draft=False)
             if not isinstance(pr, dict):
                 raise RuntimeError("GitHub did not return the normal issue PR")
     if pr.get("state") != "open":
@@ -542,8 +542,7 @@ def publish(repo: str, run_id: str, *, cleanup: bool = False, source_ended: bool
                 body=work_body(issue, saved, run, run_id), base="main")
         ready(repo, pr)
     complete = validated_head(repo, pr, run_id)
-    stage = set_work_labels(repo, pr, issue, saved, run, validated=complete,
-                            source_ended=source_ended)
+    stage = set_work_labels(repo, pr, issue, saved, run, validated=complete, source_ended=source_ended)
     # Original repair bytes are already pushed atomically by the live writer.
     # Legacy saved refs not yet incorporated remain linked and never overwrite
     # a newer worker's assigned branch during background reconciliation.
@@ -551,9 +550,8 @@ def publish(repo: str, run_id: str, *, cleanup: bool = False, source_ended: bool
         mark_via(repo, [pr, issue], saved)
     record_producer(repo, pr, saved)
     handoff_comment(repo, pr, saved, run, run_id)
-    result = {"saved": True, "published": True, "validated": complete,
-              "checkpoint_sha": saved.get("origin_head", saved["head"]), "work_pr": pr["number"],
-              "recovery_pr": pr["number"], "work_branch": pr["head"]["ref"],
+    result = {"saved": True, "published": True, "validated": complete, "checkpoint_sha": saved.get("origin_head", saved["head"]),
+              "work_pr": pr["number"], "recovery_pr": pr["number"], "work_branch": pr["head"]["ref"],
               "checkpoint_branch": saved["branch"], "stage": stage}
     if cleanup and original and saved["branch"] != pr["head"]["ref"]:
         if incorporated(repo, saved, pr["head"]["sha"]):
@@ -567,22 +565,21 @@ def retire(repo: str, run_id: str, saved: dict, prs: list[dict], destination: st
     run = verified_run(repo, run_id)
     current = checkpoint(repo, run_id)
     if run.get("status") != "completed" or not current or current["head"] != saved["head"]:
-        return {"saved": True, "published": bool(prs), "validated": False,
-                "detail": "live or moved persisted work retained"}
+        return {"saved": True, "published": bool(prs), "validated": False, "detail": "live or moved persisted work retained"}
     for pr in prs:
         live = obj(f"repos/{repo}/pulls/{pr['number']}")
         labels = labels_of(live)
-        if (labels & HOLDS or any(OWNER_RE.fullmatch(label) for label in labels)
+        held = lease_first.any_holder(lease_first.lookup(repo, int(pr["number"])),
+                                      {label for label in labels if OWNER_RE.fullmatch(label)})
+        if (labels & HOLDS or held
                 or (live.get("head", {}).get("ref") == saved["branch"]
                     and live.get("state") == "open")):
             return {"saved": True, "published": True, "validated": False,
                     "detail": "canonical work or live ownership retained"}
     if not SHA.fullmatch(destination) or not incorporated(repo, saved, destination):
-        return {"saved": True, "published": bool(prs), "validated": False,
-                "detail": "saved bytes not proven incorporated; retained"}
+        return {"saved": True, "published": bool(prs), "validated": False, "detail": "saved bytes not proven incorporated; retained"}
     api(f"repos/{repo}/git/refs/heads/{quote(saved['branch'], safe='/')}", "DELETE")
-    return {"saved": True, "published": bool(prs), "validated": False,
-            "retired": True, "incorporated_at": destination}
+    return {"saved": True, "published": bool(prs), "validated": False, "retired": True, "incorporated_at": destination}
 
 
 def record_delivery(repo: str, run_id: str, saved: dict, delivered_pr: int) -> dict:

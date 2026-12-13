@@ -413,7 +413,7 @@ def test_read_only_migration_sweep_does_not_probe_label_or_change_ownership(monk
     monkeypatch.setattr(module, "replace_labels", lambda *_: pytest.fail("no lane work: no labels"))
     assert module.reconcile() == {
         "holder": None, "lanes": {}, "parked": [], "released": None, "stale_released": [],
-        "orphans_released": [], "waiting": [], "dry_run": False,
+        "orphans_released": [], "waiting": [], "dry_run": False, "lease_source": "label",
     }
 
 
