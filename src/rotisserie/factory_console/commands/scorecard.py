@@ -56,9 +56,9 @@ Metrics, over factory pull requests merged in the window unless said otherwise:
      timeline, per sampled PR and in total. This is a proxy: it counts routing
      into conflict repair, not proof the repair succeeded.
 
-  7. Factory crashes (fingerprints / occurrences)
+  7. Dispatcher crashes (fingerprints / occurrences)
      The existing crash groups, recounted over the window and grouped by
-     fingerprint; dispatcher groups are counted separately.
+     fingerprint; dispatcher groups lead and other scripts stay in the total.
 
   8. Quota exhaustion events
      Unknown until the rate-limit lane lands an explicit quota-exhaustion
@@ -104,7 +104,7 @@ def _crash_evidence(context: Context, since: datetime, hours: int) -> card.Crash
         )
     except (crashes.CrashesUnavailableError, GitHubError) as exc:
         return card.CrashEvidence(
-            None, "", f"Factory crashes are unavailable ({exc}); this metric is unknown."
+            None, "", f"Crash groups are unavailable ({exc}); this metric is unknown."
         )
     if data.get("source") == "published" and not data.get("published"):
         return card.CrashEvidence(

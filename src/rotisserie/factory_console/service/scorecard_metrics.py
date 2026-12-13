@@ -296,19 +296,26 @@ def _count(group: dict[str, object]) -> int:
 
 
 def crash_metric(evidence: CrashEvidence, window: str) -> Metric:
-    label = "Factory crashes (fingerprints / occurrences)"
-    method = "the existing crash groups, recounted over the window; dispatcher groups named"
+    label = "Dispatcher crashes (fingerprints / occurrences)"
+    method = (
+        "the existing crash groups recounted over the window and grouped by fingerprint; "
+        "dispatcher groups lead, other factory scripts are counted in the total"
+    )
     if not evidence.known:
         return _unknown(
             "crashes", label, window, method, evidence.note or "crashes are unavailable"
         )
     groups = list(evidence.groups or ())
     total = sum(_count(group) for group in groups)
-    dispatch = sum(1 for group in groups if _dispatcher(group))
+    dispatch = [group for group in groups if _dispatcher(group)]
+    dispatch_crashes = sum(_count(group) for group in dispatch)
     return Metric(
         key="crashes",
         label=label,
-        value=f"{len(groups)} groups / {total} crashes · {dispatch} dispatcher",
+        value=(
+            f"{len(dispatch)} dispatcher groups / {dispatch_crashes} crashes · "
+            f"{len(groups)} groups / {total} crashes total"
+        ),
         window=window,
         method=method,
         known=True,
@@ -316,7 +323,8 @@ def crash_metric(evidence: CrashEvidence, window: str) -> Metric:
             "source": evidence.source,
             "groups": len(groups),
             "crashes": total,
-            "dispatcher_groups": dispatch,
+            "dispatcher_groups": len(dispatch),
+            "dispatcher_crashes": dispatch_crashes,
             "fingerprints": [
                 {
                     "fingerprint": group.get("fingerprint"),

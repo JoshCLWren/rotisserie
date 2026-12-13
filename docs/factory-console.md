@@ -564,7 +564,7 @@ cannot read is `unknown`, never zero.
 | Re-merge rounds per PR (median / worst) | `--since` | merge commits (two or more parents, message starts `Merge `) on each sampled final head; a factory branch only merges its base; the newest 12 merged PRs are sampled and the worst row names its PR |
 | Approvals invalidated by a no-op sync | `--since` | trusted exact-head approval markers whose approved head is an ancestor and every later commit is a main-sync merge; a proxy, because a sync can still carry a fix from main |
 | Collision repairs per merged change | `--since` | entries onto `factory:merge-conflict` in each sampled PR's label timeline, per PR and in total; a proxy for routing into conflict repair, not proof it succeeded |
-| Factory crashes (fingerprints / occurrences) | `--since` | the existing crash groups recounted over the window, with dispatcher groups named |
+| Dispatcher crashes (fingerprints / occurrences) | `--since` | the existing crash groups recounted over the window and grouped by fingerprint; dispatcher groups lead, other factory scripts stay in the total |
 | Quota exhaustion events | not instrumented | `unknown` until the rate-limit lane lands an explicit quota-exhaustion state; throttles are not counted as exhaustions |
 
 Reads are bounded: one closed-PR listing, one oldest-first read for open

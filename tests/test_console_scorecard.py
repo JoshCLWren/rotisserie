@@ -277,6 +277,7 @@ def test_every_metric_is_computed_from_the_fixture(fake: FakeGitHub) -> None:
     crashes = metric(data, "crashes")
     assert crashes["data"]["groups"] == 1 and crashes["data"]["crashes"] == 3
     assert crashes["data"]["dispatcher_groups"] == 1
+    assert crashes["data"]["dispatcher_crashes"] == 3
 
     quota = metric(data, "quota_exhaustion")
     assert quota["known"] is False and "not yet instrumented" in quota["value"]
@@ -293,7 +294,7 @@ def test_the_human_table_states_each_window_and_method(fake: FakeGitHub) -> None
         "Re-merge rounds per PR",
         "Approvals invalidated by a no-op sync",
         "Collision repairs per merged change",
-        "Factory crashes",
+        "Dispatcher crashes (fingerprints / occurrences)",
         "Quota exhaustion events",
     ):
         assert label in out
@@ -404,7 +405,7 @@ def test_help_defines_every_metric(capsys: pytest.CaptureFixture[str]) -> None:
         "Re-merge rounds per PR",
         "Approvals invalidated by a no-op sync",
         "Collision repairs per merged change",
-        "Factory crashes",
+        "Dispatcher crashes (fingerprints / occurrences)",
         "Quota exhaustion events",
         "proxy",
         "bounded",
