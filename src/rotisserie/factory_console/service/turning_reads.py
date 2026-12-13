@@ -33,7 +33,6 @@ CONTROL_WORKFLOWS = {
     "factory-status-pages.yml": "status pages",
     "rotisserie-label-claim.yml": "label claim",
     "factory-ready-merge-drain.yml": "ready-merge drain",
-    "factory-completion-drain.yml": "completion drain",
 }
 FAILED = ("failure", "timed_out", "startup_failure")
 WORKER_PAGE = 30

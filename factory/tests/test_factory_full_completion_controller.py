@@ -1,4 +1,4 @@
-"""Regression coverage for demand-driven completion drain selection."""
+"""Regression coverage for demand-driven completion selection."""
 from __future__ import annotations
 
 import importlib.util

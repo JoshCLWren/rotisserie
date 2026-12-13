@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for issue #2860: completion drain signal-only assignment paths."""
+"""Regression tests for issue #2860: completion signal-only assignment paths."""
 from __future__ import annotations
 
 import importlib.util
@@ -43,17 +43,17 @@ class SignalCompletionTests(unittest.TestCase):
         policy.factory_review_backlog_count.return_value = 0
 
     def test_signal_completion_has_signal_key(self) -> None:
-        """Completion drain must return a signal field."""
+        """The completion signal must return a signal field."""
         result = factory_completion.signal_completion_mode()
         self.assertIn("signal", result)
 
     def test_signal_completion_has_assignments_key(self) -> None:
-        """Completion drain must return an assignments key (empty)."""
+        """The completion signal must return an assignments key (empty)."""
         result = factory_completion.signal_completion_mode()
         self.assertIn("assignments", result)
 
     def test_signal_completion_returns_no_direct_assignments(self) -> None:
-        """Completion drain must not directly assign PRs."""
+        """The completion signal must not directly assign PRs."""
         result = factory_completion.signal_completion_mode()
         self.assertEqual(result["assignments"], [])
 

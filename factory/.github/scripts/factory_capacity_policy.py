@@ -34,7 +34,7 @@ def entry_cap(env: Mapping[str, str] | None = None) -> int:
 
     The value comes from ``FACTORY_ENTRY_CAP`` in process environment, then
     the adopter repository variable, then ``DEFAULT_ENTRY_CAP``. It is the
-    single gate shared by dispatch, assignment, and completion drain whenever
+    single gate shared by dispatch and assignment whenever
     OmniRoute is not explicitly enabled.
     """
     return setting_integer("FACTORY_ENTRY_CAP", DEFAULT_ENTRY_CAP, env)

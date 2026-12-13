@@ -1140,7 +1140,7 @@ def entry_has_capacity() -> bool:
 def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]:
     """Signal dispatcher completion mode without directly assigning or launching.
 
-    Completion drain wakes dispatcher completion mode and does not
+    The entry completion signal wakes dispatcher roster mode and does not
     directly assign or launch Factory entries. Demand-driven completion
     allocation runs inside the dispatcher serialization boundary.
     """
@@ -1289,7 +1289,7 @@ def assign(worker: str, kinds: tuple[str, ...] | None = None,
     """Assign the highest-ranked executable work to one fixed-model worker.
 
     When kinds is provided, only candidates whose kind is in the tuple
-    are considered. This allows completion drains to request dispatcher
+    are considered. This allows completion signals to request dispatcher
     allocation restricted to specific candidate types.
 
     Dispatch failures release any lease created by the dispatcher and

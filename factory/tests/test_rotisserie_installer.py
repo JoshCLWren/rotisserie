@@ -304,10 +304,14 @@ def test_full_install_writes_every_caller_and_removes_retired_files(tmp_path: Pa
     workflows.mkdir(parents=True)
     _git(repo, "init", "-q")
     (workflows / "free-model-factory-run.yml").write_text("old\n")
+    (workflows / "factory-completion-drain.yml").write_text("old\n")
     (workflows / "deploy-production.yml").write_text("adopter\n")
     written, removed = install.install(repo, source="example/rotisserie", ref=REF)
     assert {path.name for path in written} == {path.name for path in CALLERS}
-    assert removed == [workflows / "free-model-factory-run.yml"]
+    assert removed == [
+        workflows / "factory-completion-drain.yml",
+        workflows / "free-model-factory-run.yml",
+    ]
     assert (workflows / "deploy-production.yml").read_text() == "adopter\n"
 
 

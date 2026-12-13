@@ -92,10 +92,14 @@ def test_all_factory_assignment_writers_share_one_concurrency_group() -> None:
 
 def test_completion_signal_has_no_assignment_authority_or_writer_lock() -> None:
     """Signals cannot revive the incident's second assignment authority."""
-    completion = adopter_view("factory-completion-drain.yml")
-    assert " assign --worker " not in completion
-    assert " release --worker " not in completion
-    assert _job_group(_load_workflow("factory-completion-drain.yml")) == ""
+    entry_text = adopter_view("free-model-factory-entry.yml")
+    signal_text = entry_text.split("  signal_completion:", 1)[1].split(
+        "  persist_outcome:", 1
+    )[0]
+    assert " assign --worker " not in signal_text
+    assert " release --worker " not in signal_text
+    signal_job = _load_workflow("free-model-factory-entry.yml")["jobs"]["signal_completion"]
+    assert "concurrency" not in signal_job
     assert not (WORKFLOWS / "fixed-model-factory-capacity-refill.yml").exists()
 
 
@@ -132,6 +136,26 @@ def test_roster_provider_and_force_slot_dispatches_share_the_global_lock() -> No
     assert _dispatch_group() == ASSIGNMENT_GROUP
     assert _dispatch_group(provider="openai", model="auto") == ASSIGNMENT_GROUP
     assert _dispatch_group(provider="openai", target="issue:5") == ASSIGNMENT_GROUP
+
+
+def test_roster_completion_dispatches_share_the_single_slot_ingress() -> None:
+    """Duplicate completion signals coalesce at the dispatcher ingress.
+
+    Roster dispatches carry no target/provider/measure, so every completion
+    signal -- whatever its source_run_id -- resolves to the same single-slot
+    ingress group with no cancellation of the running pass. This existing
+    coalescing is what the deleted bridge relied on downstream; the entry
+    signal now reaches it directly.
+    """
+    workflow = _load_workflow("fixed-model-factory-dispatch.yml")
+    ingress = workflow["concurrency"]
+    group = str(ingress["group"])
+    first = resolved_group(group, {"mode": "roster", "source_run_id": "111"})
+    second = resolved_group(group, {"mode": "roster", "source_run_id": "222"})
+    scheduled = resolved_group(group, {})
+    assert first == second == scheduled == "fixed-model-factory-dispatch-ingress"
+    assert ingress["queue"] == "single"
+    assert ingress["cancel-in-progress"] is False
 
 
 def test_plain_targeted_dispatches_queue_per_target_not_globally() -> None:

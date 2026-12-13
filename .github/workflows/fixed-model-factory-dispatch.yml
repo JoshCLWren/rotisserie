@@ -585,8 +585,13 @@ jobs:
       # open-PR list, one paginated GraphQL thread read, one comment read per
       # changes-requested PR, and at most 10 writes plus 3 merges. A parked PR
       # closes as a failed attempt and its issue is requeued; an issue's second
-      # failed attempt labels it umbrella so the split sweep splits it.
+      # failed attempt labels it umbrella so the split sweep splits it. Its
+      # merges are the first charge on the tick's one shared sync budget (5,
+      # the queued pass's bound): the sweep publishes syncs_used and the
+      # queued pass below spends only the remainder, so a tick never moves
+      # more than 5 heads by syncing, however the triggers divide the work.
       - name: Clear self-healable factory stalls
+        id: self-heal
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
         continue-on-error: true
         shell: bash
@@ -601,7 +606,11 @@ jobs:
           if [[ -s "${FACTORY_STATS_FILE:-}" ]] && jq -e '.models | type == "array"' "$FACTORY_STATS_FILE" >/dev/null 2>&1; then
             export FACTORY_TRACK_RECORD_FILE="$FACTORY_STATS_FILE"
           fi
-          python3 .github/scripts/factory_self_heal.py sweep --max-syncs "$syncs" --max-actions 10
+          python3 .github/scripts/factory_self_heal.py sweep --max-syncs "$syncs" --max-actions 10 \
+            | tee "$RUNNER_TEMP/self-heal-sweep.json"
+          used="$(jq -r '.syncs_used // 0' "$RUNNER_TEMP/self-heal-sweep.json" 2>/dev/null || echo 0)"
+          [[ -n "$used" ]] || used=0
+          echo "syncs_used=$used" >> "$GITHUB_OUTPUT"
 
       # Rotisserie owns branch synchronization: `rotisserie factory sync` (or an
       # operator) queues a PR with the factory-sync-main label, and this pass
@@ -609,7 +618,8 @@ jobs:
       # no worker can be assigned mid-sync and a held PR is never touched. The
       # update is a compare-and-swap on the head, never a force push. Cost: one
       # open-PR list, then one compare per queued PR and one update-branch
-      # (plus one label removal) per PR it finishes. Bounded to 5 writes.
+      # (plus one label removal) per PR it finishes. Bounded by what remains
+      # of the tick's shared 5-write sync budget after the self-heal sweep.
       - name: Sync queued factory PRs with main under store leases
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider) && steps.main_health.outputs.state != 'red'
         continue-on-error: true
@@ -618,9 +628,12 @@ jobs:
           # A PAT-made merge commit starts the PR's CI; a GITHUB_TOKEN one does
           # not, and the drain then dispatches recovery CI for the new head.
           GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN || github.token }}
+          SELF_HEAL_SYNCS: ${{ steps.self-heal.outputs.syncs_used }}
         run: |
           set -Eeuo pipefail
-          python3 .github/scripts/factory_branch_sync.py --queued --max 5 \
+          remaining=$((5 - ${SELF_HEAL_SYNCS:-0}))
+          [[ "$remaining" -ge 0 ]] || remaining=0
+          python3 .github/scripts/factory_branch_sync.py --queued --max "$remaining" \
             --holder "scheduler-${GITHUB_RUN_ID}"
 
       - name: Trigger merge drain on dispatcher cadence
