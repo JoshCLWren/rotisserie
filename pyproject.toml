@@ -91,6 +91,8 @@ include = [
   "/factory/.github/scripts/factory_post_merge_closure.py",
   "/factory/.github/scripts/factory_post_merge_closure_github.py",
   "/factory/.github/scripts/factory_post_merge_closure_policy.py",
+  "/factory/.github/scripts/factory_provider_budget.py",
+  "/factory/.github/scripts/factory_provider_usage.py",
   "/factory/.github/scripts/factory_provider_candidates.py",
   "/factory/.github/scripts/factory_quota_probe.py",
   "/factory/.github/scripts/factory_quota_reset.py",
@@ -224,6 +226,8 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_post_merge_closure.py" = "rotisserie/factory_console/factory_runtime/factory_post_merge_closure.py"
 "factory/.github/scripts/factory_post_merge_closure_github.py" = "rotisserie/factory_console/factory_runtime/factory_post_merge_closure_github.py"
 "factory/.github/scripts/factory_post_merge_closure_policy.py" = "rotisserie/factory_console/factory_runtime/factory_post_merge_closure_policy.py"
+"factory/.github/scripts/factory_provider_budget.py" = "rotisserie/factory_console/factory_runtime/factory_provider_budget.py"
+"factory/.github/scripts/factory_provider_usage.py" = "rotisserie/factory_console/factory_runtime/factory_provider_usage.py"
 "factory/.github/scripts/factory_provider_candidates.py" = "rotisserie/factory_console/factory_runtime/factory_provider_candidates.py"
 "factory/.github/scripts/factory_quota_probe.py" = "rotisserie/factory_console/factory_runtime/factory_quota_probe.py"
 "factory/.github/scripts/factory_quota_reset.py" = "rotisserie/factory_console/factory_runtime/factory_quota_reset.py"

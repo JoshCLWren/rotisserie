@@ -72,6 +72,8 @@ RUNTIME_DEPENDENCIES = (
     "factory_post_merge_closure",
     "factory_post_merge_closure_github",
     "factory_post_merge_closure_policy",
+    "factory_provider_budget",
+    "factory_provider_usage",
     "factory_provider_candidates",
     "factory_quota_probe",
     "factory_quota_reset",
