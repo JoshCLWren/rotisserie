@@ -62,6 +62,33 @@ def test_lease_report_names_the_owning_run_and_its_state(
     assert "Owning run" in stream.getvalue() and "45470929112" in stream.getvalue()
 
 
+def test_lease_report_falls_back_to_labels_when_store_read_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Display read: a configured-but-unreadable store falls back to owner
+    # labels and says so, instead of failing the console lease view.
+    def broken(repo: str) -> list[dict[str, object]]:
+        raise RuntimeError("store unavailable")
+
+    ledger = types.SimpleNamespace(list_leases=broken)
+    monkeypatch.setattr(sync, "load_ledger", lambda env=None: (ledger, ""))
+    rows = [
+        {
+            "number": 5756,
+            "state": "open",
+            "headRefOid": "a" * 40,
+            "baseRefName": "main",
+            "labels": [{"name": "factory:46"}],
+        }
+    ]
+    report = sync.lease_report(Hub({}), rows=rows)  # type: ignore[arg-type]
+    assert report.source == "labels"
+    assert "store leases unavailable" in report.note
+    assert [(row.target, row.holder, row.active) for row in report.rows] == [
+        ("#5756", "owner label factory:46", True),
+    ]
+
+
 def test_lease_report_skips_run_lookups_unless_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_args: object) -> list[object]:
         raise AssertionError("owner lookup without owners=True")

@@ -383,9 +383,15 @@ def lease_report(
     """
     wanted = set(numbers)
     ledger, why = load_ledger()
+    leases: list[Obj] | None = None
     if ledger is not None:
+        try:
+            leases = list(ledger.list_leases(github.repo))
+        except Exception as exc:  # display read: labels fallback, annotated like branch-sync
+            why = f"store leases unavailable ({type(exc).__name__}); owner labels were consulted"
+    if leases is not None:
+        assert ledger is not None  # leases only came from a loaded ledger
         found: list[LeaseRow] = []
-        leases = list(ledger.list_leases(github.repo))
         runs = _claim_runs(ledger, github, leases) if owners else {}
         for row in leases:
             _, kind, ident = str(row["key"]).rsplit(":", 2)

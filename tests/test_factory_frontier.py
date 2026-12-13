@@ -392,6 +392,32 @@ def test_retry_history_uses_the_controllers_trusted_marker_parser() -> None:
     assert asked[0].startswith(f"repos/{REPO}/issues/comments?since=")
 
 
+def test_label_only_owner_does_not_block_when_store_answered_empty() -> None:
+    # Lease-first: the store was consulted and is empty, so a stale
+    # factory:46 label is a projection, not a hold. The offer still
+    # surfaces the label owner for inspection.
+    result = snapshot(
+        [issue(7, "factory:46")],
+        [],
+        [candidate("issue", 7)],
+    )
+    assert result.offers[0].status == "candidate"
+    assert result.offers[0].hold_reasons == ()
+    assert result.offers[0].owner == "factory:46"
+
+
+def test_store_only_claim_without_label_still_holds_the_offer() -> None:
+    leased = {"claim_id": "x", "active": True, "worker": "", "operation": "external:agent/label"}
+    result = snapshot(
+        [issue(7, "factory:unowned")],
+        [],
+        [candidate("issue", 7)],
+        leases={7: leased},
+    )
+    assert result.offers[0].status == "held"
+    assert result.offers[0].lease == leased
+
+
 def test_a_dedicated_branch_hold_is_operator_readable() -> None:
     reason = "issue requires the dedicated branch automation/route-regeneration/current"
     rows = queue._reason_lines(reason, cast(Any, None), cast(Any, None), "")
