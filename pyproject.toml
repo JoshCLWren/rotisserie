@@ -69,6 +69,7 @@ include = [
   "/factory/.github/scripts/factory_discovery.py",
   "/factory/.github/scripts/factory_duplicate_context.py",
   "/factory/.github/scripts/factory_forced_model.py",
+  "/factory/.github/scripts/factory_gh_budget.py",
   "/factory/.github/scripts/factory_health_cooldown.py",
   "/factory/.github/scripts/factory_implementation_delivery.py",
   "/factory/.github/scripts/factory_verification_evidence.py",
@@ -201,6 +202,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_discovery.py" = "rotisserie/factory_console/factory_runtime/factory_discovery.py"
 "factory/.github/scripts/factory_duplicate_context.py" = "rotisserie/factory_console/factory_runtime/factory_duplicate_context.py"
 "factory/.github/scripts/factory_forced_model.py" = "rotisserie/factory_console/factory_runtime/factory_forced_model.py"
+"factory/.github/scripts/factory_gh_budget.py" = "rotisserie/factory_console/factory_runtime/factory_gh_budget.py"
 "factory/.github/scripts/factory_health_cooldown.py" = "rotisserie/factory_console/factory_runtime/factory_health_cooldown.py"
 "factory/.github/scripts/factory_implementation_delivery.py" = "rotisserie/factory_console/factory_runtime/factory_implementation_delivery.py"
 "factory/.github/scripts/factory_verification_evidence.py" = "rotisserie/factory_console/factory_runtime/factory_verification_evidence.py"
