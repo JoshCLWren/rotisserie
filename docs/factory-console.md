@@ -188,6 +188,7 @@ baste review pr:N # whose approval counts: known self-review vs missing metadata
 baste allow-self-review pr:N  # owner exception: the head author may review this head
 baste groom inventory  # the whole open backlog, with evidence per item
 baste doctor      # is the factory itself healthy
+baste doctor --preflight  # is this console trustworthy before an agent's first read
 baste limits      # GitHub API requests remaining and reset times
 baste conflicts pr:N  # which of its files main also changed, and where
 ```
@@ -209,25 +210,35 @@ Upgrade with `uv tool upgrade rotisserie`.
 
 ### Is this build made from current main?
 
-An install with a local checkout records where it came from at build time.
-`baste --version` prints the package version and one provenance line: the
-source revision, its branch, whether the checkout was dirty, and the build's
-age. `baste doctor` adds an `install provenance` row that warns when the
-source checkout's `origin/main` has moved past that revision, or when the
-checkout had uncommitted changes at build. When the build came from a wheel
-with no checkout on this machine, the row says staleness is unknown instead of
-guessing.
+The provenance line names what is actually running.
 
-A stale build reproduces behaviour main already fixed — a hang, a refused
-argument, a failed `--version` — and that is a stale console, not factory
-state. Check provenance before trusting a surprising result, then refresh:
+A **wheel install** records its source revision, branch, dirty state and build
+time when the wheel is built. `baste --version` prints that record, and
+`baste doctor` warns when the source checkout's `origin/main` has moved past it
+or the checkout was dirty at build. Refresh it by checking the source checkout
+out on main and reinstalling; pulling alone changes nothing:
 
 ```bash
-git -C <rotisserie> checkout main && git -C <rotisserie> pull --ff-only
-uv tool install --reinstall --offline <rotisserie>
+git -C <checkout> checkout main && git -C <checkout> pull --ff-only
+uv tool install --reinstall <checkout>
 ```
 
-Leave the shared checkout clean on `main` and run lanes in its worktrees.
+An **editable install** (`uv tool install --editable <checkout>`) runs the
+checkout's code directly, so the frozen build record cannot describe it.
+`--version` reads the live checkout instead: HEAD, branch and dirty state, with
+no build age. `baste doctor` compares that HEAD with the checkout's
+`origin/main` and warns only when the fix is actionable: behind main (pull),
+dirty (commit or stash), or on a branch other than main (checkout main). If the
+checkout cannot be read, both say staleness is unknown. Refresh an editable
+install with `git -C <checkout> pull --ff-only`; no reinstall is needed.
+
+Do not let a stale console pass for factory state: it reproduces behaviour main
+already fixed — a hang, a refused argument, a failed `--version`. Check
+provenance before trusting a surprising result.
+
+A dedicated tool checkout kept on main is the recommended setup, with factory
+lanes in separate worktrees so a lane's branch never becomes the console's
+live code.
 
 ## Starting work
 
@@ -1155,9 +1166,16 @@ install rather than factory state — see
 | rotisserie intake | the intake decision cannot be made, so no fresh issue is admitted |
 | worker rejections | one factory gate rejected at least half (and 3+) of recent finished workers; that points at the gate or the repository, not the models |
 | main verification | the exact default-branch commit failed product CI (fail), or has no product CI run yet (warn: *unverified*, never green) |
-| install provenance | the installed console was built from a dirty checkout (warn), or the source checkout's `origin/main` has moved past the revision it was built from (warn); unknown when no checkout is available |
+| install provenance | the installed console was built from a dirty checkout, or a wheel's source checkout's `origin/main` has moved past the revision it was built from (warn); for an editable install, the live checkout is dirty, is not on main, or is behind or ahead of `origin/main` (warn); unknown when no checkout is available |
 
 A check that cannot reach GitHub says so instead of failing.
+
+`baste doctor --preflight` is the fast trust check an agent runs before its
+first read: one line each for install provenance, the GitHub credential, and
+store reachability. It makes one cheap authenticated GitHub call, never scans
+or dispatches workflows, and exits non-zero when the console cannot be trusted.
+A store that is not configured here only warns, because operator laptops
+legitimately run without one.
 
 `doctor --fix` makes the safe repairs it finds: re-running the stats publisher
 (`factory-status-pages.yml`) when the snapshot is missing or stale (GitHub's

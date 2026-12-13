@@ -54,8 +54,7 @@ def add_parser(
     )
     factory.add_argument(
         "--version",
-        action="version",
-        version=f"%(prog)s {provenance.version_text()}",
+        action=provenance.VersionAction,
         help="print the console version and exit",
     )
     commands = factory.add_subparsers(dest="factory_command", metavar="COMMAND")
@@ -362,6 +361,9 @@ def add_parser(
         "--fix",
         action="store_true",
         help="make the safe repairs it finds (e.g. re-run the stats publisher when stale)",
+    )
+    health.add_argument(
+        "--preflight", action="store_true", help="the three fast trust checks for agents"
     )
     _common(health)
 

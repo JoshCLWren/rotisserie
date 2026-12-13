@@ -20,9 +20,7 @@ EPILOG = "Also: 'baste web' opens the local control room."
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="baste")
-    root.add_argument(
-        "--version", action="version", version=f"%(prog)s {provenance.version_text()}"
-    )
+    root.add_argument("--version", action=provenance.VersionAction)
     factory_commands.add_parser(root.add_subparsers(dest="command"), prog="baste", epilog=EPILOG)
     return root
 
