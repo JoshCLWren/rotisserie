@@ -16,7 +16,9 @@ env:
 permissions:
   contents: read
   issues: write
-  pull-requests: read
+  # write: park/release replace labels on PRs via PUT .../issues/{n}/labels;
+  # pull-requests: read returns 403 there even with issues: write.
+  pull-requests: write
 
 jobs:
   release-waiter:
