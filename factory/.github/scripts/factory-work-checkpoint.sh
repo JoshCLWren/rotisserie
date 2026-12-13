@@ -43,15 +43,14 @@ trap ':' USR2
 # model-editable ignore file. Keep this policy in the trusted writer copied
 # before checkout. Exclude both directories and same-named symlinks.
 artifact_paths=()
-artifact_excludes=()
 for artifact in target node_modules .pnpm-store .opencode-tools/pnpm-store .vitest-reports playwright-report test-results .opencode_logs; do
   for pattern in "**/$artifact" "**/$artifact/**"; do
     artifact_paths+=(":(glob)$pattern")
-    artifact_excludes+=(":(exclude,glob)$pattern")
   done
 done
 
 publish_pending=0
+checkpoint_published=0
 publish_checkpoint() {
   [[ -n "${TRUSTED_CHECKPOINT_HANDOFF:-}" && -n "${GITHUB_REPOSITORY:-}" ]] || { publish_pending=0; return 0; }
   python3 "$TRUSTED_CHECKPOINT_HANDOFF" --repo "$GITHUB_REPOSITORY" --run-id "$run_id" || {
@@ -71,15 +70,55 @@ publish_checkpoint() {
 # calls, and publication happens once, on the final flush. The trusted wrapper
 # alone advances an assigned PR after its scope and fast-check guards pass.
 checkpoint_once() {
-  local current_tree commit parent local_head artifact_commit
+  local current_tree commit parent local_head artifact_commit current_main merge_base
+  local -a changed_paths=()
+  local path
   # The agent can inspect refs, but this writer only snapshots the exact
   # checked-out target branch. Never follow its arbitrary branch switches.
   [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || :)" == "$source_branch" ]] || return 0
-  GIT_INDEX_FILE="$index" git read-tree "$base_sha" || return 1
-  # A private index captures tracked and non-ignored new files without
-  # touching the agent's index or HEAD. Keep existing base entries intact,
-  # but never stage new or modified transient artifacts even if ignores vanish.
-  GIT_INDEX_FILE="$index" git add -A -- . "${artifact_excludes[@]}" || return 1
+  # Currency gate (preserve contributions, not stale snapshots): derive
+  # the snapshot from canonical current main, never from a stale base tree.
+  # A whole-tree snapshot of a stale base resurrects
+  # files/entries deleted on main since dispatch and carries main's newer
+  # bytes back to branchpoint contents. Fail closed with an actionable
+  # error; the worker must rebase/merge main itself first. The writer never
+  # rebases silently -- a silent rebase would hide conflicts.
+  GIT_TERMINAL_PROMPT=0 git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' || {
+    echo '::error::Factory checkpoint refused: could not fetch origin/main to verify checkpoint currency; refusing to publish an unverified snapshot' >&2
+    return 1
+  }
+  current_main="$(git rev-parse --verify refs/remotes/origin/main)" || return 1
+  local_head="$(git rev-parse HEAD)" || return 1
+  merge_base="$(git merge-base "$local_head" "$current_main")" || return 1
+  if [[ "$merge_base" != "$current_main" ]]; then
+    echo "::error::Factory checkpoint refused: stale base on $source_branch (merge-base $merge_base, current origin/main $current_main). Rebase onto origin/main (or merge origin/main) first, then retry; refusing to publish a stale-tree snapshot that could resurrect deletions made on main." >&2
+    return 1
+  fi
+  # Changed paths only: seed the private index from the merge-base (current
+  # main) tree, then apply only paths that differ from that merge-base --
+  # tracked/staged/worktree changes via diff, plus non-ignored untracked
+  # files. Untouched paths therefore always carry canonical main bytes and
+  # paths deleted on main cannot reappear. Nested lockfiles below the repo
+  # root and reserved artifact paths are never swept in: they are filtered
+  # out of the changed set before the single batched add (pathspec excludes
+  # combined with literal file pathspecs silently drop nested adds, so the
+  # filter lives here instead).
+  GIT_INDEX_FILE="$index" git read-tree "$merge_base" || return 1
+  while IFS= read -r -d '' path; do changed_paths+=("$path"); done < <(git diff --name-only -z --no-renames "$merge_base" --)
+  while IFS= read -r -d '' path; do changed_paths+=("$path"); done < <(git ls-files --others --exclude-standard -z)
+  local -a snapshot_paths=()
+  for path in "${changed_paths[@]}"; do
+    case "$path" in
+      */package-lock.json|*/pnpm-lock.yaml) continue ;;
+    esac
+    if [[ "/$path/" =~ /(target|node_modules|\.pnpm-store|\.vitest-reports|playwright-report|test-results|\.opencode_logs)/ || "$path" =~ (^|/)\.opencode-tools/pnpm-store(/|$) ]]; then
+      continue
+    fi
+    snapshot_paths+=("./$path")
+  done
+  if (( ${#snapshot_paths[@]} > 0 )); then
+    GIT_INDEX_FILE="$index" git add -A -- "${snapshot_paths[@]}" || return 1
+  fi
   current_tree="$(GIT_INDEX_FILE="$index" git write-tree)" || return 1
   [[ "$current_tree" != "$last_tree" ]] || return 0
   if [[ -n "${TRUSTED_CHECKPOINT_HANDOFF:-}" ]]; then
@@ -98,9 +137,21 @@ checkpoint_once() {
       return 1
     fi
     parent="$local_head"
-  elif ! git merge-base --is-ancestor "$local_head" "$last_commit"; then
-    echo '::warning::Diverged local ancestry; retaining persisted work' >&2
-    return 1
+  elif git merge-base --is-ancestor "$local_head" "$last_commit"; then
+    parent="$last_commit"
+  else
+    # The worker rewrote ancestry by explicitly rebasing/merging onto
+    # current main (the currency gate above refuses every other stale
+    # shape). Re-anchor without rewriting published history: an unpublished
+    # run parents on the rebased head; a published run stays a fast-forward
+    # over its last checkpoint commit. Either way the snapshot tree is
+    # already seeded from current main, so no stale bytes ride along.
+    artifact_commit="$(git rev-list --full-history --max-count=1 "$local_head" "^$merge_base" -- "${artifact_paths[@]}")" || return 1
+    if [[ -n "$artifact_commit" ]]; then
+      echo '::warning::Rebased ancestry changes reserved artifact paths; retaining work locally, checkpoint push refused' >&2
+      return 1
+    fi
+    (( checkpoint_published != 0 )) || parent="$local_head"
   fi
   commit="$(printf 'checkpoint(factory): worker %s run %s %s #%s (persisted work; validation pending)\n\nIssue: %s\nModel: %s\nModel-source: %s\nRuntime-model: %s\nSource-branch: %s\nBase-commit: %s\n' \
     "$worker" "$run_id" "$mode" "$number" "${issue:-unknown}" "$model" "${model_source:-unknown}" "$runtime_model" "$source_branch" "$base_sha" | git commit-tree "$current_tree" -p "$parent")" || return 1
@@ -108,6 +159,7 @@ checkpoint_once() {
   if GIT_TERMINAL_PROMPT=0 git push --quiet origin "$commit:$ref"; then
     last_tree="$current_tree"
     last_commit="$commit"
+    checkpoint_published=1
     publish_pending=1
     if [[ -n "${FACTORY_CHECKPOINT_REF_FILE:-}" ]]; then
       printf '%s\n%s\n' "$commit" "${ref#refs/heads/}" > "$FACTORY_CHECKPOINT_REF_FILE.tmp"
