@@ -2488,15 +2488,19 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             row for row in workers
             if worker_sources().get(row['worker']) == 'opencode-free'
         ]
-    preferred_role = 'starter' if kind == 'issue' else (
-        'finisher' if action in {'review-findings', 'ci-repair'} else ''
-    )
-    from factory_work_policy import worker_delivery_role
+    from factory_work_policy import preferred_dispatch_role, worker_delivery_role
+
+    target_stage = None
+    if kind == 'pr' and action == 'advance':
+        target_stage = next(
+            (stage_of(labels_of(p)) for p in list_prs() if int(p['number']) == number), None,
+        )
+    preferred_role = preferred_dispatch_role(kind, action, target_stage)
 
     last_defer_reason: str | None = None
     for worker in sorted(
         {row['worker'] for row in workers},
-        key=lambda worker: (worker_delivery_role(worker) != preferred_role, int(worker)),
+        key=lambda worker: (bool(preferred_role) and worker_delivery_role(worker) != preferred_role, int(worker)),
     ):
         try:
             candidate = assign(worker, target=(kind, number), requested_action=action)
@@ -2513,10 +2517,8 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             raise
         if candidate is None:
             continue
-        selected = (
-            'implement' if candidate.kind == 'issue'
-            else completion_action_for(candidate.stage, candidate.conflicted)
-        )
+        selected = 'implement' if candidate.kind == 'issue' else completion_action_for(
+            candidate.stage, candidate.conflicted)
         try:
             manual_assignment = assignment_context(candidate, worker)
         except AssignmentSkipped as exc:
@@ -2554,10 +2556,8 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             'status': 'deferred',
             'reason': last_defer_reason,
         }
-    print(
-        f'[factory-controller] deferring {kind}:{number}: no eligible action or available independent worker',
-        file=sys.stderr,
-    )
+    print(f'[factory-controller] deferring {kind}:{number}: '
+          'no eligible action or available independent worker', file=sys.stderr)
     return {
         'kind': kind,
         'number': number,
