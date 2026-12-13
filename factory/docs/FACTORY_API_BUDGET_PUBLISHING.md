@@ -11,6 +11,42 @@ Rotisserie supplies tested, portable aggregation and sanitization code.
 4. The script downloads at most 26 recent observations, calculates 24-hour minimum remaining REST/GraphQL/search budgets, counts observed transitions to REST exhaustion, and refuses to publish when data is missing, invalid, or over two hours old.
 5. The static GitHub Pages frontend and the 5:30 AM daily report read only the sanitized public JSON. Neither polls the installation API.
 
+## Provider allowance (OpenCode Go and Zen)
+
+The same hourly artifact carries `provider_go_usage`: the account meters
+(`rolling`, `weekly`, `monthly`, each with `status`, `percent` and `resets_at`),
+an overall `status` of `ok`, `rate-limited`, `missing`, `expired` or `error`, the
+reason in `detail`, and a note that free-promo models (muse-ember, subq-savant,
+iceman, beam) sit outside the paid allowance. A missing, expired or unreachable
+key is recorded, never fatal, so the GitHub quota part still publishes. The
+provider section stays private: the publisher's allowlist covers the GitHub
+buckets only.
+
+`factory_provider_budget.py` is the one implementation and the scheduler's query
+tool:
+
+```bash
+factory_provider_budget.py --model opencode-go/deepseek-v4.1-flash --json
+factory_provider_budget.py --all
+```
+
+Exit codes: `0` at least one selected model is usable (or nothing was selected),
+`2` every selected model is blocked by the account meters, `3` the credential is
+missing or expired, `4` an endpoint or parse error prevented an answer. The JSON
+payload is `schema_version`, `generated_at`, `plan`, `meters`, `models[]`,
+`notes`.
+
+Dispatch consults the same short-TTL cache (`--max-age`, default 60 seconds)
+before offering a model: paid Go models are skipped while an account meter is
+rate-limited, free-promo models are never skipped, and unavailable budget data
+fails open instead of stalling dispatch. `FACTORY_PROVIDER_BUDGET=off` disables
+the consult.
+
+Authoritative: the account meters and the published per-model
+`go.monthly_usage`. Unknown, and reported instead of guessed: per-model
+consumption (no endpoint), the subscription plan (assumed from `--plan`), Zen
+consumption (pay-as-you-go, no documented meter), and free-promo caps.
+
 ## Provisioning (must be done by a GitHub account administrator)
 
 Create a dedicated GitHub App that is installed on **both** `OWNER/REPO` and the Pages repository (`OWNER/OWNER.github.io`). Grant repository **Actions: Read** and **Contents: Read and write** at the App level. The workflow requests only Actions read on the adopter and Contents write on the public site in **separate, repository-scoped tokens**. Do not reuse a factory worker App key or a personal access token.
@@ -18,6 +54,7 @@ Create a dedicated GitHub App that is installed on **both** `OWNER/REPO` and the
 In **the adopter's Actions secrets** configure:
 - `FACTORY_OBSERVABILITY_APP_ID`: the dedicated App's numeric ID.
 - `FACTORY_OBSERVABILITY_APP_PRIVATE_KEY`: that App's private key. Never paste the key in an issue, a job log, or the Pages repository.
+- `OPENCODE_API_KEY` (optional): a Go or Zen key. Without it the provider section reports `missing` and the observation still succeeds.
 
 Confirm the existing `ROTISSERIE_DEPLOY_KEY` can read private Rotisserie. In **the adopter's Actions variables**, set `FACTORY_OBSERVABILITY_ENABLED=true` only after the App is installed and the required secrets exist.
 
@@ -30,4 +67,4 @@ Before enabling, verify that a successful `Factory API Quota Observation` workfl
 - HTTP 403/429: do not retry aggressively or substitute user credentials; examine installation quota reset and worker attribution separately.
 - To stop publishing immediately, set `FACTORY_OBSERVABILITY_ENABLED=false` in the adopter's Actions variables. No secret needs to be placed in the public Pages repo.
 
-**Limitations:** the API's `/rate_limit` response gives remaining budget, not endpoint-level top consumers. Only observed exhaustion transitions are counted. GitHub Actions billing usage and AI provider quotas remain unavailable until supported telemetry sources are integrated. Treat absent measurements as unavailable, not healthy.
+**Limitations:** the API's `/rate_limit` response gives remaining budget, not endpoint-level top consumers. Only observed exhaustion transitions are counted. GitHub Actions billing usage remains unavailable. OpenCode Go account meters are observed hourly; per-model consumption, Zen consumption and free-promo caps are still unknown. Treat absent measurements as unavailable, not healthy.

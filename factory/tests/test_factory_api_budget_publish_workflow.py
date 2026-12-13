@@ -45,3 +45,29 @@ def test_publisher_runs_at_the_observers_commit_and_accepts_its_alias() -> None:
     sync = (ROOT.parent / "scripts" / "sync_factory_quota.py").read_text()
     alias = re.search(r'PUBLIC_ALIAS = "([^"]+)"', sync)
     assert alias and f'"public_alias": "{alias.group(1)}"' in observer
+
+
+def test_observation_wires_the_optional_provider_credential() -> None:
+    """The provider budget is optional plumbing, not a required adopter secret."""
+    observer = adopter_view("factory-api-quota-observation.yml")
+    reusable = (
+        ROOT.parent / ".github" / "workflows" / "factory-api-quota-observation.yml"
+    ).read_text()
+    assert "      OPENCODE_API_KEY:\n        required: false" in reusable
+    assert "OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}" in observer
+    caller = (
+        ROOT.parent / "factory" / "install" / "callers" / "factory-api-quota-observation.yml"
+    ).read_text()
+    assert "OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}" in caller
+
+
+def test_observation_reuses_the_shared_provider_budget_implementation() -> None:
+    """One HTTP implementation serves the artifact and dispatch filtering."""
+    observer = (ROOT / ".github" / "scripts" / "factory-quota-observer.py").read_text()
+    assert "from factory_provider_usage import" in observer or "import factory_provider_usage" in observer
+    assert "provider_go_usage" in observer
+    overlay = (
+        ROOT.parent / "factory" / "install" / "overlay-paths.txt"
+    ).read_text()
+    assert ".github/scripts/factory_provider_budget.py" in overlay
+    assert ".github/scripts/factory_provider_usage.py" in overlay

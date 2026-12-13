@@ -114,6 +114,21 @@ def select_next(
     if not available:
         raise ExhaustedCandidatesError(f"no eligible unattempted {source} models")
 
+    # Paid OpenCode Go models are skipped while a Go account meter is
+    # rate-limited; free-promo models and every other provider are untouched.
+    # The consult fails open, so unavailable budget data never stalls dispatch.
+    from factory_provider_budget import blocked_paid_models
+
+    skipped_by_budget = blocked_paid_models(sorted(available), source=source)
+    if skipped_by_budget:
+        excluded |= set(skipped_by_budget)
+        available -= set(skipped_by_budget)
+        if not available:
+            raise ExhaustedCandidatesError(
+                f"no eligible unattempted {source} models outside the rate-limited "
+                "paid allowance"
+            )
+
     if has_history(source, sorted(available)):
         # The selector weights by track record and keeps exploring; narrowing would stop that.
         if proven_only and not track_proven(source, sorted(available)):
@@ -147,7 +162,13 @@ def select_next(
 
         selected = select(source, worker, catalog_json or {}, {source: sorted(excluded)}, rotation)
     # Every caller reads .source; the OpenCode selector only reports provider.
-    return {**selected, "source": source}
+    selected = {**selected, "source": source}
+    if skipped_by_budget:
+        selected["skipped_by_budget"] = sorted(skipped_by_budget)
+        selected["budget_note"] = (
+            "paid OpenCode Go allowance is rate-limited; free-promo models are unaffected"
+        )
+    return selected
 
 
 
