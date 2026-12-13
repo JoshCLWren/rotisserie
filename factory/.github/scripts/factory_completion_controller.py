@@ -284,12 +284,10 @@ def worker_health_state(
     if normalized in {
         "success",
         "no_work", "no_capacity",
-        "healthy / productive",
-        "healthy / idle",
+        "healthy / productive", "healthy / idle",
         "work_failure",
         # Historical aliases.
-        "no_change",
-        "policy_blocked",
+        "no_change", "policy_blocked",
     }:
         return "healthy"
     if normalized in {
@@ -298,7 +296,7 @@ def worker_health_state(
         "model_policy_violation",
         "model missing",
     } or "model missing" in normalized:
-        return "unavailable"
+        return "unavailable" if now_epoch < updated + cooldown_seconds(outcome) else "degraded"
     cooldown = cooldown_seconds(outcome)
     if cooldown > 0 and now_epoch < updated + cooldown:
         return "cooling"
