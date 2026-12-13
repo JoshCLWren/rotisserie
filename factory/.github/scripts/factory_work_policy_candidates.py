@@ -173,10 +173,11 @@ def pr_suppresses_issue_candidate(pr: dict[str, Any], issue_map: dict[int, dict[
 
 
 def suppressing_issue_numbers(
-    prs: Iterable[Mapping[str, Any]], issue_map: Mapping[int, dict[str, Any]]
+    prs: Iterable[Mapping[str, Any]], issue_map: Mapping[int, dict[str, Any]],
+    exempt: set[int] = frozenset(),
 ) -> set[int]:
-    """Issues an open PR already claims in full (broad guard plus the factory policy)."""
-    broad = {issue for pr in prs if (issue := issue_pr_guard.whole_issue_claims(pr)) is not None}
+    """Issues an open PR claims in full; ``exempt`` drops only broad checkpoint/reference claims."""
+    broad = {issue for pr in prs if (issue := issue_pr_guard.whole_issue_claims(pr)) is not None} - exempt
     narrow = {linked for pr in prs
               if (linked := linked_issue_from_pr(dict(pr))) is not None
               and pr_suppresses_issue_candidate(dict(pr), dict(issue_map))}
@@ -234,8 +235,7 @@ def build_candidates(
     retry_counts = no_diff_attempts_by_issue or {}
     attempt_records = None if no_diff_attempt_records is None else list(no_diff_attempt_records)
     incident_issues = set(active_incidents(issues, incidents))
-    # Owner-declared incident work keeps both its PR and issue workable, as before.
-    suppressing_pr_issues = suppressing_issue_numbers(prs, issue_map) - incident_issues
+    suppressing_pr_issues = suppressing_issue_numbers(prs, issue_map, exempt=incident_issues)
     open_numbers = {
         int(issue['number'])
         for issue in issues
