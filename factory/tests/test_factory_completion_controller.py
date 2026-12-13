@@ -1,4 +1,4 @@
-"""Regression coverage for completion-drain scheduling and worker health."""
+"""Regression coverage for completion scheduling and worker health."""
 from __future__ import annotations
 
 import importlib.util
@@ -430,9 +430,9 @@ def test_native_omniroute_intents_are_executable_without_backing_model_health():
 
 
 def test_completion_controller_uses_dispatcher_not_direct_assign() -> None:
-    """Completion drain must signal the dispatcher (assign) instead of calling assign_candidate directly."""
+    """The completion signal must signal the dispatcher instead of calling assign_candidate directly."""
     text = SCRIPT.read_text(encoding="utf-8")
-    # The completion drain (signal_completion_mode) must not directly assign
+    # The completion signal (signal_completion_mode) must not directly assign
     # candidates; it returns an empty assignments list.
     drain_body = text.split("def signal_completion_mode")[1].split("def assign_completion_batch")[0]
     assert "assign_candidate" not in drain_body, (

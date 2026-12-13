@@ -68,10 +68,16 @@ def claim_statements(
     external_wip_seen: int | None,
     cap: int | None,
     slot: tuple[str, int, bool] | None = None,
-    urgent_reserve_targets: tuple[int, ...] = (),
+    urgent_reserve_targets: tuple[int, ...] = (), run_id: str = "",
     entry_cap: int | None = None,
 ) -> list[core.Statement]:
-    """The acquisition batch: anchor worker row, then targets, reservation and event."""
+    """The acquisition batch: anchor worker row, then targets, reservation and event.
+
+    ``run_id`` lands on the worker row when known; dispatcher paths claim
+    before dispatching, so they use :func:`bind_claim_run` afterwards instead.
+    """
+    if run_id and not run_id.isdecimal():
+        raise ValueError("invalid entry run ID")
     worker_key = _keys(repo, worker, [])[0]
     targets = sorted(set(numbers))
     if slot is None:
@@ -117,9 +123,10 @@ def claim_statements(
         "operation": operation,
         "slot": None if slot is None else slot[0],
     }
+    worker_detail = {**({"urgent_reserve": True} if urgent_reserve_targets else {}),
+                     **({"run_id": run_id} if run_id else {})}
     statements = [core.lease_upsert(
-        key=worker_key, kind="worker", guard=guard,
-        detail={"urgent_reserve": True} if urgent_reserve_targets else None, **common,
+        key=worker_key, kind="worker", guard=guard, detail=worker_detail, **common,
     )]
     mine = core.held_guard(worker_key, token)
     for key, number in extra_keys:
@@ -174,7 +181,7 @@ def acquire_lease(
     *,
     external_wip_seen: int | None = None,
     explicit: bool = False,
-    urgent_reserve_targets: tuple[int, ...] = (),
+    urgent_reserve_targets: tuple[int, ...] = (), run_id: str = "",
 ) -> str | None:
     """Claim UUID on success, ``None`` on conflict or ineligibility, ``''`` without a store.
 
@@ -182,7 +189,8 @@ def acquire_lease(
     critical. An operator's explicit target (``explicit``) is never paused by
     usage; an exhausted store still refuses it.
     """
-    if not WORKER_RE.fullmatch(worker) or not numbers or any(n <= 0 for n in numbers):
+    if (not WORKER_RE.fullmatch(worker) or not numbers or any(n <= 0 for n in numbers)
+            or (run_id and not run_id.isdecimal())):
         raise ValueError("invalid factory lease target or worker")
     if not 60 <= ttl <= 86400:
         raise ValueError("invalid factory lease TTL")
@@ -209,6 +217,7 @@ def acquire_lease(
         external_wip_seen=external_wip_seen,
         cap=daily_cap(worker, source),
         urgent_reserve_targets=urgent_reserve_targets,
+        run_id=run_id,
         # Capacity admission re-validates inside the batch against current
         # store rows; the controller's entry snapshot is only a prefilter.
         # Explicit operator claims keep their verbatim bypass (as with the
@@ -317,6 +326,14 @@ def bind_run_statements(repo: str, claim_id: str, run_id: str, ttl: int) -> list
     return [bind, *claim_renewal_statements(repo, [claim_id], ttl)]
 
 
+def bind_claim_run(repo: str, claim_id: str, run_id: str, ttl: int = FIXED_LEASE_TTL_SECONDS) -> bool:
+    """Record the dispatched Entry run on a live claim and renew it; False when unbound."""
+    if not core.enabled() or not claim_id or not run_id.isdecimal():
+        return False
+    results = core.store().batch(bind_run_statements(repo, claim_id, run_id, ttl))
+    return any(row["kind"] == "worker" for row in results[-1])
+
+
 def _extend(claims: str, params: dict[str, Any]) -> list[core.Statement]:
     return [
         (
@@ -350,7 +367,7 @@ def renew_verified_workers(repo: str, workers: list[str]) -> int:
 
 
 def renew_owned_claims(repo: str, claim_ids: list[str]) -> int:
-    """Renew claims whose own recorded or dispatched Entry run is still executing."""
+    """Renew claims whose own recorded Entry run is still executing."""
     if not core.enabled() or not claim_ids:
         return 0
     statements = claim_renewal_statements(repo, claim_ids, FIXED_LEASE_TTL_SECONDS)

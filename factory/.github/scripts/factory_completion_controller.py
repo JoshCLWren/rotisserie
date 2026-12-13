@@ -566,7 +566,7 @@ def candidate_is_batch_executable(
 def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]:
     """Signal dispatcher completion mode without directly assigning or launching entries.
 
-    Completion drain wakes dispatcher completion mode and does not directly
+    The entry completion signal wakes dispatcher roster mode and does not directly
     assign or launch Factory entries. Demand-driven completion allocation
     runs inside the dispatcher serialization boundary.
     """
@@ -623,7 +623,7 @@ def assign_completion_batch(*, now_epoch: int | None = None) -> dict[str, object
 
     Deprecated: use signal_completion_mode() instead. This method now
     delegates to signal_completion_mode() to satisfy the contract that
-    completion drain contains no direct assignment path.
+    the completion signal contains no direct assignment path.
     """
     return signal_completion_mode(now_epoch=now_epoch)
 

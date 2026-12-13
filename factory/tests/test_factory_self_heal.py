@@ -24,7 +24,8 @@ def verdict(
 ) -> dict[str, Any]:
     marker = policy.review_marker(pr=44, head=head, reviewer="123", producer=None, verdict=verdict)
     body = (
-        f"{marker}\n\n### Factory semantic review · Factory 123 · REPAIR\n\nSemantic blockers remain."
+        f"{marker}\n\n### Factory semantic review · Factory 123 · REPAIR\n\n"
+        "Semantic blockers remain."
         f"\n\n<details><summary>Review output</summary>\n\n```text\n{excerpt}\n```\n</details>"
     )
     return {"id": cid, "user": ACTIONS_BOT, "body": body, "html_url": f"https://x/c{cid}"}
@@ -245,7 +246,12 @@ def test_an_answered_bot_thread_is_resolved_and_recorded() -> None:
         thread(GREPTILE, FIXED, comment("greptile-apps", "Still broken.")),
         thread(GREPTILE, FIXED, outdated=True),
         thread(GREPTILE, comment("github-actions", f"**Fixed** in `{FIX}` by Factory 1.")),
-        thread(GREPTILE, comment("github-actions", f"**Fixed** in `{FIX}`.\n\n{OUTCOME.replace('PRRT_1', 'PRRT_2')}")),
+        thread(
+            GREPTILE,
+            comment(
+                "github-actions", f"**Fixed** in `{FIX}`.\n\n{OUTCOME.replace('PRRT_1', 'PRRT_2')}"
+            ),
+        ),
     ],
 )
 def test_person_threads_rebuttals_and_reopened_threads_stay_open(shape: dict[str, Any]) -> None:
@@ -294,6 +300,81 @@ def test_a_conflict_main_now_merges_past_is_synced_once_per_head() -> None:
 
     assert actions.sync_conflicts(hub, store, pulls, budget(), sync=sync) == []
     assert len(calls) == 1
+
+
+def test_both_sync_triggers_on_one_head_move_it_exactly_once() -> None:
+    import factory_branch_sync as branch_sync
+
+    class CasHub:
+        """GitHub stand-in whose update-branch is a CAS on the live head."""
+
+        def __init__(self) -> None:
+            self.head = HEAD
+            self.moves = 0
+
+        def pull(self, number: int) -> Any:
+            return branch_sync.PullView(number, "open", self.head, frozenset(), "main")
+
+        def contains(self, head: str, target: str) -> bool:
+            return False
+
+        def update_branch(self, number: int, expected_head: str) -> None:
+            if expected_head != self.head:
+                raise branch_sync.HubError("expected head sha didn't match", "head-moved")
+            self.moves += 1
+            self.head = OLD
+
+    class CasLeases:
+        consulted = True
+
+        def holder(self, number: int) -> None:
+            return None
+
+        def acquire(self, number: int) -> str:
+            return "tok"
+
+        def release(self, number: int, token: str) -> None:
+            return None
+
+    hub, store, cas = Hub(), Store(), CasHub()
+
+    def sync(module: Any, repo: str, view: Any) -> Any:
+        return module.sync_pull(
+            cas, CasLeases(), module.Request(view.number, view.head), snapshot={view.number: view}
+        )
+
+    pulls = [pull(["factory:unowned", "factory:merge-conflict", "factory-sync-main"])]
+    hub.live[44] = {"mergeable": True, "mergeable_state": "clean", "head": {"sha": HEAD}}
+    spent = budget()
+    [done] = actions.sync_conflicts(hub, store, pulls, spent, sync=sync)
+    assert "Merged main into #44" in done["text"] and cas.moves == 1 and spent.syncs == 2
+    # The sweep performed the queued sync itself, so it clears the queue label.
+    assert ("issues/44/labels/factory-sync-main", None) in hub.writes
+
+    # The queued pass later in the same tick, planning on the same head the
+    # sweep saw, must not move the head a second time: the CAS refuses it.
+    snapshot = {
+        44: branch_sync.PullView(
+            44, "open", HEAD, frozenset({"factory", "factory-sync-main"}), "main"
+        )
+    }
+    [outcome] = branch_sync.run(
+        cas, CasLeases(), branch_sync.queued_requests(snapshot), snapshot=snapshot
+    )
+    assert outcome.status == branch_sync.HEAD_MOVED and cas.moves == 1
+
+
+def test_the_sweep_reports_the_sync_budget_it_spent() -> None:
+    hub, store = Hub(), Store()
+    hub.live[44] = {"mergeable": True, "mergeable_state": "clean", "head": {"sha": HEAD}}
+    hub.pull_rows = [pull(["factory:unowned", "factory:merge-conflict"])]
+
+    def sync(module: Any, repo: str, view: Any) -> Outcome:
+        return Outcome(module.SYNCED)
+
+    result = heal.sweep(hub, store, sync=sync)
+    assert result["syncs_used"] == 1
+    assert "Merged main into #44" in result["conflicts"][0]["text"]
 
 
 def test_a_real_conflict_is_left_to_a_model_worker_and_recorded() -> None:

@@ -310,6 +310,43 @@ def test_linked_issue_and_pr_claims_are_rejected_atomically(env) -> None:
     )
 
 
+def test_duplicate_pass_is_refused_and_released_target_needs_no_signal_to_be_reclaimed(
+    env,
+) -> None:
+    """The roster claim step is the dedupe/recovery point, not the wake signal.
+
+    A duplicate completion-triggered pass (same target, same or other worker)
+    is refused by the guarded claim batch while the first claim holds. Once
+    the first claim is released -- the persisted-outcome state after a lost
+    dispatch signal -- the next pass reclaims the same target from store
+    state alone: ``acquire_lease`` takes no signal or source-run input.
+    """
+    _, db, repo = env
+    first, second = support.uncapped_workers(2)
+    token = leases.acquire_lease(repo, first, [TARGET])
+    assert token
+    assert leases.acquire_lease(repo, first, [TARGET]) is None
+    assert leases.acquire_lease(repo, second, [TARGET]) is None
+    assert (
+        support.count(
+            db, "SELECT count(*) AS n FROM factory_lease WHERE repo = :r AND kind = 'target'",
+            r=repo,
+        )
+        == 1
+    )
+    assert leases.release_lease(repo, first, token, "outcome-persisted")
+    reclaimed = leases.acquire_lease(repo, first, [TARGET])
+    assert reclaimed and reclaimed != token
+    assert leases.acquire_lease(repo, second, [TARGET]) is None
+    assert (
+        support.count(
+            db, "SELECT count(*) AS n FROM factory_lease WHERE repo = :r AND kind = 'target'",
+            r=repo,
+        )
+        == 1
+    )
+
+
 def test_concurrent_event_ingestion_inserts_each_event_once(env) -> None:
     environment, db, repo = env
     worker = support.uncapped_workers(1)[0]

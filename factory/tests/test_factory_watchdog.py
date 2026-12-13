@@ -112,13 +112,13 @@ class HeartbeatTest(unittest.TestCase):
         result = watchdog.heartbeat(
             [
                 run_record("Factory Status Pages", minutes_ago=80),
-                run_record("Factory Completion Drain", minutes_ago=12),
+                run_record("Fixed Model Factory Dispatcher", minutes_ago=12),
             ],
             NOW,
             35 * 60,
         )
         self.assertEqual(result.state, "healthy")
-        self.assertEqual(result.last_run, "Factory Completion Drain")
+        self.assertEqual(result.last_run, "Fixed Model Factory Dispatcher")
 
 
 class RetryDispatchTest(unittest.TestCase):

@@ -155,54 +155,142 @@ def test_helper_never_sleeps_in_lock_mode(tmp_path: Path) -> None:
     assert _sleeps(tmp_path) == []
 
 
-def test_completion_drain_retries_a_transient_outage(tmp_path: Path) -> None:
-    script = _step_script("factory-completion-drain.yml", "drain")
+def test_entry_completion_signal_dispatches_roster_directly_with_source_run(tmp_path: Path) -> None:
+    script = _step_script("free-model-factory-entry.yml", "signal_completion")
     result = _run_step(
-        tmp_path,
-        script,
-        failures=2,
-        error="HTTP 500: Failed to run workflow dispatch",
-        extra={"SOURCE_RUN_ID": "12345"},
+        tmp_path, script, failures=0, error="HTTP 500: Failed", extra={"GITHUB_RUN_ID": "98765"}
     )
     assert result.returncode == 0, result.stderr
-    assert len(_wake_calls(tmp_path)) == 3
-    assert "dispatcher_wakeups=1" in result.stdout
-    assert _sleeps(tmp_path) == ["15", "30"]
+    assert _wake_calls(tmp_path) == [
+        "workflow run fixed-model-factory-dispatch.yml --repo acme/widgets --ref main "
+        "-f mode=roster -f source_run_id=98765"
+    ]
+    assert "dispatcher_wakeups=1 source_run_id=98765" in result.stdout
 
 
-def test_completion_drain_records_a_pending_wake_without_failing(tmp_path: Path) -> None:
-    script = _step_script("factory-completion-drain.yml", "drain")
-    result = _run_step(
-        tmp_path, script, failures=99, error="HTTP 500: Failed", extra={"SOURCE_RUN_ID": "12345"}
-    )
-    assert result.returncode == 0, result.stderr
-    assert len(_wake_calls(tmp_path)) == 3
-    assert "dispatcher_wakeups=0 deferred=dispatch_failed" in result.stdout
-    assert "must recover it" in (tmp_path / "summary").read_text(encoding="utf-8")
+def test_entry_completion_signal_follows_persist_outcome_and_is_minimal() -> None:
+    workflow = yaml.safe_load(adopter_view("free-model-factory-entry.yml"))
+    signal = workflow["jobs"]["signal_completion"]
+    assert set(signal["needs"]) == {"run", "persist_outcome"}
+    assert signal["if"] == "${{ always() }}"
+    assert signal["permissions"] == {"actions": "write", "contents": "read"}
+    assert "concurrency" not in signal
+    steps = own_steps(signal)
+    assert len(steps) == 1
+    for obsolete in ("factory-store", "actions/checkout", "factory_state_ledger.py"):
+        assert obsolete not in steps[0]["run"]
+    assert '-f mode=roster' in steps[0]["run"]
+    assert '-f source_run_id="$GITHUB_RUN_ID"' in steps[0]["run"]
+    assert "cron: '7 * * * *'" in adopter_view("fixed-model-factory-dispatch.yml")
 
 
-def test_completion_drain_reports_a_permanent_rejection_once(tmp_path: Path) -> None:
-    script = _step_script("factory-completion-drain.yml", "drain")
-    result = _run_step(
-        tmp_path,
-        script,
-        failures=99,
-        error="HTTP 422: Workflow does not have 'workflow_dispatch' trigger",
-        extra={"SOURCE_RUN_ID": "12345"},
-    )
-    assert result.returncode != 0
-    assert len(_wake_calls(tmp_path)) == 1
-    assert "workflow_dispatch" in result.stderr
+def test_dispatcher_is_the_only_entry_assignment_writer() -> None:
+    """No refill clone can reconstruct the queue or lease independently."""
+    writers = []
+    for path in (FACTORY.parent / ".github/workflows").glob("*.yml"):
+        if "gh workflow run free-model-factory-entry.yml" in path.read_text(encoding="utf-8"):
+            writers.append(path.name)
+    assert writers == ["fixed-model-factory-dispatch.yml"]
 
 
-def test_entry_completion_signal_never_fails_the_worker_session(tmp_path: Path) -> None:
+def test_entry_completion_signal_records_a_pending_wake_without_failing(tmp_path: Path) -> None:
     script = _step_script("free-model-factory-entry.yml", "signal_completion")
     result = _run_step(
         tmp_path, script, failures=99, error="HTTP 500: Failed", extra={"GITHUB_RUN_ID": "98765"}
     )
     assert result.returncode == 0, result.stderr
     assert len(_wake_calls(tmp_path)) == 3
-    assert "Completion drain wake pending" in (tmp_path / "summary").read_text(encoding="utf-8")
+    assert "Roster completion wake pending (dispatch_failed)" in (
+        tmp_path / "summary"
+    ).read_text(encoding="utf-8")
+    assert _sleeps(tmp_path) == ["15", "30"]
+
+
+def test_entry_completion_signal_defers_rate_limits_without_retry_storm(tmp_path: Path) -> None:
+    script = _step_script("free-model-factory-entry.yml", "signal_completion")
+    result = _run_step(
+        tmp_path,
+        script,
+        failures=99,
+        error="HTTP 403: API rate limit exceeded for installation",
+        extra={"GITHUB_RUN_ID": "98765"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(_wake_calls(tmp_path)) == 1
+    assert "Roster completion wake pending (rate_limit)" in (
+        tmp_path / "summary"
+    ).read_text(encoding="utf-8")
+
+
+def test_entry_completion_signal_reports_a_permanent_rejection_once_without_failing(
+    tmp_path: Path,
+) -> None:
+    """A rejected advisory wake degrades to the watchdog; the outcome is persisted."""
+    script = _step_script("free-model-factory-entry.yml", "signal_completion")
+    result = _run_step(
+        tmp_path,
+        script,
+        failures=99,
+        error="HTTP 422: Workflow does not have 'workflow_dispatch' trigger",
+        extra={"GITHUB_RUN_ID": "98765"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(_wake_calls(tmp_path)) == 1
+    assert "workflow_dispatch" in result.stderr
+    assert "dispatch rejected (permanent)" in (tmp_path / "summary").read_text(encoding="utf-8")
+
+
+def test_duplicate_completion_signal_fires_the_identical_roster_dispatch(tmp_path: Path) -> None:
+    """A re-fired signal carries the same dedupe inputs; it invents no new work.
+
+    Both fires dispatch roster mode with the same ``source_run_id``. Safety
+    against a double claim lives downstream (single-slot dispatcher ingress
+    coalescing plus the store claim guard exercised in
+    ``test_turso_concurrency``), so an identical duplicate is harmless.
+    """
+    script = _step_script("free-model-factory-entry.yml", "signal_completion")
+    for _ in range(2):
+        result = _run_step(
+            tmp_path,
+            script,
+            failures=0,
+            error="HTTP 500: Failed",
+            extra={"GITHUB_RUN_ID": "98765"},
+        )
+        assert result.returncode == 0, result.stderr
+    expected = (
+        "workflow run fixed-model-factory-dispatch.yml --repo acme/widgets --ref main "
+        "-f mode=roster -f source_run_id=98765"
+    )
+    assert _wake_calls(tmp_path) == [expected, expected]
+
+
+def test_lost_completion_dispatch_recovers_on_the_hourly_roster_tick(tmp_path: Path) -> None:
+    """A lost signal leaves a pending wake; the scheduled pass needs no signal.
+
+    The persisted outcome is the truth: the signal job records the pending
+    wake and names the hourly watchdog as the recovery path. The dispatcher
+    caller's hourly cron and the cadence step's schedule condition prove the
+    next pass runs from the calendar and derives work from store/GitHub
+    state, never from the lost signal.
+    """
+    script = _step_script("free-model-factory-entry.yml", "signal_completion")
+    result = _run_step(
+        tmp_path,
+        script,
+        failures=99,
+        error="HTTP 422: Workflow does not have 'workflow_dispatch' trigger",
+        extra={"GITHUB_RUN_ID": "98765"},
+    )
+    assert result.returncode == 0, result.stderr
+    summary = (tmp_path / "summary").read_text(encoding="utf-8")
+    assert "dispatch rejected (permanent)" in summary
+    assert "hourly watchdog must recover it" in summary
+
+    dispatcher = adopter_view("fixed-model-factory-dispatch.yml")
+    assert "cron: '7 * * * *'" in dispatcher
+    assert "github.event_name == 'schedule'" in dispatcher
+    assert "hourly watchdog cron remains armed" in dispatcher
 
 
 def test_entry_completion_signal_retries_then_succeeds(tmp_path: Path) -> None:
@@ -212,7 +300,8 @@ def test_entry_completion_signal_retries_then_succeeds(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert len(_wake_calls(tmp_path)) == 3
-    assert "completion_drain_wakeups=1" in result.stdout
+    assert "dispatcher_wakeups=1 source_run_id=98765" in result.stdout
+    assert _sleeps(tmp_path) == ["15", "30"]
 
 
 def test_issue_wakeup_retries_transients_without_failing_the_bridge(tmp_path: Path) -> None:

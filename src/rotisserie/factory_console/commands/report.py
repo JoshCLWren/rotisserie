@@ -205,7 +205,11 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
         )
         return Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], {})
     generated = timestamp(stats, "generated_at")
-    current = live_health.read_current(context.github, context.clock)
+    if arguments.via == "github":
+        console.waiting("Reading live cooldowns through the label claim workflow on GitHub")
+    current = live_health.read_current(context.github, context.clock, via=arguments.via)
+    if arguments.via == "github":
+        console.finish()
     now = context.clock.now()
     observed = timestamp(current, "generated_at") if current is not None else None
     window = arguments.window
@@ -221,11 +225,16 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
     )
     console.line()
     console.line(console.bold("Models"))
-    console.note(
-        f"Current cooldown evidence observed {since(observed, now)} ago"
-        if observed is not None
-        else "Current health unavailable; historical counts are not live health."
-    )
+    if observed is not None:
+        console.note(f"Current cooldown evidence observed {since(observed, now)} ago")
+    elif arguments.via == "github":
+        console.note("Current health unavailable; historical counts are not live health.")
+    else:
+        console.note(
+            "Current health not read: live cooldowns need the factory store, or say "
+            "'baste stats --via github' to run the label claim workflow. "
+            "Historical counts are not live health."
+        )
     rows = []
     models = []
     for entry in items(stats, "models"):

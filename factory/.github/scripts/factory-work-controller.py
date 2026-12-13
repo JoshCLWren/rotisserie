@@ -1140,7 +1140,7 @@ def entry_has_capacity() -> bool:
 def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]:
     """Signal dispatcher completion mode without directly assigning or launching.
 
-    Completion drain wakes dispatcher completion mode and does not
+    The entry completion signal wakes dispatcher roster mode and does not
     directly assign or launch Factory entries. Demand-driven completion
     allocation runs inside the dispatcher serialization boundary.
     """
@@ -1289,7 +1289,7 @@ def assign(worker: str, kinds: tuple[str, ...] | None = None,
     """Assign the highest-ranked executable work to one fixed-model worker.
 
     When kinds is provided, only candidates whose kind is in the tuple
-    are considered. This allows completion drains to request dispatcher
+    are considered. This allows completion signals to request dispatcher
     allocation restricted to specific candidate types.
 
     Dispatch failures release any lease created by the dispatcher and
@@ -2406,7 +2406,7 @@ def dispatch_next(
                 skipped.append(str(exc))
                 continue
             assignment = base_assignment | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})
-            run_gh([
+            output = run_gh([
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
                 '--ref', 'main', '-f', f'worker={worker}',
                 '-f', 'assignment=' + json.dumps(assignment),
@@ -2417,7 +2417,7 @@ def dispatch_next(
             # Retaining the lease is safer than risking duplicate execution.
             factory_active_workers.forget(REPO)
             raise RuntimeError('Could not confirm worker dispatch. Inspect Actions before retrying.') from None
-        factory_active_workers.note_dispatched(REPO, worker)
+        factory_active_workers.record_dispatch(REPO, worker, str(assignment.get('claim_id') or ''), output, gh_json=lambda args: gh_json(args))
         if candidate.kind == 'issue':
             chosen_action: str | None = str(assignment.get('action') or 'implement')
         elif force_slot and target_spec and action != 'advance':
@@ -2532,13 +2532,13 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             ]
             if model != 'auto':
                 dispatch_args += ['-f', f'model={model}']
-            run_gh(dispatch_args)
+            output = run_gh(dispatch_args)
         except RuntimeError:
             # A timed-out POST can already have queued the worker. Keep its lease
             # so another manual request cannot start duplicate work.
             factory_active_workers.forget(REPO)
             raise RuntimeError('Could not confirm worker dispatch. Check Actions before retrying.') from None
-        factory_active_workers.note_dispatched(REPO, worker)
+        factory_active_workers.record_dispatch(REPO, worker, str(manual_assignment.get('claim_id') or ''), output, gh_json=lambda args: gh_json(args))
         return {
             'kind': candidate.kind,
             'number': candidate.number,

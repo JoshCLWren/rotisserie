@@ -207,6 +207,28 @@ baste --help
 
 Upgrade with `uv tool upgrade rotisserie`.
 
+### Is this build made from current main?
+
+An install with a local checkout records where it came from at build time.
+`baste --version` prints the package version and one provenance line: the
+source revision, its branch, whether the checkout was dirty, and the build's
+age. `baste doctor` adds an `install provenance` row that warns when the
+source checkout's `origin/main` has moved past that revision, or when the
+checkout had uncommitted changes at build. When the build came from a wheel
+with no checkout on this machine, the row says staleness is unknown instead of
+guessing.
+
+A stale build reproduces behaviour main already fixed — a hang, a refused
+argument, a failed `--version` — and that is a stale console, not factory
+state. Check provenance before trusting a surprising result, then refresh:
+
+```bash
+git -C <rotisserie> checkout main && git -C <rotisserie> pull --ff-only
+uv tool install --reinstall --offline <rotisserie>
+```
+
+Leave the shared checkout clean on `main` and run lanes in its worktrees.
+
 ## Starting work
 
 `baste run` with no arguments asks for the provider, model and
@@ -438,7 +460,8 @@ The dispatcher runs `factory_self_heal.py sweep` on every pass:
   in `<sha>`", and whose fix commit is in the current head, is resolved. A
   thread a person started or joined, and a rebuttal, stay open.
 - A `factory:merge-conflict` PR that GitHub now reports as mergeable gets main
-  merged in, at most once per head, never while a worker or person holds it.
+  merged in, at most once per head, never while a worker or person holds it,
+  through the same leased compare-and-swap sync as the queued pass below.
   GitHub still reporting a conflict means the change needs code judgment, so
   merge-conflict work takes it.
 
@@ -751,7 +774,8 @@ run) or **mixed** (fails in the PR's own files and in main's).
 merges the default branch into pull requests. Rotisserie owns this operation: it
 replaces the hand-run `sync_watch.py` watcher, which is retired and must not be
 restarted. One implementation (`factory_branch_sync.py` in the factory runtime)
-serves the scheduler, `sync`, `unstick --yes` and `doctor --fix`.
+serves the scheduler, `sync`, `unstick --yes`, `doctor --fix` and the self-heal
+sweep's conflict sync.
 
 - **Ownership comes from store leases.** A sync first takes a short (5 min)
   operation lease on the PR's store target key, which is the key a worker claim
@@ -771,9 +795,13 @@ serves the scheduler, `sync`, `unstick --yes` and `doctor --fix`.
 - **Where it runs.** On a laptop without the factory store, `sync --yes` *queues* each PR
   with the `factory-sync-main` label. The dispatcher's routine pass, "Sync queued
   factory PRs with main under store leases", performs queued syncs under a lease
-  (at most 5 writes per tick) and removes the label once a PR is synced,
-  current, conflicting or closed. `--now` syncs right away on owner labels
-  alone. `--contains SHA` treats a PR whose head already has that commit as done.
+  and removes the label once a PR is synced, current, conflicting or closed.
+  The self-heal sweep above uses the same sync path for merge-conflict PRs, and
+  both passes share one budget of at most 5 sync writes per tick (the sweep
+  spends first; the queued pass takes the remainder, and a PR the sweep synced
+  has its queue label cleared so the pass does not sync it again). `--now` syncs
+  right away on owner labels alone. `--contains SHA` treats a PR whose head
+  already has that commit as done.
   `--all-stale` picks the PRs `unstick` would sync: red only because main has
   since moved past the failure, not conflicting.
 - **GitHub cost.** A pass reads the open-PR list once and passes it to every
@@ -897,8 +925,8 @@ The evidence:
   workers, assigned, "none", and the controller's reason when the dispatcher
   logs one ("reason not logged" otherwise), plus the sources the filters
   skipped (daily budget reached, turned off, missing credentials).
-- 💥 failed runs of the dispatcher, status pages, label claim, ready-merge drain
-  and completion drain workflows in the window, and Entry runs whose persist job
+- 💥 failed runs of the dispatcher, status pages, label claim and ready-merge drain
+  workflows in the window, and Entry runs whose persist job
   failed before recording an outcome, with links. Workflows are matched by file path, not run name.
 - 🔁 looping items: each open PR that had 4 or more finished worker runs in the
   last 6 hours, at least half of them wasted (a failure, or a run that ended
@@ -1112,7 +1140,10 @@ the merge finished it. Both control rooms show the same rows.
 ## Is the factory itself healthy?
 
 `baste doctor` runs the checks behind problems that were first
-found by hand. It exits 4 when any check fails.
+found by hand. It exits 4 when any check fails. A check that fails with a
+traceback, hangs, or rejects an argument the docs print is usually a stale
+install rather than factory state — see
+[Is this build made from current main?](#is-this-build-made-from-current-main).
 
 | Check | Fails when |
 |---|---|
@@ -1124,6 +1155,7 @@ found by hand. It exits 4 when any check fails.
 | rotisserie intake | the intake decision cannot be made, so no fresh issue is admitted |
 | worker rejections | one factory gate rejected at least half (and 3+) of recent finished workers; that points at the gate or the repository, not the models |
 | main verification | the exact default-branch commit failed product CI (fail), or has no product CI run yet (warn: *unverified*, never green) |
+| install provenance | the installed console was built from a dirty checkout (warn), or the source checkout's `origin/main` has moved past the revision it was built from (warn); unknown when no checkout is available |
 
 A check that cannot reach GitHub says so instead of failing.
 
@@ -1480,7 +1512,7 @@ picked first. `prioritize issue:N` raises one item within its kind.
 ### Entry concurrency
 
 `FACTORY_ENTRY_CAP` (default 12) bounds how many Entry sessions the
-dispatcher, assignment and completion drain may run at once. It is the
+dispatcher and assignment may run at once. It is the
 vendor-neutral capacity setting: every provider except an explicitly enabled
 OmniRoute source shares it. With OmniRoute off, the dispatch log reports the
 effective value as `Entry capacity: {"enabled": 0, "in_flight": ..., "cap":

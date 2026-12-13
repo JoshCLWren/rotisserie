@@ -118,7 +118,7 @@ jobs:
   # The preceding job owns the entire worker lease and its release. A
   # completion wakeup is therefore a signal only, never an assignment.
   signal_completion:
-    name: Wake completion drain after trusted outcome persistence
+    name: Wake roster dispatcher after trusted outcome persistence
     needs: [run, persist_outcome]
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -134,7 +134,7 @@ jobs:
           # The worker session already persisted its terminal outcome. A wake
           # is advisory, so a transient GitHub outage must never turn that
           # success red: retry with bounded backoff, then record a pending
-          # completion drain for the roster successor or hourly watchdog.
+          # roster dispatch for the roster successor or hourly watchdog.
           wake_kind() {
             local output="${1:-}"
             if grep -Eqi 'rate limit exceeded|secondary rate limit|abuse detection|HTTP 429' <<<"$output"; then
@@ -149,27 +149,28 @@ jobs:
           }
           attempt=1
           while :; do
-            if result="$(gh workflow run factory-completion-drain.yml \
-              --repo "$GITHUB_REPOSITORY" --ref main -f source_run_id="$GITHUB_RUN_ID" 2>&1)"; then
-              echo "completion_drain_wakeups=1"
+            if result="$(gh workflow run fixed-model-factory-dispatch.yml \
+              --repo "$GITHUB_REPOSITORY" --ref main -f mode=roster \
+              -f source_run_id="$GITHUB_RUN_ID" 2>&1)"; then
+              echo "dispatcher_wakeups=1 source_run_id=$GITHUB_RUN_ID"
               exit 0
             fi
             kind="$(wake_kind "$result")"
             if [[ "$kind" == permanent || "$kind" == auth ]]; then
               printf '%s\n' "$result" >&2
-              echo "::warning::Completion drain wake rejected (${kind}); not retrying"
-              echo "Completion drain wake pending: dispatch rejected (${kind}); a later tick or the hourly watchdog must recover it." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              echo "::warning::Roster completion wake rejected (${kind}); not retrying"
+              echo "Roster completion wake pending: dispatch rejected (${kind}); a later tick or the hourly watchdog must recover it." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
               exit 0
             fi
             if [[ "$kind" == rate_limit || "$attempt" -ge 3 ]]; then
               printf '%s\n' "$result" >&2
               reason=dispatch_failed
               [[ "$kind" != rate_limit ]] || reason=rate_limit
-              echo "::warning::Completion drain wake pending (${reason}); worker outcome is already persisted"
-              echo "Completion drain wake pending (${reason}); the terminal outcome is persisted and the roster successor or hourly watchdog must recover it." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              echo "::warning::Roster completion wake pending (${reason}); worker outcome is already persisted"
+              echo "Roster completion wake pending (${reason}); the terminal outcome is persisted and the roster successor or hourly watchdog must recover it." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
               exit 0
             fi
-            echo "::warning::Completion drain wake failed (attempt ${attempt}/3); retrying: $(head -n 1 <<<"$result")"
+            echo "::warning::Roster completion wake failed (attempt ${attempt}/3); retrying: $(head -n 1 <<<"$result")"
             sleep $(( 15 * (1 << (attempt - 1)) ))
             attempt=$(( attempt + 1 ))
           done
