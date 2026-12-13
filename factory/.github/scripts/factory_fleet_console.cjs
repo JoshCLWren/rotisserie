@@ -220,7 +220,6 @@
       '<div class="f-empty">Inspect a record and choose “Record action locally”.</div>')+'</div>'+
     '<div class="f-panel"><h2>Trigger an authorized workflow</h2><p>GitHub enforces live CI, lease, Rust-first, review, and merge gates.</p>'+
     '<div class="f-buttons">'+link(gh+"/actions/workflows/fixed-model-factory-dispatch.yml","Dispatcher")+
-    link(gh+"/actions/workflows/factory-completion-drain.yml","Completion drain")+
     link(gh+"/actions/workflows/factory-status-pages.yml","Refresh telemetry")+'</div></div>';
   const views={attention,workers:workerView,providers:providerView,prs:prView,issues:issueView,runs:runView,delivery:deliveryView,actions:actionsView};
   const names={attention:"Needs attention",workers:"Worker fleet",providers:"Providers / models",prs:"Pull requests",issues:"Issue backlog",runs:"Workflow runs",delivery:"Delivery outcomes",actions:"Action journal"};

@@ -43,7 +43,7 @@ def test_dispatcher_releases_both_locks_before_roster_delay() -> None:
     )
     script = cadence["run"]
 
-    # Waiting in this job blocks BOTH completion-drain lease acquisition and
+    # Waiting in this job blocks BOTH completion-triggered lease acquisition and
     # additional explicit-worker dispatcher ingress.
     assert re.search(r"(?m)^\s*sleep\s+", script) is None
     assert "gh workflow run fixed-model-factory-dispatch.yml" not in script

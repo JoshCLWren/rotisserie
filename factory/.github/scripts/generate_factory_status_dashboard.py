@@ -491,7 +491,7 @@ def collect_snapshot() -> dict[str, Any]:
     heartbeat_report = heartbeat_monitor.heartbeat_health_from_view(
         view, roster, now=datetime.now(timezone.utc),
     )
-    # Allocator telemetry lives in the completion drain's Actions job summary.
+    # Allocator telemetry lives in the dispatcher's Actions job summary.
     # Issue #1093 is retired as a registry; the dashboard never reads it.
     funnel: dict[str, str] = {}
     recent_prs = recently_merged_prs(completion)
@@ -834,7 +834,7 @@ def render_dashboard(snapshot: Mapping[str, Any]) -> str:
             ("Conflict", "conflict", "factory%3Amerge-conflict"),
         ]
     )
-    funnel_text = "Allocator telemetry: completion drain job summaries"
+    funnel_text = "Allocator telemetry: dispatcher job summaries"
     if funnel:
         funnel_text = (
             f"target {funnel.get('completion target', '?')} · "
@@ -859,7 +859,7 @@ def render_dashboard(snapshot: Mapping[str, Any]) -> str:
 <div class="panel"><h2>PR pipeline</h2>{pipeline_html}</div>
 <div class="panel"><h2>Throughput · last hour</h2><div class="row"><span>Opened</span><strong>{esc(throughput['opened_hour'])}</strong></div><div class="row"><span>Merged</span><strong>{esc(throughput['merged_hour'])}</strong></div><div class="row"><span>Net PR change</span><strong class="{'good' if throughput['net_hour'] < 0 else 'bad' if throughput['net_hour'] > 0 else ''}">{signed(int(throughput['net_hour']))}</strong></div></div>
 <div class="panel"><h2>Throughput · last 24h</h2><div class="row"><span>Opened</span><strong>{esc(throughput['opened_day'])}</strong></div><div class="row"><span>Merged</span><strong>{esc(throughput['merged_day'])}</strong></div><div class="row"><span>Net PR change</span><strong class="{'good' if throughput['net_day'] < 0 else 'bad' if throughput['net_day'] > 0 else ''}">{signed(int(throughput['net_day']))}</strong></div><div class="row"><span>Factories with 7d merge credit</span><strong>{esc(snapshot.get('productive_workers_week', 0))}</strong></div></div>
-<div class="panel"><h2>Control plane</h2><a class="row" href="{REPO_URL}/actions/workflows/free-model-factory-entry.yml"><span>Worker runs + trusted outcomes</span><strong>workflow ↗</strong></a><a class="row" href="{REPO_URL}/actions/workflows/factory-completion-drain.yml"><span>Completion drain</span><strong>workflow ↗</strong></a><a class="row" href="{REPO_URL}/actions/workflows/fixed-model-factory-dispatch.yml"><span>Main dispatcher</span><strong>workflow ↗</strong></a></div>
+<div class="panel"><h2>Control plane</h2><a class="row" href="{REPO_URL}/actions/workflows/free-model-factory-entry.yml"><span>Worker runs + trusted outcomes</span><strong>workflow ↗</strong></a><a class="row" href="{REPO_URL}/actions/workflows/fixed-model-factory-dispatch.yml"><span>Main dispatcher</span><strong>workflow ↗</strong></a></div>
 </section>
 {render_delivery_funnel(snapshot)}
 {render_roster_section(snapshot)}
