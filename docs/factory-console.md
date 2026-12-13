@@ -207,6 +207,24 @@ baste --help
 
 Upgrade with `uv tool upgrade rotisserie`.
 
+### Is this build made from current main?
+
+The installed `baste` is a copy of the Rotisserie checkout taken at install
+time; it does not follow that checkout afterwards. A build made from an old
+branch keeps reproducing behaviour main already fixed — a hang, a refused
+argument, a failed `--version` — and that is a stale console, not factory state.
+
+Before trusting a surprising result, refresh from `main`:
+
+```bash
+git -C <rotisserie> checkout main && git -C <rotisserie> pull --ff-only
+uv tool install --reinstall --offline <rotisserie>
+```
+
+Leave the shared checkout clean on `main` and run lanes in its worktrees.
+`baste --version` prints only the package version, so it does not tell you which
+commit the build contains.
+
 ## Starting work
 
 `baste run` with no arguments asks for the provider, model and
@@ -1118,7 +1136,10 @@ the merge finished it. Both control rooms show the same rows.
 ## Is the factory itself healthy?
 
 `baste doctor` runs the checks behind problems that were first
-found by hand. It exits 4 when any check fails.
+found by hand. It exits 4 when any check fails. Every check reads factory state
+from GitHub; none checks which build you are running, so a traceback, a hang or
+a rejected argument the docs print means a stale install — see
+[Is this build made from current main?](#is-this-build-made-from-current-main).
 
 | Check | Fails when |
 |---|---|
