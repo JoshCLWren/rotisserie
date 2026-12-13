@@ -1181,6 +1181,63 @@ Unknown, stale or unconfigured usage never pauses.
 Both control rooms show it on the Diagnostics page (Database usage). The
 hosted page serves it from the published snapshot without sign-in.
 
+### Numbered migrations
+
+```bash
+baste migrations             # who claims which version, and what is free
+baste migrations --json      # the same view for scripts
+```
+
+Two factory PRs can each add `V9__x.sql` while main has only `V8`. The
+merge gate then denies the second one and the migration lane parks it in
+`factory:migration-wait` until someone renumbers it by hand — discovered
+late, in CI, instead of up front. Run `baste migrations` before choosing
+a version for a new migration. It reads the adopter's `[[migrations]]`
+families from `.rotisserie/config.toml` on the default branch (the
+Alembic default applies, and says so, when none are declared), lists
+each family's versions on that branch and the migration files every
+open factory PR adds, flags every version claimed twice (on the branch,
+across PRs, or within one PR), and suggests the next free version for
+new work plus a renumber target for each colliding PR — the
+lowest-numbered claimant keeps a contended version that is free on the
+branch. The scan is bounded (one page of open PRs, one page of files
+each); a PR whose files cannot be read is named in place instead of
+failing the view. Read-only.
+
+Why allocate at landing instead? The audit behind this command found
+landing-time renumbering is the wrong layer for this factory: the
+migration lane is a label-only controller whose workflow holds
+`contents: read`, so it cannot push a rename to a worker branch without a
+permission escalation; any push changes the head and invalidates the
+exact-head review and checks that gate the merge; and regenerating a
+schema fixture at landing needs a database the lane does not run. The
+resource is also avoidable in the first place: refinery (and tools like
+it) can apply unversioned migrations (`U<epoch-seconds>__slug.sql`) in any
+landing order, with only uniqueness required — the adopter-side scheme
+`baste migrations` now verifies. Sequential families keep the view and
+the helper as diagnostics; unique-version families should never collide.
+
+To renumber a colliding PR, use the helper the factory overlay installs
+at `.github/scripts/renumber_migration.py` (dry run by default):
+
+```bash
+python3 .github/scripts/renumber_migration.py native/migrate/migrations/V9__x.sql --to 10
+python3 .github/scripts/renumber_migration.py native/migrate/migrations/V9__x.sql --next-free --execute
+```
+
+It renames the file, rewrites the exact filename references it finds in
+text files (listing every file it touches), verifies the directory holds
+each version once, and refuses — changing nothing — on a lockfile,
+binary, oversized file, or a longer token containing the old name. It
+never overwrites a file or edits another migration. Fixtures derived
+from the migration set are never hand-edited: declare
+`fixture_command = "..."` on the `[[migrations]]` family to have the
+helper run the adopter's regeneration command on `--execute`, or it
+prints that next step. `--baste-json` can feed a saved
+`baste migrations --json` document into `--next-free`.
+
+Both control rooms show it on the Diagnostics page (Migrations).
+
 ### Store schema
 
 ```bash

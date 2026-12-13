@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands import alerts, attempts, cache_trim, health_reset, prs
+from rotisserie.factory_console.commands import (
+    alerts,
+    attempts,
+    cache_trim,
+    health_reset,
+    migrations,
+    prs,
+)
 from rotisserie.factory_console.commands.parser_insight import _common
 from rotisserie.factory_console.service import assign_task, pause
 
@@ -82,4 +89,5 @@ def add_operator_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     attempts.add_parser(commands)
     alerts.add_parser(commands)
     prs.add_parser(commands)
+    migrations.add_parser(commands)
     cache_trim.add_parser(commands)

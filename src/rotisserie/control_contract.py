@@ -61,6 +61,7 @@ READ_ONLY = frozenset(
         "limits",
         "backoffs",
         "db-usage",
+        "migrations",
         "labels",
         "crashes",
         "ready",
