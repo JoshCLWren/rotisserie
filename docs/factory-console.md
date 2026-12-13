@@ -207,6 +207,16 @@ baste --help
 
 Upgrade with `uv tool upgrade rotisserie`.
 
+An install with a local checkout records where it came from at build time.
+`baste --version` prints the package version and one provenance line: the
+source revision, its branch, whether the checkout was dirty, and the build's
+age. `baste doctor` adds an `install provenance` row that warns when the
+source checkout's `origin/main` has moved past that revision, or when the
+checkout had uncommitted changes at build. When the build came from a wheel
+with no checkout on this machine, the row says staleness is unknown instead of
+guessing. Reinstall after updating the checkout; merged fixes are invisible
+until then.
+
 ## Starting work
 
 `baste run` with no arguments asks for the provider, model and
@@ -1130,6 +1140,7 @@ found by hand. It exits 4 when any check fails.
 | rotisserie intake | the intake decision cannot be made, so no fresh issue is admitted |
 | worker rejections | one factory gate rejected at least half (and 3+) of recent finished workers; that points at the gate or the repository, not the models |
 | main verification | the exact default-branch commit failed product CI (fail), or has no product CI run yet (warn: *unverified*, never green) |
+| install provenance | the installed console was built from a dirty checkout (warn), or the source checkout's `origin/main` has moved past the revision it was built from (warn); unknown when no checkout is available |
 
 A check that cannot reach GitHub says so instead of failing.
 

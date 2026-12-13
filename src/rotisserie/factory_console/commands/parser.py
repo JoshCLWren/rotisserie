@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie import __version__
+from rotisserie.factory_console import provenance
 from rotisserie.factory_console.commands import (
     _shared,
     backoffs,
@@ -55,7 +55,7 @@ def add_parser(
     factory.add_argument(
         "--version",
         action="version",
-        version=f"%(prog)s {__version__}",
+        version=f"%(prog)s {provenance.version_text()}",
         help="print the console version and exit",
     )
     commands = factory.add_subparsers(dest="factory_command", metavar="COMMAND")
