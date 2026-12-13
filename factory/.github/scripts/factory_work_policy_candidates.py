@@ -233,7 +233,9 @@ def build_candidates(
     issue_map = {int(issue['number']): issue for issue in issues}
     retry_counts = no_diff_attempts_by_issue or {}
     attempt_records = None if no_diff_attempt_records is None else list(no_diff_attempt_records)
-    suppressing_pr_issues = suppressing_issue_numbers(prs, issue_map)
+    incident_issues = set(active_incidents(issues, incidents))
+    # Owner-declared incident work keeps both its PR and issue workable, as before.
+    suppressing_pr_issues = suppressing_issue_numbers(prs, issue_map) - incident_issues
     open_numbers = {
         int(issue['number'])
         for issue in issues
@@ -253,7 +255,6 @@ def build_candidates(
     # implementation while red PRs wait for the few models that can repair them.
     wip = budgets(issues, prs, wip_limits)
     intake_full = pr_wip_full or intake_saturated(wip)
-    incident_issues = set(active_incidents(issues, incidents))
     slices = intake_guard.open_slice_issues(prs) if intake_holds else set()
     limit = intake_guard.body_limit()
     candidates: list[Candidate] = []
