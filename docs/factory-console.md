@@ -438,7 +438,8 @@ The dispatcher runs `factory_self_heal.py sweep` on every pass:
   in `<sha>`", and whose fix commit is in the current head, is resolved. A
   thread a person started or joined, and a rebuttal, stay open.
 - A `factory:merge-conflict` PR that GitHub now reports as mergeable gets main
-  merged in, at most once per head, never while a worker or person holds it.
+  merged in, at most once per head, never while a worker or person holds it,
+  through the same leased compare-and-swap sync as the queued pass below.
   GitHub still reporting a conflict means the change needs code judgment, so
   merge-conflict work takes it.
 
@@ -751,7 +752,8 @@ run) or **mixed** (fails in the PR's own files and in main's).
 merges the default branch into pull requests. Rotisserie owns this operation: it
 replaces the hand-run `sync_watch.py` watcher, which is retired and must not be
 restarted. One implementation (`factory_branch_sync.py` in the factory runtime)
-serves the scheduler, `sync`, `unstick --yes` and `doctor --fix`.
+serves the scheduler, `sync`, `unstick --yes`, `doctor --fix` and the self-heal
+sweep's conflict sync.
 
 - **Ownership comes from store leases.** A sync first takes a short (5 min)
   operation lease on the PR's store target key, which is the key a worker claim
@@ -771,9 +773,13 @@ serves the scheduler, `sync`, `unstick --yes` and `doctor --fix`.
 - **Where it runs.** On a laptop without the factory store, `sync --yes` *queues* each PR
   with the `factory-sync-main` label. The dispatcher's routine pass, "Sync queued
   factory PRs with main under store leases", performs queued syncs under a lease
-  (at most 5 writes per tick) and removes the label once a PR is synced,
-  current, conflicting or closed. `--now` syncs right away on owner labels
-  alone. `--contains SHA` treats a PR whose head already has that commit as done.
+  and removes the label once a PR is synced, current, conflicting or closed.
+  The self-heal sweep above uses the same sync path for merge-conflict PRs, and
+  both passes share one budget of at most 5 sync writes per tick (the sweep
+  spends first; the queued pass takes the remainder, and a PR the sweep synced
+  has its queue label cleared so the pass does not sync it again). `--now` syncs
+  right away on owner labels alone. `--contains SHA` treats a PR whose head
+  already has that commit as done.
   `--all-stale` picks the PRs `unstick` would sync: red only because main has
   since moved past the failure, not conflicting.
 - **GitHub cost.** A pass reads the open-PR list once and passes it to every
