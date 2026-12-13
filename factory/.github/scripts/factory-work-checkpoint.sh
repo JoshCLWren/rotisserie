@@ -76,26 +76,32 @@ checkpoint_once() {
   # The agent can inspect refs, but this writer only snapshots the exact
   # checked-out target branch. Never follow its arbitrary branch switches.
   [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || :)" == "$source_branch" ]] || return 0
-  # Currency gate (preserve contributions, not stale snapshots): derive
-  # the snapshot from canonical current main, never from a stale base tree.
-  # A whole-tree snapshot of a stale base resurrects
-  # files/entries deleted on main since dispatch and carries main's newer
-  # bytes back to branchpoint contents. Fail closed with an actionable
-  # error; the worker must rebase/merge main itself first. The writer never
-  # rebases silently -- a silent rebase would hide conflicts.
+  # Changed-paths patch semantics (owner decision; principles 1/4/10):
+  # the snapshot is only the worker's changes versus its merge-base with
+  # current main, applied onto a tree seeded from canonical current main.
+  # There is deliberately no currency gate: with whole-tree snapshots
+  # gone, a stale base cannot resurrect anything, because paths the
+  # worker never touched are never carried in the patch -- files deleted
+  # on main stay absent and untouched paths carry main's newer bytes. At
+  # high merge velocity a base goes stale within minutes, so refusing to
+  # publish would only manufacture refusal churn and force pointless
+  # rebases. Conflicts on files both sides touched still surface honestly
+  # at merge / PR-head advancement, which keep their existing guards; the
+  # writer never rebases silently.
+  #
+  # The fetch remains only to obtain the canonical seed, and it must fail
+  # closed: publishing from a stale local seed could resurrect main-side
+  # deletions. A fetch failure is not a currency refusal -- once main is
+  # reachable, the same patch publishes unchanged from any base.
   GIT_TERMINAL_PROMPT=0 git fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' || {
-    echo '::error::Factory checkpoint refused: could not fetch origin/main to verify checkpoint currency; refusing to publish an unverified snapshot' >&2
+    echo '::error::Factory checkpoint refused: could not fetch origin/main to seed the checkpoint from canonical main; refusing to publish from an unverified seed' >&2
     return 1
   }
   current_main="$(git rev-parse --verify refs/remotes/origin/main)" || return 1
   local_head="$(git rev-parse HEAD)" || return 1
   merge_base="$(git merge-base "$local_head" "$current_main")" || return 1
-  if [[ "$merge_base" != "$current_main" ]]; then
-    echo "::error::Factory checkpoint refused: stale base on $source_branch (merge-base $merge_base, current origin/main $current_main). Rebase onto origin/main (or merge origin/main) first, then retry; refusing to publish a stale-tree snapshot that could resurrect deletions made on main." >&2
-    return 1
-  fi
-  # Changed paths only: seed the private index from the merge-base (current
-  # main) tree, then apply only paths that differ from that merge-base --
+  # Changed paths only: seed the private index from canonical current
+  # main, then apply only paths that differ from the merge-base --
   # tracked/staged/worktree changes via diff, plus non-ignored untracked
   # files. Untouched paths therefore always carry canonical main bytes and
   # paths deleted on main cannot reappear. Nested lockfiles below the repo
@@ -103,10 +109,25 @@ checkpoint_once() {
   # out of the changed set before the single batched add (pathspec excludes
   # combined with literal file pathspecs silently drop nested adds, so the
   # filter lives here instead).
-  GIT_INDEX_FILE="$index" git read-tree "$merge_base" || return 1
+  GIT_INDEX_FILE="$index" git read-tree "$current_main" || return 1
   while IFS= read -r -d '' path; do changed_paths+=("$path"); done < <(git diff --name-only -z --no-renames "$merge_base" --)
   while IFS= read -r -d '' path; do changed_paths+=("$path"); done < <(git ls-files --others --exclude-standard -z)
-  local -a snapshot_paths=()
+  # Classify each surviving changed path by (in seed index?, in worktree?)
+  # before touching the index. A path absent from BOTH -- the worker and
+  # main both deleted it after the branch point -- must never reach
+  # `git add`: the pathspec matches nothing and git aborts the whole
+  # batch (exit 128), which would kill every later checkpoint including
+  # unrelated edits. Such a path is already in its desired end state in
+  # the seed, so it is a no-op. A path only in the seed is the worker's
+  # deletion of a file main still has, staged with `git rm --cached`. A
+  # path in the worktree (worker edit or new file; including a worker
+  # edit to a file main deleted, which downstream merge surfaces as a
+  # modify/delete conflict) goes through the single batched add -- every
+  # pathspec there exists, so the batch cannot die on one bad path.
+  local -A seed_paths=()
+  local seed_path
+  while IFS= read -r -d '' seed_path; do seed_paths["$seed_path"]=1; done < <(GIT_INDEX_FILE="$index" git ls-files -z)
+  local -a add_paths=() delete_paths=()
   for path in "${changed_paths[@]}"; do
     case "$path" in
       */package-lock.json|*/pnpm-lock.yaml) continue ;;
@@ -114,10 +135,23 @@ checkpoint_once() {
     if [[ "/$path/" =~ /(target|node_modules|\.pnpm-store|\.vitest-reports|playwright-report|test-results|\.opencode_logs)/ || "$path" =~ (^|/)\.opencode-tools/pnpm-store(/|$) ]]; then
       continue
     fi
-    snapshot_paths+=("./$path")
+    if [[ -e "$path" || -L "$path" ]]; then
+      add_paths+=("./$path")
+    elif [[ -n "${seed_paths[$path]:-}" ]]; then
+      delete_paths+=("./$path")
+    fi
   done
-  if (( ${#snapshot_paths[@]} > 0 )); then
-    GIT_INDEX_FILE="$index" git add -A -- "${snapshot_paths[@]}" || return 1
+  # Nothing publishable has changed versus the merge-base and no earlier
+  # checkpoint from this run needs retracting: an unchanged worktree on a
+  # stale base must not publish main's movement as an empty checkpoint.
+  if (( ${#add_paths[@]} == 0 && ${#delete_paths[@]} == 0 && checkpoint_published == 0 )); then
+    return 0
+  fi
+  if (( ${#add_paths[@]} > 0 )); then
+    GIT_INDEX_FILE="$index" git add -A -- "${add_paths[@]}" || return 1
+  fi
+  if (( ${#delete_paths[@]} > 0 )); then
+    GIT_INDEX_FILE="$index" git rm -r --cached --ignore-unmatch --quiet -- "${delete_paths[@]}" || return 1
   fi
   current_tree="$(GIT_INDEX_FILE="$index" git write-tree)" || return 1
   [[ "$current_tree" != "$last_tree" ]] || return 0
@@ -140,12 +174,12 @@ checkpoint_once() {
   elif git merge-base --is-ancestor "$local_head" "$last_commit"; then
     parent="$last_commit"
   else
-    # The worker rewrote ancestry by explicitly rebasing/merging onto
-    # current main (the currency gate above refuses every other stale
-    # shape). Re-anchor without rewriting published history: an unpublished
-    # run parents on the rebased head; a published run stays a fast-forward
-    # over its last checkpoint commit. Either way the snapshot tree is
-    # already seeded from current main, so no stale bytes ride along.
+    # The worker rewrote ancestry by explicitly rebasing/merging (the
+    # writer itself never rebases). Re-anchor without rewriting published
+    # history: an unpublished run parents on the rebased head; a published
+    # run stays a fast-forward over its last checkpoint commit. Either way
+    # the snapshot tree is already seeded from canonical current main with
+    # only changed paths applied, so no stale bytes ride along.
     artifact_commit="$(git rev-list --full-history --max-count=1 "$local_head" "^$merge_base" -- "${artifact_paths[@]}")" || return 1
     if [[ -n "$artifact_commit" ]]; then
       echo '::warning::Rebased ancestry changes reserved artifact paths; retaining work locally, checkpoint push refused' >&2
