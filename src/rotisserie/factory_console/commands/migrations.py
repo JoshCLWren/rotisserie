@@ -73,9 +73,22 @@ def _show(context: Context, data: dict[str, object]) -> None:
         if not family.get("ordered"):
             console.line("  No ordered versions in this family; nothing to allocate.")
         elif family.get("next_free") is not None:
+            prefix = str(family.get("prefix") or "")
+            if family.get("scheme") == "unique":
+                console.line(
+                    f"  Fresh unique number for new work: {prefix}{family['next_free']} "
+                    "(epoch-style, minted at creation time; strictly above every "
+                    "existing number, never reused)"
+                )
+            else:
+                console.line(
+                    f"  Next free for new work: {prefix}{family['next_free']} "
+                    "(above the default branch and every open factory PR claim)"
+                )
+        if family.get("fixture_command"):
             console.line(
-                f"  Next free for new work: V{family['next_free']} "
-                "(above the default branch and every open factory PR claim)"
+                f"  Fixture regeneration: {family['fixture_command']!r} (declared; "
+                "the renumber helper runs it on --execute)"
             )
     collisions = _rows(data.get("collisions"))
     console.heading(f"Collisions ({len(collisions)})")
@@ -96,18 +109,28 @@ def _show(context: Context, data: dict[str, object]) -> None:
         for note in _strings(pull.get("notes")):
             console.note(f"    {note}")
         for item in _rows(pull.get("suggestions")):
+            prefix = str(item.get("prefix") or "")
             console.line(
                 f"    Renumber {item.get('path')} "
-                f"(V{item.get('from_version')}) to V{item.get('to_version')} "
+                f"({prefix}{item.get('from_version')}) to {prefix}{item.get('to_version')} "
                 "with .github/scripts/renumber_migration.py"
             )
     if data.get("truncated"):
         console.warn("The open-PR scan was truncated; collisions may be incomplete.")
     console.line()
-    console.note(
-        "Before adding a migration, take the next free version above; "
-        "renumber a colliding PR before it parks in factory:migration-wait."
-    )
+    schemes = {str(family.get("scheme")) for family in _rows(data.get("families"))}
+    if "unique" in schemes:
+        console.note(
+            "Before adding a migration, mint a fresh unique (epoch) number under the "
+            "family's prefix — never reuse a number, and never take a sequential "
+            "number in a unique-number family."
+        )
+    if "sequential" in schemes:
+        console.note(
+            "Before adding a migration in a sequential family, take the next free "
+            "version above every claim; renumber a colliding PR before it parks "
+            "in factory:migration-wait."
+        )
 
 
 def cmd_migrations(context: Context, arguments: argparse.Namespace) -> Outcome:

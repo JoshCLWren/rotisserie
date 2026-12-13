@@ -11,6 +11,7 @@ instead of failing the whole view. Nothing here writes to GitHub.
 from __future__ import annotations
 
 import base64
+import time
 import tomllib
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -25,19 +26,21 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service.migrations_model import (
+from rotisserie.factory_console.service.migrations_families import (
     CONFIG_PATH,
-    CONTENTS_LIMIT,
     DEFAULT_FAMILY,
+    Family,
+    MigrationsUnavailableError,
+    _one_family,
+    families_from_config,
+)
+from rotisserie.factory_console.service.migrations_model import (
+    CONTENTS_LIMIT,
     MAX_FILES_PER_PR,
     MAX_OPEN_PRS,
     Claim,
-    Family,
-    MigrationsUnavailableError,
     PullInput,
-    _one_family,
     analyze,
-    families_from_config,
 )
 
 __all__ = [
@@ -161,7 +164,15 @@ def read(github: GitHub, *, max_prs: int = MAX_OPEN_PRS) -> dict[str, object]:
     notes: list[str] = []
     if branch_note:
         notes.append(branch_note)
-    truncated = len(rows) >= MAX_OPEN_PRS
+    truncated = False
+    if len(rows) >= MAX_OPEN_PRS:
+        # A full first page may mean exactly MAX_OPEN_PRS open PRs; probe
+        # page two (one row) so the scan is only called truncated when
+        # more open PRs really exist beyond the scanned page.
+        try:
+            truncated = bool(items(github.repo_api("pulls?state=open&per_page=1&page=2")))
+        except GitHubError:
+            truncated = True
     factory = [row for row in rows if "factory" in label_names(row)]
     factory.sort(key=_pr_number)
     if len(factory) > max_prs:
@@ -181,5 +192,6 @@ def read(github: GitHub, *, max_prs: int = MAX_OPEN_PRS) -> dict[str, object]:
         notes=tuple(notes),
         open_prs=len(factory),
         truncated=truncated,
+        now_epoch=int(time.time()),
     )
     return report.to_dict()

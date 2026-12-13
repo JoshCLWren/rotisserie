@@ -69,6 +69,9 @@ def test_triple_collision_on_main_is_flagged_and_each_loser_gets_a_target() -> N
     assert kinds[("refinery", 9)] == "pr"
     assert kinds[("refinery", 8)] == "main"
     assert report.families[0].next_free == 10
+    # Sequential families are unchanged: V prefix, next free above every claim.
+    assert (report.families[0].scheme, report.families[0].prefix) == ("sequential", "V")
+    assert all(item.prefix == "V" for item in report.suggestions)
     targets = {(item.pr, item.from_version): item.to_version for item in report.suggestions}
     # The lowest-numbered claimant keeps V9; the rest move above every claim.
     assert targets == {(11, 9): 10, (12, 9): 11, (13, 8): 12}
@@ -76,6 +79,56 @@ def test_triple_collision_on_main_is_flagged_and_each_loser_gets_a_target() -> N
     assert by_pr[10].suggestions == ()
     assert by_pr[11].suggestions[0].to_version == 10
     assert by_pr[11].collisions and "claimed more than once" in by_pr[11].collisions[0]
+
+
+UNIQUE_PATTERN = r"^(?:V|U)(?P<version>[0-9]+)__[A-Za-z0-9_]+\.sql$"
+
+
+def unique_family(**overrides: object) -> migrations.Family:
+    entry = {**REFINERY, "version": UNIQUE_PATTERN, "increasing": False, **overrides}
+    return migrations.families_from_config({"migrations": [entry]})[0]
+
+
+def uclaim(number: int, slug: str, *, prefix: str = "U", status: str = "added") -> migrations.Claim:
+    return migrations.Claim("refinery", f"{DIRECTORY}/{prefix}{number}__{slug}.sql", status, number)
+
+
+def test_unique_family_suggests_epoch_numbers_and_never_a_v_name() -> None:
+    report = migrations.analyze(
+        [unique_family()],
+        {"refinery": [*main_through(24), "U1790000000__earlier.sql"]},
+        [
+            pull(10, uclaim(1790000000, "dup")),
+            pull(11, uclaim(1790000000, "other")),
+            pull(12, uclaim(1790000000, "sneaky", prefix="V")),
+        ],
+        now_epoch=1790000500,
+    )
+    view = report.families[0]
+    assert (view.scheme, view.prefix) == ("unique", "U")
+    assert view.next_free == 1790000500
+    assert [(item.kind, item.version) for item in report.collisions] == [("main", 1790000000)]
+    assert all("1790000000" in holder for holder in report.collisions[0].holders)
+    targets = {(item.pr, item.to_version, item.prefix) for item in report.suggestions}
+    assert targets == {
+        (10, 1790000500, "U"),
+        (11, 1790000501, "U"),
+        (12, 1790000502, "U"),
+    }
+
+
+def test_u_and_v_with_the_same_number_are_the_same_claim() -> None:
+    """Refinery matches by number regardless of prefix, so the view must too."""
+    report = migrations.analyze(
+        [unique_family()],
+        {"refinery": ["V9__a.sql"]},
+        [pull(7, uclaim(9, "b"))],
+    )
+    assert [item.kind for item in report.collisions] == ["main"]
+    holders = report.collisions[0].holders
+    assert any(holder.endswith("V9__a.sql") for holder in holders)
+    assert any(holder.endswith("U9__b.sql") for holder in holders)
+    assert report.suggestions[0].prefix == "U"
 
 
 def test_a_gap_version_needs_renumbering_only_for_increasing_families() -> None:
@@ -247,6 +300,39 @@ def test_cli_text_and_json(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     assert data["command"] == "migrations"
     assert data["families"][0]["next_free"] == 10
     assert data["pulls"][1]["pr"] == 11
+
+
+def test_cli_unique_family_never_advises_a_v_name(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(
+        fake,
+        config=config_toml(
+            version=UNIQUE_PATTERN, increasing=False, fixture_command="make fixtures"
+        ),
+    )
+    fake.routes[r"contents/native/migrate/migrations\?ref=main"] = [
+        {"name": name, "type": "file"} for name in [*main_through(24), "U1790000000__earlier.sql"]
+    ]
+    fake.routes[r"pulls/10/files"] = [
+        {"filename": f"{DIRECTORY}/U1790000000__dup.sql", "status": "added"}
+    ]
+    parser = argparse.ArgumentParser()
+    commands.add_parser(parser.add_subparsers(dest="command"))
+    stdout = io.StringIO()
+    code = commands.main(
+        parser.parse_args(["factory", "migrations"]),
+        env={"FACTORY_REPO": REPO},
+        stdout=stdout,
+        clock=Clock(now=lambda: datetime(2026, 12, 9, tzinfo=UTC)),
+    )
+    out = stdout.getvalue()
+    assert code == 0
+    assert "Fresh unique number for new work: U" in out
+    assert "Next free for new work: V" not in out
+    assert "to U" in out and "(U1790000000)" in out
+    assert "mint a fresh unique" in out
+    assert "make fixtures" in out  # declared fixture_command is shown
 
 
 def test_both_control_rooms_serve_migrations() -> None:

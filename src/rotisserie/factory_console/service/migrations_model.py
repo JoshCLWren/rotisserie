@@ -6,104 +6,28 @@ the adopter's declared ``[[migrations]]`` families (the same tables
 ``factory_migration_families`` validates in the migration lane) and, for
 one snapshot of main's files and open PR claims, computes every collision
 and the renumber target for each colliding PR. No GitHub, no writes.
+
+Scheme comes from the family's declared pattern: a pattern that admits a
+``U`` prefix is a unique-number family (refinery unversioned migrations,
+e.g. ``U<epoch-seconds>__slug.sql`` — mint a fresh number above every
+existing claim, never a sequential ``V``); any other ordered pattern is a
+sequential family (take the next free number above every claim). Refinery
+matches applied migrations to files *by number regardless of prefix*, so a
+``U`` and a ``V`` file with the same number are the same claim here too:
+duplicate numbers collide across prefixes.
 """
 
 from __future__ import annotations
 
-import functools
-import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 
-CONFIG_PATH = ".rotisserie/config.toml"
-DEFAULT_FAMILY = {"family": "alembic", "directory": "alembic/versions/"}
+from rotisserie.factory_console.service.migrations_families import Family
+
 MAX_OPEN_PRS = 100
 MAX_FILES_PER_PR = 100
 CONTENTS_LIMIT = 1000
-NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-DIRECTORY_RE = re.compile(r"(?:[A-Za-z0-9_.-]+/)+")
-
-
-class MigrationsUnavailableError(RuntimeError):
-    """The adopter's migration config cannot be trusted as read."""
-
-
-@dataclass(frozen=True)
-class Family:
-    name: str
-    directory: str
-    version_pattern: str | None = None
-    increasing: bool = False
-    fixture_command: str = ""
-
-    def owns(self, path: str) -> bool:
-        return path.startswith(self.directory)
-
-    def version_of(self, filename: str) -> int | None:
-        if self.version_pattern is None:
-            return None
-        match = _compiled(self.version_pattern).fullmatch(filename)
-        digits = match.group("version") if match else ""
-        return int(digits) if digits.isdigit() else None
-
-
-@functools.cache
-def _compiled(pattern: str) -> re.Pattern[str]:
-    return re.compile(pattern)
-
-
-def _one_family(raw: object, position: int) -> Family:
-    where = f"[[migrations]] entry {position} in {CONFIG_PATH} on the default branch"
-    if not isinstance(raw, Mapping):
-        raise MigrationsUnavailableError(f"{where} must be a table")
-    name, directory = raw.get("family"), raw.get("directory")
-    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        raise MigrationsUnavailableError(f"{where}: family must be a lowercase name")
-    if not isinstance(directory, str) or not DIRECTORY_RE.fullmatch(directory):
-        raise MigrationsUnavailableError(f"{where}: directory must be a relative path ending in /")
-    increasing = raw.get("increasing", False)
-    if not isinstance(increasing, bool):
-        raise MigrationsUnavailableError(f"{where}: increasing must be true or false")
-    fixture = raw.get("fixture_command", "")
-    if not isinstance(fixture, str) or (fixture and not fixture.strip()):
-        raise MigrationsUnavailableError(f"{where}: fixture_command must be a non-empty string")
-    pattern = raw.get("version")
-    if pattern is None:
-        if increasing:
-            raise MigrationsUnavailableError(f"{where}: increasing needs a version pattern")
-        return Family(name, directory, None, False, fixture.strip())
-    if not isinstance(pattern, str):
-        raise MigrationsUnavailableError(f"{where}: version must be a regular expression")
-    try:
-        compiled = re.compile(pattern)
-    except re.error as exc:
-        raise MigrationsUnavailableError(
-            f"{where}: version is not a valid pattern: {exc}"
-        ) from None
-    if "version" not in compiled.groupindex:
-        raise MigrationsUnavailableError(f"{where}: version must name a (?P<version>...) group")
-    return Family(name, directory, pattern, increasing, fixture.strip())
-
-
-def families_from_config(config: Mapping[str, object]) -> tuple[Family, ...]:
-    """The declared families, validated like the lane's; Alembic when none are."""
-    if "migrations" not in config:
-        return (_one_family(DEFAULT_FAMILY, 1),)
-    raw = config.get("migrations")
-    if not isinstance(raw, list | tuple) or not raw:
-        raise MigrationsUnavailableError(f"[[migrations]] in {CONFIG_PATH} must list a family")
-    found = tuple(_one_family(entry, n) for n, entry in enumerate(raw, start=1))
-    names = [family.name for family in found]
-    if len(set(names)) != len(names):
-        raise MigrationsUnavailableError(f"[[migrations]] in {CONFIG_PATH} repeats a family name")
-    for first in found:
-        for other in found:
-            if first is not other and other.owns(first.directory):
-                raise MigrationsUnavailableError(
-                    f"[[migrations]] directories overlap: {first.directory} and {other.directory}"
-                )
-    return found
 
 
 @dataclass(frozen=True)
@@ -154,6 +78,7 @@ class Suggestion:
     path: str
     from_version: int
     to_version: int
+    prefix: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -172,6 +97,8 @@ class FamilyView:
     main_max: int | None
     next_free: int | None
     listing_note: str = ""
+    scheme: str = "sequential"
+    prefix: str = "V"
 
     def to_dict(self) -> dict[str, object]:
         data = asdict(self)
@@ -246,6 +173,7 @@ def analyze(
     notes: Sequence[str] = (),
     open_prs: int = 0,
     truncated: bool = False,
+    now_epoch: int = 0,
 ) -> Report:
     """Collisions and renumber suggestions for one snapshot (pure; no GitHub)."""
     notes_by_family = dict(listing_notes or {})
@@ -364,7 +292,10 @@ def analyze(
                 pull_texts[number].append(texts[0])
                 colliding.append((number, family.name, path, version))
 
-    suggestions = _suggest(families, main_by_family, claimed, colliding, frozenset(incomplete))
+    suggestions = _suggest(
+        families, main_by_family, claimed, colliding, frozenset(incomplete), now_epoch
+    )
+    by_family = {family.name: family for family in families}
     views = [
         FamilyView(
             view.name,
@@ -376,8 +307,14 @@ def analyze(
             view.main_files,
             view.main_versions,
             view.main_max,
-            _next_free(view, main_by_family, claimed, incomplete) if view.ordered else None,
+            _next_free(
+                view, main_by_family, claimed, incomplete, now_epoch, by_family[view.name].scheme
+            )
+            if view.ordered
+            else None,
             view.listing_note,
+            by_family[view.name].scheme,
+            by_family[view.name].new_prefix,
         )
         for view in views
     ]
@@ -415,11 +352,26 @@ def _next_free(
     main_by_family: Mapping[str, Mapping[int, list[str]]],
     claimed: Mapping[str, Mapping[int, list[tuple[int, str]]]],
     incomplete: frozenset[str],
+    now_epoch: int = 0,
+    scheme: str = "sequential",
 ) -> int | None:
+    """Scheme-aware suggestion for new work.
+
+    Sequential families take the first number above every claim. Unique
+    families mint a fresh epoch-style number: now-based, and strictly
+    greater than any existing number so a dependent migration still
+    orders after what it depends on.
+    """
     if view.name in incomplete:
         return None
     taken = set(main_by_family.get(view.name, {})) | set(claimed.get(view.name, {}))
-    return max(taken, default=0) + 1
+    above = max(taken, default=0) + 1
+    return max(now_epoch, above) if scheme == "unique" else above
+
+
+def _file_prefix(path: str, fallback: str) -> str:
+    stem = path.rsplit("/", 1)[-1]
+    return stem[0] if len(stem) > 1 and stem[0] in "VU" and stem[1].isdigit() else fallback
 
 
 def _suggest(
@@ -428,8 +380,15 @@ def _suggest(
     claimed: Mapping[str, Mapping[int, list[tuple[int, str]]]],
     colliding: Sequence[tuple[int, str, str, int]],
     incomplete: frozenset[str],
+    now_epoch: int = 0,
 ) -> tuple[Suggestion, ...]:
-    """Allocate above every taken version, lowest PR number first per family."""
+    """Allocate above every taken version, lowest PR number first per family.
+
+    Unique families allocate a fresh epoch-style number (now-based,
+    strictly above every taken number) under the family's ``U`` prefix —
+    never a ``V`` name, however the colliding file was named. Sequential
+    families allocate the next free integer under the file's own prefix.
+    """
     reserved: dict[str, set[int]] = {
         family.name: set(main_by_family.get(family.name, {})) | set(claimed.get(family.name, {}))
         for family in families
@@ -452,9 +411,15 @@ def _suggest(
             and not (family.increasing and version <= top)
         ):
             continue
-        target = max(taken, default=0) + 1
+        above = max(taken, default=0) + 1
+        target = max(now_epoch, above) if family.scheme == "unique" else above
         taken.add(target)
-        found.append(Suggestion(number, family_name, path, version, target))
+        prefix = (
+            family.new_prefix
+            if family.scheme == "unique"
+            else _file_prefix(path, family.new_prefix)
+        )
+        found.append(Suggestion(number, family_name, path, version, target, prefix))
     return tuple(found)
 
 
