@@ -814,25 +814,37 @@ jobs:
               exit 1
             }
             # The source-diverse offer is generated, not frozen in a TSV.
-            # Credential, quota and health checks run before the dispatch cap.
+            # Filter-then-cap: fetch a generous bounded window (200 =
+            # OFFER_FETCH_LIMIT in factory_worker_slots.py, roughly one
+            # default slot round across all offered sources), run the
+            # credential, quota, health and budget filters over the whole
+            # window, rank, then apply per-source caps derived from store
+            # budgets (advisory pacing; the atomic claim batch re-validates)
+            # before the global tick ceiling. FACTORY_ENTRY_CAP further
+            # down stays a safety ceiling, not a target.
             workers="$(python3 "$slots" offer --tick "${GITHUB_RUN_NUMBER:-0}" \
-              --limit "$((max_per_tick * 3))" \
+              --limit 200 \
               | python3 .github/scripts/factory_dispatch_credential_filter.py filter \
               | python3 .github/scripts/factory_quota_pause.py filter \
               | python3 .github/scripts/factory_source_budget.py filter \
               | python3 .github/scripts/factory_state_operations.py filter \
               | python3 .github/scripts/factory_state_operations.py rank \
+              | python3 .github/scripts/factory_dispatch_caps.py filter \
               | jq -c --argjson cap "$max_per_tick" '.[:$cap]')"
             echo "Source-diverse dispatch: $(jq -r length <<< "$workers") eligible workers"
           else
             source_count="$(python3 "$slots" sources | jq -r length)"
+            # Same filter-then-cap pipeline as roster dispatch: generous
+            # bounded fetch, filters over the whole window, per-source caps,
+            # then the one-per-source smoke ceiling.
             workers="$(python3 "$slots" offer --tick "${GITHUB_RUN_NUMBER:-0}" \
-              --limit "$((source_count * 3))" \
+              --limit 200 \
               | python3 .github/scripts/factory_dispatch_credential_filter.py filter \
               | python3 .github/scripts/factory_quota_pause.py filter \
               | python3 .github/scripts/factory_source_budget.py filter \
               | python3 .github/scripts/factory_state_operations.py filter \
               | python3 .github/scripts/factory_state_operations.py rank \
+              | python3 .github/scripts/factory_dispatch_caps.py filter \
               | jq -c --argjson cap "$source_count" '.[:$cap]')"
             echo "Smoke/control-plane batch: $(jq -r length <<< "$workers") eligible workers"
           fi
