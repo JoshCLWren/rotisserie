@@ -121,15 +121,13 @@ def test_target_only_claims_eligible_go_worker(monkeypatch):
         controller.dispatch_target("issue", 123, "implement", "opencode/paid")
 
 
-def _target_controller(monkeypatch, stage_label):
+def _target_controller(monkeypatch, stage_label, other_source="openrouter-free"):
     """Load the controller stubbed to record dispatch attempt order."""
     import factory_completion_controller as completion
     import factory_worker_slots
 
-    openrouter = factory_worker_slots.worker_id("openrouter-free", 0)
+    openrouter = factory_worker_slots.worker_id(other_source, 0)
     opencode_go = factory_worker_slots.worker_id("opencode-free", 0)
-    # Hash namespaces put openrouter-free first under pure numeric order.
-    assert int(openrouter) < int(opencode_go)
     spec = importlib.util.spec_from_file_location(
         "factory_work_controller", ROOT / ".github/scripts/factory-work-controller.py"
     )
@@ -189,6 +187,24 @@ def test_non_review_targets_keep_pure_numeric_worker_order(monkeypatch, action, 
     assert calls == [openrouter]
 
 
+@pytest.mark.parametrize("action,stage", [
+    ("advance", "factory:ci"),
+    ("advance", "factory:changes-requested"),
+    ("merge-conflict", "factory:ci"),
+])
+def test_non_review_targets_do_not_demote_preferred_source(monkeypatch, action, stage):
+    # z-ai's namespace sorts after opencode-free numerically, so pure numeric
+    # order tries the review-preferred worker first. An ungated preference
+    # (preferred_role == '') would demote it last; pin numeric position.
+    controller, calls, zai, opencode_go = _target_controller(
+        monkeypatch, stage, "z-ai"
+    )
+    assert int(opencode_go) < int(zai)
+    result = controller.dispatch_target("pr", 7, action)
+    assert result["worker"] == opencode_go
+    assert calls == [opencode_go]
+
+
 def test_worker_delivery_role_reads_the_source_marker(monkeypatch):
     import dataclasses
 
@@ -208,6 +224,14 @@ def test_worker_delivery_role_reads_the_source_marker(monkeypatch):
         dataclasses.replace(spec, review_preferred=True),
     )
     nvidia_worker = factory_worker_slots.worker_id("nvidia", 0)
+    assert factory_work_policy.worker_delivery_role(nvidia_worker) == "reviewer"
+    # Union semantics: the native-source marker alone also counts, even when
+    # the registry spec for the same source says False (neither carrier wins).
+    monkeypatch.setitem(factory_provider_registry.PROVIDERS, "nvidia", spec)
+    monkeypatch.setattr(
+        factory_worker_slots, "REVIEW_PREFERRED_SOURCES", frozenset({"nvidia"})
+    )
+    assert factory_worker_slots.source_review_preferred("nvidia") is True
     assert factory_work_policy.worker_delivery_role(nvidia_worker) == "reviewer"
     assert factory_work_policy.preferred_dispatch_role("pr", "advance", "factory:review") == "reviewer"
     assert factory_work_policy.preferred_dispatch_role("pr", "advance", "factory:ci") == ""

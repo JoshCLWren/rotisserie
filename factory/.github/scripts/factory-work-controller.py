@@ -2500,7 +2500,7 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
     last_defer_reason: str | None = None
     for worker in sorted(
         {row['worker'] for row in workers},
-        key=lambda worker: (worker_delivery_role(worker) != preferred_role, int(worker)),
+        key=lambda worker: (bool(preferred_role) and worker_delivery_role(worker) != preferred_role, int(worker)),
     ):
         try:
             candidate = assign(worker, target=(kind, number), requested_action=action)

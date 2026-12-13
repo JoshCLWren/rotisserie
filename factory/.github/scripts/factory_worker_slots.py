@@ -59,10 +59,15 @@ class WorkerSlot:
 
 
 def source_review_preferred(source: str) -> bool:
-    """Whether a source is marked proven for semantic-review delivery."""
+    """Whether a source is marked proven for semantic-review delivery.
+
+    Union of both carriers: a registry ``review_preferred`` marker or
+    membership in ``REVIEW_PREFERRED_SOURCES`` counts; neither carrier
+    silently overrides the other.
+    """
     spec = PROVIDERS.get(source)
-    if spec is not None:
-        return spec.review_preferred
+    if spec is not None and spec.review_preferred:
+        return True
     return source in REVIEW_PREFERRED_SOURCES
 
 
