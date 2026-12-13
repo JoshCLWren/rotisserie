@@ -1,5 +1,5 @@
 # Coalesce duplicate timers without interrupting an in-progress delay.
-# Only the eventual dispatcher acquires the shared assignment lock.
+# The eventual dispatcher pass takes no global lock; only its store claims serialize.
 name: Fixed Model Factory Roster Successor
 on:
   workflow_call:
@@ -9,8 +9,8 @@ on:
         required: false
 
 # This workflow is a timer, NOT an assignment writer. In particular, it must
-# never join the fixed-model-factory-dispatch lease group or the dispatcher's
-# workflow ingress group. It is deliberately unable to mutate issues or PRs.
+# never join a dispatcher lane group or the dispatcher's workflow ingress
+# lanes. It is deliberately unable to mutate issues or PRs.
 env:
   # Operator settings (rotisserie factory settings) reach every factory script.
   FACTORY_REPO_VARS: >-

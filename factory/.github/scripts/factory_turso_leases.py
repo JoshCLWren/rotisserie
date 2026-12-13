@@ -3,8 +3,11 @@
 The same public functions as the retired Neon ledger (``factory_state_ledger``), so the
 cutover changes the facade's imports, not its callers. The repository advisory
 lock is gone: each acquisition is one batch whose anchor row is written only
-when every key is free, the external work-in-progress count still matches and
-the provider's daily cap has room, all checked inside that one statement.
+when every key is free, the external work-in-progress count still matches, the
+provider's daily cap and budget have room and the entry cap has a free unit,
+all checked inside that one statement against current store rows. Callers may
+compute eligibility from snapshots freely; no admission decision trusts those
+snapshots, because the batch re-reads every count it guards on.
 """
 
 from __future__ import annotations
@@ -37,6 +40,10 @@ BUDGET_GUARD = (
 EXTERNAL_WIP = (
     "(SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external' AND wip = 1)"
 )
+ENTRY_CAP_GUARD = (
+    "(:entry_cap IS NULL OR (SELECT count(*) FROM factory_lease WHERE repo = :repo"
+    " AND kind = 'worker' AND expires_at > unixepoch()) < :entry_cap)"
+)
 
 
 def _unconfigured(message: str) -> None:
@@ -62,6 +69,7 @@ def claim_statements(
     cap: int | None,
     slot: tuple[str, int, bool] | None = None,
     urgent_reserve_targets: tuple[int, ...] = (),
+    entry_cap: int | None = None,
 ) -> list[core.Statement]:
     """The acquisition batch: anchor worker row, then targets, reservation and event."""
     worker_key = _keys(repo, worker, [])[0]
@@ -87,11 +95,12 @@ def claim_statements(
     guard = (
         f"{free_sql} AND {DAILY_CAP_GUARD} AND {BUDGET_GUARD} AND {slot_sql}"
         f" AND (:wip_seen IS NULL OR {EXTERNAL_WIP} <= :wip_seen)"
-        f" AND {urgent_sql}",
+        f" AND {ENTRY_CAP_GUARD} AND {urgent_sql}",
         {
             **free_params,
             **slot_params,
             "cap": cap,
+            "entry_cap": entry_cap,
             "source": source,
             "wip_seen": external_wip_seen,
             **urgent_params,
@@ -182,6 +191,7 @@ def acquire_lease(
         return ""
     if not explicit:
         core.refuse_if_paused()
+    from factory_capacity_policy import entry_unit_cap
     from factory_turso_operations import eligible_source
 
     db = core.store()
@@ -199,6 +209,11 @@ def acquire_lease(
         external_wip_seen=external_wip_seen,
         cap=daily_cap(worker, source),
         urgent_reserve_targets=urgent_reserve_targets,
+        # Capacity admission re-validates inside the batch against current
+        # store rows; the controller's entry snapshot is only a prefilter.
+        # Explicit operator claims keep their verbatim bypass (as with the
+        # usage pause above), so forced and urgent operator paths are unchanged.
+        entry_cap=None if explicit else entry_unit_cap(),
     )
     worker_key = _keys(repo, worker, [])[0]
     core.reconciled_batch(db, statements, lambda: core.claim_of(db, worker_key) == token)
