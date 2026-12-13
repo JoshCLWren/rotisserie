@@ -122,17 +122,6 @@ def add_parser(
     )
     _common(cancel)
 
-    report = commands.add_parser("report", help="what happened since you last looked")
-    report.add_argument(
-        "--since", default="12h", help="how far back: 12h, 2d, or a date (default 12h)"
-    )
-    _common(report)
-
-    stats = commands.add_parser("stats", help="which providers and models actually deliver")
-    stats.add_argument("--window", choices=("24h", "7d"), default="7d")
-    stats.add_argument("--provider", help="only this provider")
-    _common(stats)
-
     settings = commands.add_parser("settings", help="view or change factory limits and priorities")
     settings.add_argument(
         "change",
