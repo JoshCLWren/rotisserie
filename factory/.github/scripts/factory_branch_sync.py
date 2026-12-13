@@ -3,17 +3,17 @@
 
 One implementation serves every front end: the trusted scheduler runs it with
 store leases through ``main()``; the operator console loads the same module and
-supplies its own GitHub reader. A sync:
+supplies its own GitHub reader; the self-heal sweep delegates through
+``trusted_sync``. A sync:
 
 - leaves closed pull requests and heads that already contain the target alone;
-- never runs while a worker holds the pull request. Store leases are
-  authoritative; owner labels are consulted only when the factory store is not configured,
-  and the result says so;
-- holds the target exclusively (a short the factory store operation lease) while it writes,
-  so no worker can be assigned the pull request mid-sync;
+- never runs while a worker holds the pull request — store leases (outside-agent
+  claims included) are authoritative, and owner/agent/claim labels are consulted
+  only when the factory store is not configured; the result says so;
+- holds the target exclusively (a short factory store operation lease) while it
+  writes, so no worker can be assigned the pull request mid-sync;
 - asks GitHub to merge the base branch in with ``expected_head_sha``, so a
-  worker's newer push is never overwritten. It never force-pushes and never
-  pushes to the base branch;
+  worker's newer push is never overwritten; it never force-pushes;
 - reports a conflict instead of retrying: GitHub then marks the pull request
   conflicting and the scheduler routes it to merge-conflict work.
 """
@@ -41,11 +41,12 @@ STATUSES = (SYNCED, HELD, CURRENT, CONFLICTS, HEAD_MOVED, CLOSED, ERROR)
 
 HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 OWNER_LABEL_RE = re.compile(r"^factory:(?:[0-9]+|local)$")
-# A request for the trusted scheduler to sync a PR under a store lease. Not a
-# ``factory:`` label, so no owner/stage parser ever reads it as ownership.
+# Scheduler sync request; not a factory: label, so ownership parsers never read it.
 QUEUE_LABEL = "factory-sync-main"
 # Results that answer a queued request; anything else keeps it queued.
 FINAL = frozenset({SYNCED, CURRENT, CONFLICTS, CLOSED})
+# Per-tick write bound shared by the dispatcher's queued pass and self-heal sweep.
+TICK_SYNC_BUDGET = 5
 
 
 class HubError(RuntimeError):
@@ -70,8 +71,7 @@ class PullView:
         return self.merge_state.lower() == "dirty"
 
 
-# Open pull requests by number, read once and shared by every step of a pass.
-# A pull request missing from a snapshot is not open.
+# Open PRs by number, read once per pass; missing from a snapshot means not open.
 Snapshot = Mapping[int, PullView]
 
 
@@ -80,9 +80,7 @@ class Hub(Protocol):
 
     def pull(self, number: int) -> PullView: ...
 
-    def contains(self, head: str, target: str) -> bool:
-        """Whether ``head`` already contains commit or branch ``target``."""
-        ...
+    def contains(self, head: str, target: str) -> bool: ...
 
     def update_branch(self, number: int, expected_head: str) -> None: ...
 
@@ -92,13 +90,9 @@ class Leases(Protocol):
 
     consulted: bool
 
-    def holder(self, number: int) -> str | None:
-        """Who holds the target now, in words, or ``None`` when it is free."""
-        ...
+    def holder(self, number: int) -> str | None: ...
 
-    def acquire(self, number: int) -> str | None:
-        """A token for exclusive use of the target, or ``None`` when it is taken."""
-        ...
+    def acquire(self, number: int) -> str | None: ...
 
     def release(self, number: int, token: str) -> None: ...
 
@@ -149,7 +143,12 @@ class LabelLeases:
         if labels is None:
             labels = self._hub.pull(number).labels
         owner = sorted(label for label in labels if OWNER_LABEL_RE.fullmatch(label))
-        return f"owner label {owner[0]}" if owner else None
+        if owner:
+            return f"owner label {owner[0]}"
+        agents = sorted(label for label in labels if label.startswith("agent:"))
+        if agents:
+            return f"outside agent label {agents[0]}"
+        return "a person's claim (factory:claimed)" if "factory:claimed" in labels else None
 
     def acquire(self, number: int) -> str | None:
         return ""
@@ -189,18 +188,11 @@ def sync_pull(
     if view.state != "open":
         return done(CLOSED, "no longer open; nothing to sync", view.head)
     if request.head and view.head != request.head:
-        return done(
-            HEAD_MOVED,
-            f"its head moved to {view.head[:12]} since the plan saw {request.head[:12]}; "
-            "left alone (re-plan to sync the new head)",
-            view.head,
-        )
+        text = f"its head moved to {view.head[:12]}; left alone (re-plan to sync the new head)"
+        return done(HEAD_MOVED, text, view.head)
     if view.conflicted:
-        return done(
-            CONFLICTS,
-            f"conflicts with {view.base}, so it needs merge-conflict work, not a sync",
-            view.head,
-        )
+        text = f"conflicts with {view.base}, so it needs merge-conflict work, not a sync"
+        return done(CONFLICTS, text, view.head)
     target = request.target or view.base
     if not target or not view.head:
         return done(ERROR, "its head or base branch is unknown; not synced", view.head)
@@ -222,19 +214,15 @@ def sync_pull(
         hub.update_branch(pr, view.head)
     except HubError as exc:
         if exc.kind == "conflict":
-            return done(
-                CONFLICTS,
-                f"conflicts with {view.base}, so it needs merge-conflict work, not a sync; "
-                "the scheduler routes it there",
-                view.head,
-            )
+            text = f"conflicts with {view.base}, so it needs merge-conflict work, not a sync"
+            return done(CONFLICTS, text, view.head)
         if exc.kind == "head-moved":
             return done(HEAD_MOVED, "a push landed while syncing; left alone", view.head)
         return done(ERROR, f"not synced: {exc}", view.head)
     finally:
         try:
             leases.release(pr, token)
-        except (RuntimeError, OSError):
+        except RuntimeError, OSError:
             pass  # the short TTL frees it; never fail a finished sync over cleanup
     return done(SYNCED, f"merged {view.base} into it; its checks run again", view.head)
 
@@ -284,12 +272,8 @@ class GhHub:
         self.repo = repo
 
     def _api(self, path: str, *args: str) -> object:
-        proc = subprocess.run(
-            ["gh", "api", f"repos/{self.repo}/{path}", *args],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        command = ["gh", "api", f"repos/{self.repo}/{path}", *args]
+        proc = subprocess.run(command, capture_output=True, text=True, check=False)
         if proc.returncode:
             message = (proc.stderr or proc.stdout).strip() or f"gh api {path} failed"
             raise HubError(message, classify_update_error(message))
@@ -297,27 +281,13 @@ class GhHub:
 
     def pull(self, number: int) -> PullView:
         data = self._api(f"pulls/{number}")
-        if not isinstance(data, Mapping):
+        if not isinstance(data, Mapping) or not isinstance(data.get("number"), int):
             raise HubError(f"pull {number} is not an object")
-        head = data.get("head")
-        base = data.get("base")
-        labels = data.get("labels")
-        return PullView(
-            number,
-            str(data.get("state") or ""),
-            str(head.get("sha") or "") if isinstance(head, Mapping) else "",
-            frozenset(
-                str(label.get("name") or "")
-                for label in (labels if isinstance(labels, list) else [])
-                if isinstance(label, Mapping)
-            ),
-            str(base.get("ref") or "") if isinstance(base, Mapping) else "",
-        )
+        return snapshot_from_rows([data])[int(data["number"])]
 
     def contains(self, head: str, target: str) -> bool:
         data = self._api(f"compare/{target}...{head}")
-        status = data.get("status") if isinstance(data, Mapping) else None
-        return status in ("ahead", "identical")
+        return isinstance(data, Mapping) and data.get("status") in ("ahead", "identical")
 
     def update_branch(self, number: int, expected_head: str) -> None:
         self._api(
@@ -330,18 +300,10 @@ class GhHub:
 
     def open_pulls(self) -> dict[int, PullView]:
         """Every open pull request: one paginated list call (100 per page)."""
-        proc = subprocess.run(
-            [
-                "gh", "api", "--paginate",
-                f"repos/{self.repo}/pulls?state=open&per_page=100",
-                "--jq",
-                ".[] | {number, state, head: .head.sha, base: .base.ref, "
-                "labels: [.labels[].name]}",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        jq = ".[] | {number, state, head: .head.sha, base: .base.ref, labels: [.labels[].name]}"
+        command = ["gh", "api", "--paginate", f"repos/{self.repo}/pulls?state=open&per_page=100"]
+        command += ["--jq", jq]
+        proc = subprocess.run(command, capture_output=True, text=True, check=False)
         if proc.returncode:
             raise HubError((proc.stderr or proc.stdout).strip() or "open pull list failed")
         return snapshot_from_rows(
@@ -371,24 +333,53 @@ class StoreLeases:
 
     def holder(self, number: int) -> str | None:
         row = self._ledger.target_lease(self.repo, number)  # type: ignore[attr-defined]
-        if not row:
-            return None
-        if row.get("worker"):
-            return f"worker {row['worker']}"
-        return f"operation {row.get('operation') or 'unknown'}"
+        if row:
+            if row.get("worker"):
+                return f"worker {row['worker']}"
+            return f"operation {row.get('operation') or 'unknown'}"
+        outside = getattr(self._ledger, "external_holder", None)
+        seen = outside(self.repo, number) if outside else None
+        return f"outside agent {seen.get('client') or 'unknown'}" if seen else None
 
     def acquire(self, number: int) -> str | None:
         token = self._ledger.acquire_operation_lease(  # type: ignore[attr-defined]
             self.repo, self.holder_id, number
         )
         if token == "":
-            raise RuntimeError("The factory store is not configured, so no exclusive lease can be taken")
+            raise RuntimeError("store is not configured; no exclusive lease can be taken")
         return token
 
     def release(self, number: int, token: str) -> None:
         self._ledger.release_operation_lease(  # type: ignore[attr-defined]
             self.repo, number, token, "sync-finished"
         )
+
+
+def leases_for(repo: str, hub: Hub, holder: str, snapshot: Snapshot | None = None) -> Leases:
+    """The one lease choice: store leases, or labels only when the store is unconfigured."""
+    if os.environ.get("FACTORY_TURSO_URL") or os.environ.get("FACTORY_STATE_SQLITE"):
+        return StoreLeases(repo, holder)
+    if os.environ.get("FACTORY_STATE_REQUIRED") == "true":
+        raise RuntimeError("store leases are required but not configured")
+    return LabelLeases(hub, snapshot)
+
+
+def trusted_sync(repo: str, view: PullView, *, holder: str) -> Outcome:
+    """Sync one known PR from a trusted dispatcher context: ``leases_for`` leases,
+    ``sync_pull``'s CAS, and the workflow writer token when one is handed to this process."""
+    hub = GhHub(repo)
+    leases = leases_for(repo, hub, holder, {view.number: view})
+    reader = os.environ.get("GH_TOKEN")
+    writer = os.environ.get("FACTORY_SYNC_GH_TOKEN")
+    if writer:
+        os.environ["GH_TOKEN"] = writer
+    try:
+        return sync_pull(hub, leases, Request(view.number, view.head), snapshot={view.number: view})
+    finally:
+        if reader is None:
+            os.environ.pop("GH_TOKEN", None)
+        else:
+            os.environ["GH_TOKEN"] = reader
 
 
 def snapshot_from_rows(rows: Iterable[object]) -> dict[int, PullView]:
@@ -448,11 +439,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--plan", help="JSON plan file, or - for stdin")
-    source.add_argument(
-        "--queued", action="store_true", help=f"sync open PRs labeled {QUEUE_LABEL}"
-    )
+    source.add_argument("--queued", action="store_true", help=f"sync PRs labeled {QUEUE_LABEL}")
     parser.add_argument("--holder", default="", help="operation lease holder id")
-    parser.add_argument("--max", type=int, default=5, help="most PRs to write per run")
+    parser.add_argument("--max", type=int, default=TICK_SYNC_BUDGET, help="most PRs to write")
     args = parser.parse_args(argv)
     if not args.repo:
         parser.error("--repo or GITHUB_REPOSITORY is required")
@@ -471,14 +460,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         text = sys.stdin.read() if args.plan == "-" else open(args.plan, encoding="utf-8").read()
         requests = _requests(json.loads(text or "[]"))
     holder = args.holder or f"sync-{os.environ.get('GITHUB_RUN_ID', 'local')}"
-    leases: Leases
-    if os.environ.get("FACTORY_TURSO_URL") or os.environ.get("FACTORY_STATE_SQLITE"):
-        leases = StoreLeases(args.repo, holder)
-    elif os.environ.get("FACTORY_STATE_REQUIRED") == "true":
-        print("factory sync: store leases are required but not configured", file=sys.stderr)
+    try:
+        leases = leases_for(args.repo, hub, holder, snapshot)
+    except RuntimeError as exc:
+        print(f"factory sync: {exc}", file=sys.stderr)
         return 1
-    else:
-        leases = LabelLeases(hub, snapshot)
     outcomes = run(hub, leases, requests, limit=args.max, snapshot=snapshot)
     for outcome in outcomes:
         print(outcome.text, file=sys.stderr)
