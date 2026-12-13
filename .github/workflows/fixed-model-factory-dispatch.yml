@@ -783,9 +783,12 @@ jobs:
             echo "Factory ${worker} assignment: ${assignment}"
             while (( attempt <= 3 )); do
               echo "Starting Factory ${worker} (dispatch attempt ${attempt}/3)"
-              if gh workflow run free-model-factory-entry.yml --ref main -f worker="$worker" -f assignment="$assignment"; then
+              if dispatch_output="$(gh workflow run free-model-factory-entry.yml --ref main -f worker="$worker" -f assignment="$assignment")"; then
                 dispatched_count=$((dispatched_count + 1))
-                python3 .github/scripts/factory_active_workers.py note-dispatched --worker "$worker" || true
+                printf '%s\n' "$dispatch_output"
+                claim_id="$(jq -r '.claim_id // empty' <<< "$assignment" 2>/dev/null || true)"
+                entry_run_id="$(printf '%s' "$dispatch_output" | sed -n 's#.*/actions/runs/\([0-9][0-9]*\).*#\1#p' | head -n 1)"
+                python3 .github/scripts/factory_active_workers.py note-dispatched --worker "$worker" --claim-id "$claim_id" --run-id "$entry_run_id" || true
                 return 0
               fi
               python3 .github/scripts/factory_active_workers.py forget || true
