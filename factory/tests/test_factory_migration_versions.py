@@ -82,6 +82,8 @@ def test_two_concurrent_v9_prs_pass_first_and_send_the_second_to_repair(declare)
     assert second["decision"] == "deny"
     assert "already has as native/migrate/migrations/V9__first.sql" in second["reason"]
     assert "renumber it to 10" in second["reason"]
+    assert "baste migrations" in second["reason"]
+    assert "renumber_migration.py" in second["reason"]
 
 
 def test_distinct_new_versions_pass(declare) -> None:

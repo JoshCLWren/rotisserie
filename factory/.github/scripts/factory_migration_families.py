@@ -8,11 +8,15 @@ An adopter lists each family in ``.rotisserie/config.toml``::
     directory = "native/migrate/migrations/"
     version = '^V(?P<version>[0-9]+)__[A-Za-z0-9_]+\\.sql$'
     increasing = true
+    fixture_command = "make fixtures"          # optional; see renumber_migration.py
 
 ``version`` is matched against the file name and must name a ``version`` group of
 digits. ``increasing`` (default false) also rejects a new version that is not higher
 than every version on the base branch, for tools such as Refinery that refuse
-migrations older than the last applied one.
+migrations older than the last applied one. An optional ``fixture_command`` names
+the adopter's documented command that regenerates fixtures derived from its
+migrations; ``renumber_migration.py`` runs it after a rename and ``baste
+migrations`` shows it, so workers never hand-edit a generated fixture.
 
 With no ``[[migrations]]`` table the one family is Alembic under
 ``alembic/versions/``, whose revision ids are not ordered numbers, so it has no
@@ -41,6 +45,7 @@ class Family:
     directory: str
     version: re.Pattern[str] | None
     increasing: bool = False
+    fixture_command: str = ""
 
     def owns(self, path: str) -> bool:
         return path.startswith(self.directory)
@@ -69,11 +74,14 @@ def _family(raw: Any, position: int) -> Family:
     increasing = raw.get("increasing", False)
     if not isinstance(increasing, bool):
         raise AdopterConfigError(f"{where}: increasing must be true or false")
+    fixture = raw.get("fixture_command", "")
+    if not isinstance(fixture, str) or (fixture and not fixture.strip()):
+        raise AdopterConfigError(f"{where}: fixture_command must be a non-empty string")
     pattern = raw.get("version")
     if pattern is None:
         if increasing:
             raise AdopterConfigError(f"{where}: increasing needs a version pattern")
-        return Family(name, directory, None)
+        return Family(name, directory, None, False, fixture.strip())
     if not isinstance(pattern, str):
         raise AdopterConfigError(f"{where}: version must be a regular expression")
     try:
@@ -82,7 +90,7 @@ def _family(raw: Any, position: int) -> Family:
         raise AdopterConfigError(f"{where}: version is not a valid pattern: {exc}") from None
     if "version" not in compiled.groupindex:
         raise AdopterConfigError(f"{where}: version must name a (?P<version>...) group")
-    return Family(name, directory, compiled, increasing)
+    return Family(name, directory, compiled, increasing, fixture.strip())
 
 
 def families(config: Mapping[str, Any] | None = None) -> tuple[Family, ...]:

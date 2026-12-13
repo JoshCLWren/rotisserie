@@ -58,15 +58,19 @@ def conflicts(
         seen[key] = change.path
         existing = base.get(family.name, {})
         top = max(existing, default=0)
+        hint = (
+            " (run `baste migrations` first, then renumber with "
+            "`.github/scripts/renumber_migration.py --execute`)"
+        )
         if change.version in existing and existing[change.version] != change.path:
             reasons.append(
                 f"{change.path} uses version {change.version}, which the base branch already has "
-                f"as {existing[change.version]}; renumber it to {top + 1}"
+                f"as {existing[change.version]}; renumber it to {top + 1}{hint}"
             )
         elif family.increasing and change.version <= top and change.version not in existing:
             reasons.append(
                 f"{change.path} uses version {change.version}, but the base branch is already at "
-                f"{top}; renumber it to {top + 1}"
+                f"{top}; renumber it to {top + 1}{hint}"
             )
     return reasons
 
