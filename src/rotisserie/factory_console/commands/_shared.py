@@ -174,3 +174,15 @@ def add_model_boost_arguments(parser: argparse.ArgumentParser) -> None:
         default="",
         help="boost: expiry (72h, 3d, an ISO date, or a timestamp; required to redline)",
     )
+
+
+def add_model_arguments(parser: argparse.ArgumentParser) -> None:
+    """The optional flags for ``baste models``."""
+    parser.add_argument("--billing", **BILLING_OPTION)
+    parser.add_argument(
+        "--via",
+        choices=("direct", "github"),
+        default="direct",
+        help="availability: local key file or the trusted workflow",
+    )
+    add_model_boost_arguments(parser)

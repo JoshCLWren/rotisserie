@@ -477,12 +477,7 @@ def add_parser(
         fleet.add_argument("change" if name == "providers" else "words", nargs="*", metavar=words)
         fleet.add_argument("--reason", default="", help="why it is turned off (shown in listings)")
         if name == "models":
-            fleet.add_argument("--billing", **_shared.BILLING_OPTION)
-            fleet.add_argument(
-                "--via", choices=("direct", "github"), default="direct",
-                help="availability: local key file or the trusted workflow",
-            )  # fmt: skip
-            _shared.add_model_boost_arguments(fleet)
+            _shared.add_model_arguments(fleet)
         elif name == "providers":
             _shared.add_provider_audit_arguments(fleet)
         _common(fleet)
