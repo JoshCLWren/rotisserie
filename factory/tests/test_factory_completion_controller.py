@@ -179,6 +179,14 @@ def test_health_state_distinguishes_unavailable_cooling_and_recovery():
             {"41": ("model_unavailable", now - 86400)},
             now_epoch=now,
         )
+        == "degraded"
+    )
+    assert (
+        controller.worker_health_state(
+            "41",
+            {"41": ("model_unavailable", now - 60)},
+            now_epoch=now,
+        )
         == "unavailable"
     )
     assert (

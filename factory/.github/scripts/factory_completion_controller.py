@@ -298,7 +298,9 @@ def worker_health_state(
         "model_policy_violation",
         "model missing",
     } or "model missing" in normalized:
-        return "unavailable"
+        if now_epoch < updated + cooldown_seconds(outcome):
+            return "unavailable"
+        return "degraded"
     cooldown = cooldown_seconds(outcome)
     if cooldown > 0 and now_epoch < updated + cooldown:
         return "cooling"
