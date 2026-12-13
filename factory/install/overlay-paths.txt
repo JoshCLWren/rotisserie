@@ -37,6 +37,7 @@
 .github/scripts/factory_adopter.py
 .github/scripts/factory_app_client_id.py
 .github/scripts/factory_assign_trace.py
+.github/scripts/factory_assignment_choice.py
 .github/scripts/factory_assignment_scope.py
 .github/scripts/factory_attempt_history.py
 .github/scripts/factory_attempt_history_store.py
@@ -77,6 +78,7 @@
 .github/scripts/factory_issue_acceptance.py
 .github/scripts/factory_issue_pr_state_policy.py
 .github/scripts/factory_item_loop.py
+.github/scripts/factory_item_isolation.py
 .github/scripts/factory_label_policy.py
 .github/scripts/factory_jev_shadow.py
 .github/scripts/factory_kilo_catalog.py
@@ -117,8 +119,10 @@
 .github/scripts/factory_post_merge_closure_testing.py
 .github/scripts/factory_pinned_model.py
 .github/scripts/factory_pr_merge_state.py
+.github/scripts/factory_provider_budget.py
 .github/scripts/factory_provider_candidates.py
 .github/scripts/factory_provider_registry.py
+.github/scripts/factory_provider_usage.py
 .github/scripts/factory_published_model_catalog.py
 .github/scripts/factory_quota_pause.py
 .github/scripts/factory_quota_probe.py
@@ -128,6 +132,7 @@
 .github/scripts/factory_review_blockers.py
 .github/scripts/factory_review_line_gate.py
 .github/scripts/factory_review_lease.py
+.github/scripts/factory_gh_budget.py
 .github/scripts/factory_self_review_allowance.py
 .github/scripts/factory_review_model_guard.py
 .github/scripts/factory_review_policy.py
@@ -144,6 +149,7 @@
 .github/scripts/factory_loop_disposition.py
 .github/scripts/factory_self_heal_duplicates.py
 .github/scripts/factory_duplicate_context.py
+.github/scripts/factory_duplicate_pr_selection.py
 .github/scripts/factory_self_heal_split.py
 .github/scripts/factory_split_plan.py
 .github/scripts/factory_split_reconcile.py
@@ -172,6 +178,7 @@
 .github/scripts/factory_turso_backoff.py
 .github/scripts/factory_turso_availability.py
 .github/scripts/factory_turso_backup.py
+.github/scripts/factory_turso_claims.py
 .github/scripts/factory_turso_core.py
 .github/scripts/factory_turso_cursors.py
 .github/scripts/factory_turso_events.py

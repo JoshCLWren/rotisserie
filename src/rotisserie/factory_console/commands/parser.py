@@ -13,6 +13,7 @@ from rotisserie.factory_console.commands import (
     labels,
     recap,
     schema,
+    scorecard,
     self_review,
     store,
     turning,
@@ -54,8 +55,7 @@ def add_parser(
     )
     factory.add_argument(
         "--version",
-        action="version",
-        version=f"%(prog)s {provenance.version_text()}",
+        action=provenance.VersionAction,
         help="print the console version and exit",
     )
     commands = factory.add_subparsers(dest="factory_command", metavar="COMMAND")
@@ -363,6 +363,9 @@ def add_parser(
         action="store_true",
         help="make the safe repairs it finds (e.g. re-run the stats publisher when stale)",
     )
+    health.add_argument(
+        "--preflight", action="store_true", help="the three fast trust checks for agents"
+    )
     _common(health)
 
     quota = commands.add_parser(
@@ -487,6 +490,7 @@ def add_parser(
     labels.add_parser(commands)
     crashes.add_parser(commands)
     recap.add_parser(commands)
+    scorecard.add_parser(commands)
     self_review.add_parser(commands)
     heal.add_parser(commands)
     store.add_parser(commands)

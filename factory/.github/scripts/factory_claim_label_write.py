@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from typing import Any, Literal
 
 import factory_crash
+import factory_gh_budget
 from factory_work_policy import (BLOCKED_LABELS, FIXED_OWNER_RE, OWNER_RE, STAGE_LABELS,
                                  agent_hold, is_manual_only, item_is_unowned, normalize_target_state)
 
@@ -136,10 +137,20 @@ def replacement(current: list[str], owner: str, stage: str | None) -> list[str]:
 
 def run(args: list[str], input_json: object, check: bool, timeout: int) -> str:
     command, stdin = ['gh', *args], None if input_json is None else json.dumps(input_json)
+    # The shared guard refuses a bulk read before it spends anything; writes and
+    # single-target reads always proceed, so a refused pass keeps its work.
+    factory_gh_budget.guard().check(args)
     try:
         proc = invoke(command, lambda: subprocess.run(command, input=stdin, text=True, capture_output=True, check=False, timeout=timeout), input_json, stdin)
     except subprocess.TimeoutExpired as exc:
+        factory_gh_budget.guard().record(args)
         raise factory_crash.GitHubCallError(f"{' '.join(command)} timed out") from exc
+    factory_gh_budget.guard().record(args)
     if check and proc.returncode:
+        # A spent installation quota is one explicit, non-fatal outcome with its
+        # reset time. The rejected call did nothing, so no write is replayed.
+        spent = factory_gh_budget.detect(proc.stderr)
+        if spent is not None:
+            raise spent
         raise factory_crash.GitHubCallError(f"{' '.join(command)} failed ({proc.returncode}): {proc.stderr.strip()}")
     return proc.stdout

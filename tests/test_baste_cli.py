@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 
 from rotisserie import baste
+from rotisserie.factory_console import provenance
 
 
 def test_baste_parses_factory_commands_at_the_top_level() -> None:
@@ -15,6 +17,21 @@ def test_baste_parses_factory_commands_at_the_top_level() -> None:
     assert arguments.command == "factory"
     assert arguments.factory_command == "why"
     assert arguments.json is True
+
+
+def test_building_the_parser_does_not_read_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--version is lazy so commands that promise no subprocess never run git."""
+    reads: list[bool] = []
+
+    def read() -> str:
+        reads.append(True)
+        return "unused"
+
+    monkeypatch.setattr(provenance, "version_text", read)
+    baste.parser()
+    assert reads == []
 
 
 def test_baste_routes_every_word_to_the_factory_console(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -48,13 +65,35 @@ def test_baste_help_names_baste(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_baste_version_prints_the_package_version_and_provenance(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from rotisserie import __version__
 
+    monkeypatch.setattr(provenance, "is_editable", lambda: False)
     with pytest.raises(SystemExit) as raised:
         baste.main(["--version"])
     assert raised.value.code == 0
     version, provenance_line = capsys.readouterr().out.strip().splitlines()
     assert version == f"baste {__version__}"
     assert provenance_line.startswith("built from ")
+
+
+def test_baste_version_reads_a_live_editable_checkout(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from rotisserie import __version__
+
+    revision = "1f4a94f0" + "0" * 32
+    monkeypatch.setattr(provenance, "is_editable", lambda: True)
+    monkeypatch.setattr(provenance, "editable_checkout", lambda: tmp_path)
+    monkeypatch.setattr(
+        provenance,
+        "run_git",
+        lambda directory, arguments: f"# branch.oid {revision}\n# branch.head main\n",
+    )
+    with pytest.raises(SystemExit) as raised:
+        baste.main(["--version"])
+    assert raised.value.code == 0
+    version, provenance_line = capsys.readouterr().out.strip().splitlines()
+    assert version == f"baste {__version__}"
+    assert provenance_line == "live editable install from 1f4a94f on main, clean"
