@@ -112,7 +112,22 @@ checkpoint_once() {
   GIT_INDEX_FILE="$index" git read-tree "$current_main" || return 1
   while IFS= read -r -d '' path; do changed_paths+=("$path"); done < <(git diff --name-only -z --no-renames "$merge_base" --)
   while IFS= read -r -d '' path; do changed_paths+=("$path"); done < <(git ls-files --others --exclude-standard -z)
-  local -a snapshot_paths=()
+  # Classify each surviving changed path by (in seed index?, in worktree?)
+  # before touching the index. A path absent from BOTH -- the worker and
+  # main both deleted it after the branch point -- must never reach
+  # `git add`: the pathspec matches nothing and git aborts the whole
+  # batch (exit 128), which would kill every later checkpoint including
+  # unrelated edits. Such a path is already in its desired end state in
+  # the seed, so it is a no-op. A path only in the seed is the worker's
+  # deletion of a file main still has, staged with `git rm --cached`. A
+  # path in the worktree (worker edit or new file; including a worker
+  # edit to a file main deleted, which downstream merge surfaces as a
+  # modify/delete conflict) goes through the single batched add -- every
+  # pathspec there exists, so the batch cannot die on one bad path.
+  local -A seed_paths=()
+  local seed_path
+  while IFS= read -r -d '' seed_path; do seed_paths["$seed_path"]=1; done < <(GIT_INDEX_FILE="$index" git ls-files -z)
+  local -a add_paths=() delete_paths=()
   for path in "${changed_paths[@]}"; do
     case "$path" in
       */package-lock.json|*/pnpm-lock.yaml) continue ;;
@@ -120,16 +135,23 @@ checkpoint_once() {
     if [[ "/$path/" =~ /(target|node_modules|\.pnpm-store|\.vitest-reports|playwright-report|test-results|\.opencode_logs)/ || "$path" =~ (^|/)\.opencode-tools/pnpm-store(/|$) ]]; then
       continue
     fi
-    snapshot_paths+=("./$path")
+    if [[ -e "$path" || -L "$path" ]]; then
+      add_paths+=("./$path")
+    elif [[ -n "${seed_paths[$path]:-}" ]]; then
+      delete_paths+=("./$path")
+    fi
   done
   # Nothing publishable has changed versus the merge-base and no earlier
   # checkpoint from this run needs retracting: an unchanged worktree on a
   # stale base must not publish main's movement as an empty checkpoint.
-  if (( ${#snapshot_paths[@]} == 0 && checkpoint_published == 0 )); then
+  if (( ${#add_paths[@]} == 0 && ${#delete_paths[@]} == 0 && checkpoint_published == 0 )); then
     return 0
   fi
-  if (( ${#snapshot_paths[@]} > 0 )); then
-    GIT_INDEX_FILE="$index" git add -A -- "${snapshot_paths[@]}" || return 1
+  if (( ${#add_paths[@]} > 0 )); then
+    GIT_INDEX_FILE="$index" git add -A -- "${add_paths[@]}" || return 1
+  fi
+  if (( ${#delete_paths[@]} > 0 )); then
+    GIT_INDEX_FILE="$index" git rm -r --cached --ignore-unmatch --quiet -- "${delete_paths[@]}" || return 1
   fi
   current_tree="$(GIT_INDEX_FILE="$index" git write-tree)" || return 1
   [[ "$current_tree" != "$last_tree" ]] || return 0

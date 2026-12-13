@@ -67,7 +67,10 @@ stale within minutes; refusing to publish until it is current would only
 manufacture refusal churn and force pointless rebases (principles 1/4/10).
 Conflicts on files both sides touched still surface honestly at merge and
 PR-head advancement, which keep their existing guards. The writer never
-rebases silently. Nested lockfiles
+rebases silently. A path the worker and main both deleted is absent from
+the seed and the worktree alike and is skipped as a no-op (it is already
+in its end state); a worker deletion of a path main still has is staged
+as a deletion from the seeded index. Nested lockfiles
 below the repo root (`package-lock.json`, `pnpm-lock.yaml`) are never swept
 in. The trusted writer independently excludes conventional transient paths
 at any level: `target`, `node_modules`, `.pnpm-store`,
