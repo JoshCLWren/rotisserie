@@ -94,7 +94,35 @@ def real_cause(row: WorkerFailure) -> str:
     return "no_capacity" if rule(row.error) else row.outcome_class
 
 
-def runs_since(github: GitHub, workflow: str, iso: str, *, pages: int = 3) -> list[Obj]:
+@dataclass(frozen=True)
+class FailureTarget:
+    """The item a failure run worked on: ``pr:N``, ``issue:N`` or a bare N."""
+
+    kind: str  # "pr", "issue", or "" when the caller gave only a number
+    number: int
+
+    def matches(self, recorded: str) -> bool:
+        """Whether the run's recorded target names this item, exactly."""
+        if self.kind:
+            return recorded == f"{self.kind}:{self.number}"
+        return recorded in (f"pr:{self.number}", f"issue:{self.number}")
+
+
+@dataclass(frozen=True)
+class RunWindow:
+    """Runs listed since a moment, and whether the page bound left older ones out."""
+
+    runs: list[Obj]
+    truncated: bool = False
+
+
+def runs_window(github: GitHub, workflow: str, iso: str, *, pages: int = 3) -> RunWindow:
+    """The newest runs created since ``iso``, with a bounded number of pages.
+
+    ``truncated`` means every allowed page was full, so runs older than the
+    returned ones may exist inside the same time window. Callers say so
+    instead of presenting the sample as the whole window.
+    """
     found: list[Obj] = []
     for page in range(1, pages + 1):
         rows = items(
@@ -105,8 +133,12 @@ def runs_since(github: GitHub, workflow: str, iso: str, *, pages: int = 3) -> li
         )
         found += rows
         if len(rows) < 100:
-            break
-    return found
+            return RunWindow(found, False)
+    return RunWindow(found, True)
+
+
+def runs_since(github: GitHub, workflow: str, iso: str, *, pages: int = 3) -> list[Obj]:
+    return runs_window(github, workflow, iso, pages=pages).runs
 
 
 def first_failed_step(jobs: list[Obj]) -> tuple[str, str]:
@@ -179,17 +211,28 @@ def worker_failures(
     limit: int = 60,
     tracker: Tracker | None = None,
     runs: list[Obj] | None = None,
+    target: FailureTarget | None = None,
 ) -> list[WorkerFailure]:
-    """The most recent failed worker runs created since ``start``, newest first."""
+    """The most recent failed worker runs created since ``start``, newest first.
+
+    ``target`` keeps only runs that worked on that exact item. Filtering reads
+    every failed run the window returned (already bounded by ``runs_window``),
+    because the target is recorded in each run's persist log, not in the run
+    list; ``limit`` then bounds the matches.
+    """
     if runs is None:
         iso = start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         runs = runs_since(github, WORKER_WORKFLOW, iso)
     failed = [run for run in runs if string(run, "conclusion") in FAILED_CONCLUSIONS]
     failed.sort(key=lambda run: string(run, "updated_at"), reverse=True)
     reader = tracker or Tracker(github)
+    candidates = failed if target is not None else failed[:limit]
     with ThreadPoolExecutor(max_workers=6) as pool:
-        found = list(pool.map(lambda run: read_failure(reader, run), failed[:limit]))
-    return [row for row in found if row is not None]
+        found = list(pool.map(lambda run: read_failure(reader, run), candidates))
+    rows = [row for row in found if row is not None]
+    if target is not None:
+        rows = [row for row in rows if target.matches(row.target)]
+    return rows[:limit]
 
 
 def group(failures: list[WorkerFailure]) -> list[FailureGroup]:

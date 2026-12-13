@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import UTC, datetime
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, OUTCOME_WORDS, Outcome
+from rotisserie.factory_console.commands._shared import (
+    EXIT_OK,
+    OUTCOME_WORDS,
+    TARGET,
+    Outcome,
+    _split_target,
+)
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import failures
-from rotisserie.factory_console.tracker import Result
+from rotisserie.factory_console.tracker import WORKER_WORKFLOW, Result
 from rotisserie.factory_console.ui import duration, local_time
 
 RUNS_PER_GROUP = 8
@@ -24,20 +30,57 @@ def _class_word(name: str) -> str:
     return OUTCOME_WORDS.get(name, name.replace("_", " ")) if name else "unrecorded"
 
 
+def _requested_target(what: str) -> failures.FailureTarget | None:
+    if not what:
+        return None
+    if TARGET.match(what):
+        kind, number = _split_target(what)
+        return failures.FailureTarget(kind, number)
+    if what.isdecimal() and int(what) > 0:
+        return failures.FailureTarget("", int(what))
+    raise UsageError(f"failures takes pr:N, issue:N or a run number, not {what!r}.")
+
+
+def _target_label(target: failures.FailureTarget, found: list[failures.WorkerFailure]) -> str:
+    if target.kind:
+        return f"{target.kind}:{target.number}"
+    kinds = sorted({row.target.split(":", 1)[0] for row in found if row.target})
+    return f"{kinds[0]}:{target.number}" if len(kinds) == 1 else f"#{target.number}"
+
+
 def cmd_failures(context: Context, arguments: argparse.Namespace) -> Outcome:
     if not 1 <= arguments.limit <= 300:
         raise UsageError("--limit must be between 1 and 300")
     console = context.console
     now = context.clock.now()
     start = parse_since(arguments.since, now)
-    found = failures.worker_failures(context.github, start, limit=arguments.limit)
+    target = _requested_target(arguments.what)
+    iso = start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    window = failures.runs_window(context.github, WORKER_WORKFLOW, iso)
+    found = failures.worker_failures(
+        context.github,
+        start,
+        limit=arguments.limit,
+        runs=window.runs,
+        target=target,
+    )
     groups = failures.group(found)
+    label = _target_label(target, found) if target is not None else ""
+    scope = f" for {label}" if label else ""
     console.heading(
-        f"Failed worker runs since {local_time(start)} "
+        f"Failed worker runs{scope} since {local_time(start)} "
         f"({duration((now - start).total_seconds())} ago): {len(found)}"
     )
+    if window.truncated:
+        console.note(
+            f"Sampled the newest {len(window.runs)} worker runs; older failures in this "
+            "window are not listed."
+        )
     if not found:
-        console.ok("No worker run failed in this window")
+        if label:
+            console.ok(f"No failed worker runs for {label} in this window")
+        else:
+            console.ok("No worker run failed in this window")
     for entry in groups:
         console.line()
         where = f"{entry.job} > {entry.step}" if entry.step else entry.job
@@ -74,4 +117,9 @@ def cmd_failures(context: Context, arguments: argparse.Namespace) -> Outcome:
         "count": len(found),
         "groups": [entry.to_dict() for entry in groups],
     }
+    if target is not None:
+        data["target"] = label
+    if window.truncated:
+        data["sampled_runs"] = len(window.runs)
+        data["truncated"] = True
     return Outcome(Result.COMPLETED, EXIT_OK, data)

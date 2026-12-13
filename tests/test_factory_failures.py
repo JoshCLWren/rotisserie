@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 
 from rotisserie import web
-from rotisserie.factory_console.github import GitHub
+from rotisserie.factory_console.github import GitHub, Obj
 from rotisserie.factory_console.service import failures
 from rotisserie.factory_console.tracker import Tracker
 
@@ -122,12 +122,14 @@ def test_first_failed_step_prefers_the_worker_job() -> None:
     assert failures.first_failed_step([{"name": "x", "conclusion": "timed_out"}]) == ("x", "")
 
 
-def _cli(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> tuple[int, str]:
+def _cli(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch, hub: Hub | None = None
+) -> tuple[int, str]:
     from rotisserie import cli
     from rotisserie.factory_console import commands
     from rotisserie.factory_console.tracker import Clock
 
-    hub = Hub()
+    hub = hub or Hub()
     monkeypatch.setattr(GitHub, "repo_api", lambda _self, route: hub.repo_api(route))
     monkeypatch.setattr(GitHub, "text", lambda _self, route: hub.text(route))
     out = io.StringIO()
@@ -158,6 +160,124 @@ def test_failures_command_json(monkeypatch: pytest.MonkeyPatch) -> None:
     assert data["count"] == 2
     assert data["groups"][0]["step"] == PICK
     assert data["groups"][0]["runs"][0]["target"] == "pr:5671"
+
+
+class IssueHub(Hub):
+    """The same failures plus one run whose recorded target is an issue."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.runs = [
+            *self.runs,
+            {
+                "id": 4,
+                "conclusion": "failure",
+                "display_title": "Factory 7 · auto · fixed-model entry",
+                "html_url": "https://github.com/acme/widgets/actions/runs/4",
+                "updated_at": "2026-11-24T10:00:00Z",
+            },
+        ]
+
+    def text(self, route: str) -> str:
+        if int(route.split("/")[2]) == 42:
+            return (
+                "2026-11-24T10:00:01Z [factory-outcome-class] "
+                '{"class":"work_failure","source":"nvidia","model":"","target":"issue:6884",'
+                '"kind":"implement"}\n'
+            )
+        return super().text(route)
+
+
+def test_failure_target_matches_exactly_or_either_prefix() -> None:
+    pull = failures.FailureTarget("pr", 5671)
+    assert pull.matches("pr:5671")
+    assert not pull.matches("issue:5671")
+    assert not pull.matches("pr:56710")
+    bare = failures.FailureTarget("", 5671)
+    assert bare.matches("pr:5671")
+    assert bare.matches("issue:5671")
+    assert not bare.matches("pr:56710")
+    assert not bare.matches("")
+
+
+def test_failures_filters_to_one_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    code, text = _cli(["failures", "--since", "10h", "pr:5671"], monkeypatch)
+    assert code == 0
+    assert "Failed worker runs for pr:5671 since" in text
+    assert "actions/runs/1" in text
+    assert "actions/runs/2" not in text
+
+
+def test_failures_filters_to_one_issue(monkeypatch: pytest.MonkeyPatch) -> None:
+    code, text = _cli(["failures", "issue:6884"], monkeypatch, hub=IssueHub())
+    assert code == 0
+    assert "Failed worker runs for issue:6884 since" in text
+    assert "actions/runs/4" in text
+    assert "actions/runs/1" not in text
+
+
+def test_failures_bare_number_says_which_target_matched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    code, text = _cli(["failures", "5671"], monkeypatch)
+    assert code == 0
+    assert "Failed worker runs for pr:5671 since" in text
+    assert "actions/runs/1" in text
+
+
+def test_failures_says_when_the_item_had_no_failed_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    code, text = _cli(["failures", "issue:9999"], monkeypatch)
+    assert code == 0
+    assert "No failed worker runs for issue:9999 in this window" in text
+    assert "No worker run failed in this window" not in text
+
+
+def test_failures_refuses_an_unrecognized_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    code, text = _cli(["failures", "not-an-item"], monkeypatch)
+    assert code == 2
+    assert "pr:N, issue:N or a run number" in text
+
+
+def test_runs_window_reports_when_the_page_bound_truncated() -> None:
+    class Pages:
+        def __init__(self, per_page: int) -> None:
+            self.per_page = per_page
+            self.pages: list[int] = []
+
+        def repo_api(self, route: str) -> Any:
+            page = int(route.rsplit("page=", 1)[1])
+            self.pages.append(page)
+            return {"workflow_runs": [{"id": page * 100 + index} for index in range(self.per_page)]}
+
+    full = Pages(100)
+    sampled = failures.runs_window(cast(GitHub, full), "w.yml", "2026-11-24T00:00:00Z", pages=2)
+    assert len(sampled.runs) == 200
+    assert sampled.truncated is True
+    assert full.pages == [1, 2]
+
+    short = Pages(99)
+    complete = failures.runs_window(cast(GitHub, short), "w.yml", "2026-11-24T00:00:00Z", pages=3)
+    assert len(complete.runs) == 99
+    assert complete.truncated is False
+    assert short.pages == [1]
+
+
+def test_failures_command_says_when_the_run_window_was_sampled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = Hub()
+    window = failures.RunWindow(cast(list[Obj], list(hub.runs[:2])), truncated=True)
+    monkeypatch.setattr(failures, "runs_window", lambda *_a, **_k: window)
+    code, text = _cli(["failures"], monkeypatch)
+    assert code == 0
+    assert "Sampled the newest 2 worker runs" in text
+    code, text = _cli(["--json", "failures"], monkeypatch)
+    data = json.loads(text.strip().splitlines()[-1])
+    assert code == 0
+    assert data["sampled_runs"] == 2
+    assert data["truncated"] is True
 
 
 @pytest.mark.parametrize(
