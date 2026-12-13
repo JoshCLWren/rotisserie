@@ -214,7 +214,10 @@ time; it does not follow that checkout afterwards. A build made from an old
 branch keeps reproducing behaviour main already fixed — a hang, a refused
 argument, a failed `--version` — and that is a stale console, not factory state.
 
-Before trusting a surprising result, refresh from `main`:
+Check the build before trusting a surprising result — `baste --version` prints
+the source it was built from and the install check in `baste doctor` warns when
+that source is behind. A build that cannot say what it came from is stale.
+Refresh from `main`:
 
 ```bash
 git -C <rotisserie> checkout main && git -C <rotisserie> pull --ff-only
@@ -222,8 +225,6 @@ uv tool install --reinstall --offline <rotisserie>
 ```
 
 Leave the shared checkout clean on `main` and run lanes in its worktrees.
-`baste --version` prints only the package version, so it does not tell you which
-commit the build contains.
 
 ## Starting work
 
@@ -1136,9 +1137,9 @@ the merge finished it. Both control rooms show the same rows.
 ## Is the factory itself healthy?
 
 `baste doctor` runs the checks behind problems that were first
-found by hand. It exits 4 when any check fails. Every check reads factory state
-from GitHub; none checks which build you are running, so a traceback, a hang or
-a rejected argument the docs print means a stale install — see
+found by hand. It exits 4 when any check fails. A check that fails with a
+traceback, hangs, or rejects an argument the docs print is usually a stale
+install rather than factory state — see
 [Is this build made from current main?](#is-this-build-made-from-current-main).
 
 | Check | Fails when |
