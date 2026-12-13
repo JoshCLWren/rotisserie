@@ -74,7 +74,10 @@ permissions:
   pull-requests: write
   checks: read
 concurrency:
-  group: ${{ inputs.target && format('factory-target-{0}-{1}', inputs.target, inputs.action || 'advance') || inputs.provider && format('factory-provider-{0}-{1}', inputs.provider, inputs.model || 'auto') || inputs.measure && format('factory-measure-{0}', github.run_id) || 'fixed-model-factory-dispatch-ingress' }}
+  # Per-lane ingress only: lease safety is the reusable dispatcher's store
+  # claim batch. Roster, schedule and smoke runs get a run-unique lane so
+  # their read phases overlap instead of queueing behind one global ingress.
+  group: ${{ inputs.target && format('factory-target-{0}-{1}', inputs.target, inputs.action || 'advance') || inputs.provider && format('factory-provider-{0}-{1}', inputs.provider, inputs.model || 'auto') || inputs.worker && format('factory-worker-{0}', inputs.worker) || inputs.source_run_id && format('factory-completion-{0}', inputs.source_run_id) || inputs.measure && format('factory-measure-{0}', github.run_id) || format('factory-dispatch-run-{0}', github.run_id) }}
   queue: single
   cancel-in-progress: false
 jobs:

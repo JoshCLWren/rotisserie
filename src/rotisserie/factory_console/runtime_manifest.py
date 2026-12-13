@@ -110,6 +110,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_state_operations_slots",
     "factory_track_record_cooldown",
     "factory_turso_backoff",
+    "factory_turso_claims",
     "factory_turso_core",
     "factory_turso_cursors",
     "factory_turso_events",

@@ -89,8 +89,8 @@ Every factory wake treats `gh workflow run` as an advisory dispatch:
   worker/entry session green but records a warning and a step-summary handoff
   for the roster successor or hourly watchdog, so the heartbeat never looks
   successful.
-- `fixed-model-factory-dispatch.yml` retries without sleeping while it holds the
-  assignment lock.
+- `fixed-model-factory-dispatch.yml` retries without sleeping while it holds a
+  per-lane dispatch concurrency group.
 
 ## What this does not replace
 
