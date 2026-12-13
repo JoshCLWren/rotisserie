@@ -54,6 +54,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_discovery",
     "factory_duplicate_context",
     "factory_forced_model",
+    "factory_gh_budget",
     "factory_health_cooldown",
     "factory_implementation_delivery",
     "factory_verification_evidence",

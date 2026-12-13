@@ -75,6 +75,21 @@ def test_a_logged_controller_reason_is_read() -> None:
     assert found.reason_logged
 
 
+def test_a_budget_state_is_the_reason_and_names_its_reset() -> None:
+    """A refused pass reads as the budget state, not as an opaque detail string."""
+    found = parse_pass(
+        dispatcher_log(
+            2,
+            " (budget_exhausted: GitHub API budget exhausted; retry after 2027-01-15T08:00:00Z)",
+        )
+    )
+    assert found.reasons == {"budget_exhausted": 2}
+    assert found.reason_logged
+    assert found.none == 2
+    low = parse_pass(dispatcher_log(1, " (budget_low: budget low: skipped issue list --repo)"))
+    assert low.reasons == {"budget_low": 1}
+
+
 def evidence(**changes: Any) -> turning.Evidence:
     base: dict[str, Any] = {
         "now": NOW,

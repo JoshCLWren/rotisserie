@@ -30,6 +30,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+import factory_gh_budget
+
 LABEL = "factory:allow-self-review"
 NOTE = "self-review allowed by owner"
 BOT_LOGINS = frozenset({"github-actions", "github-actions[bot]", "ghost"})
@@ -227,8 +229,13 @@ def record_event(repo: str, pr: int, event_type: str, detail: Mapping[str, Any])
 
 
 def _gh(*args: str) -> str:
+    factory_gh_budget.guard().check(list(args))
     proc = subprocess.run(["gh", *args], text=True, capture_output=True, check=False, timeout=60)
+    factory_gh_budget.guard().record(list(args))
     if proc.returncode:
+        spent = factory_gh_budget.detect(proc.stderr)
+        if spent is not None:
+            raise spent
         raise RuntimeError(proc.stderr.strip() or f"gh {args[0]} failed")
     return proc.stdout
 
@@ -297,16 +304,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--pr", type=int, action="append", default=[])
     parser.add_argument("--action", default="", help="the pull_request event action, if any")
     args = parser.parse_args(argv)
-    fetch = _fetch(args.repo)
-    numbers = list(args.pr)
-    if not numbers:
-        rows = fetch(f"issues?labels={LABEL}&state=all&sort=updated&per_page=50")
-        listed = [_obj(row) for row in rows] if isinstance(rows, list) else []
-        numbers = [int(row["number"]) for row in listed if row.get("pull_request")]
+    try:
+        fetch = _fetch(args.repo)
+        numbers = list(args.pr)
+        if not numbers:
+            rows = fetch(f"issues?labels={LABEL}&state=all&sort=updated&per_page=50")
+            listed = [_obj(row) for row in rows] if isinstance(rows, list) else []
+            numbers = [int(row["number"]) for row in listed if row.get("pull_request")]
+    except factory_gh_budget.GitHubBudgetRefused as error:
+        # The very first read was refused: one explicit state, not a crash.
+        error.announce()
+        print("self-review allowance: stopped before listing pull requests")
+        return 0
     status = 0
-    for pr in numbers:
+    for settled, pr in enumerate(numbers):
         try:
             print(f"PR #{pr}: {settle(args.repo, pr, fetch=fetch, action=args.action)}")
+        except factory_gh_budget.GitHubBudgetRefused as error:
+            # Stop spending at once and keep the PRs already settled this pass.
+            error.announce()
+            print(f"self-review allowance: stopped after {settled} of {len(numbers)} pull requests")
+            return 0
         except (RuntimeError, OSError, ValueError) as exc:
             print(f"PR #{pr}: self-review allowance not settled: {exc}", file=sys.stderr)
             status = 1
@@ -316,4 +334,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 if __name__ == "__main__":
     with __import__("contextlib").suppress(ImportError):
         __import__("factory_crash").install()
-    raise SystemExit(main())
+    raise SystemExit(factory_gh_budget.degraded_cli(main))

@@ -31,11 +31,12 @@ from factory_review_policy import known_author_models, recorded_pr_contributors,
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
 from factory_attempt_history import read_comment_history
-from factory_discovery import canonical_target, discover, update_labels
+from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, canonical_target, discover, issue_inventory, update_labels
 from factory_state_ledger import acquire_lease, forced_refusal, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
 import factory_claim_label_write as claim_labels
+import factory_gh_budget
 import factory_attempt_history_store
 import factory_lease_owners
 import factory_state_ledger
@@ -67,12 +68,10 @@ LEASE_ACTIVITY_PATTERNS = (
     re.compile(rf"{MARKER_PREFIX}-factory-review-claim-v2:[^:>]+:[^:>]+:(\d{{10}})"),
     re.compile(rf"{MARKER_PREFIX}-factory-controller-claim-v1:(?:issue|pr)-\d+:\d+:(\d{{10}})"),
 )
-# Bound on exact-head contributor reads per dispatch pass. Resolving provenance
+# Bound on exact-head contributor reads per dispatch pass: resolving provenance
 # costs one paginated comment read per review-stage candidate, so the pass is
 # capped rather than scaled with the whole review backlog.
-REVIEW_CONTRIBUTOR_LOOKUP_LIMIT = env_positive_int(
-    "FACTORY_REVIEW_CONTRIBUTOR_LOOKUP_LIMIT", 40
-)
+REVIEW_CONTRIBUTOR_LOOKUP_LIMIT = env_positive_int("FACTORY_REVIEW_CONTRIBUTOR_LOOKUP_LIMIT", 40)
 __all__ = ["linked_issue_from_branch", "plan_distinct_assignments", "signal_completion_mode", "signal_roster_mode"]
 
 
@@ -87,16 +86,16 @@ def gh_json(args: list[str], *, input_json: object | None = None) -> object | No
     return json.loads(output) if output.strip() else None
 
 
-def list_issues() -> list[dict[str, Any]]:
+def list_issues(*, bodies: bool = True) -> list[dict[str, Any]]:
     """Read one run-local discovery inventory; authorization stays live."""
     # A targeted issue still competes for the repo-wide intake reserve.
     if re.fullmatch(r'pr:[1-9][0-9]*', os.environ.get('FACTORY_DISCOVERY_TARGET', '')):
         number = linked_issue_from_pr(list_prs()[0])
         return [canonical_target('issue', target_json(number))] if number is not None else []
-    return discover(REPO, 'issue', lambda: cast(list[dict[str, Any]], gh_json([
-        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', '1000',
-        '--json', 'number,title,body,labels,createdAt,updatedAt',
-    ])))
+    return issue_inventory(REPO, lambda: cast(list[dict[str, Any]], gh_json([
+        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', str(ISSUE_SCAN_LIMIT),
+        '--json', 'number,title,labels,createdAt,updatedAt',
+    ])), bodies=bodies)
 
 
 def list_prs() -> list[dict[str, Any]]:
@@ -106,9 +105,9 @@ def list_prs() -> list[dict[str, Any]]:
         number = int(hint.split(':')[1])
         return discover(REPO, 'pr', lambda: [canonical_target('pr', live_pr_state(number))])
     return discover(REPO, 'pr', lambda: fill_merge_state(cast(list[dict[str, Any]], gh_json([
-        'pr', 'list', '--repo', REPO, '--state', 'open', '--limit', '500',
+        'pr', 'list', '--repo', REPO, '--state', 'open', '--limit', str(PR_SCAN_LIMIT),
         '--json', 'number,title,body,labels,headRefName,headRefOid,createdAt,updatedAt,isDraft,mergeable,mergeStateStatus,isCrossRepository',
-    ])), live_pr_state))
+    ])), live_pr_state), PR_SCAN_LIMIT)
 
 
 def rotisserie_issue_intake(issues: list[dict[str, Any]], prs: list[dict[str, Any]], *, operator_force: bool = False) -> set[int] | None:
@@ -1049,10 +1048,7 @@ def reconcile_stale_leases(now_epoch: int | None = None) -> list[int]:
         released.append(number)
         if fixed_owner:
             released_workers.add(fixed_owner.group('worker'))
-        print(
-            f'[factory-controller] released stale {owner} lease on #{number}',
-            file=sys.stderr,
-        )
+        print(f'[factory-controller] released stale {owner} lease on #{number}', file=sys.stderr)
     for worker_id in released_workers:
         snapshot = prior_claims.get(worker_id)
         if snapshot is None:
@@ -2618,13 +2614,15 @@ def main() -> int:
     subparsers.add_parser('signal-roster')
     args = parser.parse_args()
     if args.command == 'snapshot':
-        print(json.dumps({'issues': list_issues(), 'prs': list_prs()}))
+        print(json.dumps(factory_gh_budget.inventory(list_issues, list_prs)))
         return 0
     if args.command == 'reconcile':
         released = reconcile_stale_leases()
         repaired = reconcile_contradictory_labels()
         try:
             links = factory_deps.reconcile(REPO, list_issues()) if ledger_enabled() else {}
+        except factory_gh_budget.GitHubBudgetRefused:
+            raise  # a budget refusal is the pass's state, never a dependency error
         except Exception as exc:
             links = {'error': type(exc).__name__}
         print(json.dumps({'released': released, 'contradictions_repaired': repaired, 'dependencies': links}))
@@ -2696,4 +2694,4 @@ def main() -> int:
     return 1 if outcome.get('status') in ('failed', 'deferred', 'missing_claim', 'labels_pending') else 0
 
 if __name__ == "__main__":
-    raise SystemExit(factory_crash.run(main))
+    raise SystemExit(factory_crash.run(lambda: factory_gh_budget.degraded_cli(main, json_out=True)))

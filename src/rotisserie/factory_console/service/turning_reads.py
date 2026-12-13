@@ -97,6 +97,10 @@ class DispatcherPass:
 
 def _none_reason(tail: str) -> str:
     text = tail.strip().lstrip(":;,-( ").rstrip(") .")
+    # The dispatcher prints "(<state>: <detail ...>)"; the state is the reason.
+    head, _, _detail = text.partition(":")
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", head):
+        return head
     found = REASON.search(text)
     if found:
         return found.group(1)

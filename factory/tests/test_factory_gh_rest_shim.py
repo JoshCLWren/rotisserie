@@ -21,16 +21,17 @@ set -Eeuo pipefail
 shift
 [[ "${1:-}" == --paginate ]] && shift || true
 [[ "${1:-}" == --slurp ]] && shift || true
+[[ "${1:-}" == -i ]] && shift || true
 endpoint="$1"
 if [[ -n "${FACTORY_ENDPOINT_LOG:-}" ]]; then
   printf '%s\\n' "$endpoint" >> "$FACTORY_ENDPOINT_LOG"
 fi
 case "$endpoint" in
   *'/issues?'*)
-    printf '%s\\n' '[[{"number":10,"title":"Issue","body":"body","state":"open","created_at":"2026-08-16T00:00:00Z","updated_at":"2026-08-16T01:00:00Z","labels":[{"name":"factory:13"},{"name":"bug"}]},{"number":11,"title":"PR row","body":"body","state":"open","pull_request":{},"created_at":"2026-08-16T00:00:00Z","updated_at":"2026-08-16T01:00:00Z","labels":[{"name":"factory:13"}]}]]'
+    printf '%s\\n' '[{"number":10,"title":"Issue","body":"body","state":"open","created_at":"2026-08-16T00:00:00Z","updated_at":"2026-08-16T01:00:00Z","labels":[{"name":"factory:13"},{"name":"bug"}]},{"number":11,"title":"PR row","body":"body","state":"open","pull_request":{},"created_at":"2026-08-16T00:00:00Z","updated_at":"2026-08-16T01:00:00Z","labels":[{"name":"factory:13"}]}]'
     ;;
   *'/pulls?'*)
-    printf '%s\\n' '[[{"number":20,"title":"PR","body":"pbody","state":"open","draft":false,"created_at":"2026-08-16T00:00:00Z","updated_at":"2026-08-16T01:00:00Z","labels":[{"name":"factory:13"}],"mergeable":true,"mergeable_state":"clean","user":{"login":"JoshCLWren"},"head":{"ref":"factory/13-10-x","sha":"abc"}}]]'
+    printf '%s\\n' '[{"number":20,"title":"PR","body":"pbody","state":"open","draft":false,"created_at":"2026-08-16T00:00:00Z","updated_at":"2026-08-16T01:00:00Z","labels":[{"name":"factory:13"}],"mergeable":true,"mergeable_state":"clean","user":{"login":"JoshCLWren"},"head":{"ref":"factory/13-10-x","sha":"abc"}}]'
     ;;
   *'/pulls/20')
     printf '%s\\n' '{"number":20,"title":"PR","body":"pbody","state":"open","merged_at":null,"mergeable":true,"draft":false,"labels":[{"name":"factory:13"}],"head":{"ref":"factory/13-10-x","sha":"abc"}}'
@@ -300,3 +301,95 @@ def test_dispatcher_and_worker_install_rest_shim() -> None:
     assert "gh pr merge" not in dispatcher  # merges are serialized in the drain
     assert "install_factory_rest_gh" in worker
     assert "factory-gh-rest-shim.sh" in worker
+
+
+def _paged_gh(tmp_path: Path, rows_per_page: int) -> Path:
+    """A gh stand-in whose issue listing is always a full page, so paging would continue."""
+    fake = tmp_path / "gh-paged-real"
+    fake.write_text(
+        f"""#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "$1" == api ]] || {{ echo "unexpected command: $*" >&2; exit 9; }}
+shift
+[[ "${{1:-}}" == --paginate ]] && shift || true
+[[ "${{1:-}}" == --slurp ]] && shift || true
+headers=0
+[[ "${{1:-}}" == -i ]] && {{ headers=1; shift; }}
+if [[ -n "${{FACTORY_ENDPOINT_LOG:-}}" ]]; then
+  printf '%s\\n' "$1" >> "$FACTORY_ENDPOINT_LOG"
+fi
+if (( headers )); then
+  printf 'HTTP/2.0 200 OK\\r\\nLink: <https://api.github.com/issues?page=2>; rel="next"\\r\\n\\r\\n'
+fi
+python3 - "$1" {rows_per_page} <<'PAGE'
+import json, sys
+count = int(sys.argv[2])
+rows = [
+    {{
+        "number": n,
+        "title": "Issue " + str(n),
+        "body": "b" * 64,
+        "state": "open",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "labels": [{{"name": "factory:13"}}],
+    }}
+    for n in range(1, count + 1)
+]
+print(json.dumps(rows))
+PAGE
+""",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    return fake
+
+
+def _run_paged(tmp_path: Path, fake: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env.update(
+        {
+            "FACTORY_REAL_GH": str(fake),
+            "GITHUB_REPOSITORY": "acme/widgets",
+            "FACTORY_ENDPOINT_LOG": str(tmp_path / "paged-requests.txt"),
+        }
+    )
+    return subprocess.run(
+        ["bash", str(SHIM), *args], text=True, capture_output=True, check=True, env=env
+    )
+
+
+def test_body_is_projected_only_when_the_caller_asked_for_it(tmp_path: Path) -> None:
+    """A caller that asks for numbers never receives the backlog's bodies."""
+    without = _run(tmp_path, "issue", "list", "--state", "open", "--limit", "100", "--json", "number")
+    assert "body" not in json.loads(without.stdout)[0]
+
+    with_body = _run(
+        tmp_path, "issue", "list", "--state", "open", "--limit", "100", "--json", "number,body"
+    )
+    assert json.loads(with_body.stdout)[0]["body"] == "body"
+
+    spaced = _run(
+        tmp_path, "issue", "list", "--state", "open", "--limit", "100", "--json", "number, body"
+    )
+    assert json.loads(spaced.stdout)[0]["body"] == "body"
+
+    pr_without = _run(tmp_path, "pr", "list", "--state", "open", "--limit", "100", "--json", "number")
+    assert "body" not in json.loads(pr_without.stdout)[0]
+
+
+def test_listing_stops_at_the_requested_limit(tmp_path: Path) -> None:
+    """A full page no longer makes the shim download the whole backlog."""
+    fake = _paged_gh(tmp_path, rows_per_page=100)
+    result = _run_paged(
+        tmp_path, fake, "issue", "list", "--state", "open", "--limit", "100", "--json", "number"
+    )
+    assert len(json.loads(result.stdout)) == 100
+    assert len((tmp_path / "paged-requests.txt").read_text().splitlines()) == 1
+
+    (tmp_path / "paged-requests.txt").unlink()
+    result = _run_paged(
+        tmp_path, fake, "issue", "list", "--state", "open", "--limit", "250", "--json", "number"
+    )
+    assert len(json.loads(result.stdout)) == 250
+    assert len((tmp_path / "paged-requests.txt").read_text().splitlines()) == 3
