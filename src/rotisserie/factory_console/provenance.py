@@ -15,13 +15,16 @@ stale console as untrusted.
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 from rotisserie import __version__
@@ -280,3 +283,33 @@ def version_text(now: datetime | None = None, *, git: Git | None = None) -> str:
     else:
         line = describe(load(), now or datetime.now(UTC))
     return f"{__version__}\n{line}"
+
+
+class VersionAction(argparse.Action):
+    """Print the version only when asked.
+
+    Evaluating ``--version`` while building the parser would run a local git
+    query on every command, which breaks commands that promise no subprocess,
+    such as a dry run.
+    """
+
+    def __init__(
+        self,
+        option_strings: Sequence[str],
+        dest: str = argparse.SUPPRESS,
+        default: str = argparse.SUPPRESS,
+        help: str = "show program's version number and exit",  # noqa: A002 - argparse name
+    ) -> None:
+        super().__init__(
+            option_strings=option_strings, dest=dest, default=default, nargs=0, help=help
+        )
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: str | Sequence[Any] | None,
+        option_string: str | None = None,
+    ) -> None:
+        print(f"{parser.prog} {version_text()}", file=sys.stdout)
+        parser.exit()

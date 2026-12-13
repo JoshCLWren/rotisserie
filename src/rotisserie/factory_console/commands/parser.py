@@ -54,8 +54,7 @@ def add_parser(
     )
     factory.add_argument(
         "--version",
-        action="version",
-        version=f"%(prog)s {provenance.version_text()}",
+        action=provenance.VersionAction,
         help="print the console version and exit",
     )
     commands = factory.add_subparsers(dest="factory_command", metavar="COMMAND")

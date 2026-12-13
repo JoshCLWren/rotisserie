@@ -19,6 +19,21 @@ def test_baste_parses_factory_commands_at_the_top_level() -> None:
     assert arguments.json is True
 
 
+def test_building_the_parser_does_not_read_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--version is lazy so commands that promise no subprocess never run git."""
+    reads: list[bool] = []
+
+    def read() -> str:
+        reads.append(True)
+        return "unused"
+
+    monkeypatch.setattr(provenance, "version_text", read)
+    baste.parser()
+    assert reads == []
+
+
 def test_baste_routes_every_word_to_the_factory_console(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[argparse.Namespace] = []
 
