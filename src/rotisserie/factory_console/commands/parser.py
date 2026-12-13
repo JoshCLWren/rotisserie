@@ -13,6 +13,7 @@ from rotisserie.factory_console.commands import (
     labels,
     recap,
     schema,
+    scorecard,
     self_review,
     store,
     turning,
@@ -488,6 +489,7 @@ def add_parser(
     labels.add_parser(commands)
     crashes.add_parser(commands)
     recap.add_parser(commands)
+    scorecard.add_parser(commands)
     self_review.add_parser(commands)
     heal.add_parser(commands)
     store.add_parser(commands)
