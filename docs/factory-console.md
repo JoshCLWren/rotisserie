@@ -897,8 +897,8 @@ The evidence:
   workers, assigned, "none", and the controller's reason when the dispatcher
   logs one ("reason not logged" otherwise), plus the sources the filters
   skipped (daily budget reached, turned off, missing credentials).
-- 💥 failed runs of the dispatcher, status pages, label claim, ready-merge drain
-  and completion drain workflows in the window, and Entry runs whose persist job
+- 💥 failed runs of the dispatcher, status pages, label claim and ready-merge drain
+  workflows in the window, and Entry runs whose persist job
   failed before recording an outcome, with links. Workflows are matched by file path, not run name.
 - 🔁 looping items: each open PR that had 4 or more finished worker runs in the
   last 6 hours, at least half of them wasted (a failure, or a run that ended
@@ -1480,7 +1480,7 @@ picked first. `prioritize issue:N` raises one item within its kind.
 ### Entry concurrency
 
 `FACTORY_ENTRY_CAP` (default 12) bounds how many Entry sessions the
-dispatcher, assignment and completion drain may run at once. It is the
+dispatcher and assignment may run at once. It is the
 vendor-neutral capacity setting: every provider except an explicitly enabled
 OmniRoute source shares it. With OmniRoute off, the dispatch log reports the
 effective value as `Entry capacity: {"enabled": 0, "in_flight": ..., "cap":
