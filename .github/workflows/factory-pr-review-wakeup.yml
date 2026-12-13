@@ -5,8 +5,18 @@
 name: Factory PR Review Wakeup
 on:
   workflow_call:
+    secrets:
+      FACTORY_TURSO_URL:
+        required: false
+      FACTORY_TURSO_READ_TOKEN:
+        required: false
+      # Kept until every adopter re-runs the installer: a caller that still
+      # passes it keeps the store required, so the job fails closed.
+      NEON_API_KEY:
+        required: false
 
 env:
+  FACTORY_STATE_REQUIRED: ${{ secrets.FACTORY_TURSO_URL != '' || secrets.NEON_API_KEY != '' }}
   # Operator settings (rotisserie factory settings) reach every factory script.
   FACTORY_REPO_VARS: >-
     {"FACTORY_SLOTS_PER_PROVIDER": "${{ vars.FACTORY_SLOTS_PER_PROVIDER }}", "FACTORY_PR_WIP_LIMIT": "${{ vars.FACTORY_PR_WIP_LIMIT }}", "FACTORY_REVIEW_BACKLOG_LIMIT": "${{ vars.FACTORY_REVIEW_BACKLOG_LIMIT }}", "FACTORY_WIP_IMPLEMENT": "${{ vars.FACTORY_WIP_IMPLEMENT }}", "FACTORY_WIP_REVIEW": "${{ vars.FACTORY_WIP_REVIEW }}", "FACTORY_WIP_FINDINGS": "${{ vars.FACTORY_WIP_FINDINGS }}", "FACTORY_WIP_REPAIR": "${{ vars.FACTORY_WIP_REPAIR }}", "FACTORY_MODEL_CONCURRENCY": "${{ vars.FACTORY_MODEL_CONCURRENCY }}", "FACTORY_ENTRY_CAP": "${{ vars.FACTORY_ENTRY_CAP }}", "FACTORY_OMNIROUTE_FREE_ENTRY_CAP": "${{ vars.FACTORY_OMNIROUTE_FREE_ENTRY_CAP }}", "FACTORY_NO_DIFF_RETRY_LIMIT": "${{ vars.FACTORY_NO_DIFF_RETRY_LIMIT }}", "FACTORY_NO_DIFF_RETRY_RESET_SECONDS": "${{ vars.FACTORY_NO_DIFF_RETRY_RESET_SECONDS }}", "FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS": "${{ vars.FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS }}", "FACTORY_FIXED_LEASE_TTL_SECONDS": "${{ vars.FACTORY_FIXED_LEASE_TTL_SECONDS }}", "FACTORY_LOCAL_LEASE_TTL_SECONDS": "${{ vars.FACTORY_LOCAL_LEASE_TTL_SECONDS }}", "FACTORY_PRIORITY_ORDER": "${{ vars.FACTORY_PRIORITY_ORDER }}", "FACTORY_DISABLED_PROVIDERS": "${{ vars.FACTORY_DISABLED_PROVIDERS }}", "FACTORY_DISABLED_MODELS": "${{ vars.FACTORY_DISABLED_MODELS }}", "FACTORY_BOOSTED_MODELS": ${{ toJSON(vars.FACTORY_BOOSTED_MODELS) }}, "FACTORY_INCIDENTS": "${{ vars.FACTORY_INCIDENTS }}"}
@@ -54,6 +64,14 @@ jobs:
       - name: Overlay Rotisserie factory runtime
         run: bash .rotisserie/runtime/factory/install/overlay.sh .
 
+      # Lease-first wake suppression reads store leases (read-only token);
+      # this trusted job runs only trusted-main helpers, never PR code.
+      - name: Configure the factory store (read-only)
+        uses: ./.github/actions/factory-store
+        with:
+          url: ${{ secrets.FACTORY_TURSO_URL }}
+          token: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}
+
       - name: Validate current PR and wake canonical dispatcher
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,10 +92,27 @@ jobs:
             echo "PR #${PR_NUMBER} is no longer eligible; no dispatch"
             exit 0
           fi
-          # A live worker lease owns the next action; its handoff and the
-          # check-completion wakeup advance the PR. Skip a redundant pass.
-          if jq -e '[.labels[].name | select(test("^factory:([0-9]+|local)$"))] | length > 0' \
-            <<< "$pr" >/dev/null; then
+          # Lease-first suppression (advisory wake): a store holder owns
+          # the next action -- its handoff and the check-completion wakeup
+          # advance the PR -- and an authoritatively empty store wins
+          # over a stale owner label. Outside claims set no owner label,
+          # so labels alone are blind to them. When no store is configured
+          # here, or the configured store is unreadable, fall back to
+          # owner labels; the dispatcher rechecks atomically before any
+          # claim either way.
+          owner_labels="$(jq -r '[.labels[].name] | join(",")' <<<"$pr")"
+          if ! PR_NUMBER="$PR_NUMBER" OWNER_LABELS="$owner_labels" python3 - <<'PY'
+          import os, re, sys
+          sys.path.insert(0, ".github/scripts")
+          import factory_lease_first as lease_first
+          lookup = lease_first.lookup(os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"]))
+          if lookup.consulted:
+              sys.exit(1 if lookup.row else 0)
+          labels = [label for label in os.environ["OWNER_LABELS"].split(",") if label]
+          leased = any(re.fullmatch(r"factory:([0-9]+|local)", label) for label in labels)
+          sys.exit(1 if leased else 0)
+          PY
+          then
             echo "PR #${PR_NUMBER} is leased by an active worker; no dispatch"
             exit 0
           fi
@@ -105,3 +140,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --ref main -f target="pr:$PR_NUMBER" -f action=advance; then
             factory_wake_note_pending fixed-model-factory-dispatch.yml "PR #${PR_NUMBER} review wake"
           fi
+      - name: Remove the factory store token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/factory-store-token"
