@@ -210,9 +210,9 @@ issue_has_open_factory_pr() {
   local issue="$1"
   gh pr list --state open --limit 300 --json headRefName,body | jq -e --arg issue "$issue" '
     any(.[];
-      (.headRefName | test("^factory/[0-9]+-" + $issue + "-"))
-      or (.headRefName | test("^factory/" + $issue + "-"))
-      or ((.body // "") | test("(?im)(closes|fixes|resolves|implements|part of)[[:space:]]+#" + $issue + "([^0-9]|$)"))
+      (.headRefName | test("^factory/(work-checkpoints/issue-|[0-9]+-)?" + $issue + "([-/]|$)"))
+      or (.headRefName | test("^issue[-/]" + $issue + "([-/]|$)"))
+      or ((.body // "") | test("(?im)(closes|fixes|resolves|implements|addresses|refs?|part of)[[:space:]]*:?[[:space:]]+#" + $issue + "([^0-9]|$)"))
     )' >/dev/null
 }
 

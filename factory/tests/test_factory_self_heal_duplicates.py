@@ -27,13 +27,14 @@ def env(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Monk
         yield db, repo
 
 
-def pull(number: int, created: str, *labels: str) -> dict[str, Any]:
+def pull(number: int, updated: str, *labels: str) -> dict[str, Any]:
     names = ["factory", "factory:unowned", "factory:review", *labels]
     return {
         "number": number,
         "title": f"Fix #{ISSUE}",
         "body": f"Closes #{ISSUE}",
-        "created_at": created,
+        "created_at": "2026-11-19T00:00:00Z",
+        "updated_at": updated,
         "head": {"sha": str(number % 10) * 40, "ref": f"factory/7-{ISSUE}-try-{number}"},
         "labels": [{"name": name} for name in names],
     }
@@ -94,26 +95,28 @@ def test_the_groups_name_every_open_pr_per_issue() -> None:
     assert state.duplicates(rows) == {OLD: False, NEW: True}
 
 
-def test_green_ci_wins_over_age(env) -> None:
+def test_the_most_recently_updated_pr_wins(env) -> None:
+    """No lease: a head push or activity on the newer PR makes it the live attempt."""
     _, repo = env
-    hub = Hub(repo, green={NEW})
+    hub = Hub(repo, green={OLD})
     found = sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
     assert closed(hub) == [OLD]
     assert found[0]["kept"] == NEW and len(found[0]["files"]) == 7
 
 
-def test_without_green_ci_fewer_findings_win(env) -> None:
+def test_an_actively_leased_pr_wins_over_a_newer_one(env) -> None:
+    """The worker already advancing the old PR keeps it; the fresh duplicate goes."""
     _, repo = env
-    hub = Hub(repo, threads={OLD: 3, NEW: 1})
-    sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
-    assert closed(hub) == [OLD]
+    hub = Hub(repo)
+    sweep(repo, hub, pull(OLD, "2026-11-20", "factory:7"), pull(NEW, "2026-11-21"))
+    assert closed(hub) == [NEW]
 
 
-def test_on_a_tie_the_older_pr_stays(env) -> None:
+def test_on_a_tie_the_higher_pr_number_wins(env) -> None:
     _, repo = env
-    tie = Hub(repo, threads={OLD: 1, NEW: 1})
-    sweep(repo, tie, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
-    assert closed(tie) == [NEW]
+    tie = Hub(repo)
+    sweep(repo, tie, pull(OLD, "2026-11-21"), pull(NEW, "2026-11-21"))
+    assert closed(tie) == [OLD]
 
 
 def test_the_closing_comment_and_the_kept_pr_name_the_extra_files(env) -> None:
@@ -123,13 +126,21 @@ def test_the_closing_comment_and_the_kept_pr_name_the_extra_files(env) -> None:
     bodies = {path: str(p["body"]) for path, p in hub.writes if path.endswith("/comments")}
     closing = bodies[f"issues/{OLD}/comments"]
     assert rules.parse_marker(closing)["kind"] == rules.DUPLICATE_CLOSED  # type: ignore[index]
-    assert f"#{NEW} delivers the same issue #{ISSUE}" in closing and "`app/f16.py`" in closing
+    assert f"#{NEW} is the live attempt for issue #{ISSUE}" in closing
+    assert "superseded duplicate" in closing and "`app/f16.py`" in closing
     assert "`app/f3.py`" not in closing
+    issue_note = bodies[f"issues/{ISSUE}/comments"]
+    assert duplicate_context.issue_marker(ISSUE, NEW, OLD) in issue_note
+    assert "superseded duplicate" in issue_note
     kept = bodies[f"issues/{NEW}/comments"]
-    line = duplicate_context.context([{"body": kept, "user": {"login": policy.TRUSTED_COMMENT_LOGIN}}], NEW)
-    assert line.startswith("Context: #5768 was closed as a duplicate") and "app/f10.py" in line
+    line = duplicate_context.context(
+        [{"body": kept, "user": {"login": policy.TRUSTED_COMMENT_LOGIN}}], NEW
+    )
+    assert line.startswith("Context: #5768 was closed as a superseded duplicate")
     assert duplicate_context.context([{"body": kept, "user": {"login": "someone"}}], NEW) == ""
     assert not any("git/refs" in path for path, _ in hub.writes)
+    writes = [path for path, _ in hub.writes]
+    assert writes.index(f"issues/{OLD}/comments") < writes.index(f"pulls/{OLD}")
 
 
 def test_a_reopened_duplicate_is_not_closed_again(env) -> None:
@@ -140,12 +151,21 @@ def test_a_reopened_duplicate_is_not_closed_again(env) -> None:
     assert closed(again) == [] and found == []
 
 
-@pytest.mark.parametrize("label", ["agent:codex", "factory:7", "factory:local"])
-def test_a_held_pr_holds_its_whole_group(env, label: str) -> None:
+def test_a_leased_pr_keeps_the_group_and_only_the_unheld_duplicate_closes(env) -> None:
     _, repo = env
-    hub = Hub(repo, green={NEW})
+    hub = Hub(repo)
+    sweep(repo, hub, pull(OLD, "2026-11-20", "factory:7"), pull(NEW, "2026-11-21"))
+    assert closed(hub) == [NEW]
+
+
+@pytest.mark.parametrize("label", ["agent:codex", "factory:7", "factory:local"])
+def test_a_held_pr_is_never_closed(env, label: str) -> None:
+    _, repo = env
+    hub = Hub(repo)
     found = sweep(repo, hub, pull(OLD, "2026-11-20", label), pull(NEW, "2026-11-21"))
-    assert found[0]["status"] == "waiting for release" and closed(hub) == []
+    assert OLD not in closed(hub)
+    if label.startswith("agent:"):
+        assert found[0]["status"] == "waiting for release"
 
 
 def test_the_repair_mission_reads_the_duplicate_context() -> None:
@@ -190,4 +210,4 @@ def test_held_groups_never_starve_a_later_group(env) -> None:
     hub = Hub(repo)
     found = dups.resolve_duplicates(hub, heal.LedgerStore(repo), rows, heal_budget())
     assert [row.get("status") for row in found[:2]] == ["waiting for release"] * 2
-    assert closed(hub) == [1032]
+    assert closed(hub) == [1031]

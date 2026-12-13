@@ -68,6 +68,7 @@ include = [
   "/factory/.github/scripts/factory_crash_store.py",
   "/factory/.github/scripts/factory_discovery.py",
   "/factory/.github/scripts/factory_duplicate_context.py",
+  "/factory/.github/scripts/factory_duplicate_pr_selection.py",
   "/factory/.github/scripts/factory_forced_model.py",
   "/factory/.github/scripts/factory_health_cooldown.py",
   "/factory/.github/scripts/factory_implementation_delivery.py",
@@ -154,6 +155,8 @@ include = [
   "/factory/.github/scripts/factory_turso_usage.py",
   "/factory/.github/scripts/factory_dynamic_outcome.py",
   "/factory/.github/scripts/factory_item_loop.py",
+  "/factory/.github/scripts/factory_item_isolation.py",
+  "/factory/.github/scripts/factory_assignment_choice.py",
   "/factory/.github/scripts/factory_state_labels.py",
   "/factory/.github/scripts/factory_merge_linkage.py",
   "/factory/.github/scripts/factory_review_findings.py",
@@ -200,6 +203,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_crash_store.py" = "rotisserie/factory_console/factory_runtime/factory_crash_store.py"
 "factory/.github/scripts/factory_discovery.py" = "rotisserie/factory_console/factory_runtime/factory_discovery.py"
 "factory/.github/scripts/factory_duplicate_context.py" = "rotisserie/factory_console/factory_runtime/factory_duplicate_context.py"
+"factory/.github/scripts/factory_duplicate_pr_selection.py" = "rotisserie/factory_console/factory_runtime/factory_duplicate_pr_selection.py"
 "factory/.github/scripts/factory_forced_model.py" = "rotisserie/factory_console/factory_runtime/factory_forced_model.py"
 "factory/.github/scripts/factory_health_cooldown.py" = "rotisserie/factory_console/factory_runtime/factory_health_cooldown.py"
 "factory/.github/scripts/factory_implementation_delivery.py" = "rotisserie/factory_console/factory_runtime/factory_implementation_delivery.py"
@@ -286,6 +290,8 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_turso_usage.py" = "rotisserie/factory_console/factory_runtime/factory_turso_usage.py"
 "factory/.github/scripts/factory_dynamic_outcome.py" = "rotisserie/factory_console/factory_runtime/factory_dynamic_outcome.py"
 "factory/.github/scripts/factory_item_loop.py" = "rotisserie/factory_console/factory_runtime/factory_item_loop.py"
+"factory/.github/scripts/factory_item_isolation.py" = "rotisserie/factory_console/factory_runtime/factory_item_isolation.py"
+"factory/.github/scripts/factory_assignment_choice.py" = "rotisserie/factory_console/factory_runtime/factory_assignment_choice.py"
 "factory/.github/scripts/factory_state_labels.py" = "rotisserie/factory_console/factory_runtime/factory_state_labels.py"
 "factory/.github/scripts/factory_merge_linkage.py" = "rotisserie/factory_console/factory_runtime/factory_merge_linkage.py"
 "factory/.github/scripts/factory_review_findings.py" = "rotisserie/factory_console/factory_runtime/factory_review_findings.py"

@@ -37,6 +37,7 @@
 .github/scripts/factory_adopter.py
 .github/scripts/factory_app_client_id.py
 .github/scripts/factory_assign_trace.py
+.github/scripts/factory_assignment_choice.py
 .github/scripts/factory_assignment_scope.py
 .github/scripts/factory_attempt_history.py
 .github/scripts/factory_attempt_history_store.py
@@ -77,6 +78,7 @@
 .github/scripts/factory_issue_acceptance.py
 .github/scripts/factory_issue_pr_state_policy.py
 .github/scripts/factory_item_loop.py
+.github/scripts/factory_item_isolation.py
 .github/scripts/factory_label_policy.py
 .github/scripts/factory_jev_shadow.py
 .github/scripts/factory_kilo_catalog.py
@@ -143,6 +145,7 @@
 .github/scripts/factory_loop_disposition.py
 .github/scripts/factory_self_heal_duplicates.py
 .github/scripts/factory_duplicate_context.py
+.github/scripts/factory_duplicate_pr_selection.py
 .github/scripts/factory_self_heal_split.py
 .github/scripts/factory_split_plan.py
 .github/scripts/factory_split_reconcile.py
