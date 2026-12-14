@@ -125,9 +125,11 @@ When editing:
   subcommand that is neither mapped nor listed in `CLI_ONLY` with a reason.
 - Keep every source file at or under 500 lines, tests included.
   `scripts/check_file_size.py` enforces it as a lint step in
-  `./scripts/verify`. Files listed in `tests/file_size_baseline.json` predate
-  the rule: they may only shrink, so
-  split one into focused modules before you add code to it.
+  `./scripts/verify`. There is no baseline file: an existing oversized
+  file's cap is its measured size on the base ref (`origin/main`, or
+  `$FILE_SIZE_BASE_REF` / `--base-ref`), derived at check time, so
+  shrinkage is banked automatically and growth past that size must be
+  split in the same change.
 
 ## Tests
 

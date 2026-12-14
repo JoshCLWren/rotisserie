@@ -9,6 +9,22 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Added
+
+- File-size caps are now derived from the base ref at check time instead of
+  a committed baseline registry (issue #526): `scripts/check_file_size.py`
+  measures each tracked source file's line count in the merge-base tree
+  with `origin/main` (override: `--base-ref` / `$FILE_SIZE_BASE_REF`) and
+  caps it at `max(500, that size)`, so an existing oversized file may only
+  shrink, shrinkage is banked automatically on the next check, and growth
+  past the base-ref size fails with a split instruction. New files keep
+  the absolute 500-line limit. `tests/file_size_baseline.json` is deleted;
+  no scheduled lowering run exists and parallel PRs share no cap record to
+  collide on. The check fails closed when no base ref resolves (fetch it
+  with full history), and CI checks out with `fetch-depth: 0` so
+  `origin/main` is available. The sole code-scoped exception remains the
+  non-shipped `prototype/` tree.
+
 ### Fixed
 
 - Model trailer provenance is no longer fail-open (issue #544). Every factory

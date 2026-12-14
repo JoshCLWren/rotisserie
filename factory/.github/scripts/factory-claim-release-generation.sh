@@ -4,7 +4,8 @@
 # Worker wrappers source this from the trusted main checkout, before any PR
 # branch is checked out, so a stale or hostile branch cannot change how retry
 # evidence is pinned. Split out of free-model-factory-worker-primitives.sh,
-# which may only shrink (tests/file_size_baseline.json).
+# which may only shrink (cap derived from the base ref; see
+# scripts/check_file_size.py).
 #
 # A no-diff or review-failure marker is only trustworthy evidence when it names
 # the exact head it is about. A head-change diagnosis therefore pins the head
