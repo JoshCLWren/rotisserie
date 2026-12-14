@@ -38,19 +38,26 @@ def cmd_run(context: Context, arguments: argparse.Namespace) -> Outcome:
         or arguments.take_over
         or arguments.action != "advance"
     )
-    if arguments.provider:
-        provider = runtime.resolve_provider(arguments.provider)
-    elif context.interactive:
-        provider = _pick_provider(context)
-    else:
-        raise UsageError("Name a provider (see 'baste providers'), or run in a terminal for menus.")
-    if arguments.model:
-        model = arguments.model
-    elif context.interactive:
-        model = _pick_model(context, provider)
-    else:
-        model = "auto"
-    runtime.validate_model(provider, model)
+    provider: runtime.Provider | None = None
+    model = arguments.model or ""
+    if arguments.provider and not arguments.model:
+        # One provider/model argument carries both choices.
+        split = _split_provider_model(arguments.provider)
+        if split is not None:
+            provider, model = split
+            explicit = True
+    if provider is None:
+        if arguments.provider:
+            provider = runtime.resolve_provider(arguments.provider)
+        elif context.interactive:
+            provider = _pick_provider(context)
+        else:
+            raise UsageError(
+                "Name a provider (see 'baste providers'), or run in a terminal for menus."
+            )
+    if not model:
+        model = _pick_model(context, provider) if context.interactive else "auto"
+    model = runtime.qualify_model(provider, model)
     if getattr(arguments, "exact", False) and model == "auto":
         raise UsageError("--exact needs an exact MODEL, not auto.")
     request = Request(
@@ -131,6 +138,18 @@ def cmd_run(context: Context, arguments: argparse.Namespace) -> Outcome:
         )
     data["take_over_attempts"] = attempt + 1
     return outcome
+
+
+def _split_provider_model(value: str) -> tuple[runtime.Provider, str] | None:
+    """Split a lone ``provider/model`` argument, or None when it names no provider."""
+    head, separator, tail = value.partition("/")
+    if not separator or not tail:
+        return None
+    wanted = runtime.PROVIDER_ALIASES.get(head, head)
+    for provider in runtime.providers():
+        if provider.key == head or provider.source == wanted or head + "/" in provider.prefixes:
+            return provider, tail
+    return None
 
 
 def _take_over_external(context: Context, number: int, data: dict[str, object]) -> bool:

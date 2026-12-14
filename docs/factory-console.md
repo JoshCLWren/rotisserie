@@ -250,7 +250,11 @@ offers to **take it over** with your provider and model, or to **stop** that
 work.
 
 With both a provider and a model on the command line, it starts at once and
-asks nothing.
+asks nothing. The model may be a full `provider/model` id, a bare model id
+(the named provider scopes it: `baste run opencode-go subq-savant-1.4-free`
+runs `opencode-go/subq-savant-1.4-free`), or one whole `provider/model`
+argument. A full id belonging to another provider is refused, naming the
+expected form.
 
 | Option | Meaning |
 | --- | --- |

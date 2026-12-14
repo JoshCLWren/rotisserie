@@ -68,8 +68,8 @@ def add_parser(
             "model and work. With PROVIDER and MODEL given, it starts immediately."
         ),
     )
-    run.add_argument("provider", nargs="?", help="factory provider, e.g. opencode-go")
-    run.add_argument("model", nargs="?", help="exact model ID (provider/model) or auto")
+    run.add_argument("provider", nargs="?", help="provider, e.g. opencode-go, or provider/model")
+    run.add_argument("model", nargs="?", help="bare model under PROVIDER, provider/model, or auto")
     run.add_argument(
         "--force",
         "--force-slot",
@@ -283,7 +283,7 @@ def add_parser(
         ),
     )
     clear.add_argument("provider", nargs="?", help="use this provider instead of the best one")
-    clear.add_argument("model", nargs="?", help="use this exact model (with PROVIDER)")
+    clear.add_argument("model", nargs="?", help="exact model (bare, or provider/model)")
     clear.add_argument("--max", type=int, dest="max_workers", help="start at most N workers")
     clear.add_argument(
         "--skip",
