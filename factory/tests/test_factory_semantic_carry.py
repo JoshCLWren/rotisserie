@@ -354,9 +354,8 @@ def load_controller() -> ModuleType:
 
 
 def _stub_carry(monkeypatch: MonkeyPatch, controller: ModuleType, approvers: set[str]) -> None:
-    monkeypatch.setattr(
-        controller, "_carry", SimpleNamespace(approvers=lambda *_a, **_kw: approvers)
-    )
+    stub = SimpleNamespace(approval=lambda *_a, **_kw: carry.Approval(approvers, None))
+    monkeypatch.setattr(controller, "_carry", stub)
 
 
 def test_reconcile_ci_promotes_a_carried_approval_on_the_new_head(

@@ -149,6 +149,59 @@ def test_comment_history_at_the_cap_fails_closed() -> None:
             carry.strict_comment_records(_paged_fetch({**full, 31: probe}), base.PR)
 
 
+# --- One read, one decision: the grant and the exclusion never disagree ----
+
+
+def _approval_fetch(pages: dict[int, object]) -> Any:
+    api = base.FakeAPI()
+
+    def fetch(path: str) -> object:
+        if path.startswith("pulls/"):
+            return {
+                "state": "open",
+                "draft": False,
+                "head": {"sha": base.NEW},
+                "base": {"ref": "main"},
+            }
+        if path.startswith("issues/"):
+            page = int(path.rsplit("page=", 1)[1])
+            payload = pages[page]
+            if isinstance(payload, Exception):
+                raise payload
+            return payload
+        return api.fetch(path)
+
+    return fetch
+
+
+def test_an_incomplete_history_grants_no_carry_and_no_uncertain_exclusion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetch = _approval_fetch({1: {"message": "oops"}})
+    monkeypatch.setattr(carry, "_gh_fetch", lambda _repo: fetch)
+    result = carry.approval(
+        [base.marker(base.OLD)], pr=base.PR, head=base.NEW, repo="acme/widgets"
+    )
+    assert result.approvers == set()
+    assert result.strict_bodies is None
+
+
+def test_a_complete_history_shares_one_read_between_grant_and_exclusion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = {"user": {"login": "github-actions[bot]"}, "author_association": "NONE"}
+    fetch = _approval_fetch({1: [{**row, "body": base.marker(base.OLD)}]})
+    api = base.FakeAPI()
+    monkeypatch.setattr(carry, "_gh_fetch", lambda _repo: fetch)
+    monkeypatch.setattr(carry, "_gh_diff_fetch", lambda _repo: api.diff_fetch)
+    result = carry.approval(
+        [base.marker(base.OLD)], pr=base.PR, head=base.NEW, repo="acme/widgets"
+    )
+    assert result.approvers == {"82"}
+    assert result.strict_bodies == [base.marker(base.OLD)]
+
+
+
 # --- The mint never acts on a history it cannot prove -----------------------
 
 

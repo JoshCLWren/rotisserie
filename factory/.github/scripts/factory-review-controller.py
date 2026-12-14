@@ -1372,9 +1372,9 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     try:
         comments = review_comment_bodies(pr_number)
         model_comments = model_comment_bodies(pr_number)
-        approvers = _carry.approvers(comments, pr=pr_number, head=head, repo=REPO)
+        approvers, strict_comments = _carry.approval(comments, pr=pr_number, head=head, repo=REPO)
         contributors, provenance_complete = exact_head_provenance(
-            reviewer_comments=comments,
+            reviewer_comments=strict_comments if strict_comments is not None else comments,
             model_comments=model_comments,
             pr_number=pr_number,
             head=head,
@@ -2562,9 +2562,9 @@ def authorize_ready(pr_number: int) -> dict[str, Any]:
     producer = producer_worker_from_pr(branch=branch, body=str(pr.get("body") or ""))
     comments = review_comment_bodies(pr_number)
     model_comments = model_comment_bodies(pr_number)
-    approvers = _carry.approvers(comments, pr=pr_number, head=head, repo=REPO)
+    approvers, strict_comments = _carry.approval(comments, pr=pr_number, head=head, repo=REPO)
     contributors, provenance_complete = exact_head_provenance(
-        reviewer_comments=comments,
+        reviewer_comments=strict_comments if strict_comments is not None else comments,
         model_comments=model_comments,
         pr_number=pr_number,
         head=head,

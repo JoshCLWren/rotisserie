@@ -33,7 +33,7 @@ import os
 import re
 import subprocess
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 import factory_outside_approval as outside
@@ -306,18 +306,34 @@ def _gh_diff_fetch(repo: str) -> DiffFetch:
     return lambda path: _gh_api(repo, path, "-H", "Accept: application/vnd.github.diff")
 
 
-def approvers(comments: Iterable[str], *, pr: int, head: str, repo: str) -> set[str]:
-    """Exact-head semantic approvers, plus any carried across a pure sync head.
+class Approval(NamedTuple):
+    """One comment-history decision: who may approve, and the history behind it.
 
-    ``comments`` must be trusted bodies (see ``carried_approvers``).
+    ``strict_bodies`` is the trusted body list from the single strict read the
+    carry performed, or ``None`` when no strict read proved complete (no carry
+    was attempted, or the history was incomplete). A caller that derives a
+    contributor exclusion for this decision must use this same list, never its
+    own possibly lenient one: the grant and the exclusion are one decision.
+    """
+
+    approvers: set[str]
+    strict_bodies: list[str] | None
+
+
+def approval(comments: Iterable[str], *, pr: int, head: str, repo: str) -> Approval:
+    """Exact-head approvers plus any carry, with the strict history used for both.
+
+    ``comments`` must be trusted bodies. When an incomplete history makes a
+    carry unprovable, the result is exact-head only and ``strict_bodies`` is
+    ``None``: no carry is ever granted with an uncertain exclusion.
     """
     bodies = [str(body or "") for body in comments]
     exact = policy.current_head_approvers(bodies, pr=pr, head=head)
     if exact or not repo:
-        return exact
+        return Approval(exact, None)
     parsed = [(i, m) for i, m in _parsed_markers(bodies) if int(m["pr"]) == pr]
     if not any(m["verdict"] == "approve" and m["head"] != head for _i, m in parsed):
-        return exact
+        return Approval(exact, None)
     fetch = _gh_fetch(repo)
     pull = _obj(_safe(fetch, f"pulls/{pr}"))
     base_branch = str(_obj(pull.get("base")).get("ref") or "")
@@ -327,21 +343,28 @@ def approvers(comments: Iterable[str], *, pr: int, head: str, repo: str) -> set[
         or str(_obj(pull.get("head")).get("sha") or "") != head
         or not base_branch
     ):
-        return exact
+        return Approval(exact, None)
     try:
         # Never carry from the caller's possibly lenient comment list: a
         # missing later veto would otherwise let an approval through.
         records = strict_comment_records(fetch, pr)
     except IncompleteHistory:
-        return exact
-    return exact | carried_approvers(
-        policy.trusted_comment_bodies(records),
+        return Approval(exact, None)
+    trusted = policy.trusted_comment_bodies(records)
+    carried = carried_approvers(
+        trusted,
         pr=pr,
         head=head,
         base_branch=base_branch,
         fetch=fetch,
         diff_fetch=_gh_diff_fetch(repo),
     )
+    return Approval(exact | carried, trusted)
+
+
+def approvers(comments: Iterable[str], *, pr: int, head: str, repo: str) -> set[str]:
+    """Exact-head semantic approvers, plus any carried across a pure sync head."""
+    return approval(comments, pr=pr, head=head, repo=repo).approvers
 
 
 def _put_labels(repo: str, pr: int, labels: list[str]) -> None:
