@@ -162,7 +162,7 @@ def test_cross_provider_fallback_retains_exact_pair_identity() -> None:
         seen.append(pair)
     sources = [source for source, _ in seen]
     # The assigned provider is exhausted first; each fallback provider's
-    # models are then tried consecutively (provider order is hash rotation).
+    # models are then tried consecutively (fallback providers in fleet order).
     assert sources[:2] == ["nvidia", "nvidia"]
     assert sorted(sources[2:4]) == sorted(sources[2:4][:1] * 2)
     assert sorted(sources[4:6]) == sorted(sources[4:6][:1] * 2)
@@ -307,7 +307,9 @@ def test_fleet_tries_assigned_source_before_a_proven_model_elsewhere() -> None:
     )
     # The assigned source gets the first chance even when another provider has
     # proven history. A proven model is a fallback, not a universal default.
-    assert (picked["source"], picked["model"]) == ("nvidia", "generated/a")
+    # Within the assigned source the pick is per-tick rotation over the sorted
+    # eligible set: worker 9 at tick 0 lands on index (0 + 9) % 2.
+    assert (picked["source"], picked["model"]) == ("nvidia", "generated/b")
     fallback = select_next_fleet(
         "9", "nvidia", {("nvidia", "generated/a"), ("nvidia", "generated/b")},
         set(), {}, catalogs, set(catalogs),

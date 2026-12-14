@@ -31,6 +31,33 @@ def test_runtime_sources_ship_every_sibling_they_import() -> None:
                     assert sibling in runtime.RUNTIME_SOURCES, f"{name} imports unshipped {sibling}"
 
 
+def test_weighted_rotation_is_shipped_and_importable_through_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """factory_model_track_record imports factory_weighted_rotation lazily.
+
+    The installed runtime must carry it (RUNTIME_SOURCES, sourced from the
+    checkout scripts) and resolve it from the runtime directory once a
+    runtime module has loaded — the path an installed wheel exercises.
+    """
+    source = "factory/.github/scripts/factory_weighted_rotation.py"
+    assert runtime.RUNTIME_SOURCES.get("factory_weighted_rotation") == source
+    assert "factory_weighted_rotation" in runtime.RUNTIME_DEPENDENCIES
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "modules", dict(sys.modules))
+    for name in runtime.RUNTIME_SOURCES:
+        sys.modules.pop(name, None)
+    runtime.module.cache_clear()
+    try:
+        runtime.module("factory_rotisserie_adopter")
+        module = importlib.import_module("factory_weighted_rotation")
+        assert module.__name__ == "factory_weighted_rotation"
+        assert module.cycle_slots({"a": 1.0}, 1) == {"a": 1}
+        assert module.max_gap_bound(801, 800, 1000) == 2000
+    finally:
+        runtime.module.cache_clear()
+
+
 def test_deferred_sibling_imports_resolve_after_module_returns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -88,6 +88,7 @@ include = [
   "/factory/.github/scripts/factory_model_reservation.py",
   "/factory/.github/scripts/factory_model_failover.py",
   "/factory/.github/scripts/factory_model_track_record.py",
+  "/factory/.github/scripts/factory_weighted_rotation.py",
   "/factory/.github/scripts/factory_no_progress_retirement.py",
   "/factory/.github/scripts/factory_opencode_go.py",
   "/factory/.github/scripts/factory_post_merge_closure.py",
@@ -230,6 +231,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_model_reservation.py" = "rotisserie/factory_console/factory_runtime/factory_model_reservation.py"
 "factory/.github/scripts/factory_model_failover.py" = "rotisserie/factory_console/factory_runtime/factory_model_failover.py"
 "factory/.github/scripts/factory_model_track_record.py" = "rotisserie/factory_console/factory_runtime/factory_model_track_record.py"
+"factory/.github/scripts/factory_weighted_rotation.py" = "rotisserie/factory_console/factory_runtime/factory_weighted_rotation.py"
 "factory/.github/scripts/factory_no_progress_retirement.py" = "rotisserie/factory_console/factory_runtime/factory_no_progress_retirement.py"
 "factory/.github/scripts/factory_opencode_go.py" = "rotisserie/factory_console/factory_runtime/factory_opencode_go.py"
 "factory/.github/scripts/factory_post_merge_closure.py" = "rotisserie/factory_console/factory_runtime/factory_post_merge_closure.py"

@@ -217,7 +217,9 @@ def for_claim(repo: str, claim_id: str) -> list[dict[str, Any]]:
             "SELECT source, model, runtime_model, worker, claim_id, acquired_at, expires_at"
             " FROM factory_model_reservation"
             " WHERE repo = :repo AND claim_id = :claim AND expires_at > unixepoch()"
-            " ORDER BY acquired_at, source, model",
+            # rowid breaks same-second ties in insertion order; a source/model
+            # tiebreak would flip primary/fallback on a retried preparation.
+            " ORDER BY acquired_at, rowid",
             {"repo": repo, "claim": claim_id},
         )
     ]
