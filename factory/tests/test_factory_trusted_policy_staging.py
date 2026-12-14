@@ -38,7 +38,7 @@ def test_staged_worker_policy_imports_only_pinned_eligibility(tmp_path: Path) ->
         text = (ROOT / ".github/scripts" / script).read_text()
         for name in (*WORK_POLICY_SIBLINGS, "factory_settings.py"):
             assert f".github/scripts/{name}" in text, (script, name)
-    for name in ("factory_work_policy.py", "factory_review_policy.py", "factory_adopter.py", "factory_settings.py", *WORK_POLICY_SIBLINGS):
+    for name in ("factory_work_policy.py", "factory_review_policy.py", "factory_model_trailer.py", "factory_adopter.py", "factory_settings.py", *WORK_POLICY_SIBLINGS):
         shutil.copy2(ROOT / ".github/scripts" / name, staged / name)
     shutil.copy2(ROOT / "scripts/factory_eligibility.py", staged / "factory_eligibility.py")
     module = importlib.import_module("_rotisserie_native")
@@ -100,6 +100,7 @@ def test_closure_sibling_modules_are_staged_by_every_worker() -> None:
             "factory_post_merge_closure_github.py",
             "factory_merge_linkage.py",
             "factory_crash.py",
+            "factory_model_trailer.py",
         ):
             assert f".github/scripts/{sibling} " in staging, (name, sibling)
 
@@ -172,6 +173,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory-review-controller.py",
         ".github/scripts/factory_adopter.py",
         ".github/scripts/factory_review_policy.py",
+        ".github/scripts/factory_model_trailer.py",
         ".github/scripts/factory_review_exclusion.py",
         ".github/scripts/factory_self_review_allowance.py",
         ".github/scripts/factory_gh_budget.py",

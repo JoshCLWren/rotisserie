@@ -251,6 +251,7 @@ def test_finalize_adopts_saved_ancestry_and_updates_same_pr_without_reapplying(t
     state.write_text(f'{saved}\n{branch}\n')
     script = '\n'.join([
         'set -Eeuo pipefail', f'EXPECTED_HEAD={base}', 'MODE=issue BRANCH=old WORKER=42',
+        'RUNTIME_MODEL=provider/exact-model-free',
         f'CHECKPOINT_REF_FILE={state}', 'GITHUB_REPOSITORY=test/checkpoint',
         'log() { echo "$*" >&2; }',
         # Clean worktree after adoption must still validate the entire initial diff.
@@ -271,6 +272,9 @@ def test_finalize_adopts_saved_ancestry_and_updates_same_pr_without_reapplying(t
     head = remote_ref(work)
     assert head != saved
     assert git(work, 'rev-parse', f'{head}^') == saved
+    assert git(work, 'show', '-s', '--format=%B', head).count(
+        'Model: provider/exact-model-free'
+    ) == 1
     assert git(work, 'show', f'{head}:tracked.rs') == 'fn persisted() {}'
     assert git(work, 'status', '--porcelain') == ''
 

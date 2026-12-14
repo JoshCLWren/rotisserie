@@ -9,11 +9,18 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from factory_review_policy import MODEL_TRAILER_RE
+
 ADVANCE = re.compile(r'(?m)^\s*(?:\*\s*)?factory: advance (?:PR )?#\d+ with (.+)$')
 BRANCH = re.compile(r'^factory/(\d+)-\d+-')
 WORKER = re.compile(r'(?m)^Worker:\s*opencode-(?:free-model|nvidia|omniroute)-factory-(\d+)\s*$')
-MODEL = re.compile(r'(?m)^Model:\s*(\S+)')
 Fetch = Callable[[str], object]
+
+
+def _body_model(body: str) -> str | None:
+    """First ``Model:`` value in a PR body, via the canonical trailer reader."""
+    found = MODEL_TRAILER_RE.findall(body)
+    return found[0] if found else None
 
 
 def records(value: object) -> list[dict[str, object]]:
@@ -126,9 +133,9 @@ def collect_delivery_funnel(
     for pr in prs:
         body = str(pr.get('body') or '')
         historical = re.search(r'Produced by fixed-model Factory (\d+) \((.+)\)\.', body)
-        model_match = MODEL.search(body)
-        if historical and model_match:
-            pins.append({'worker': historical[1], 'model': model_match[1],
+        body_model = _body_model(body)
+        if historical and body_model:
+            pins.append({'worker': historical[1], 'model': body_model,
                          'display_name': historical[2]})
     by_worker = {row['worker']: row['model'] for row in pins}
     unique_prs = {str(pr.get('number')): pr for pr in prs}
@@ -141,8 +148,7 @@ def collect_delivery_funnel(
         if worker_match is None and not any(label.get('name') == 'factory' for label in labels):
             continue
         worker = worker_match[1] if worker_match else 'unattributed'
-        model_match = MODEL.search(body)
-        model = model_match[1] if model_match else by_worker.get(worker, 'unattributed')
+        model = _body_model(body) or by_worker.get(worker, 'unattributed')
         merged = timestamp(pr.get('merged_at'))
         events = {'opened': timestamp(pr.get('created_at')), 'merged': merged,
                   'closed': None if merged else timestamp(pr.get('closed_at'))}

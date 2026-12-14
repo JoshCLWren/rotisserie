@@ -129,8 +129,8 @@ def _delivered_authors(github: GitHub, pr: int, since: str | None) -> list[tuple
         if len(models) != 1:
             raise ValueError(
                 f"commit {string(commit, 'sha')[:12]} needs exactly one "
-                "'Model: <your model id>' trailer so the factory can keep its author "
-                "from approving this work"
+                "'Model: <your model id>' trailer (contiguous final block, Model "
+                "last) so the factory can keep its author from approving this work"
             )
         authors.append((string(commit, "sha"), str(next(iter(models)))))
     return authors

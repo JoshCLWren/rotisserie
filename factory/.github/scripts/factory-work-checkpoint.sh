@@ -187,8 +187,8 @@ checkpoint_once() {
     fi
     (( checkpoint_published != 0 )) || parent="$local_head"
   fi
-  commit="$(printf 'checkpoint(factory): worker %s run %s %s #%s (persisted work; validation pending)\n\nIssue: %s\nModel: %s\nModel-source: %s\nRuntime-model: %s\nSource-branch: %s\nBase-commit: %s\n' \
-    "$worker" "$run_id" "$mode" "$number" "${issue:-unknown}" "$model" "${model_source:-unknown}" "$runtime_model" "$source_branch" "$base_sha" | git commit-tree "$current_tree" -p "$parent")" || return 1
+  commit="$(printf 'checkpoint(factory): worker %s run %s %s #%s (persisted work; validation pending)\n\nIssue: %s\nModel-source: %s\nRuntime-model: %s\nSource-branch: %s\nBase-commit: %s\nModel: %s\n' \
+    "$worker" "$run_id" "$mode" "$number" "${issue:-unknown}" "${model_source:-unknown}" "$runtime_model" "$source_branch" "$base_sha" "$model" | git commit-tree "$current_tree" -p "$parent")" || return 1
   # Fast-forward only; never force. The assigned PR branch is not touched.
   if GIT_TERMINAL_PROMPT=0 git push --quiet origin "$commit:$ref"; then
     last_tree="$current_tree"

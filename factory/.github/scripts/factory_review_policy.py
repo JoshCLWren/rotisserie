@@ -5,6 +5,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 from factory_adopter import MARKER_PREFIX
+# The trailer reader/validator lives in factory_model_trailer (importable
+# without adopter identity); re-exported here for existing consumers.
+from factory_model_trailer import MODEL_TRAILER_RE, model_trailer_models, validate_model_trailer
 
 TRUSTED_COMMENT_LOGIN = "github-actions[bot]"
 TRUSTED_COMMENT_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -69,13 +72,12 @@ AGENT_MODEL_REVIEW_V2_RE = re.compile(
 # Pricing-tier and routing-variant suffixes that name the same weights.
 _MODEL_ALIAS_SUFFIXES = ("-free",)
 CURSOR_AGENT_ID_RE = re.compile(r"\bbc-(?P<id>[0-9a-f]{8,})\b", re.IGNORECASE)
-MODEL_TRAILER_RE = re.compile(r"(?m)^Model:[ \t]*(\S+)[ \t]*$")
 # The single push identity every workflow step and numbered-worker wrapper
 # shares. A head whose commit is attributed here was advanced by trusted
 # automation rather than a foreign account.
 TRUSTED_AUTOMATION_LOGINS = frozenset({"github-actions[bot]"})
-# Documented fallback when an owner-authored head carries no ``Model:``
-# trailer: attribute the head to the human, never to a guessed model.
+# Trusted-identity fallback (see ``owner_attested_head_identity``): attribute
+# to the human, never a guessed model; absence alone is unattributable.
 HUMAN_AUTHOR_MODEL = "human"
 
 
@@ -389,10 +391,9 @@ def head_has_authorized_approval(
     same worker id contributed earlier with another model.
 
     ``provenance_complete`` is accepted for compatibility and reported by
-    callers as a diagnostic. Missing provenance no longer demands a second
-    approval: missing attribution is not grounds to block a valid review.
-    Known self-review is enforced separately by
-    :func:`evaluate_review_eligibility`.
+    callers as a diagnostic; this function decides worker-identity
+    independence only. Self-review and unattributable authorship are
+    enforced by :func:`evaluate_review_eligibility`, which promoters also pass.
     """
     del provenance_complete
     excluded = {str(worker) for worker in contributors}
@@ -664,13 +665,14 @@ def head_has_cross_model_review(
     pr: int,
     head: str,
     approvers: Iterable[str] = (),
+    author_unresolved: bool = False,
 ) -> bool:
     """Return whether the exact head has a review that is not known self-review.
 
     Thin boolean over :func:`evaluate_review_eligibility`; see it for the rule.
     """
     return evaluate_review_eligibility(
-        comments, pr=pr, head=head, approvers=approvers
+        comments, pr=pr, head=head, approvers=approvers, author_unresolved=author_unresolved
     ).eligible
 
 
@@ -850,9 +852,7 @@ def head_reviewer_models(
     return seen
 
 
-ReviewEligibilityStatus = Literal[
-    "eligible", "self-review", "reviewer-model-unrecorded", "no-approval"
-]
+ReviewEligibilityStatus = Literal["eligible", "self-review", "reviewer-model-unrecorded", "author-unattributable", "no-approval"]
 
 
 @dataclass(frozen=True)
@@ -886,7 +886,7 @@ def evaluate_review_eligibility(
     pr: int,
     head: str,
     approvers: Iterable[str] = (),
-    excluded: Sequence[str] | None = None,
+    excluded: Sequence[str] | None = None, author_unresolved: bool = False,
 ) -> ReviewEligibility:
     """Apply the owner's review rule (2026-11-24) to one exact head.
 
@@ -894,13 +894,21 @@ def evaluate_review_eligibility(
     :func:`head_author_record`. ``excluded`` replaces that lookup with an
     already resolved set (``factory_review_exclusion`` follows sync merges). The reviewer's model comes only from the
     controller's record of what the runtime executed. An approval by any other
-    model counts, even in the same family. With no head author recorded, any
-    trusted approval counts. A known self-review, or an approval whose model was
-    not recorded while the head has an author, goes back to review.
+    model counts, even in the same family. A head resolved to a human (a
+    ``human`` marker or trailer) may be approved by any model. A head whose
+    author cannot be resolved fails closed: no approval counts until the author
+    is attested. Resolver callers pass ``author_unresolved``; comment-only
+    callers infer it from the absence of any author evidence for the head.
+    A known self-review, or an approval whose model was not recorded while the head has an author, goes back to review.
     """
     rows = [str(body or "") for body in comments]
     approving = sorted({str(item) for item in approvers})
-    found = head_author_record(rows, pr=pr, heads=(head,))[1] if excluded is None else excluded
+    if excluded is None:
+        decided, found, _source = head_author_record(rows, pr=pr, heads=(head,))
+        unresolved = author_unresolved or not decided
+    else:
+        found = excluded
+        unresolved = author_unresolved
     authors = list(found)
     records = head_reviewer_models(rows, pr=pr, head=head)
     qualifying = [
@@ -913,9 +921,20 @@ def evaluate_review_eligibility(
         "author_models": tuple(authors),
         "self_reviews": tuple(self_reviews),
     }
+    if unresolved:
+        return ReviewEligibility(
+            eligible=False,
+            status="author-unattributable", qualifying=(), cleared_agents=(),
+            reason=(
+                "The current head's author cannot be resolved (no controller author record "
+                "and no 'Model:' trailer), so no reviewer can be proven independent of it. "
+                "Attest the author, or redeliver with a contiguous 'Model:' trailer block."
+            ),
+            **common,
+        )
     if qualifying:
         models = sorted({model for model, _agent in qualifying})
-        known = f"head author {authors_text}" if authors else "no recorded head author"
+        known = f"head author {authors_text}" if authors else "a human head author"
         return ReviewEligibility(
             eligible=True,
             status="eligible",
@@ -931,8 +950,7 @@ def evaluate_review_eligibility(
             qualifying=tuple(sorted({model for model, _agent in records})),
             cleared_agents=(),
             reason=(
-                "Approved; no author model is recorded for the current head "
-                "(human, external, or unattributed), so any reviewer may approve."
+                "Approved; the head resolves to a human author, so any reviewer model is independent of it."
             ),
             **common,
         )
@@ -970,24 +988,6 @@ def evaluate_review_eligibility(
         reason="No approval of this exact head yet.",
         **common,
     )
-
-
-def model_trailer_models(message: str | None) -> set[str]:
-    """Return the distinct ``Model:`` trailer values in one commit message.
-
-    A commit may legitimately carry zero or one trailer. More than one distinct
-    value is ambiguous authorship and must fail closed rather than pick one.
-
-    Args:
-        message: Raw commit message text.
-
-    Returns:
-        Distinct trailer values, empty when none are present.
-
-    """
-    if not message:
-        return set()
-    return set(MODEL_TRAILER_RE.findall(message))
 
 
 def interactive_agent_token(owner_login: str) -> str:

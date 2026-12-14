@@ -32,7 +32,8 @@ function run(credential, extraEnv = {}) {
   }
   return spawnSync('bash', ['-c', `
     set -Eeuo pipefail
-    EXPECTED_HEAD=base DISPLAY=test MODEL=test SOURCE=test WORKER_ID=test WORKER=11
+    EXPECTED_HEAD=base DISPLAY=test MODEL=test RUNTIME_MODEL=test-runtime-model SOURCE=test WORKER_ID=test WORKER=11
+    factory_advance_display() { printf test; }
     GH_TOKEN=workflow-token
     export PR_REBASE_TOKEN="$1"
     reject_out_of_scope_diff() { return 0; }

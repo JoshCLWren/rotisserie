@@ -62,13 +62,22 @@ remain; remote factory backpressure does not constrain locals.
    ```text
    <original subject and body>
 
+   Authoring-session: interactive <host> session, no registered factory-worker identity
    Model: <exact model id>
-   Authoring session: interactive <host> session, no registered factory-worker identity
    ```
 
-   Interactive factory commits always carry both lines. Scheduled factory workers carry only
-   `Model: <roster id>`. Review machinery parses `^Model:\s*(\S+)$` for exact-head provenance;
-   a commit without it makes the head unattributable.
+   One contiguous final trailer block, `Model:` last: a blank line after the
+   `Model:` line puts it outside the final paragraph, where git does not parse
+   it as a trailer, and git only parses a final paragraph made entirely of
+   `Token: value` lines with hyphenated tokens (`Authoring-session:`, never a
+   space). Interactive factory commits always carry both lines.
+   Scheduled factory workers carry only `Model: <runtime model id>`, emitted by
+   the wrapper that commits their work.
+   `factory/.github/scripts/check-model-trailer.py` (the `commit-msg` hook and
+   CI) fails a new commit without one. The shared reader
+   (`factory_review_policy.model_trailer_models`) still finds legacy
+   split-paragraph shapes in merged history, but a commit without any
+   `Model:` line makes its head unattributable and the review gate fails closed.
 
 ## Verification gates (before every push)
 

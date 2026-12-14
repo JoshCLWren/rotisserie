@@ -326,7 +326,7 @@ persist_issue_pr() {
     return 1
   fi
   git add -A
-  git commit -m "factory: advance #${number} with OmniRoute"
+  git commit -m "factory: advance #${number} with OmniRoute" -m "Model: ${MODEL}"
   local pushed_head remote_head
   pushed_head="$(git rev-parse HEAD)"
   git push --set-upstream origin "HEAD:$branch"
@@ -352,7 +352,7 @@ persist_pr_changes() {
     return 1
   fi
   git add -A
-  git commit -m "factory: advance PR #${pr} with OmniRoute"
+  git commit -m "factory: advance PR #${pr} with OmniRoute" -m "Model: ${MODEL}"
   local pushed_head remote_head
   pushed_head="$(git rev-parse HEAD)"
   git push origin "HEAD:$branch"
@@ -372,7 +372,7 @@ stage_trusted_review_controller() {
     cp .github/scripts/factory_adopter.py "$trusted_dir/factory_adopter.py"
     cp .github/scripts/factory_acceptance_criteria.py .github/scripts/factory_acceptance_escalation.py .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_blockers.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_review_lease.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_gh_budget.py .github/scripts/factory_crash.py .github/scripts/factory_outside_approval.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py "$trusted_dir/"
     cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py"
-    cp .github/scripts/factory_review_policy.py "$trusted_dir/factory_review_policy.py"
+    cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"
     # Bind model provenance to a trusted main checkout snapshot, not PR data.
     cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"
     cp .github/scripts/factory_provider_registry.py "$trusted_dir/factory_provider_registry.py"

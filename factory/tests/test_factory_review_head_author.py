@@ -52,10 +52,15 @@ def test_gate_rejects_the_current_head_author() -> None:
     assert "authored the current head" in verdict.reason
 
 
-def test_head_without_an_author_record_excludes_no_model() -> None:
+def test_head_without_an_author_record_is_unattributable() -> None:
+    """No author evidence for the head fails closed: an approval cannot count
+    until the author is attested (issue #544), even from a recorded reviewer."""
     comments = [author(A, FIRST, "40"), author(B, SECOND, "41"), reviewed(A)]
     verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
-    assert verdict.eligible and verdict.author_models == ()
+    assert not verdict.eligible
+    assert verdict.status == "author-unattributable"
+    assert verdict.author_models == ()
+    assert "cannot be resolved" in verdict.reason
 
 
 def test_human_head_excludes_no_model() -> None:
@@ -140,11 +145,16 @@ def test_guard_excludes_only_the_head_author(
     assert "authored the current head" in capsys.readouterr().out
 
 
-def test_guard_head_without_record_excludes_nobody(
+def test_guard_head_without_record_excludes_every_recorded_author(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """A head with no trailer and no record is unattributable (issue #544):
+    the guard excludes every recorded author instead of nobody."""
     hub = Hub([author(A, FIRST), author(B, SECOND)], {HEAD: commit(HEAD, SECOND)})
-    assert guard_authors(monkeypatch, capsys, hub) == []
+    assert guard_authors(monkeypatch, capsys, hub) == [
+        "mistral+devstral-2",
+        "zai+glm-4.6",
+    ]
 
 
 def test_guard_ignores_author_records_outside_the_controller_stream(
@@ -177,13 +187,16 @@ def test_guard_carries_the_author_through_a_clean_sync(
     assert guard_authors(monkeypatch, capsys, hub) == ["opencode-go+hy4-flash-free"]
 
 
-def test_guard_does_not_carry_through_a_conflict_resolving_merge(
+def test_guard_conflict_resolving_merge_without_evidence_excludes_recorded_authors(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """A conflict-resolving merge carries no author evidence of its own, so
+    it is unattributable (issue #544) rather than a free carry-through: every
+    recorded author is excluded, whoever resolved the conflict."""
     hub = Hub([author(C, SECOND)], {SYNC: commit(SYNC, SECOND, MAIN)}, head=SYNC)
     hub.compares = {
         f"compare/{MAIN}...main": {"status": "identical"},
         f"compare/{SECOND}...{SYNC}": {"files": [{"filename": "shared.py"}]},
         f"compare/{MAIN}...{SYNC}": {"files": [{"filename": "shared.py"}]},
     }
-    assert guard_authors(monkeypatch, capsys, hub) == []
+    assert guard_authors(monkeypatch, capsys, hub) == ["opencode-go+hy4-flash-free"]
