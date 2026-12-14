@@ -32,7 +32,7 @@ _VERDICT = re.compile(
     r"(?mi)^[ \t]*Verdict:[ \t]*(approve|repair|changes[- ]requested)[ \t]*\.?[ \t]*$"
 )
 _READ_ERRORS = (RuntimeError, ValueError)
-_HEX_TOKEN = re.compile(r"\b[0-9a-f]{12,40}\b")
+_HEX_TOKEN = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
 def _gh(args: Sequence[str]) -> str:
@@ -100,14 +100,19 @@ def _producer_models(repo: str, head: str, gh) -> set[str] | None:
 
 
 def _names_head(body: str, head: str) -> bool:
-    """True when one line both says 'head' and carries this head's SHA token."""
+    """True when the body names this head, per the factory's canonical rule.
+
+    ``factory_outside_verdict.names_head`` accepts any 7+ char hex token in
+    the body that prefixes the head (lane comments name the head in titles
+    and again in verification commands like ``git show <short>:path``).
+    The guard additionally requires the word 'head' somewhere in the body,
+    so a bare hash with no head context never qualifies.
+    """
+    lowered = body.lower()
+    if "head" not in lowered:
+        return False
     target = head.lower()
-    for line in body.lower().splitlines():
-        if "head" not in line:
-            continue
-        if any(token == target or target.startswith(token) for token in _HEX_TOKEN.findall(line)):
-            return True
-    return False
+    return any(target.startswith(token) for token in _HEX_TOKEN.findall(lowered))
 
 
 def _final_verdict(body: str) -> str | None:
