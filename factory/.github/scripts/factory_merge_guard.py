@@ -19,6 +19,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 
+from factory_approval import exact_head_approved as _exact_head_approved
 from factory_deploy_dispatch import factory_dispatch_production_deploy
 
 HOLD_LABELS = frozenset(
@@ -245,43 +246,6 @@ def disarm(repo: str, gh=_gh) -> dict[str, object]:
         if _try_disable(number, str(row.get("node_id") or ""), False, gh, errors):
             disarmed.append({"pr": number, "reason": reason})
     return {"disarmed": disarmed, "errors": errors}
-
-
-def _approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
-    args = ["api", "--paginate", f"repos/{repo}/pulls/{pr}/reviews?per_page=100", "--jq"]
-    out = gh([*args, f'.[] | select(.state == "APPROVED" and .commit_id == "{head}") | .commit_id'])
-    return head in out.split()
-
-
-def _marker_approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
-    """A trusted exact-head semantic approve marker among the PR comments.
-
-    Only trusted commenters count (workflow bot or owner/member/
-    collaborator, never an untrusted App), on the body's first line.
-    """
-    args = ["api", "--paginate", f"repos/{repo}/issues/{pr}/comments?per_page=100", "--jq"]
-    jq = ".[] | {login: .user.login, assoc: .author_association, "
-    jq += 'app: (.performed_via_github_app.slug // ""), body: .body}'
-    for line in gh([*args, jq]).splitlines():
-        if not line.strip():
-            continue
-        comment = json.loads(line)
-        if comment.get("app") not in {"", "github-actions"}:
-            continue
-        assoc = {"OWNER", "MEMBER", "COLLABORATOR"}
-        trusted = comment.get("login") == "github-actions[bot]" or comment.get("assoc") in assoc
-        body = str(comment.get("body") or "")
-        first = body.strip().splitlines()[0] if body.strip() else ""
-        if trusted and f"pr-{pr}:head-{head}:" in first and "verdict-approve" in first:
-            return True
-    return False
-
-
-def _exact_head_approved(repo: str, pr: int, head: str, gh=_gh) -> bool:
-    """GitHub approval at this head, or the factory's own approval marker."""
-    return _approved_at_head(repo, pr, head, gh=gh) or _marker_approved_at_head(
-        repo, pr, head, gh=gh
-    )
 
 
 def _check_run_rows(repo: str, head: str, gh=_gh) -> list[tuple[str, str]]:
