@@ -5,6 +5,7 @@ Model IDs are never inputs to slot identity, and no checked-in roster or
 expected-worker lock is loaded. Source names and endpoints are protocol
 integration metadata; runtime catalogs determine executable model candidates.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,9 +19,11 @@ from dataclasses import dataclass
 try:
     from factory_capacity_policy import omniroute_enabled as _omniroute_enabled
 except ImportError:  # trusted staged copies may carry only this module
+
     def _omniroute_enabled(raw: str | None = None) -> bool:
         value = raw if raw is not None else os.environ.get("FACTORY_OMNIROUTE_ENABLED", "off")
         return value.strip().lower() in {"1", "on", "true", "yes"}
+
 
 from factory_provider_registry import PROVIDERS
 
@@ -39,6 +42,12 @@ REVIEW_PREFERRED_SOURCES = frozenset({"opencode-free"})
 IDENTITY_NAMESPACE = 1_000_000_000_000
 IDENTITY_MULTIPLIER = 100
 MAX_SLOTS_PER_SOURCE = 99
+# Generous bounded fetch for filter-then-cap dispatch: roughly one full
+# default slot round (12 slots per provider x ~22 offered sources), rounded
+# to a round bound. It exists only to bound eligibility reads per tick;
+# filters run over the whole fetched window before any per-source or global
+# cap, so it must stay far above a tick's dispatch ceiling, never encode one.
+OFFER_FETCH_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -128,7 +137,8 @@ def slots(env: Mapping[str, str] | None = None) -> tuple[WorkerSlot, ...]:
     count = slot_count(env)
     values = tuple(
         WorkerSlot(worker_id(source, index), source, index)
-        for source in sources() for index in range(count)
+        for source in sources()
+        for index in range(count)
     )
     if len({item.worker for item in values}) != len(values):
         raise ValueError("worker identities collided across provider integrations")
@@ -156,7 +166,8 @@ def all_identities() -> dict[str, str]:
     """Every valid worker identity, regular or operator overflow, to its source."""
     return {
         worker_id(source, index): source
-        for source in sources() for index in range(MAX_SLOTS_PER_SOURCE)
+        for source in sources()
+        for index in range(MAX_SLOTS_PER_SOURCE)
     }
 
 
@@ -176,19 +187,19 @@ def offer(tick: int, env: Mapping[str, str] | None = None, limit: int = 0) -> li
     """Rotate by source, then slot; capability and health filters run afterward.
 
     Redline priority is applied after hard admission and ordinary ranking. A
-    positive ``limit`` bounds the candidate window *before* the store-backed
-    filters: at 99 slots per source a full offer is thousands of workers, and
-    eligibility reads one model-health row set per distinct pair. Rotation still
-    advances the offset each tick, so every slot is offered over time.
+    positive ``limit`` is an API-safety fetch bound only (see
+    ``OFFER_FETCH_LIMIT``): downstream credential, quota, health and budget
+    filters run over the entire fetched window before any per-source or
+    global cap, so an eligible worker is never hidden behind an unhealthy
+    window-top by a tick-sized window. Rotation still advances the offset
+    each tick.
     """
     count = slot_count(env)
     source_names = list(offered_sources(env))
-    rotated = source_names[tick % len(source_names):] + source_names[:tick % len(source_names)]
+    rotated = source_names[tick % len(source_names) :] + source_names[: tick % len(source_names)]
     offset = (tick // len(source_names)) % count
     values = [
-        worker_id(source, (offset + index) % count)
-        for index in range(count)
-        for source in rotated
+        worker_id(source, (offset + index) % count) for index in range(count) for source in rotated
     ]
     return values[:limit] if limit > 0 else values
 

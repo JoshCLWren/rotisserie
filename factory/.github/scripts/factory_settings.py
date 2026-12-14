@@ -102,8 +102,10 @@ SETTINGS: tuple[Setting, ...] = (
         group="capacity",
     ),
     Setting(
-        "FACTORY_ENTRY_CAP", 12, "Entry concurrency limit",
-        "How many Entry sessions may run at once while OmniRoute is off.",
+        "FACTORY_ENTRY_CAP", 12, "Entry concurrency ceiling",
+        "Safety ceiling, not a target, on Entry sessions running at once "
+        "while OmniRoute is off. Per-source caps derived from store "
+        "budgets pace dispatch first; this bounds only the total.",
         group="capacity",
     ),
     Setting(
