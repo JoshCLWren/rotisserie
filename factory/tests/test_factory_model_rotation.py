@@ -7,6 +7,7 @@ static eligible set, every member is picked before any repeats.
 from __future__ import annotations
 
 import json
+import random
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -158,7 +159,7 @@ def test_cycle_slots_give_every_tried_model_a_position(history) -> None:
 
 @pytest.mark.parametrize("extra_untried", [(), (NEW,)])
 def test_tried_models_are_picked_within_one_rotation_cycle(history, extra_untried) -> None:
-    """Starvation bound for the weighted (previously unseen) branch.
+    """Starvation bound for the weighted branch when tried models fit.
 
     A fixed worker steps one cycle position per tick, and every tried model
     owns at least one weighted position per ROTATION_CYCLE cycle, so within
@@ -167,6 +168,12 @@ def test_tried_models_are_picked_within_one_rotation_cycle(history, extra_untrie
     lab/mmm-mid owns exactly one weighted position, so it repeats exactly
     every ROTATION_CYCLE ticks. Proven-bad models are the only exclusion,
     and none of these rows is proven bad.
+
+    Fitting precondition: the 3-4 tried models fit in the weighted
+    positions (800 with an untried model, 1000 without). When tried models
+    outnumber the weighted positions the bound generalizes to
+    ceil(len(tried) / weighted_positions) * ROTATION_CYCLE ticks; see
+    test_tried_models_outnumbering_weighted_positions_obey_generalized_bound.
     """
     history(TRIED_ZERO_SHARE_ROWS)
     eligible = (*TRIED_ZERO_SHARE_MODELS, *extra_untried)
@@ -184,6 +191,61 @@ def test_tried_models_are_picked_within_one_rotation_cycle(history, extra_untrie
     mid_seen = [i for i, picked in enumerate(picks) if picked == "lab/mmm-mid"]
     mid_gaps = [later - earlier for earlier, later in zip(mid_seen, mid_seen[1:], strict=False)]
     assert max(mid_gaps) == bound
+
+
+def test_tried_models_outnumbering_weighted_positions_obey_generalized_bound(
+    history, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outnumbered case: tried models exceed one cycle's weighted positions.
+
+    One untried model spends EXPLORE_SHARE (200) of each 1000-tick cycle,
+    leaving 800 weighted positions. With 801 tried models those 800 slots
+    cannot pick every tried model within ROTATION_CYCLE ticks
+    (pigeonhole), so the universal one-cycle claim is false here: the
+    rotating one-slot window needs ceil(801 / 800) = 2 cycles and the true
+    bound is 2000 ticks. Seeded counts and weights keep this deterministic;
+    records/shares are parsed once (their own tests cover them) and the
+    simulation drives pick()'s per-tick rotation for two full bounds.
+    """
+    from factory_weighted_rotation import max_gap_bound
+
+    rng = random.Random(522)
+    tried_models = tuple(f"lab/model-{i:04d}" for i in range(801))
+    rows = {
+        model: window(rng.randint(5, 35), rng.randint(5, 35)) for model in tried_models
+    }
+    history(rows)
+    found = track.records()
+    assert not any(record.proven_bad for record in found.values())
+    raw_weights = {model: rng.random() + 0.01 for model in tried_models}
+    total = sum(raw_weights.values())
+    weights = {model: weight / total for model, weight in raw_weights.items()}
+    monkeypatch.setattr(track, "records", lambda kind=None: dict(found))
+    monkeypatch.setattr(track, "shares", lambda source, tried, prior=None: dict(weights))
+
+    weighted_positions = track.ROTATION_CYCLE - int(
+        round(track.EXPLORE_SHARE * track.ROTATION_CYCLE)
+    )
+    assert weighted_positions == 800
+    bound = max_gap_bound(len(tried_models), weighted_positions, track.ROTATION_CYCLE)
+    assert bound == 2 * track.ROTATION_CYCLE
+
+    picks = [
+        track.pick(SOURCE, (*tried_models, NEW), rotation=r, worker="7")[0]
+        for r in range(2 * bound)
+    ]
+    max_gap = 0
+    for model in tried_models:
+        seen = [i for i, picked in enumerate(picks) if picked == model]
+        assert seen, f"{model} was never picked in {len(picks)} ticks"
+        assert seen[0] < bound, f"{model} first picked at tick {seen[0]} >= {bound}"
+        gaps = [later - earlier for earlier, later in zip(seen, seen[1:], strict=False)]
+        assert gaps and max(gaps) <= bound, f"{model} starved for {max(gaps)} ticks"
+        max_gap = max(max_gap, max(gaps))
+    # Tight for this case, and it refutes the old universal <= ROTATION_CYCLE
+    # claim: some tried model waited 1999 ticks between picks.
+    assert max_gap == bound - 1
+    assert max_gap > track.ROTATION_CYCLE
 
 
 @pytest.mark.parametrize("worker", ["abc", "-1", "7x"])

@@ -73,6 +73,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_model_reservation",
     "factory_model_failover",
     "factory_model_track_record",
+    "factory_weighted_rotation",
     "factory_no_progress_retirement",
     "factory_opencode_go",
     "factory_post_merge_closure",

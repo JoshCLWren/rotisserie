@@ -3,13 +3,14 @@
 ``factory_model_track_record.pick`` advances one cycle position per tick for
 a fixed worker. A floating-point share interval narrower than one position
 can fall between integer positions and never be picked, so weighted picks
-are quantized here to integer slots: every name with a non-zero quota (and,
-after the share floor, every tried name at all) owns at least one slot per
-cycle. Its wait is therefore bounded by one full rotation cycle, however
-small its Thompson share estimate. When there are more names than weighted
-positions in a cycle, the one-slot floor window rotates by ``positions``
-names per cycle, bounding the wait by ``ceil(len(names) / positions)``
-cycles instead.
+are quantized here to integer slots: when the names fit in the weighted
+positions, every tried name owns at least one slot in every cycle, so its
+wait is at most one rotation cycle however small its Thompson share
+estimate. When there are more names than weighted positions, the one-slot
+floor window rotates by ``positions`` names per cycle, bounding the wait
+by ``ceil(len(names) / positions)`` cycles. ``max_gap_bound`` states that
+bound in ticks; starvation-freedom holds either way, but the plain
+one-cycle bound is pigeonhole-impossible when names outnumber positions.
 """
 
 from __future__ import annotations
@@ -73,10 +74,12 @@ def cycle_slots(
 ) -> dict[str, int]:
     """Allocate exactly ``positions`` integer slots proportional to weights.
 
-    Every name gets at least one slot (taken from the largest allocations
-    when the minimums overflow the quota floors), remaining slots go by
-    largest remainder, and a zero weight still gets its one slot. With more
-    names than positions, one slot goes to a rotating window of names.
+    When the names fit, every name gets at least one slot (taken from the
+    largest allocations when the minimums overflow the quota floors),
+    remaining slots go by largest remainder, and a zero weight still gets
+    its one slot. With more names than positions, only the rotating
+    window's names get a slot (one each) in a given cycle; see
+    ``max_gap_bound`` for the resulting wait.
     """
     names = sorted(weights)
     if positions <= 0:
@@ -102,3 +105,23 @@ def cycle_slots(
             remaining -= 1
             index += 1
     return slots
+
+
+def max_gap_bound(names_count: int, weighted_positions: int, rotation_cycle: int) -> int:
+    """First-pick and max-gap bound, in ticks, for a fixed worker.
+
+    ``ceil(names_count / weighted_positions)`` rotation cycles: one cycle
+    when every name fits in the weighted positions, otherwise as many
+    whole cycles as the rotating one-slot window needs to reach every
+    name. Tight as a uniform bound: ``names_count == k *
+    weighted_positions`` repeats a one-slot name exactly every ``k``
+    cycles. (A plain one-cycle bound cannot hold when names outnumber
+    weighted positions: a cycle has fewer weighted slots than names.)
+    """
+    if names_count < 0:
+        raise ValueError(f"names_count must be non-negative, got {names_count}")
+    if weighted_positions <= 0:
+        raise ValueError(f"weighted_positions must be positive, got {weighted_positions}")
+    if rotation_cycle <= 0:
+        raise ValueError(f"rotation_cycle must be positive, got {rotation_cycle}")
+    return -(-names_count // weighted_positions) * rotation_cycle

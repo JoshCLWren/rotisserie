@@ -32,12 +32,11 @@ Rule, per provider, over the models that are already eligible:
   at ``MAX_SHARE`` so concurrent workers spread; the pick's cycle position
   rotates per dispatch tick and phase-shifts per worker (see ``pick``), so
   concurrent workers spread instead of stacking. Shares are floored and
-  quantized to integer cycle slots, at least one per tried model when they
-  fit, so a fixed worker picks each at least once per ``ROTATION_CYCLE`` ticks.
-  A hot model (``hot``) may
-  take up to ``HOT_MAX_SHARE``: about
-  68% of all picks while untried models exist (0.8 x 0.85), 85% when none do,
-  and the other tried models keep at least 15%.
+  quantized to integer cycle slots (at least one per tried model when they
+  fit), so a fixed worker waits at most ``ceil(len(tried) / weighted_positions)
+  * ROTATION_CYCLE`` ticks for each tried model; a hot model (``hot``) may take
+  up to ``HOT_MAX_SHARE``: about 68% of all picks while untried models exist
+  (0.8 x 0.85), 85% when none do, and the other tried models keep at least 15%.
 * Hot: ``HOT_MIN_TRIALS`` or more trials, and the Wilson lower bound of the
   success rate (90% one sided) at least ``HOT_LIFT`` times the fleet rate and
   at least ``HOT_FLOOR``. The cooldown policy (factory_track_record_cooldown)
@@ -363,10 +362,11 @@ def pick(
     tick. The eligible set is ordered by sorted model id, and every branch
     rotates over it deterministically: uniform and explore picks visit
     every member before any repeats; weighted picks give every tried model
-    a cycle slot (rotating when tried outnumber weighted positions), so
-    a fixed worker picks each tried model at least once per ROTATION_CYCLE
-    ticks in the usual case, tightly for a one-slot model. Same tick,
-    worker and set always make the same pick. No hash decides it.
+    a cycle slot (rotating when tried outnumber weighted positions), so a
+    fixed worker waits at most ``max_gap_bound(len(tried), weighted_positions,
+    ROTATION_CYCLE)`` ticks (first pick and max gap; weighted positions are
+    ``ROTATION_CYCLE`` minus explore positions spent). Same tick, worker
+    and set always make the same pick. No hash decides it.
     """
     if not models:
         raise ValueError("no eligible models")
