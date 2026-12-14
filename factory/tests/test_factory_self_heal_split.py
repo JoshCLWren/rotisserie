@@ -288,7 +288,7 @@ def test_a_child_and_an_override_are_never_split(env) -> None:
     assert hub.writes == []
 
 
-def test_the_parent_closes_only_when_every_child_completed(env) -> None:
+def test_the_parent_is_left_open_when_every_child_completed(env) -> None:
     _, repo = env
     record_plan(repo)
     sweep(repo, Hub(repo))
@@ -297,8 +297,11 @@ def test_the_parent_closes_only_when_every_child_completed(env) -> None:
     assert sweep(repo, waiting) == [] and waiting.writes == []
     finished = Hub(repo, states={n: ("CLOSED", "COMPLETED") for n in children})
     found = sweep(repo, finished)
-    assert found == [{"issue": PARENT, "status": "closed: every child completed"}]
-    assert (f"issues/{PARENT}", {"state": "closed", "state_reason": "completed"}) in finished.writes
+    assert found == [{"issue": PARENT, "status": "complete: every child completed; left open"}]
+    assert not any(path == f"issues/{PARENT}" for path, _payload in finished.writes)
+    note = next(payload for path, payload in finished.writes if path == f"issues/{PARENT}/comments")
+    assert "person may close it" in note["body"]
+    assert sweep(repo, Hub(repo, states={n: ("CLOSED", "COMPLETED") for n in children})) == []
 
 
 def test_closing_a_child_as_not_planned_undoes_the_split_and_keeps_the_parent(env) -> None:

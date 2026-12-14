@@ -225,6 +225,11 @@ def record_runtime_outcome(
             "observed_at": datetime.now(UTC).isoformat(),
         }
     ]
+    # Every terminal run records the head it observed, not only an infrastructure
+    # review failure: a run with no head counts under any head, so a push could
+    # inherit the failures of the head it replaced (#6726).
+    observed_head = str(outcome.get("assigned_head") or "")
+    entries[0]["head"] = observed_head if HEAD_RE.fullmatch(observed_head) else ""
     if status == "no_capacity" and str(outcome.get("detail") or "").startswith(NO_REVIEWER):
         head = str(outcome.get("assigned_head") or "")
         number = str(outcome.get("assigned_number") or outcome.get("selected_number") or "")

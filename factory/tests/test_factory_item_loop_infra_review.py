@@ -239,6 +239,15 @@ def record(repo: str, first_run: int, number: int, reason: str, count: int) -> N
         )
 
 
+def test_an_ordinary_run_records_the_head_it_observed(env) -> None:
+    """A headless run counts under any head, so every terminal run stores its head."""
+    _, repo = env
+    worker = support.uncapped_workers(1)[0]
+    events.record_runtime_outcome(repo, "950", outcome(worker, 12, assigned_head=HEAD))
+    runs, _ = turso_loops.evidence(repo, loop.WINDOW_SECONDS)
+    assert [run.head for run in runs["pr:12"]] == [HEAD]
+
+
 def test_the_dispatcher_does_not_hold_a_pr_whose_reviews_only_failed_in_infrastructure(env) -> None:
     _, repo = env
     heads = {12: (HEAD, "factory:review"), 13: (HEAD, "factory:review")}

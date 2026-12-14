@@ -272,18 +272,8 @@ def test_a_loop_disposition_repairs_without_parking(monkeypatch: pytest.MonkeyPa
     assert "factory:parked" not in labels["labels"]
 
 
-class IssueHub(Hub):
-    def api(self, path: str, *args: str, payload: object | None = None) -> Any:
-        if path == "issues/40" and not args:
-            return {
-                "number": 40,
-                "state": "open",
-                "labels": [{"name": "factory"}, {"name": "factory:unowned"}],
-            }
-        return super().api(path, *args, payload=payload)
-
-
-def test_a_loop_disposition_closes_and_requeues(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_loop_disposition_never_closes_directly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A requeue disposition parks: only the park-retry sweep may close."""
     store = Store()
     monkeypatch.setattr(
         loops.disposition,
@@ -292,14 +282,9 @@ def test_a_loop_disposition_closes_and_requeues(monkeypatch: pytest.MonkeyPatch)
             5766: loops.disposition.Disposition(loops.disposition.REQUEUE, 0.9, "jev")
         },
     )
-    hub = IssueHub()
-    row = {**pull(5766), "body": "Closes #40"}
-    found = loops.park_loops(
-        hub, store, [row], heal_budget(), now=moment("2026-11-25T01:30:00Z")
-    )
-    assert found[0]["kind"] == rules.PARK_CLOSED and found[0]["issue_status"] == "requeued"
-    assert ("pulls/5766", {"state": "closed"}) in hub.writes
-    assert [event["kind"] for event in store.events] == [rules.PARK_CLOSED]
+    hub, found = sweep(store, pull(5766))
+    assert found[0]["kind"] == rules.LOOP_PARKED
+    assert "pulls/5766" not in [path for path, _payload in hub.writes]
 
 
 def test_the_sweep_runs_the_park_step(monkeypatch: pytest.MonkeyPatch) -> None:

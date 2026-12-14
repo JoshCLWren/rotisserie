@@ -22,8 +22,9 @@ toward ``MAX_DISPATCHES``; one the dispatcher deferred is sent again after
   labels the parent ``tracking`` and posts the checklist with the split-done
   marker. The store plan keeps the parent from being split again, and a child
   is never split (depth 1);
-* closes the parent once every child closed as completed. A child closed as not
-  planned is the owner's undo: the parent stays open.
+* leaves the parent open once every child closed as completed, with one
+  comment saying a person may close it. A child closed as not planned is the
+  owner's undo: the parent stays open.
 """
 
 from __future__ import annotations
@@ -77,7 +78,7 @@ def state(repo: str) -> dict[int, dict[str, Any]]:
                 "sources": [],
                 "rejected": [],
                 "done": False,
-                "closed": False,
+                "settled": False,
             },
         )
         at = datetime.fromtimestamp(int(row["created_at"]), UTC)
@@ -96,8 +97,10 @@ def state(repo: str) -> dict[int, dict[str, Any]]:
             entry["sources"].append(str(row.get("source") or ""))
         elif kind == "rejected":
             entry["rejected"].append(at)
-        elif kind in ("done", "closed"):
-            entry[kind] = True
+        elif kind == "done":
+            entry["done"] = True
+        elif kind in ("closed", "complete"):
+            entry["settled"] = True
     return found
 
 
@@ -363,7 +366,8 @@ def finish_parent(
         body = (
             f"{marker}\n\n**Factory split:** issue #{parent} is now tracked through"
             f" {len(numbers)} child issues, created from a split run. The factory works"
-            " the children and closes this issue when every child is completed. To undo"
+            " the children and leaves this issue open for a person to close when"
+            " every child is completed. To undo"
             f" the split, close the children.\n\n{items}\n"
         )
         github.api(f"issues/{parent}/comments", "--method", "POST", payload={"body": body})
@@ -372,10 +376,14 @@ def finish_parent(
     return {"issue": parent, "status": "split done", "children": sorted(numbers.values())}
 
 
-def close_parent(
+def complete_parent(
     github: heal.GitHub, store: heal.Store, parent: int, entry: Mapping[str, Any], budget: Any
 ) -> dict[str, Any] | None:
-    """Close the parent when every child closed as completed; None while any is open."""
+    """Note a finished split; None while any child is open.
+
+    The factory never closes the parent. When every child completed, it leaves
+    one trusted comment and a terminal store record so a person can close it.
+    """
     children = sorted(entry["children"].values())
     import factory_split_reconcile as repair
 
@@ -392,24 +400,24 @@ def close_parent(
         repair.reconcile_open(github, store, parent, entry["children"], snapshot, budget)
         return None
     if any(row.get("stateReason") != "COMPLETED" for row in found):
-        store.record([event("closed", parent, "undone")])
+        store.record([event("complete", parent, "undone")])
         return {"issue": parent, "status": "split undone: a child closed as not planned"}
-    github.api(
-        f"issues/{parent}/comments",
-        "--method",
-        "POST",
-        payload={
-            "body": f"**Factory split:** every child of #{parent} is completed, so it is closed."
-        },
-    )
-    github.api(
-        f"issues/{parent}",
-        "--method",
-        "PATCH",
-        payload={"state": "closed", "state_reason": "completed"},
-    )
-    store.record([event("closed", parent, "completed")])
-    return {"issue": parent, "status": "closed: every child completed"}
+    marker = f"<!-- {MARKER_PREFIX}-factory-split-complete-v1:issue-{parent} -->"
+    if not any(marker in str(c.get("body") or "") for c in github.comments(parent)):
+        github.api(
+            f"issues/{parent}/comments",
+            "--method",
+            "POST",
+            payload={
+                "body": (
+                    f"{marker}\n\n**Factory split:** every child of #{parent} is completed."
+                    " The factory leaves the parent open: a person may close it."
+                )
+            },
+        )
+    store.record([event("complete", parent, "completed")])
+    return {"issue": parent, "status": "complete: every child completed; left open"}
+
 
 
 def report_invalid_plan(github: heal.GitHub, parent: int, reason: str, budget: Any) -> None:
@@ -437,7 +445,7 @@ def advance_splits(
     *,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Resume recorded plans, close finished parents, then dispatch one new split."""
+    """Resume recorded plans, note finished parents, then dispatch one new split."""
     if not store.enabled():
         return []
     found = state(github.repo)
@@ -448,8 +456,8 @@ def advance_splits(
             done.append(row)
             if row["status"] == "invalid stored split plan":
                 report_invalid_plan(github, parent, row["reason"], budget)
-        elif entry["done"] and not entry["closed"] and entry["children"]:
-            row = close_parent(github, store, parent, entry, budget)
+        elif entry["done"] and not entry["settled"] and entry["children"]:
+            row = complete_parent(github, store, parent, entry, budget)
             if row:
                 done.append(row)
     done += dispatch_splits(github, store, found, budget, now or datetime.now(UTC))

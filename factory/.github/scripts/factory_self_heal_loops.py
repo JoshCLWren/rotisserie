@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Dispose of looping PRs: the self-heal sweep's circuit breaker (``factory_item_loop``).
 
-A loop is no longer parked by default. The sweep gathers the linked issue state,
-the real diff size, prior repairs and whether the issue can be split, then asks
-Jev for one bounded action: repair with a different action/model, close as
-superseded, close and requeue/split, or split. The chosen action runs
-immediately, so the item does not wait for the owner.
+The sweep gathers the linked issue state, the real diff size, prior repairs and
+whether the issue can be split, then asks Jev for one bounded action. A repair
+runs immediately. Any other action only keeps the park: the next sweep's
+``resolve_long_parks`` re-reads the evidence and either releases it for a
+targeted repair or prints an operator note. This pass never closes a PR, and
+neither does that one.
 
-A park is the last resort, used only when Jev and the evidence cannot choose a
-safe action. It is still a ``loop-parked`` store event naming the head and stage,
+A park is a hold, not a closure: this pass records it and a later sweep may
+resolve it. It is a ``loop-parked`` store event naming the head and stage,
 then one trusted comment. The dispatcher sends no worker while that head is
 unchanged, whatever the stage; an owner's targeted run, ``factory:override`` or
 claim still reaches it, and a new head releases the hold. An active incident's
@@ -82,6 +83,17 @@ def park_loops(
     threshold, window = loop.limits()
     runs, parks = store.loop_evidence(loop.evidence_seconds(window))
     by_target = {f"pr:{_number(row)}": row for row in pulls if _number(row)}
+    # A park is evidence for the exact head it judged. Once the head moved, a
+    # run that names no head may have run on either side of the push, so it is
+    # not evidence about the new head: four failures at the old head must not
+    # hold a head that never ran (#6726).
+    for target, park in parks.items():
+        row = by_target.get(target)
+        head = _head(row) if row is not None else ""
+        held = parked_heads(park)
+        # An empty held set is a released park: it no longer judges a head.
+        if head and held and head not in held:
+            runs[target] = [run for run in runs.get(target, []) if run.head]
     found = loop.find(
         runs,
         now=now or datetime.now(UTC),
@@ -116,9 +128,10 @@ def park_loops(
     if not due:
         return done
     try:
-        retries = retry.evidence(github.repo).get("retries", {})
-    except Exception:  # noqa: BLE001 - a failed store read falls back to no retries
-        retries = {}
+        findings: Mapping[str, Any] | None = retry.evidence(github.repo)
+    except Exception:  # noqa: BLE001 - an unreadable store only loses retry history
+        findings = None
+    retries = (findings or {}).get("retries", {})
     evidences: dict[int, disposition.Evidence] = {}
     for item, pull, names, _head_value, stage, _park in due:
         issue = retry.linked_issue(pull)
@@ -169,33 +182,8 @@ def park_loops(
                     )
                 )
                 continue
-            if decision.choice in (
-                disposition.SUPERSEDED,
-                disposition.REQUEUE,
-                disposition.SPLIT,
-            ):
-                if budget.dry_run or not budget.take():
-                    done.append(
-                        {"pr": item.number, "status": "would-dispose", "action": decision.choice}
-                    )
-                    continue
-                prefix = (
-                    "superseded: "
-                    if decision.choice == disposition.SUPERSEDED
-                    else "a failed attempt: "
-                )
-                done.append(
-                    retry.close(
-                        github,
-                        store,
-                        pull,
-                        {"texts": {item.number: item.text()}},
-                        stamp,
-                        prefix + item.text(),
-                        force_split=decision.choice == disposition.SPLIT,
-                    )
-                )
-                continue
+            # A disposition that is not a repair keeps the park. This pass
+            # writes no closure: a person decides whether the PR is closed.
             text = park_text(item, str(pull.get("title") or ""))
             if budget.dry_run or not budget.take():
                 done.append({"pr": item.number, "status": "would-park", "text": text})
