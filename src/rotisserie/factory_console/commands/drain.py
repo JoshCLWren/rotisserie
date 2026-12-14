@@ -24,8 +24,9 @@ For every open pull request, oldest first, drain decides whether the current
 head already carries what an unattended squash merge needs: an exact-head
 outside approval (a comment or review naming this head, a Model: line
 distinct from the head's authors, a final "Verdict: approve", and no standing
-repair verdict at the same head), no merge conflict, and no hold label.
-Checks split into: green or waiting -> ARM; cancelled or no run ->
+repair verdict at the same head), no merge conflict, no hold label, and a
+head that contains the current base head. Checks split into: green or
+waiting -> ARM; cancelled or no run ->
 RERUN+ARM; failed -> SKIP with the failed check names.
 Numeric factory:<digits>-owned PRs are skipped unless --include-owned.
 

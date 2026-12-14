@@ -160,10 +160,12 @@ def routes(
     comments: list[dict[str, Any]] | None = None,
     reviews: list[dict[str, Any]] | None = None,
     commits: list[dict[str, Any]] | None = None,
+    behind: int | None = 0,
 ) -> None:
     live = pr if pr is not None else pull(number)
     head = str((live.get("head") or {}).get("sha") or HEAD)
     gh.routes[rf"pulls/{number}$"] = live
+    gh.routes[rf"compare/main\.\.\.{head}"] = {"behind_by": behind} if behind is not None else {}
     gh.routes[rf"commits/{head}/check-runs"] = {"check_runs": runs or []}
     gh.routes[rf"issues/{number}/comments"] = comments or []
     gh.routes[rf"pulls/{number}/reviews"] = reviews or []
@@ -293,6 +295,36 @@ def test_pending_checks_are_armable_because_auto_merge_waits(fake: FakeGitHub) -
     row = one(run("drain")[1])
     assert row["verdict_text"] == "ARM"
     assert "still running" in row["reason"]
+
+
+def test_stale_base_approved_green_pr_is_skipped_behind_main(fake: FakeGitHub) -> None:
+    fake.routes["graphql"] = graphql(node(41, "factory:review"))
+    routes(fake, runs=[check("Lint")], comments=[approval()], behind=2)
+    row = one(run("drain")[1])
+    assert row["verdict_text"] == "SKIP-behind-main"
+    assert "2 commit(s) behind main" in row["reason"]
+
+
+def test_stale_base_pending_or_cancelled_pr_is_not_armed(fake: FakeGitHub) -> None:
+    # Containment gates both ARM (pending checks) and RERUN+ARM (cancelled).
+    runs = [check("Lint", status="queued", conclusion=None)]
+    fake.routes["graphql"] = graphql(node(41, checks="PENDING"))
+    routes(fake, runs=runs, comments=[approval()], behind=1)
+    assert one(run("drain")[1])["verdict_text"] == "SKIP-behind-main"
+    fake.routes["graphql"] = graphql(node(41))
+    routes(
+        fake,
+        runs=[check("Lint", conclusion="cancelled", run_id=77)],
+        comments=[approval()],
+        behind=3,
+    )
+    assert one(run("drain")[1])["verdict_text"] == "SKIP-behind-main"
+
+
+def test_unreadable_containment_is_not_armed(fake: FakeGitHub) -> None:
+    fake.routes["graphql"] = graphql(node(41, "factory:review"))
+    routes(fake, runs=[check("Lint")], comments=[approval()], behind=None)
+    assert one(run("drain")[1])["verdict_text"] == "SKIP-base-unknown"
 
 
 def test_numeric_owner_is_skipped_unless_included(fake: FakeGitHub) -> None:

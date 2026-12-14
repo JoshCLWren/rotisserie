@@ -4,8 +4,10 @@ The ready-merge drain normally needs a worker per pull request: move it to
 ready, wait for checks, merge. This service makes that decision once for the
 whole open backlog, oldest first. A pull request is armable when its exact
 current head is approved by an outside model that did not author it, no repair
-verdict stands at that head, it has no merge conflict and no hold label, and
-its checks are green, waiting, or only cancelled/missing (re-run first).
+verdict stands at that head, it has no merge conflict and no hold label, its
+head contains the current base head (a stale base is never armed: auto-merge
+would land an unvalidated tree), and its checks are green, waiting, or only
+cancelled/missing (re-run first).
 
 Dry run is the default; ``execute`` performs the writes. Reads and writes are
 bounded per pull request: a call that does not answer becomes ``unknown`` and
@@ -28,6 +30,7 @@ from rotisserie.factory_console.github import (
     GitHubError,
     GitHubTimeoutError,
     Obj,
+    obj,
     string,
 )
 from rotisserie.factory_console.service import checks, pr_why, pull_backlog
@@ -284,6 +287,21 @@ def check_state(runs: Iterable[Obj]) -> CheckState:
     )
 
 
+def _behind_base(github: GitHub, pull: pull_backlog.Pull) -> tuple[int | None, str]:
+    """Commits the pull's base branch has that its head lacks; ``None`` if unreadable."""
+    try:
+        live = obj(github.repo_api(f"pulls/{pull.number}"))
+        base = string(obj(live.get("base")), "ref")
+        if not base:
+            return None, ""
+        behind = obj(github.repo_api(f"compare/{base}...{pull.head}")).get("behind_by")
+    except GitHubError:
+        return None, ""
+    if not isinstance(behind, int) or isinstance(behind, bool):
+        return None, base
+    return behind, base
+
+
 def read_checks(github: GitHub, head: str) -> CheckState:
     """The check buckets at ``head``; an unreadable list is ``unknown``, not empty."""
     try:
@@ -368,6 +386,26 @@ def _classify(github: GitHub, pull: pull_backlog.Pull, *, include_owned: bool) -
             pull,
             code,
             f"no exact-head approval: {reason}",
+            checks_now=state,
+            approval_model=model,
+        )
+    # Containment is checked only for approved heads (the reads above already
+    # skipped everything else): an armed stale base would land a tree CI never
+    # validated, which is how main keeps breaking.
+    behind, base = _behind_base(github, pull)
+    if behind is None:
+        return _skip(
+            pull,
+            "base-unknown",
+            "could not read whether this head contains its base; not arming",
+            checks_now=state,
+            approval_model=model,
+        )
+    if behind:
+        return _skip(
+            pull,
+            "behind-main",
+            f"head is {behind} commit(s) behind {base}; merge the base in and re-review",
             checks_now=state,
             approval_model=model,
         )
