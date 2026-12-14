@@ -1638,12 +1638,20 @@ picked first. `prioritize issue:N` raises one item within its kind.
 
 ### Entry concurrency
 
-`FACTORY_ENTRY_CAP` (default 12) bounds how many Entry sessions the
-dispatcher and assignment may run at once. It is the
-vendor-neutral capacity setting: every provider except an explicitly enabled
-OmniRoute source shares it. With OmniRoute off, the dispatch log reports the
-effective value as `Entry capacity: {"enabled": 0, "in_flight": ..., "cap":
-..., "remaining": ...}` and truncates the eligible worker list to `remaining`.
+`FACTORY_ENTRY_CAP` (default 12) is a safety ceiling, not a target, on how
+many Entry sessions the dispatcher and assignment may run at once. It is
+the vendor-neutral capacity setting: every provider except an explicitly
+enabled OmniRoute source shares it. Roster dispatch is filter-then-cap: a
+generous bounded offer window (200 candidates) passes the credential,
+quota, health and budget filters and ranking first, then per-source caps
+derived from store provider budgets and the checked-in daily source
+budgets (hard caps such as cloudflare-workers-ai at 1/day kept verbatim)
+pace each source, and only then does the global ceiling truncate the
+remainder. The atomic claim batch re-validates the per-source budgets at
+admission, so the offer-phase caps are pacing, never authorization. With
+OmniRoute off, the dispatch log reports the effective value as
+`Entry capacity: {"enabled": 0, "in_flight": ..., "cap": ..., "remaining":
+...}` and truncates the eligible worker list to `remaining`.
 
 OmniRoute keeps its own smaller free-pool ceiling,
 `FACTORY_OMNIROUTE_FREE_ENTRY_CAP` (default 3), and only takes effect while

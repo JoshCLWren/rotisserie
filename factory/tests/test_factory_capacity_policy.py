@@ -154,3 +154,69 @@ def test_three_pending_prs_trigger_completion_priority_without_starving_capacity
     current = demand(completion=3, production=1000, idle=20)
     assert policy.completion_worker_target(current) == 3
     assert policy.production_worker_target(current) == 17
+
+
+def test_repair_target_zero_depth_or_zero_idle_gives_zero_slots():
+    target = policy.repair_worker_target
+    assert target(waiting_repair=0, idle_slots=12, ceiling=8, hard_ceiling=8) == 0
+    assert target(waiting_repair=10, idle_slots=0, ceiling=8, hard_ceiling=8) == 0
+
+
+def test_repair_target_depth_ten_uses_idle_capacity_up_to_ceiling():
+    target = policy.repair_worker_target
+    assert target(waiting_repair=10, idle_slots=12, ceiling=8, hard_ceiling=8) == 8
+    assert target(waiting_repair=10, idle_slots=3, ceiling=8, hard_ceiling=8) == 3
+    assert target(waiting_repair=2, idle_slots=12, ceiling=8, hard_ceiling=8) == 2
+
+
+def test_repair_target_operator_ceiling_wins_over_derived_slots():
+    target = policy.repair_worker_target
+    assert target(waiting_repair=10, idle_slots=12, ceiling=2, hard_ceiling=8) == 2
+
+
+def test_repair_target_hard_ceiling_bounds_even_a_raised_operator_ceiling():
+    target = policy.repair_worker_target
+    assert target(waiting_repair=10, idle_slots=12, ceiling=20, hard_ceiling=8) == 8
+    assert target(waiting_repair=10, idle_slots=12, ceiling=20, hard_ceiling=4) == 4
+
+
+def test_repair_target_rejects_negative_inputs():
+    target = policy.repair_worker_target
+    for field in ("waiting_repair", "idle_slots", "ceiling", "hard_ceiling", "guaranteed_slots"):
+        kwargs = {
+            "waiting_repair": 1, "idle_slots": 1, "ceiling": 1, "hard_ceiling": 1,
+            "guaranteed_slots": 0,
+        }
+        kwargs[field] = -1
+        try:
+            target(**kwargs)
+        except ValueError as exc:
+            assert field in str(exc)
+        else:
+            raise AssertionError(f"negative {field} must fail closed")
+
+
+def test_guaranteed_lane_slots_sum_waiting_demand_up_to_each_cap():
+    guaranteed = policy.guaranteed_lane_slots(
+        waiting_review=20, review_cap=8,
+        waiting_findings=10, findings_cap=4,
+        waiting_implement=100, implement_cap=6,
+    )
+    assert guaranteed == 8 + 4 + 6
+    assert policy.guaranteed_lane_slots(
+        waiting_review=0, review_cap=8,
+        waiting_findings=0, findings_cap=4,
+        waiting_implement=0, implement_cap=6,
+    ) == 0
+
+
+def test_repair_target_receives_only_capacity_after_guarantees():
+    target = policy.repair_worker_target
+    assert target(
+        waiting_repair=10, idle_slots=12, ceiling=8, hard_ceiling=8,
+        guaranteed_slots=5,
+    ) == 7
+    assert target(
+        waiting_repair=10, idle_slots=12, ceiling=8, hard_ceiling=8,
+        guaranteed_slots=18,
+    ) == 0

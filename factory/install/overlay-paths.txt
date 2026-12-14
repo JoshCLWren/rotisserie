@@ -53,6 +53,7 @@
 .github/scripts/factory_deps.py
 .github/scripts/factory_discovery.py
 .github/scripts/factory_drain_run_presence.py
+.github/scripts/factory_dispatch_caps.py
 .github/scripts/factory_dispatch_credential_filter.py
 .github/scripts/factory_dispatch_holds.py
 .github/scripts/factory_dispatch_precheck.py

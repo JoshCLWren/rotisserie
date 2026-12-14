@@ -36,12 +36,16 @@ def test_source_diverse_offer_and_rotation() -> None:
     assert set(first) == set(second)
     assert first != second
     offered = SLOTS.offered_sources(env)
-    sources = {SLOTS.resolve(worker, env).source for worker in first[:len(offered)]}
+    sources = {SLOTS.resolve(worker, env).source for worker in first[: len(offered)]}
     assert len(sources) == len(offered)
 
 
-def test_bounded_offer_caps_candidates_before_store_filters() -> None:
-    """99 slots must not send thousands of pairs through per-pair eligibility reads."""
+def test_bounded_offer_is_a_fetch_bound_not_a_filter_window() -> None:
+    """99 slots must not send thousands of pairs through eligibility reads.
+
+    The limit only bounds the fetch; downstream filters run over the whole
+    fetched window before any cap (see test_factory_dispatch_caps).
+    """
     env = {"FACTORY_SLOTS_PER_PROVIDER": "99"}
     offered = SLOTS.offered_sources(env)
     full = SLOTS.offer(0, env)
@@ -49,16 +53,28 @@ def test_bounded_offer_caps_candidates_before_store_filters() -> None:
 
     bounded = SLOTS.offer(0, env, limit=len(offered) + 3)
     assert len(bounded) == len(offered) + 3
-    assert bounded == full[:len(offered) + 3]
-    assert {SLOTS.resolve(worker, env).source for worker in bounded[:len(offered)]} == set(offered)
-    assert SLOTS.offer(len(offered), env, limit=len(offered)) != SLOTS.offer(0, env, limit=len(offered))
+    assert bounded == full[: len(offered) + 3]
+    assert {SLOTS.resolve(worker, env).source for worker in bounded[: len(offered)]} == set(offered)
+    assert SLOTS.offer(len(offered), env, limit=len(offered)) != SLOTS.offer(
+        0, env, limit=len(offered)
+    )
 
 
-def test_dispatch_bounds_the_offer_before_the_store_filter() -> None:
-    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/fixed-model-factory-dispatch.yml").read_text()
+def test_dispatch_fetches_generously_then_filters_then_caps() -> None:
+    workflow = (
+        Path(__file__).resolve().parents[2] / ".github/workflows/fixed-model-factory-dispatch.yml"
+    ).read_text()
     assert workflow.count('offer --tick "${GITHUB_RUN_NUMBER:-0}"') == 2
-    assert workflow.count("--limit \"$((max_per_tick * 3))\"") == 1
-    assert workflow.count("--limit \"$((source_count * 3))\"") == 1
+    assert workflow.count("--limit 200") == 2
+    assert workflow.count('--limit "$((max_per_tick * 3))"') == 0
+    assert workflow.count('--limit "$((source_count * 3))"') == 0
+    assert SLOTS.OFFER_FETCH_LIMIT == 200
+    # Per-source caps run after ranking and before either global ceiling.
+    assert workflow.count("factory_dispatch_caps.py filter") == 2
+    caps_at = workflow.index("factory_dispatch_caps.py filter")
+    rank_at = workflow.index("factory_state_operations.py rank")
+    tick_cap_at = workflow.index('jq -c --argjson cap "$max_per_tick"')
+    assert rank_at < caps_at < tick_cap_at
 
 
 def test_disabled_native_source_does_not_consume_offer_or_rotation(monkeypatch) -> None:

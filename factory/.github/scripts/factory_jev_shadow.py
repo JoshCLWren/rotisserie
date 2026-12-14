@@ -412,11 +412,11 @@ def completion_actions(
 
     The action type is derived from the existing stage machine, never inferred by
     the model. Protected lanes (main-breakage, user-reported) stay out of the
-    promotable set so a model cannot displace them.
+    promotable set so a model cannot displace them; ranking ignores backpressure.
     """
     pr_by_number = {int(pr["number"]): pr for pr in prs if "number" in pr}
     actions: list[CompletionAction] = []
-    for candidate in build_candidates(issues, prs):
+    for candidate in build_candidates(issues, prs, include_backpressured_issues=True):
         if candidate.kind != "pr" or candidate.lane != 3:
             continue
         pr = pr_by_number.get(candidate.number)
