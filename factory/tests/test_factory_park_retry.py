@@ -170,6 +170,23 @@ def test_a_fresh_park_closes_the_pr_and_requeues_the_issue(env) -> None:
     assert "factory:review" not in labels and retry.SPLIT_LABEL not in labels
 
 
+def closed(db: Any, repo: str, *, head: str = HEAD, park: int = 1, hours: float = 1) -> None:
+    """A closure the factory recorded at one head, older than the park's retry."""
+    heal.LedgerStore(repo).record(
+        [
+            heal.event(
+                kind=rules.PARK_CLOSED,
+                pr=PR,
+                head=head,
+                ref=f"closed-{park}",
+                text="Closed as a failed attempt.",
+                park=park,
+            )
+        ]
+    )
+    age(db, repo, rules.PARK_CLOSED, hours)
+
+
 def test_a_reopened_pr_is_not_closed_again(env) -> None:
     db, repo = env
     park(db, repo, 0)
@@ -177,6 +194,49 @@ def test_a_reopened_pr_is_not_closed_again(env) -> None:
     reopened, found = sweep(repo)
     assert f"pulls/{PR}" not in reopened.paths()
     assert found == [{"pr": PR, "status": "reopened after closure"}]
+
+
+def test_a_closure_at_the_current_head_is_never_repeated(env) -> None:
+    """comic-pile #6726: the owner reopened the same unreviewed head at 02:56 and
+    the sweep closed it again at 03:06 because the park id, not the head, changed."""
+    db, repo = env
+    park(db, repo, 3)
+    closed(db, repo, park=1797216100, hours=1)
+    hub, found = sweep(repo)
+    assert found == [{"pr": PR, "status": "reopened after closure"}]
+    assert f"pulls/{PR}" not in hub.paths()
+
+
+def test_a_closure_at_an_older_head_does_not_block_the_current_one(env) -> None:
+    db, repo = env
+    park(db, repo, 3)
+    closed(db, repo, head="e" * 40, hours=1)
+    hub, found = sweep(repo)
+    assert found[0]["kind"] == rules.PARK_CLOSED
+    assert f"pulls/{PR}" in hub.paths()
+
+
+def test_an_approved_head_is_not_closed_as_a_failed_attempt(env) -> None:
+    db, repo = env
+    park(db, repo, 0)
+
+    class Approved(Hub):
+        def comments(self, number: int) -> list[dict[str, Any]]:
+            rows = super().comments(number)
+            if number != PR:
+                return rows
+            line = policy.review_marker(
+                pr=PR, head=HEAD, reviewer="9", producer="7", verdict="approve"
+            )
+            approved = {
+                "body": f"{line}\nThe exact head is approved.",
+                "user": {"login": policy.TRUSTED_COMMENT_LOGIN},
+            }
+            return [*rows, approved]
+
+    hub, found = sweep(repo, Approved(repo))
+    assert found == [{"pr": PR, "status": "approved at the current head"}]
+    assert f"pulls/{PR}" not in hub.paths()
 
 
 def test_the_second_failed_attempt_labels_the_issue_for_a_split(env) -> None:

@@ -27,6 +27,17 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- A self-heal park no longer closes a pull request whose head was already
+  judged. The closure record is keyed to the exact head a decision judged
+  instead of the moment it decided, so a closure the store already holds at
+  the current head means a person reopened the PR and the sweep leaves it for
+  review; an approval at the current head also supersedes the park. Worker
+  runs that name another head no longer count toward the breaker, so a moved
+  head starts its own count. ComicPile #6726 was closed as a failed attempt
+  at 02:41 on head `6496c92f8509`, reopened by its owner at 02:56 on that
+  same never-reviewed head, and closed again at 03:06 with the identical
+  reason.
+
 - Model trailer provenance is no longer fail-open (issue #544). Every factory
   wrapper that commits worker changes now ends the commit with a contiguous
   `Model: <runtime model id>` trailer block (`Model:` last), checkpoint

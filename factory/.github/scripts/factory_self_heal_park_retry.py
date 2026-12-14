@@ -11,8 +11,10 @@ split child, an epic or PRD, an acceptance parent) is requeued as before.
 
 A push ends the park by itself, because a park holds only its parked heads.
 The exemptions of the park itself apply: owner override or claim, an outside
-agent, an active incident, a live lease. Reopening a closed PR undoes the
-closure; the factory never closes the same park twice.
+agent, an active incident, a live lease. A closure belongs to the exact head it
+judged, and a closure the store already holds at the current head means a person
+reopened the PR: the factory never closes one head twice. An approval recorded
+at the current head also supersedes the park.
 """
 
 from __future__ import annotations
@@ -50,7 +52,8 @@ GENERATED = re.compile(
 def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
     return (
         "SELECT created_at, detail ->> 'pr' AS pr, detail ->> 'kind' AS kind,"
-        " detail ->> 'park' AS park, detail ->> 'text' AS text FROM factory_state_events"
+        " detail ->> 'head' AS head, detail ->> 'park' AS park,"
+        " detail ->> 'text' AS text FROM factory_state_events"
         " WHERE repo = :repo AND event_type = 'factory_self_heal'"
         " AND detail ->> 'kind' IN (:closed, :parked, :retry)"
         " AND created_at > unixepoch() - :lookback",
@@ -65,13 +68,13 @@ def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
 
 
 def evidence(repo: str) -> dict[str, Any]:
-    """Parks, closures, park texts and how often each PR was already salvaged."""
+    """Parks, the heads already closed, park texts and prior salvage retries."""
     import factory_turso_core as core
 
     park_rows, rows = core.store().reads(
         [turso_loops.parks_statement(repo), closures_statement(repo)]
     )
-    closed: set[tuple[int, int]] = set()
+    closed_heads: set[tuple[int, str]] = set()
     texts: dict[int, str] = {}
     retries: dict[int, int] = {}
     for row in sorted(rows, key=lambda row: int(row["created_at"])):
@@ -83,13 +86,26 @@ def evidence(repo: str) -> dict[str, Any]:
         elif row["kind"] == rules.PARK_RETRY:
             retries[pr] = retries.get(pr, 0) + 1
         else:
-            closed.add((pr, int(row["park"] or 0)))
+            closed_heads.add((pr, str(row["head"] or "")))
     return {
         "parks": turso_loops.parks(park_rows),
-        "closed": closed,
+        "closed_heads": closed_heads,
         "texts": texts,
         "retries": retries,
     }
+
+
+def settled(found: Mapping[str, Any], pr: int, head: str) -> str:
+    """Why this head is already judged, or "" while a park may still act on it.
+
+    A closure records the head it judged, not the moment it decided. One at the
+    current head, with the PR open again, can only mean a person reopened it: the
+    factory never reopens its own closure, and the old park-id key missed it
+    whenever the next sweep minted a new park or closed without one.
+    """
+    if head and (pr, head) in found.get("closed_heads", ()):
+        return "reopened after closure"
+    return ""
 
 
 def runtime_model(source: str, model: str) -> str:
@@ -222,10 +238,16 @@ def close(
     """Comment, hand the issue back and close; the store event comes last.
 
     Each step before the close is safe to repeat, so a failed pass is finished by
-    the next one. A closure already in the store means an owner reopened the PR.
+    the next one. A head already approved no longer needs the park's verdict.
     """
     pr, head = _number(pull), _head(pull)
     comments = github.comments(pr)
+    import factory_review_policy as policy
+
+    if policy.current_head_approvers(
+        policy.controller_comment_bodies(comments), pr=pr, head=head
+    ):
+        return {"pr": pr, "status": "approved at the current head"}
     text = closing_text(pull, found["texts"].get(pr, ""), last_review(comments), reason)
     ref = f"closed-{park}"
     posted = any(
@@ -424,8 +446,8 @@ def resolve_long_parks(
         if why:
             done.append({"pr": pr, "status": why})
             continue
-        if (pr, park) in found["closed"]:
-            done.append({"pr": pr, "status": "reopened after closure"})
+        if reason := settled(found, pr, _head(pull)):
+            done.append({"pr": pr, "status": reason})
             continue
         disposition = classify(github, pull, found["retries"])
         if disposition["kind"] == "preserve":

@@ -292,6 +292,9 @@ def test_a_loop_disposition_closes_and_requeues(monkeypatch: pytest.MonkeyPatch)
             5766: loops.disposition.Disposition(loops.disposition.REQUEUE, 0.9, "jev")
         },
     )
+    monkeypatch.setattr(
+        loops.retry, "evidence", lambda _repo: {"closed_heads": set(), "retries": {}}
+    )
     hub = IssueHub()
     row = {**pull(5766), "body": "Closes #40"}
     found = loops.park_loops(

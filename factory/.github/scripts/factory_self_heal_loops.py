@@ -116,9 +116,10 @@ def park_loops(
     if not due:
         return done
     try:
-        retries = retry.evidence(github.repo).get("retries", {})
-    except Exception:  # noqa: BLE001 - a failed store read falls back to no retries
-        retries = {}
+        findings: Mapping[str, Any] | None = retry.evidence(github.repo)
+    except Exception:  # noqa: BLE001 - an unreadable store must not close a reopened PR
+        findings = None
+    retries = (findings or {}).get("retries", {})
     evidences: dict[int, disposition.Evidence] = {}
     for item, pull, names, _head_value, stage, _park in due:
         issue = retry.linked_issue(pull)
@@ -174,6 +175,19 @@ def park_loops(
                 disposition.REQUEUE,
                 disposition.SPLIT,
             ):
+                # A closure belongs to the head it judged: without that record a
+                # person's reopen is invisible and the next sweep closes again.
+                settled = retry.settled(findings or {}, item.number, head)
+                if findings is None or settled:
+                    done.append(
+                        {
+                            "pr": item.number,
+                            "status": settled or "preserve",
+                            "reason": settled or "closure evidence unreadable",
+                            "head": head,
+                        }
+                    )
+                    continue
                 if budget.dry_run or not budget.take():
                     done.append(
                         {"pr": item.number, "status": "would-dispose", "action": decision.choice}

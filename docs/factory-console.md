@@ -1172,7 +1172,15 @@ A park is a failed attempt. The same sweep that parks a PR closes it:
 
 An owner override, a claim, an outside agent, incident work or a live lease
 exempts the PR, as for the park itself. Reopening the closed PR undoes the
-closure; the factory does not close the same park twice.
+closure: the closure record names the head it judged, so a closure the store
+already holds at the current head leaves the PR open for review instead of
+closing it again. The factory does not close one head twice, whatever park
+counter the next sweep would use. An approval recorded at the current head
+also supersedes the park.
+
+A run that names a head other than the one the PR currently has is not
+evidence about this head, so a push starts its own count instead of inheriting
+the failures of the head it replaced.
 
 A run that delivered work (pushed repairs or opened its PR) counts as progress
 even when its agent then hit the deadline. Runs that failed for a provider or
