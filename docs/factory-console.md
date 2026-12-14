@@ -180,6 +180,7 @@ baste report      # what merged, what failed and why, is it running
 baste stats       # which providers and models actually deliver
 baste settings    # limits, worker counts and priority order
 baste why issue:N # why an issue is or is not being picked up
+baste refill      # keep local worker lanes hot: claims, queue, next dispatch
 baste unstick     # start the workers that clear the bottleneck
 baste outcomes    # did the requested work actually happen
 baste scorecard   # collisions and stalls as leading indicators, not delivery volume
@@ -398,6 +399,34 @@ prints one document.
 The dependency links and the ready list follow the ideas of
 [Beads](https://github.com/gastownhall/beads) (`bd dep`, `bd ready`, MIT
 license). Rotisserie reimplements them on its own store and GitHub labels.
+
+### Keeping lanes hot: `baste refill`
+
+A coordinator filling local worker lanes needs several reads at once, and
+reading them one command at a time loses the ordering. `baste refill` is one
+bounded read that answers:
+
+- which open items hold a `factory:local` claim, with their `via:` model and
+  how long since GitHub last saw activity, counted against a hot target
+  (`--target N`, or `FACTORY_HOT_TARGET`, default 12);
+- the claimable queue, oldest first, grouped by the next blocker from
+  `baste prs` classification: `needs-repair` (merge conflict, changes
+  requested, failing checks or a rejected gate), `needs-review`, and
+  `ready-to-merge` -- each without a numeric `factory:<digits>` owner and
+  without a fresh local claim;
+- the next dispatches, alternating implementer models
+  (`subq-savant-1.4-free`, `muse-ember-1.1-free`, `iceman-contributor-free`)
+  for repair items and codex/claude-sonnet lanes for review items (Ember is
+  never a reviewer);
+- local claims with no update for over 60 minutes, marked `STALE-RELEASE`:
+  check the worker, then release the claim;
+- one main-verification caution line when main is red, pending or unverified,
+  so ready merges are not dispatched into a serialized merge gate that will
+  not move.
+
+Every GitHub read is bounded and a read that fails prints `unknown` for that
+field instead of hanging the command. `--json` prints one document.
+Read-only: it claims and dispatches nothing.
 
 ### Memories of closed issues
 

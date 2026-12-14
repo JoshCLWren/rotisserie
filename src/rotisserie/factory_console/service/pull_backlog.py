@@ -272,15 +272,15 @@ def notes_for(
     return tuple(found)
 
 
-def read(github: GitHub, *, now: datetime, since: datetime) -> Backlog:
-    """Read the whole open-PR backlog and the window's opened and merged counts."""
-    rows, truncated = open_pulls(github)
-    hours = max(1, round((now - since).total_seconds() / 3600))
-    iso = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    created = count(github, f"repo:{github.repo} is:pr created:>={iso}")
-    merged = count(github, f"repo:{github.repo} is:pr is:merged merged:>={iso}")
-    closed = count(github, f"repo:{github.repo} is:pr is:closed is:unmerged closed:>={iso}")
-    limits_now = limits(github)
+def classify_rows(
+    rows: Iterable[Obj], *, now: datetime, github: GitHub | None = None
+) -> tuple[Pull, ...]:
+    """Classify open-PR nodes by blocker, oldest first within each blocker.
+
+    Pass ``github`` to also read the acceptance-gate rejection at each rejected
+    PR's current head; without it ``gate_reason`` stays empty, so a caller that
+    only needs the grouping (``baste refill``) adds no per-PR comment reads.
+    """
     found: list[Pull] = []
     for row in rows:
         number = integer(row, "number") or 0
@@ -289,7 +289,9 @@ def read(github: GitHub, *, now: datetime, since: datetime) -> Backlog:
         checks = _checks(row)
         blocker = blocker_of(labels, mergeable, checks)
         reason, rejections = (
-            gate_reason(github, number, _head(row)) if blocker == "gate-rejected" else ("", 0)
+            gate_reason(github, number, _head(row))
+            if github is not None and blocker == "gate-rejected"
+            else ("", 0)
         )
         at = timestamp(row, "createdAt")
         age = round((now - at).total_seconds() / 3600, 1) if at else 0.0
@@ -309,6 +311,19 @@ def read(github: GitHub, *, now: datetime, since: datetime) -> Backlog:
             )
         )
     found.sort(key=lambda pull: (BLOCKER_ORDER.index(pull.blocker), -pull.age_hours))
+    return tuple(found)
+
+
+def read(github: GitHub, *, now: datetime, since: datetime) -> Backlog:
+    """Read the whole open-PR backlog and the window's opened and merged counts."""
+    rows, truncated = open_pulls(github)
+    hours = max(1, round((now - since).total_seconds() / 3600))
+    iso = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    created = count(github, f"repo:{github.repo} is:pr created:>={iso}")
+    merged = count(github, f"repo:{github.repo} is:pr is:merged merged:>={iso}")
+    closed = count(github, f"repo:{github.repo} is:pr is:closed is:unmerged closed:>={iso}")
+    limits_now = limits(github)
+    found = list(classify_rows(rows, now=now, github=github))
     return Backlog(
         pulls=tuple(found),
         window_hours=hours,

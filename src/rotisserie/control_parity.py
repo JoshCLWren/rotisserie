@@ -84,6 +84,10 @@ CLI_ONLY: dict[str, str] = {
     "cache-trim": "deletes files on the operator's own disk; the hosted control room never may",
     "use": "saves this machine's default repository; each control room serves one repository",
     "next": _AGENT,
+    "refill": (
+        "coordinator loop view: composes the PR backlog, local claims and main "
+        "verification into a dispatch plan; each read it shows has its own control"
+    ),
     "wait-for-work": _AGENT,
     "reserve-next": _AGENT,
     "renew": _AGENT,

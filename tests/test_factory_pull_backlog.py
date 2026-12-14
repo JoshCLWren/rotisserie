@@ -156,6 +156,16 @@ def test_gate_reason_reads_the_newest_rejection_at_the_current_head(fake: Fake) 
     assert count == 1
 
 
+def test_classify_rows_without_github_adds_no_gate_comment_reads(fake: Fake) -> None:
+    runtime.bind_repository(REPO)
+    pulls = pull_backlog.classify_rows(
+        [node(6466, ["factory:review", "factory:gate-rejected"], age_hours=8)], now=NOW
+    )
+    assert pulls[0].blocker == "gate-rejected" and pulls[0].gate_reason == ""
+    assert pulls[0].blocker_text == pull_backlog.BLOCKER_TEXT["gate-rejected"]
+    assert fake.calls == []
+
+
 def test_read_groups_pulls_by_blocker_and_counts_the_window(
     fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
