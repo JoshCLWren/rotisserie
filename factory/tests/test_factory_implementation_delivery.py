@@ -1290,11 +1290,11 @@ def test_factory_runtime_pins_match_development_group() -> None:
 def test_factory_control_plane_installs_parser_runtime(workflow: str) -> None:
     """Standalone control-plane jobs must provision the gate's real dependencies."""
     import yaml
+    from tests.workflow_files import read_only
 
     root = Path(__file__).resolve().parents[1]
     config = yaml.safe_load((root.parent / '.github/workflows' / workflow).read_text())
-    # Jobs that only validate a fenced assignment or export Neon projections
-    # never reach the delivery gate; every job that can is checked.
+    # Every writing job with a gate marker can reach the delivery gate; check each.
     gate_markers = (
         'factory-review-controller', 'factory_implementation_delivery',
         'free-model-factory-worker', 'factory-fork', 'release',
@@ -1308,7 +1308,7 @@ def test_factory_control_plane_installs_parser_runtime(workflow: str) -> None:
         body = name + '\n' + '\n'.join(
             str(step.get('run', '')) + str(step.get('name', '')) for step in steps
         )
-        if not any(marker in body for marker in gate_markers):
+        if not any(marker in body for marker in gate_markers) or read_only(job):
             continue
         gated += 1
         assert any(step.get('uses') == './.github/actions/factory-syntax' for step in steps), name

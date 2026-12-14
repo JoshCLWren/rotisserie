@@ -116,9 +116,10 @@ class Choice:
 
 def dispatch_model_id(provider: runtime.Provider, model: str) -> str | None:
     """The exact model ID the dispatcher accepts for a recorded model, if any."""
-    for candidate in (model, provider.model_prefix + model):
+    prefixes = provider.prefixes
+    for candidate in (model, *(prefix + model for prefix in prefixes)):
         if not candidate or (
-            provider.model_prefix and not candidate.startswith(provider.model_prefix)
+            prefixes and not any(candidate.startswith(prefix) for prefix in prefixes)
         ):
             continue
         try:

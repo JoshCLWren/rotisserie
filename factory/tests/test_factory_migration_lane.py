@@ -9,6 +9,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 from pytest import MonkeyPatch
 
 from tests.workflow_files import adopter_view
@@ -369,7 +370,18 @@ def test_closed_factory_pr_triggers_trusted_migration_reconciliation() -> None:
     assert "ref: main" in workflow
     assert "persist-credentials: false" in workflow
     assert "python3 .github/scripts/factory_migration_lane.py reconcile" in workflow
-    assert "group: fixed-model-factory-dispatch" in workflow
+    assert "group: factory-migration-lane-release" in workflow
+    assert "group: fixed-model-factory-dispatch\n" not in workflow
+    # Park/release PUT labels on PR numbers, which 403s with pull-requests: read
+    # even when issues: write is granted. The caller caps the token, so both
+    # the reusable workflow and the caller template must grant the write.
+    caller = (
+        Path(__file__).resolve().parents[1]
+        / "install" / "callers" / "factory-migration-lane-release.yml"
+    ).read_text()
+    expected = {"contents": "read", "issues": "write", "pull-requests": "write"}
+    assert yaml.safe_load(workflow)["permissions"] == expected
+    assert yaml.safe_load(caller)["permissions"] == expected
 
 
 def test_migration_file_reads_only_for_finalizers_and_waiters(monkeypatch: MonkeyPatch) -> None:

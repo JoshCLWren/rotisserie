@@ -6,6 +6,7 @@ rate-limit retry), never from prose, code or tool output in the agent log.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -59,7 +60,9 @@ def session(body: str, exit_status: int = 1, extra: str = "") -> str:
 
 def shell_outcome(tmp_path: Path, log_text: str, *, failover_dir: bool = True) -> tuple[str, str]:
     """Run record_agent_failure_outcome on a log and return (class, stderr)."""
-    worker = f"evidence-{tmp_path.name}"
+    # tmp_path.name is truncated and repeats across xdist workers, so the shared
+    # /tmp log path must be keyed by the full per-worker tmp_path instead.
+    worker = f"evidence-{hashlib.sha256(str(tmp_path).encode()).hexdigest()[:16]}"
     log = Path(f"/tmp/opencode-factory-{worker}.log")
     outcome = tmp_path / "outcome"
     log.write_text(log_text)

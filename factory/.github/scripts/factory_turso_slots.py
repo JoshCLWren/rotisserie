@@ -60,6 +60,7 @@ def acquire_slot(
     ttl: int = FIXED_LEASE_TTL_SECONDS,
     *,
     distinct: str = "provider",
+    run_id: str = "",
 ) -> dict[str, Any]:
     """Lease the first free slot in ``slots`` on one target for one worker."""
     _validate(worker, number, slots, ttl, distinct)
@@ -83,6 +84,7 @@ def acquire_slot(
             external_wip_seen=None,
             cap=daily_cap(worker, plan["source"]),
             slot=(plan["slot"], number, distinct == "provider"),
+            run_id=run_id,
         )
         core.reconciled_batch(
             db, statements, lambda token=token: core.claim_of(db, worker_key) == token

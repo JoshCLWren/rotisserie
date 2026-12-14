@@ -37,20 +37,19 @@ def opencode_catalog() -> list[str]:
 def discover_models(provider: runtime.Provider) -> list[tuple[str, str]]:
     """Models from live sources, each labelled with where it came from."""
     found: dict[str, str] = {}
-    if provider.model_prefix:
+    prefixes = provider.prefixes
+    if prefixes:
         for model in opencode_catalog():
-            if model.startswith(provider.model_prefix):
-                if provider.source == "openrouter-free" and not model.endswith(":free"):
-                    continue
-                found.setdefault(model, "listed by your local OpenCode")
+            if not any(model.startswith(prefix) for prefix in prefixes):
+                continue
+            if provider.source == "openrouter-free" and not model.endswith(":free"):
+                continue
+            found.setdefault(model, "listed by your local OpenCode")
         try:
             for model in runtime.published_models(provider):
-                found.setdefault(
-                    f"{provider.model_prefix}{model}"
-                    if not model.startswith(provider.model_prefix)
-                    else model,
-                    "listed by the provider",
-                )
+                if not any(model.startswith(prefix) for prefix in prefixes):
+                    model = prefixes[0] + model
+                found.setdefault(model, "listed by the provider")
         except Exception:  # noqa: BLE001 - public catalogs are best effort
             pass
     return sorted(found.items())

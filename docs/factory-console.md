@@ -182,12 +182,14 @@ baste settings    # limits, worker counts and priority order
 baste why issue:N # why an issue is or is not being picked up
 baste unstick     # start the workers that clear the bottleneck
 baste outcomes    # did the requested work actually happen
+baste scorecard   # collisions and stalls as leading indicators, not delivery volume
 baste close pr:N --reason TEXT  # close work that should not be done
 baste checks pr:N # why its checks fail, in one line each
 baste review pr:N # whose approval counts: known self-review vs missing metadata
 baste allow-self-review pr:N  # owner exception: the head author may review this head
 baste groom inventory  # the whole open backlog, with evidence per item
 baste doctor      # is the factory itself healthy
+baste doctor --preflight  # is this console trustworthy before an agent's first read
 baste limits      # GitHub API requests remaining and reset times
 baste conflicts pr:N  # which of its files main also changed, and where
 ```
@@ -206,6 +208,38 @@ baste --help
 ```
 
 Upgrade with `uv tool upgrade rotisserie`.
+
+### Is this build made from current main?
+
+The provenance line names what is actually running.
+
+A **wheel install** records its source revision, branch, dirty state and build
+time when the wheel is built. `baste --version` prints that record, and
+`baste doctor` warns when the source checkout's `origin/main` has moved past it
+or the checkout was dirty at build. Refresh it by checking the source checkout
+out on main and reinstalling; pulling alone changes nothing:
+
+```bash
+git -C <checkout> checkout main && git -C <checkout> pull --ff-only
+uv tool install --reinstall <checkout>
+```
+
+An **editable install** (`uv tool install --editable <checkout>`) runs the
+checkout's code directly, so the frozen build record cannot describe it.
+`--version` reads the live checkout instead: HEAD, branch and dirty state, with
+no build age. `baste doctor` compares that HEAD with the checkout's
+`origin/main` and warns only when the fix is actionable: behind main (pull),
+dirty (commit or stash), or on a branch other than main (checkout main). If the
+checkout cannot be read, both say staleness is unknown. Refresh an editable
+install with `git -C <checkout> pull --ff-only`; no reinstall is needed.
+
+Do not let a stale console pass for factory state: it reproduces behaviour main
+already fixed — a hang, a refused argument, a failed `--version`. Check
+provenance before trusting a surprising result.
+
+A dedicated tool checkout kept on main is the recommended setup, with factory
+lanes in separate worktrees so a lane's branch never becomes the console's
+live code.
 
 ## Starting work
 
@@ -438,7 +472,8 @@ The dispatcher runs `factory_self_heal.py sweep` on every pass:
   in `<sha>`", and whose fix commit is in the current head, is resolved. A
   thread a person started or joined, and a rebuttal, stay open.
 - A `factory:merge-conflict` PR that GitHub now reports as mergeable gets main
-  merged in, at most once per head, never while a worker or person holds it.
+  merged in, at most once per head, never while a worker or person holds it,
+  through the same leased compare-and-swap sync as the queued pass below.
   GitHub still reporting a conflict means the change needs code judgment, so
   merge-conflict work takes it.
 
@@ -518,6 +553,38 @@ latest result, most-missed first. An item that missed twice or more with
 nothing done is marked "going in circles": another round on the same models
 is unlikely to help. `--limit N` reads more scheduler passes (default 40,
 newest first) for long windows.
+
+### Leading indicators: the scorecard
+
+```bash
+baste scorecard                 # the last 24 hours
+baste scorecard --since 7d      # a longer window
+baste scorecard --json          # one machine-readable document
+```
+
+The scorecard is a **leading-indicator scorecard, not a delivery report**.
+Success is collisions that never happened, so it tracks the signals that
+predict them, and every number names its window and its method. A metric it
+cannot read is `unknown`, never zero.
+
+| Metric | Window | Method |
+| --- | --- | --- |
+| Time to merge (median / p90) | `--since` | `created_at` to `merged_at` for every merged factory PR; nearest-rank p90; one listing of the 100 most recently updated closed PRs |
+| Oldest open PR | now | age and factory stage label of the oldest open factory PR from one oldest-first GraphQL read (REST fallback) |
+| Oldest open issue | now | age and factory stage label of the oldest open issue from one oldest-first GraphQL read (REST fallback) |
+| Re-merge rounds per PR (median / worst) | `--since` | merge commits (two or more parents, message starts `Merge `) on each sampled final head; a factory branch only merges its base; the newest 12 merged PRs are sampled and the worst row names its PR |
+| Approvals invalidated by a no-op sync | `--since` | trusted exact-head approval markers whose approved head is an ancestor and every later commit is a main-sync merge; a proxy, because a sync can still carry a fix from main |
+| Collision repairs per merged change | `--since` | entries onto `factory:merge-conflict` in each sampled PR's label timeline, per PR and in total; a proxy for routing into conflict repair, not proof it succeeded |
+| Dispatcher crashes (fingerprints / occurrences) | `--since` | the existing crash groups recounted over the window and grouped by fingerprint; dispatcher groups lead, other factory scripts stay in the total |
+| Quota exhaustion events | not instrumented | `unknown` until the rate-limit lane lands an explicit quota-exhaustion state; throttles are not counted as exhaustions |
+
+Reads are bounded: one closed-PR listing, one oldest-first read for open
+items, the already-published crash groups, and one batched GraphQL read for the
+newest 12 sampled PRs (commits, comments and label timeline). If GraphQL is
+unavailable, three REST reads per sampled PR replace it. When the REST quota
+left to this credential cannot pay for them, the depth sample shrinks and the
+output says so. `--compare` is not implemented: it would need a stored previous
+snapshot, and the console keeps no new persistence for it.
 
 ### What one worker run did
 
@@ -751,7 +818,8 @@ run) or **mixed** (fails in the PR's own files and in main's).
 merges the default branch into pull requests. Rotisserie owns this operation: it
 replaces the hand-run `sync_watch.py` watcher, which is retired and must not be
 restarted. One implementation (`factory_branch_sync.py` in the factory runtime)
-serves the scheduler, `sync`, `unstick --yes` and `doctor --fix`.
+serves the scheduler, `sync`, `unstick --yes`, `doctor --fix` and the self-heal
+sweep's conflict sync.
 
 - **Ownership comes from store leases.** A sync first takes a short (5 min)
   operation lease on the PR's store target key, which is the key a worker claim
@@ -771,9 +839,13 @@ serves the scheduler, `sync`, `unstick --yes` and `doctor --fix`.
 - **Where it runs.** On a laptop without the factory store, `sync --yes` *queues* each PR
   with the `factory-sync-main` label. The dispatcher's routine pass, "Sync queued
   factory PRs with main under store leases", performs queued syncs under a lease
-  (at most 5 writes per tick) and removes the label once a PR is synced,
-  current, conflicting or closed. `--now` syncs right away on owner labels
-  alone. `--contains SHA` treats a PR whose head already has that commit as done.
+  and removes the label once a PR is synced, current, conflicting or closed.
+  The self-heal sweep above uses the same sync path for merge-conflict PRs, and
+  both passes share one budget of at most 5 sync writes per tick (the sweep
+  spends first; the queued pass takes the remainder, and a PR the sweep synced
+  has its queue label cleared so the pass does not sync it again). `--now` syncs
+  right away on owner labels alone. `--contains SHA` treats a PR whose head
+  already has that commit as done.
   `--all-stale` picks the PRs `unstick` would sync: red only because main has
   since moved past the failure, not conflicting.
 - **GitHub cost.** A pass reads the open-PR list once and passes it to every
@@ -897,8 +969,8 @@ The evidence:
   workers, assigned, "none", and the controller's reason when the dispatcher
   logs one ("reason not logged" otherwise), plus the sources the filters
   skipped (daily budget reached, turned off, missing credentials).
-- 💥 failed runs of the dispatcher, status pages, label claim, ready-merge drain
-  and completion drain workflows in the window, and Entry runs whose persist job
+- 💥 failed runs of the dispatcher, status pages, label claim and ready-merge drain
+  workflows in the window, and Entry runs whose persist job
   failed before recording an outcome, with links. Workflows are matched by file path, not run name.
 - 🔁 looping items: each open PR that had 4 or more finished worker runs in the
   last 6 hours, at least half of them wasted (a failure, or a run that ended
@@ -1112,7 +1184,10 @@ the merge finished it. Both control rooms show the same rows.
 ## Is the factory itself healthy?
 
 `baste doctor` runs the checks behind problems that were first
-found by hand. It exits 4 when any check fails.
+found by hand. It exits 4 when any check fails. A check that fails with a
+traceback, hangs, or rejects an argument the docs print is usually a stale
+install rather than factory state — see
+[Is this build made from current main?](#is-this-build-made-from-current-main).
 
 | Check | Fails when |
 |---|---|
@@ -1124,8 +1199,16 @@ found by hand. It exits 4 when any check fails.
 | rotisserie intake | the intake decision cannot be made, so no fresh issue is admitted |
 | worker rejections | one factory gate rejected at least half (and 3+) of recent finished workers; that points at the gate or the repository, not the models |
 | main verification | the exact default-branch commit failed product CI (fail), or has no product CI run yet (warn: *unverified*, never green) |
+| install provenance | the installed console was built from a dirty checkout, or a wheel's source checkout's `origin/main` has moved past the revision it was built from (warn); for an editable install, the live checkout is dirty, is not on main, or is behind or ahead of `origin/main` (warn); unknown when no checkout is available |
 
 A check that cannot reach GitHub says so instead of failing.
+
+`baste doctor --preflight` is the fast trust check an agent runs before its
+first read: one line each for install provenance, the GitHub credential, and
+store reachability. It makes one cheap authenticated GitHub call, never scans
+or dispatches workflows, and exits non-zero when the console cannot be trusted.
+A store that is not configured here only warns, because operator laptops
+legitimately run without one.
 
 `doctor --fix` makes the safe repairs it finds: re-running the stats publisher
 (`factory-status-pages.yml`) when the snapshot is missing or stale (GitHub's
@@ -1480,7 +1563,7 @@ picked first. `prioritize issue:N` raises one item within its kind.
 ### Entry concurrency
 
 `FACTORY_ENTRY_CAP` (default 12) bounds how many Entry sessions the
-dispatcher, assignment and completion drain may run at once. It is the
+dispatcher and assignment may run at once. It is the
 vendor-neutral capacity setting: every provider except an explicitly enabled
 OmniRoute source shares it. With OmniRoute off, the dispatch log reports the
 effective value as `Entry capacity: {"enabled": 0, "in_flight": ..., "cap":
@@ -1545,29 +1628,80 @@ The local overnight scripts (`factory/scripts/opencode-factory.sh` and
 `opencode-model-scout.sh`) run on your own machine with their own
 `FACTORY_ALLOWED_PROVIDERS` list. They do not read repository variables.
 
-### Boosting an eager offer
+### Redlining an exact free offer
 
-A free promo or a hot launch should not wait behind the normal rotation. Boost
-one exact model to try it first:
+Use a boost when a particular model is free for a limited window and you want
+the factory to keep it busy. Name the exact provider and model, not just the
+provider or a family of models:
 
 ```sh
 baste models boost opencode-go opencode-go/subq-savant-1.4-free \
   --until 72h --reason "free promo"
+baste models opencode-go
 baste models unboost opencode-go opencode-go/subq-savant-1.4-free
 ```
 
-A boost is a preference, not a switch:
+While the boost is active, ordinary Rotisserie provider/model cooldowns and a
+poor delivery record do not bench the designated pair. A boost never re-enables
+an operator-disabled provider or model. It is not a way to override denied
+access, exhausted free quota, provider-imposed retry limits, or the configured
+number of simultaneous reservations. Other eligible workers can do ordinary
+work; a redline attempt must not quietly become an ordinary fallback attempt.
 
-- fleet selection visits a boosted source before the worker's assigned source;
-- the source selector narrows to the boosted model while its lane is free;
-- the model is not treated as proven bad, and its ordinary failure cooldowns do
-  not bench it (provider throttle and quota still do).
+The command records an instruction, not proof that a model is available or
+free. At selection time the factory must establish that the **exact** route is
+currently free. A similarly named model at another provider, an unknown price,
+or a route that can consume paid credits is not a substitute. If the requested
+offer cannot be used, that redline attempt does not run a different model.
+The supported routes are fully qualified OpenCode Go/Zen models verified
+against the authenticated catalog and named OpenRouter `:free` variants,
+not OpenRouter's automatic free router or generic free-tier allowances.
+A redline also declines an attempt if project OpenCode settings could
+override the pinned route. That restriction does not apply to normal work.
 
-The one-worker-per-provider/model invariant still holds (ADR 0001), so a boost
-keeps that pair continuously busy instead of stacking workers on it. `--until`
-accepts `72h`, `3d`, `30m`, an ISO date or a timestamp; without it the boost
-does not expire. The list lives in `FACTORY_BOOSTED_MODELS` and `baste models
-PROVIDER` shows it.
+Redlining requires a finite `--until` in the future. Set it to the end of
+the free window (for example `72h`, `3d`, `30m`, an ISO date, or a Unix
+timestamp). After expiry or `unboost`, new assignments use normal rotation
+and cooldowns again; this does not cancel a running worker. A stored entry
+without an expiry does **not** redline. Set a future expiry on the same pair
+to opt in. `baste models PROVIDER` shows the configured boost from
+`FACTORY_BOOSTED_MODELS`. To verify use, look for the exact pair in the
+worker's execution evidence: a boost entry or a reservation is not evidence
+that the model ran or delivered a PR.
+
+### Asking when a free model is usable again
+
+Free-tier allowances are not published upstream. When a provider refuses with a
+429, the authoritative answer is the response's `Retry-After` (seconds or an
+HTTP date) or `X-RateLimit-Reset`; a refusal without either is genuinely
+unknown. The factory records a timed refusal on the model's existing health
+cooldown and does not guess.
+
+```sh
+baste models availability opencode-go/subq-savant-1.4-free
+baste models availability opencode/hy4-flash-free --via github
+```
+
+With no model names, the command probes the configured free-promo boosts.
+`--via github` runs the adopter's **Factory Model Availability** workflow with
+its masked Actions secrets; the direct path reads a local key such as
+`~/.config/opencode/go-key`. The table is **model | source | status |
+available_after | basis**:
+
+- `basis=retry-after` or `x-ratelimit-reset`: the exact provider time; it is
+  stored and the scheduler honors it until then. Retry-After may be seconds or
+  an HTTP date; X-RateLimit-Reset may be microseconds (the plugin relays it
+  verbatim), milliseconds, seconds or a delta. Zero means now; negative,
+  non-finite or beyond-32-days values are `unknown`, and no input raises.
+- `basis=available`: a 200 proved the model runs now.
+- `basis=blocked`: 401/403; access, not capacity.
+- `basis=unknown`: a 429 without a duration. No wait is invented, and the
+  dispatcher is not given a false boundary.
+
+`baste models PROVIDER` publishes the same boundary in its Available column,
+and `baste backoffs` prints it relative to now and in local time. A free-promo
+boost is still skipped by its own capacity refusal. A paid provider's account
+budget filters only its own source, so it cannot skip a promo on `opencode-free`.
 
 ### Auditing providers that never deliver
 

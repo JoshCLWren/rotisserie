@@ -394,6 +394,10 @@ def item_failure(
     try:
         yield
     except transient as error:
+        # A pass-level refusal (a spent or low GitHub budget) is not one item's
+        # problem: re-raise it so the pass reports one explicit state.
+        if getattr(error, "pass_level", False):
+            raise
         print(f"[factory] {label} failed; continuing with the next item", file=sys.stderr)
         traceback.print_exception(error, file=sys.stderr)
         report(error, kind="item", fatal=False)

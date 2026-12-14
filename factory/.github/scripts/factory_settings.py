@@ -93,8 +93,10 @@ SETTINGS: tuple[Setting, ...] = (
     ),
     Setting(
         "FACTORY_MODEL_CONCURRENCY", 2, "Concurrent claims per model",
-        "How many claims may hold the same provider/model pair at once.",
-        maximum=6, group="capacity",
+        "How many claims may hold the same provider/model pair at once. "
+        "Workers per provider is the real bound: a model never holds more "
+        "claims than its provider has worker slots.",
+        group="capacity",
     ),
     Setting(
         "FACTORY_ENTRY_CAP", 12, "Entry concurrency limit",

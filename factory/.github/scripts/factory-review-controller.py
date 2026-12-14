@@ -263,7 +263,7 @@ def replace_factory_labels(number: int, owner: str, stage: str) -> None:
                     "PUT",
                     f"repos/{REPO}/issues/{number}/labels",
                     "--input",
-                    "-",
+                    "-", "--silent",
                 ],
                 input_json={"labels": sorted(labels)},
             )
@@ -1055,7 +1055,7 @@ def set_review_approval_visibility(pr_number: int, head: str) -> None:
         return
     run_gh(
         ["api", "--method", "PUT", f"repos/{REPO}/issues/{pr_number}/labels",
-         "--input", "-"],
+         "--input", "-", "--silent"],
         input_json={"labels": sorted(labels | {"factory:approved"})},
     )
 

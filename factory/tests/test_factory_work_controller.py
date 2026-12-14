@@ -2200,13 +2200,13 @@ def test_worker_ordering_is_role_neutral_with_protected_lanes(
     controller: types.ModuleType, worker: str,
 ) -> None:
     """No provider/model pin dictates intake preferences (#5213).
-
     Former starter/finisher specialists order work exactly like any worker,
     while urgent and protected-review lanes still lead.
     """
     import factory_work_policy
 
     assert factory_work_policy.worker_delivery_role(worker) == ''
+    assert factory_work_policy.worker_delivery_role('1327811785100') == 'reviewer'
     candidates = [
         controller.Candidate('issue', 1001, 3, 4, '2026-11-01T00:00:00Z'),
         controller.Candidate('pr', 1002, 3, 0, '2026-11-01T00:00:00Z',

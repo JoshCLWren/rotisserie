@@ -27,14 +27,16 @@ from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RET
 from factory_jev_shadow import apply_completion_ranking, apply_jev_ranking
 from factory_explain_report import render_explain_report
 from stale_pr_decay import StalePRGuard, list_factory_prs
-from factory_review_policy import recorded_pr_contributors, trusted_comment_bodies
+from factory_review_policy import known_author_models, recorded_pr_contributors, trusted_comment_bodies
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
 from factory_attempt_history import read_comment_history
-from factory_discovery import canonical_target, discover, update_labels
+from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, canonical_target, discover, issue_inventory, update_labels
 from factory_state_ledger import acquire_lease, forced_refusal, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
+import factory_claim_label_write as claim_labels
+import factory_gh_budget
 import factory_attempt_history_store
 import factory_lease_owners
 import factory_state_ledger
@@ -42,12 +44,15 @@ from factory_lease_owners import ActiveWorkerResult, github_timestamp_epoch
 from factory_state_ledger import enabled as ledger_enabled
 from factory_adopter import MARKER_PREFIX, repository
 import factory_assign_trace as trace
+import factory_assignment_choice as assignment_choice
+import factory_duplicate_pr_selection as duplicate_prs
+import factory_item_isolation as isolation
 import factory_deps
 import factory_dispatch_holds
 import factory_ready, factory_verification_controller
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, ready_conflict_is_live
-from factory_assignment_scope import AssignmentSkipped, attest_or_skip, live_pr_stage, owned_assignment
+from factory_assignment_scope import AssignmentSkipped, assignment_skip, attest_or_skip, live_pr_stage, owned_assignment
 REPO = repository()
 GH_TIMEOUT_SECONDS = env_positive_int("FACTORY_GH_TIMEOUT_SECONDS", 120)
 ASSIGNMENT_WRITER_WORKFLOW_PATH = ".github/workflows/fixed-model-factory-dispatch.yml"
@@ -66,25 +71,16 @@ LEASE_ACTIVITY_PATTERNS = (
     re.compile(rf"{MARKER_PREFIX}-factory-review-claim-v2:[^:>]+:[^:>]+:(\d{{10}})"),
     re.compile(rf"{MARKER_PREFIX}-factory-controller-claim-v1:(?:issue|pr)-\d+:\d+:(\d{{10}})"),
 )
-# Bound on exact-head contributor reads per dispatch pass. Resolving provenance
+# Bound on exact-head contributor reads per dispatch pass: resolving provenance
 # costs one paginated comment read per review-stage candidate, so the pass is
 # capped rather than scaled with the whole review backlog.
-REVIEW_CONTRIBUTOR_LOOKUP_LIMIT = env_positive_int(
-    "FACTORY_REVIEW_CONTRIBUTOR_LOOKUP_LIMIT", 40
-)
+REVIEW_CONTRIBUTOR_LOOKUP_LIMIT = env_positive_int("FACTORY_REVIEW_CONTRIBUTOR_LOOKUP_LIMIT", 40)
 __all__ = ["linked_issue_from_branch", "plan_distinct_assignments", "signal_completion_mode", "signal_roster_mode"]
 
 
 def run_gh(args: list[str], *, input_json: object | None = None, check: bool = True) -> str:
     """Run a bounded GitHub CLI command and return stdout."""
-    command, stdin = ['gh', *args], None if input_json is None else json.dumps(input_json)
-    try:
-        proc = factory_crash.gh_with_retry(command, lambda: subprocess.run(command, input=stdin, text=True, capture_output=True, check=False, timeout=GH_TIMEOUT_SECONDS), stdin=stdin)
-    except subprocess.TimeoutExpired as exc:
-        raise factory_crash.GitHubCallError(f"{' '.join(command)} timed out") from exc
-    if check and proc.returncode:
-        raise factory_crash.GitHubCallError(f"{' '.join(command)} failed ({proc.returncode}): {proc.stderr.strip()}")
-    return proc.stdout
+    return claim_labels.run(args, input_json, check, GH_TIMEOUT_SECONDS)
 
 
 def gh_json(args: list[str], *, input_json: object | None = None) -> object | None:
@@ -93,16 +89,16 @@ def gh_json(args: list[str], *, input_json: object | None = None) -> object | No
     return json.loads(output) if output.strip() else None
 
 
-def list_issues() -> list[dict[str, Any]]:
+def list_issues(*, bodies: bool = True) -> list[dict[str, Any]]:
     """Read one run-local discovery inventory; authorization stays live."""
     # A targeted issue still competes for the repo-wide intake reserve.
     if re.fullmatch(r'pr:[1-9][0-9]*', os.environ.get('FACTORY_DISCOVERY_TARGET', '')):
         number = linked_issue_from_pr(list_prs()[0])
         return [canonical_target('issue', target_json(number))] if number is not None else []
-    return discover(REPO, 'issue', lambda: cast(list[dict[str, Any]], gh_json([
-        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', '1000',
-        '--json', 'number,title,body,labels,createdAt,updatedAt',
-    ])))
+    return issue_inventory(REPO, lambda: cast(list[dict[str, Any]], gh_json([
+        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', str(ISSUE_SCAN_LIMIT),
+        '--json', 'number,title,labels,createdAt,updatedAt',
+    ])), bodies=bodies)
 
 
 def list_prs() -> list[dict[str, Any]]:
@@ -112,9 +108,9 @@ def list_prs() -> list[dict[str, Any]]:
         number = int(hint.split(':')[1])
         return discover(REPO, 'pr', lambda: [canonical_target('pr', live_pr_state(number))])
     return discover(REPO, 'pr', lambda: fill_merge_state(cast(list[dict[str, Any]], gh_json([
-        'pr', 'list', '--repo', REPO, '--state', 'open', '--limit', '500',
+        'pr', 'list', '--repo', REPO, '--state', 'open', '--limit', str(PR_SCAN_LIMIT),
         '--json', 'number,title,body,labels,headRefName,headRefOid,createdAt,updatedAt,isDraft,mergeable,mergeStateStatus,isCrossRepository',
-    ])), live_pr_state))
+    ])), live_pr_state), PR_SCAN_LIMIT)
 
 
 def rotisserie_issue_intake(issues: list[dict[str, Any]], prs: list[dict[str, Any]], *, operator_force: bool = False) -> set[int] | None:
@@ -246,28 +242,12 @@ def replace_factory_labels(
             file=sys.stderr,
         )
         return False
+    if claim_labels.claim_unavailable(REPO, number, owner, target):
+        return False
     current = [label['name'] for label in target.get('labels', [])]
-    # Normalize state based on global policy
-    from factory_work_policy import normalize_target_state
-    norm_owner, norm_stage = normalize_target_state(set(current), owner)
-    # Use requested stage if provided, otherwise use normalized stage.
-    # Normalized owner/stage enforce invariants (e.g. done removes transient
-    # labels; unowned removes building; blocked unowned gets factory:blocked).
-    final_stage = stage if stage is not None else norm_stage
-    final_owner = norm_owner
-
-    # Remove all existing owner labels (including factory:unowned) and stage labels
-    # factory:available is only ever re-derived by the label doctor (#191).
-    labels = [label for label in current if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label not in ('factory', 'factory:available')]
-    labels.extend(['factory', final_owner])
-    if final_stage:
-        labels.append(final_stage)
-    # Enforce ralph-status invariant: in-progress without real owner -> pending
-    if 'ralph-status:in-progress' in current and final_owner == 'factory:unowned':
-        labels = [label for label in labels if label != 'ralph-status:in-progress']
-        labels.append('ralph-status:pending')
-    run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': sorted(set(labels))})
-    target['labels'] = [{'name': name} for name in sorted(set(labels))]
+    labels = claim_labels.replacement(current, owner, stage)
+    run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': labels})
+    target['labels'] = [{'name': name} for name in labels]
     refresh_discovery_after_label_change(number, target)
     return True
 
@@ -633,10 +613,28 @@ def assign_candidate(
             else:
                 stage = None
                 kind = 'issue'
-            replace_factory_labels(number, owner, stage)
-            if not target_owned_by(number, owner):
-                release_verified_claims(claimed)
-                return False
+            try:
+                if claim_labels.write(REPO, number, owner, stage, replace_factory_labels) is False:
+                    release_verified_claims(claimed)
+                    return False
+            except claim_labels.UncertainClaimPut as exc:
+                outcome = claim_labels.readback(exc, number, owner, target_json, lambda: bool(claim_token) and
+                    worker_claim(REPO, worker, active_only=True) == (claim_token, sorted(set(numbers))))
+                print(f'[factory-controller] claim label acknowledgement lost for #{number}: {outcome}', file=sys.stderr)
+                if outcome != 'applied':
+                    if outcome == 'absent' and not claimed:
+                        release_verified_claims([])
+                    # Unknown ownership or a partially projected pair: keep the bounded
+                    # lease for reconciliation. No cleanup write, model handoff or replay.
+                    return trace.skip(candidate.number, f'claim labels #{number}: {outcome}; no handoff')
+                refresh_discovery_after_label_change(number, {
+                    'labels': [{'name': name} for name in sorted(exc.expected)],
+                    **({'pull_request': True} if candidate.kind == 'pr' and number == candidate.number else {}),
+                })
+            else:
+                if not target_owned_by(number, owner):
+                    release_verified_claims(claimed)
+                    return False
             try:
                 selected_pr = candidate.kind == 'pr' and number == candidate.number
                 lease_kwargs: dict[str, str] = {}
@@ -669,13 +667,12 @@ def flatten_pages(pages: object | None) -> list[dict[str, Any]]:
     return result
 
 
-def pr_contributor_workers(number: int) -> set[str]:
-    """Return controller-recorded contributors of one pull request's head lineage.
+def pr_review_provenance(number: int) -> tuple[set[str], set[str]]:
+    """Return the PR's recorded contributor workers and author models.
 
-    An unreadable record resolves to an empty set on purpose: the dispatcher then
-    keeps only its declared-producer knowledge, and the review controller still
-    refuses a contributor's verdict and requires two distinct reviewers. Reading
-    provenance must never be able to widen eligibility.
+    An unreadable record resolves to empty sets: the dispatcher then keeps only
+    its declared-producer knowledge, and the review controller still refuses a
+    contributor's verdict and requires two distinct reviewers.
     """
     try:
         pages = gh_json([
@@ -690,22 +687,21 @@ def pr_contributor_workers(number: int) -> set[str]:
             f'review falls back to controller enforcement: {exc}',
             file=sys.stderr,
         )
-        return set()
-    return recorded_pr_contributors(trusted_comment_bodies(flatten_pages(pages)), pr=number)
+        return set(), set()
+    bodies = trusted_comment_bodies(flatten_pages(pages))
+    return recorded_pr_contributors(bodies, pr=number), set(known_author_models(bodies, pr=number))
 
 
 def resolve_review_head_contributors(
     candidates: list[Candidate],
     prs: list[dict[str, Any]],
 ) -> list[Candidate]:
-    """Bind exact-head contributors to the review candidates about to be ordered.
+    """Bind exact-head contributor workers and author models to review candidates.
 
     #3059 makes every worker that authored the exact head ineligible to attest
-    it. Excluding those workers during selection is what lets queue selection
-    hand the head to another eligible reviewer on its own, instead of repeatedly
-    dispatching a contributor whose verdict the controller must refuse. Only
-    ``factory:review`` candidates need the record, and the number of comment
-    reads is bounded so a large review backlog cannot multiply API traffic.
+    it. Resolving provenance here lets queue selection hand the head to another
+    eligible reviewer instead of repeatedly dispatching a refused contributor.
+    Only ``factory:review`` candidates need it, and comment reads are bounded.
     """
     heads = {int(pr['number']): str(pr.get('headRefOid') or '') for pr in prs if 'number' in pr}
     review_numbers = [
@@ -713,19 +709,20 @@ def resolve_review_head_contributors(
         for candidate in candidates
         if candidate.kind == 'pr' and candidate.stage == 'factory:review' and not candidate.head_contributors
     ]
-    resolved: dict[int, frozenset[str]] = {}
+    resolved: dict[int, tuple[set[str], set[str]]] = {}
     for number in review_numbers[:REVIEW_CONTRIBUTOR_LOOKUP_LIMIT]:
         if not re.fullmatch(r'[0-9a-f]{40}', heads.get(number, '')):
             continue
-        resolved[number] = frozenset(pr_contributor_workers(number))
-    if not resolved:
-        return candidates
-    return [
-        replace(candidate, head_contributors=resolved[candidate.number])
-        if candidate.kind == 'pr' and candidate.number in resolved
-        else candidate
-        for candidate in candidates
-    ]
+        resolved[number] = pr_review_provenance(number)
+
+    def _resolved(candidate: Candidate) -> Candidate:
+        pair = resolved.get(candidate.number)
+        if pair is None:
+            return candidate
+        workers, models = pair
+        return replace(candidate, head_contributors=frozenset(workers),
+                       head_author_models=frozenset(models))
+    return [_resolved(candidate) for candidate in candidates]
 
 
 def latest_lease_activity_epoch(number: int) -> int | None:
@@ -1054,10 +1051,7 @@ def reconcile_stale_leases(now_epoch: int | None = None) -> list[int]:
         released.append(number)
         if fixed_owner:
             released_workers.add(fixed_owner.group('worker'))
-        print(
-            f'[factory-controller] released stale {owner} lease on #{number}',
-            file=sys.stderr,
-        )
+        print(f'[factory-controller] released stale {owner} lease on #{number}', file=sys.stderr)
     for worker_id in released_workers:
         snapshot = prior_claims.get(worker_id)
         if snapshot is None:
@@ -1145,7 +1139,7 @@ def entry_has_capacity() -> bool:
 def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]:
     """Signal dispatcher completion mode without directly assigning or launching.
 
-    Completion drain wakes dispatcher completion mode and does not
+    The entry completion signal wakes dispatcher roster mode and does not
     directly assign or launch Factory entries. Demand-driven completion
     allocation runs inside the dispatcher serialization boundary.
     """
@@ -1294,7 +1288,7 @@ def assign(worker: str, kinds: tuple[str, ...] | None = None,
     """Assign the highest-ranked executable work to one fixed-model worker.
 
     When kinds is provided, only candidates whose kind is in the tuple
-    are considered. This allows completion drains to request dispatcher
+    are considered. This allows completion signals to request dispatcher
     allocation restricted to specific candidate types.
 
     Dispatch failures release any lease created by the dispatcher and
@@ -1359,16 +1353,9 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
     # Resolve an issue wakeup to its canonical open PR *before* loading retry history or asking
     # Rotisserie to rank fresh issues; otherwise every worker reads the whole retry window.
     if target is not None and target[0] == 'issue':
-        issue_number = target[1]
-        linked_prs = [
-            pr for pr in prs
-            if linked_issue_from_pr(pr) == issue_number
-            and pr_suppresses_issue_candidate(pr, {})
-        ]
-        if len(linked_prs) > 1:
-            raise RuntimeError('Multiple open PRs claim this issue. Select the PR directly.')
-        if linked_prs:
-            target = ('pr', int(linked_prs[0]['number']))
+        linked_prs = [pr for pr in prs if linked_issue_from_pr(pr) == target[1]
+                      and pr_suppresses_issue_candidate(pr, {})]
+        target = duplicate_prs.resolve_target(target, linked_prs)
     try:
         # A targeted PR wakeup needs only that PR's retry evidence; a full pass needs the window.
         attempt_records: list[NoDiffAttempt] | None = (
@@ -1518,7 +1505,11 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
         canonical_issue: Candidate | None = None
         jev_source: str | None = None
         if action is None and jev_used and candidate.kind == "issue":
-            canonical_issue = first_live_candidate(canonical_candidates, worker)
+            canonical_issue = assignment_choice.first_live_candidate(
+                canonical_candidates, worker,
+                is_live=candidate_is_live_executable,
+                is_excluded=issue_excludes_worker_on_strike_retry,
+            )
             if canonical_issue is None or canonical_issue.number != candidate.number:
                 jev_source = "jev"
         if action is not None:
@@ -1538,7 +1529,11 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
                 reason += ' urgent-reserve'
             print(f'[factory-controller] assigned {candidate.kind} #{candidate.number} lane={candidate.lane} priority={candidate.priority}{reason} to Factory {worker}', file=sys.stderr)
             if action is not None:
-                log_completion_result(candidate, canonical_candidates, worker, action)
+                assignment_choice.log_completion_result(
+                    candidate, canonical_candidates, worker, action,
+                    is_live=candidate_is_live_executable,
+                    is_excluded=issue_excludes_worker_on_strike_retry,
+                )
             elif jev_used and candidate.kind == "issue":
                 baseline = (
                     "none" if canonical_issue is None
@@ -1565,44 +1560,6 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
     return None
 
 
-def first_live_candidate(
-    candidates: list[Candidate], worker: str
-) -> Candidate | None:
-    """Return the candidate the deterministic controller would lease next.
-
-    The scan is bounded to the decision window so influence accounting cannot
-    turn one assignment into an unbounded API walk.
-    """
-    for candidate in candidates[:8]:
-        if not candidate_is_live_executable(candidate):
-            continue
-        if (
-            candidate.kind == "issue"
-            and issue_excludes_worker_on_strike_retry(candidate.number, worker)
-        ):
-            continue
-        return candidate
-    return None
-
-
-def log_completion_result(
-    assigned: Candidate,
-    canonical: list[Candidate],
-    worker: str,
-    action: str,
-) -> None:
-    """Record whether the promoted action changed the deterministic lease."""
-    baseline = first_live_candidate(canonical, worker)
-    influenced = baseline is None or baseline.number != assigned.number
-    print(
-        f"[factory-controller] Jev RESULT worker={worker} assigned=pr "
-        f"#{assigned.number} action={action} "
-        f"canonical=#{baseline.number if baseline is not None else 'none'} "
-        f"influenced={'yes' if influenced else 'no'}",
-        file=sys.stderr,
-    )
-
-
 def _active_claim(worker: str, number: int, claim_id: object = '') -> tuple[str, list[int]] | None:
     """Without the factory store the GitHub owner label is the lease; the caller checks it.
 
@@ -1612,7 +1569,6 @@ def _active_claim(worker: str, number: int, claim_id: object = '') -> tuple[str,
     if not claim_id and not ledger_enabled() and os.environ.get('FACTORY_STATE_REQUIRED') != 'true':
         return '', [number]
     return worker_claim(REPO, worker, active_only=True)
-
 
 def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     """Export a small, fenced assignment after a successful dispatcher claim."""
@@ -1628,9 +1584,10 @@ def assignment_context(candidate: Candidate, worker: str) -> dict[str, object]:
     }
     if candidate.kind == 'pr':
         live = live_pr_state(candidate.number)
-        context['stage'] = live_pr_stage(live)
-        context['head'] = live['head']['sha']
-        context['branch'] = live['head']['ref']
+        context.update(stage=live_pr_stage(live), head=live['head']['sha'],
+                       branch=live['head']['ref'])
+        context.update(head_contributors=sorted(map(str, candidate.head_contributors)),
+                       head_author_models=sorted(map(str, candidate.head_author_models)))
     if candidate.kind == 'issue':
         return factory_verification_controller.dispatch(REPO, context, target_json(candidate.number))
     return attest_or_skip(REPO, context, lambda: release_worker(
@@ -1649,7 +1606,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
         raise ValueError('Invalid assignment target')
     claim = _active_claim(worker, number, context.get('claim_id'))
     if claim is None or claim[0] != context.get('claim_id') or number not in claim[1]:
-        raise ValueError('Assignment claim expired or was replaced')
+        return assignment_skip('claim expired or was replaced', number)
     target = target_json(number)
     if target.get('state') != 'open' or owner_of(labels_of(target)) != f'factory:{worker}':
         raise ValueError('Assignment target is no longer owned')
@@ -1672,7 +1629,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
             conflicted=live_conflicted,
         )
         if not candidate_is_live_executable(candidate) and not operator_forced_claim(number, worker):
-            raise ValueError('Assignment PR is waiting or no longer executable')
+            return assignment_skip('PR is waiting or no longer executable', number)
     return context | ({'operator_forced': operator_forced_claim(number, worker)} if context.get('operator_forced') is True else {})
 
 
@@ -2310,6 +2267,7 @@ def dispatch_next(
         capacity_report, durable_factory_state, load_manifest_candidates,
     )
     from factory_worker_slots import operator_slots, slots as registered_slots, sources
+    isolation.reset()
 
     source = 'opencode-free' if provider == 'opencode-go' else provider
     if source not in sources():
@@ -2364,12 +2322,12 @@ def dispatch_next(
                     busy_workers += 1
                     continue
                 # Credentials are per provider, so every identity fails alike.
-                return {
+                return isolation.annotate({
                     'status': 'deferred', 'provider': source, 'model': model,
                     'forced': True, 'slot_index': slot_index, 'blocker': 'credentials',
                     'reason': f'The {provider} provider is not usable: {reason}.',
                     'details': [reason],
-                }
+                })
         try:
             candidate = (
                 assign(worker, target=target_spec, requested_action=action, operator_force=True, named=True)
@@ -2379,12 +2337,12 @@ def dispatch_next(
                 else assign(worker, named=True)
             )
         except TargetBusy as busy:
-            return {
+            return isolation.annotate({
                 'status': 'busy', 'provider': source, 'model': model,
                 'forced': force_slot, 'number': busy.number, 'owner': busy.owner,
                 'owner_worker': busy.owner.removeprefix('factory:'),
                 'reason': f'#{busy.number} is already being worked on by {busy.owner}.',
-            }
+            })
         except RuntimeError as exc:
             if target_spec and (
                 force_slot
@@ -2394,7 +2352,19 @@ def dispatch_next(
             ):
                 skipped.append(str(exc))
                 break
-            raise
+            if isolation.classify(exc) is not None:
+                isolation.note_global(f'worker {worker}', exc)
+                raise
+            isolation.log(f'worker {worker}', exc)
+            skipped.append(f'{type(exc).__name__}: {exc}')
+            continue
+        except Exception as exc:
+            if isolation.classify(exc) is not None:
+                isolation.note_global(f'worker {worker}', exc)
+                raise
+            isolation.log(f'worker {worker}', exc)
+            skipped.append(f'{type(exc).__name__}: {exc}')
+            continue
         if candidate is None:
             # Only for operator commands, provide a useful reason when a
             # registered slot cannot start. Do not mutate it or steal a lease.
@@ -2411,7 +2381,7 @@ def dispatch_next(
                 skipped.append(str(exc))
                 continue
             assignment = base_assignment | ({'exact_model': True} if exact else {}) | ({'operator_forced': True} if force_slot and target_spec else {}) | ({'action': 'split'} if force_slot and target_spec and action == 'split' else {})
-            run_gh([
+            output = run_gh([
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
                 '--ref', 'main', '-f', f'worker={worker}',
                 '-f', 'assignment=' + json.dumps(assignment),
@@ -2422,7 +2392,7 @@ def dispatch_next(
             # Retaining the lease is safer than risking duplicate execution.
             factory_active_workers.forget(REPO)
             raise RuntimeError('Could not confirm worker dispatch. Inspect Actions before retrying.') from None
-        factory_active_workers.note_dispatched(REPO, worker)
+        factory_active_workers.record_dispatch(REPO, worker, str(assignment.get('claim_id') or ''), output, gh_json=lambda args: gh_json(args))
         if candidate.kind == 'issue':
             chosen_action: str | None = str(assignment.get('action') or 'implement')
         elif force_slot and target_spec and action != 'advance':
@@ -2439,13 +2409,13 @@ def dispatch_next(
         }
         if force_slot:
             result.update(forced=True, slot_index=slot_index)
-        return result
+        return isolation.annotate(result)
     if not force_slot and not target_spec:
-        return {
+        return isolation.annotate({
             'status': 'deferred', 'provider': source, 'model': model,
             'reason': ('No eligible provider slot currently has executable work. '
                        'Review stage, leases, source budgets, and capacity.'),
-        }
+        })
     if force_slot and not skipped and busy_workers:
         reason = f'All {busy_workers} {provider} workers are running right now.'
     elif force_slot and not target_spec:
@@ -2456,13 +2426,13 @@ def dispatch_next(
         reason = ('No registered slot passed historical health screening'
                   if not eligible else
                   'All checked slots are currently busy, blocked or have no executable work')
-    return {
+    return isolation.annotate({
         'status': 'deferred', 'provider': source, 'model': model,
         'forced': force_slot, 'slot_index': slot_index,
         'eligible_slots': len(eligible),
         'reason': reason,
         'details': list(dict.fromkeys(skipped))[:5],
-    }
+    })
 
 
 def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') -> dict[str, object]:
@@ -2478,6 +2448,7 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
         load_manifest_candidates,
     )
 
+    isolation.reset()
     if number <= 0:
         raise ValueError('Select a positive issue or PR number.')
     if model not in ('auto', 'opencode-go/hy4-flash-free'):
@@ -2493,15 +2464,19 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             row for row in workers
             if worker_sources().get(row['worker']) == 'opencode-free'
         ]
-    preferred_role = 'starter' if kind == 'issue' else (
-        'finisher' if action in {'review-findings', 'ci-repair'} else ''
-    )
-    from factory_work_policy import worker_delivery_role
+    from factory_work_policy import preferred_dispatch_role, worker_delivery_role
+
+    target_stage = None
+    if kind == 'pr' and action == 'advance':
+        target_stage = next(
+            (stage_of(labels_of(p)) for p in list_prs() if int(p['number']) == number), None,
+        )
+    preferred_role = preferred_dispatch_role(kind, action, target_stage)
 
     last_defer_reason: str | None = None
     for worker in sorted(
         {row['worker'] for row in workers},
-        key=lambda worker: (worker_delivery_role(worker) != preferred_role, int(worker)),
+        key=lambda worker: (bool(preferred_role) and worker_delivery_role(worker) != preferred_role, int(worker)),
     ):
         try:
             candidate = assign(worker, target=(kind, number), requested_action=action)
@@ -2515,13 +2490,23 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             ):
                 last_defer_reason = reason
                 break
-            raise
+            if isolation.classify(exc) is not None:
+                isolation.note_global(f'worker {worker}', exc)
+                raise
+            isolation.log(f'worker {worker}', exc)
+            last_defer_reason = f'{type(exc).__name__}: {exc}'
+            continue
+        except Exception as exc:
+            if isolation.classify(exc) is not None:
+                isolation.note_global(f'worker {worker}', exc)
+                raise
+            isolation.log(f'worker {worker}', exc)
+            last_defer_reason = f'{type(exc).__name__}: {exc}'
+            continue
         if candidate is None:
             continue
-        selected = (
-            'implement' if candidate.kind == 'issue'
-            else completion_action_for(candidate.stage, candidate.conflicted)
-        )
+        selected = 'implement' if candidate.kind == 'issue' else completion_action_for(
+            candidate.stage, candidate.conflicted)
         try:
             manual_assignment = assignment_context(candidate, worker)
         except AssignmentSkipped as exc:
@@ -2535,41 +2520,39 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             ]
             if model != 'auto':
                 dispatch_args += ['-f', f'model={model}']
-            run_gh(dispatch_args)
+            output = run_gh(dispatch_args)
         except RuntimeError:
             # A timed-out POST can already have queued the worker. Keep its lease
             # so another manual request cannot start duplicate work.
             factory_active_workers.forget(REPO)
             raise RuntimeError('Could not confirm worker dispatch. Check Actions before retrying.') from None
-        factory_active_workers.note_dispatched(REPO, worker)
-        return {
+        factory_active_workers.record_dispatch(REPO, worker, str(manual_assignment.get('claim_id') or ''), output, gh_json=lambda args: gh_json(args))
+        return isolation.annotate({
             'kind': candidate.kind,
             'number': candidate.number,
             'action': selected if action == 'advance' else action,
             'status': 'dispatched',
             'worker': worker,
             'model': model,
-        }
+        })
     if last_defer_reason is not None:
         print(f'[factory-controller] deferring {kind}:{number}: {last_defer_reason}', file=sys.stderr)
-        return {
+        return isolation.annotate({
             'kind': kind,
             'number': number,
             'action': action,
             'status': 'deferred',
             'reason': last_defer_reason,
-        }
-    print(
-        f'[factory-controller] deferring {kind}:{number}: no eligible action or available independent worker',
-        file=sys.stderr,
-    )
-    return {
+        })
+    print(f'[factory-controller] deferring {kind}:{number}: '
+          'no eligible action or available independent worker', file=sys.stderr)
+    return isolation.annotate({
         'kind': kind,
         'number': number,
         'action': action,
         'status': 'deferred',
         'reason': 'No eligible action or available independent worker. Check current stage, leases, and factory capacity.',
-    }
+    })
 
 
 def main() -> int:
@@ -2623,13 +2606,15 @@ def main() -> int:
     subparsers.add_parser('signal-roster')
     args = parser.parse_args()
     if args.command == 'snapshot':
-        print(json.dumps({'issues': list_issues(), 'prs': list_prs()}))
+        print(json.dumps(factory_gh_budget.inventory(list_issues, list_prs)))
         return 0
     if args.command == 'reconcile':
         released = reconcile_stale_leases()
         repaired = reconcile_contradictory_labels()
         try:
             links = factory_deps.reconcile(REPO, list_issues()) if ledger_enabled() else {}
+        except factory_gh_budget.GitHubBudgetRefused:
+            raise  # a budget refusal is the pass's state, never a dependency error
         except Exception as exc:
             links = {'error': type(exc).__name__}
         print(json.dumps({'released': released, 'contradictions_repaired': repaired, 'dependencies': links}))
@@ -2653,12 +2638,21 @@ def main() -> int:
             print(json.dumps({'kind': 'none', 'reason': 'worker_unavailable', 'detail': skip_reason}))
             return 0
         kinds = tuple(args.kinds) if args.kinds else None
-        candidate = assign_from_pool(args.worker, kinds=kinds, batch_reconciled=args.batch_reconciled)
+        isolation.reset()
+        try:
+            candidate = assign_from_pool(args.worker, kinds=kinds, batch_reconciled=args.batch_reconciled)
+        except Exception as exc:
+            if isolation.classify(exc) is not None:
+                isolation.note_global(f'worker {args.worker}', exc)
+                raise
+            isolation.log(f'worker {args.worker}', exc)
+            candidate = None
         if candidate is None:
-            print(json.dumps({'kind': 'none', 'reason': 'no_work', 'detail': trace.summary()}))
+            print(json.dumps(isolation.annotate({'kind': 'none', 'reason': 'no_work', 'detail': trace.summary()})))
             return 0
         try:
-            print(json.dumps(assignment_context(candidate, args.worker)))
+            from factory_model_boost import mark_assignment
+            print(json.dumps(mark_assignment(assignment_context(candidate, args.worker))))
         except AssignmentSkipped as exc:
             print(json.dumps({'kind': 'none', 'reason': 'invalid_assignment_scope', 'detail': str(exc)}))
         return 0
@@ -2700,4 +2694,4 @@ def main() -> int:
     return 1 if outcome.get('status') in ('failed', 'deferred', 'missing_claim', 'labels_pending') else 0
 
 if __name__ == "__main__":
-    raise SystemExit(factory_crash.run(main))
+    raise SystemExit(factory_crash.run(lambda: factory_gh_budget.degraded_cli(main, json_out=True)))

@@ -16,6 +16,7 @@ from typing import Any, Protocol
 from factory_acceptance_escalation import GATE_REJECTED, GATE_REJECTED_DEFINITION, MARKER_RE
 from factory_incident import linked_issue
 from factory_issue_intake_guard import NEEDS_SPLIT, NEEDS_SPLIT_DEFINITION, sliced_issue, split_reason
+from factory_issue_pr_guard import whole_issue_claims
 from factory_work_policy_candidates import issue_is_static_candidate
 
 PARKED = "factory:parked"
@@ -86,7 +87,8 @@ def duplicate_groups(pulls: Iterable[Mapping[str, Any]]) -> dict[int, list[int]]
         if issue is None:
             head = pr.get("head")
             branch = head.get("ref") if isinstance(head, Mapping) else pr.get("headRefName")
-            issue = sliced_issue({**pr, "headRefName": branch or ""})
+            shaped = {**pr, "headRefName": branch or ""}
+            issue = whole_issue_claims(shaped) or sliced_issue(shaped)
         if issue is not None:
             by_issue.setdefault(issue, []).append(number)
     return {issue: sorted(group) for issue, group in by_issue.items() if len(group) > 1}

@@ -21,23 +21,32 @@ class ManualModelUnavailable(ValueError):
     pass
 
 
-def runtime_prefix(source: str) -> str:
+def runtime_prefixes(source: str) -> tuple[str, ...]:
+    """Every exact-model prefix the adapter accepts for one factory source."""
     if source == 'opencode-free':
-        return 'opencode-go/'
+        from factory_opencode_go import PROVIDER, ZEN_PROVIDER
+        return (f'{PROVIDER}/', f'{ZEN_PROVIDER}/')
     if source == 'openrouter-free':
-        return 'openrouter/'
+        return ('openrouter/',)
     if source == 'kilo-auto':
-        return 'kilo/'
+        return ('kilo/',)
     if source in PROVIDERS:
-        return PROVIDERS[source].provider + '/'
+        return (PROVIDERS[source].provider + '/',)
     raise ManualModelUnavailable(f'Provider does not support exact-model selection: {source}')
+
+
+def runtime_prefix(source: str) -> str:
+    """The primary exact-model prefix for one factory source."""
+    return runtime_prefixes(source)[0]
 
 
 def validate_model_syntax(source: str, runtime_model: str) -> None:
     if not isinstance(runtime_model, str) or not re.fullmatch(r'[^\s\x00-\x1f]+/[^\s\x00-\x1f]+', runtime_model):
         raise ManualModelUnavailable('Invalid provider/model identifier')
-    prefix = runtime_prefix(source)
-    if not runtime_model.startswith(prefix) or runtime_model == prefix:
+    prefixes = runtime_prefixes(source)
+    if runtime_model in prefixes or not any(
+        runtime_model.startswith(prefix) for prefix in prefixes
+    ):
         raise ManualModelUnavailable(f'Model does not belong to provider {source}')
     if source == 'openrouter-free' and not runtime_model.endswith(':free'):
         raise ManualModelUnavailable('OpenRouter free lane requires a published :free model')
@@ -47,10 +56,14 @@ def select_exact(source: str, runtime_model: str, exclusions: dict[str, list[str
     validate_model_syntax(source, runtime_model)
     model = runtime_model.split('/', 1)[1]
     if source == 'opencode-free':
-        from factory_opencode_go import catalog, free_models
-        candidates = set(free_models(catalog()))
-        if model not in candidates:
-            raise ManualModelUnavailable('Exact model is not a current zero-price tool-capable Go model')
+        from factory_opencode_go import catalog, free_models_with_provider
+        provider = runtime_model.split('/', 1)[0]
+        payload = catalog()
+        one = {provider: payload.get(provider)}
+        if free_models_with_provider(one).get(model) != provider:
+            raise ManualModelUnavailable(
+                'Exact model is not a current zero-price tool-capable OpenCode route'
+            )
     elif source == 'kilo-auto':
         from factory_kilo_catalog import _selectors
         try:

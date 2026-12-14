@@ -29,6 +29,7 @@ jobs:
         github.event.action == 'reopened' ||
         github.event.action == 'ready_for_review' ||
         (github.event.action == 'labeled' && github.event.label.name == 'factory:review') ||
+        (github.event.action == 'labeled' && github.event.label.name == 'factory:unowned' && contains(github.event.pull_request.labels.*.name, 'factory:review')) ||
         (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'factory:review'))
       )
     runs-on: ubuntu-latest
@@ -68,6 +69,7 @@ jobs:
             and .head.repo.full_name != null
             and .user.login != "dependabot[bot]"
             and .user.login != "renovate[bot]"
+            and any(.labels[]?; .name == "factory:review")
           ' <<<"$pr" >/dev/null; then
             echo "PR #${PR_NUMBER} is no longer eligible; no dispatch"
             exit 0

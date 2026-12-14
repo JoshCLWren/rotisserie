@@ -11,6 +11,37 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste --version` prints the source revision the console was built from, its
+  branch, dirty state and build age; `baste doctor` adds an `install provenance`
+  row that warns when that revision is behind its source checkout's
+  `origin/main` or when the checkout was dirty at build. A console reinstalled
+  from a stale checkout no longer looks like a factory problem.
+- An editable `baste` install reports the live checkout instead of its frozen
+  build record: `--version` shows the current HEAD, branch and dirty state with
+  no misleading build age, and `doctor` compares that HEAD with `origin/main`.
+  Its hints tell editable users to pull (no reinstall) and wheel users to check
+  out main and reinstall.
+- `baste doctor --preflight` runs only the three fast trust checks an agent
+  needs before its first read: install provenance, the GitHub credential, and
+  store reachability. It makes one cheap authenticated GitHub call, never scans
+  or dispatches workflows, exits non-zero when the console cannot be trusted,
+  and warns without failing when no store is configured on this machine.
+- `baste cache-trim --config disk.toml [--apply]` trims shared `CARGO_TARGET_DIR`
+  caches by age (issue #502): `incremental/` and `examples/` go, `deps/` artifacts
+  idle for the `[disk]` `idle_hours` go, and a cache a running cargo or rustc uses,
+  or any path outside `target_roots`, is never touched.
+- `baste models` accepts both OpenCode Go and Zen exact-model routes for the
+  `opencode-free` source. Operators can boost, unboost, disable, list and pin a
+  Zen `opencode/<model>` pair without hand-editing `FACTORY_BOOSTED_MODELS`;
+  bare IDs still qualify to the primary Go route.
+
+- `baste scorecard [--since 24h|7d]` prints the factory's leading indicators in
+  one table: time to merge, oldest open PR and issue with their stage label,
+  re-merge rounds per PR, approvals invalidated by a no-op sync, collision
+  repair rounds, dispatcher crashes by fingerprint, and quota exhaustion
+  (unknown until the rate-limit lane instruments it). Every number names its
+  window and method; missing data is `unknown`, never zero. Reads are bounded
+  and shrink the sample rather than failing when quota is low.
 - `baste prs` explains the open factory pull-request backlog: each PR's next
   blocker from the factory labels, the newest acceptance-gate rejection at its
   current head, and the window's opened, merged and closed-without-merge counts.
@@ -29,6 +60,15 @@ such change must be called out here and in its release notes.
   REST preserves the whole requested list, but reads at most 20 individual
   PRs for mergeability. Missing or changed-head evidence stays unknown, and
   the console will not admit new work from an incomplete merge-state snapshot.
+- `baste run` no longer reports "GitHub says that does not exist" right after
+  "Request sent": a dispatch run GitHub just created can answer 404 for its jobs
+  for a few seconds, so the console reads them again before giving up.
+- `baste unstick` and model choice no longer stop with "No set-up, unpaused
+  model has a track record" when the login can read the published track record
+  but cannot list repository secrets. A provider whose model delivered pull
+  requests in the window stays a candidate, and the plan says setup was not
+  verified because the worker checks credentials at start. An empty secret list
+  still means the provider is not set up.
 
 - CI-repair sessions start with the failing required checks matched to
   the assigned commit, direct job links, and bounded available annotation

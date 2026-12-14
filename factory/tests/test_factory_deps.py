@@ -126,6 +126,23 @@ def test_reconcile_reports_a_body_cycle(store: Any) -> None:
     assert found["cycles"] == [[1, 2]]
 
 
+def test_reconcile_keeps_body_links_of_rows_without_a_hydrated_body(store: Any) -> None:
+    """A body-free inventory row is unknown, never "declares nothing": no data loss."""
+    _db, repo = store
+    deps.reconcile(repo, [issue(1, ""), issue(2, "Depends on #1")])
+    assert deps.blockers(repo, 2, open_numbers={1, 2}) == [1]
+
+    # The next pass only hydrated the rows it decided on; row 2 has no body key.
+    found = deps.reconcile(repo, [issue(1, ""), {"number": 2, "state": "OPEN"}])
+    assert (found["added"], found["removed"]) == (0, 0)
+    assert deps.blockers(repo, 2, open_numbers={1, 2}) == [1]
+
+    # Hydrating the same row again proves the declaration is genuinely gone.
+    removed = deps.reconcile(repo, [issue(1, ""), issue(2, "No longer blocked")])
+    assert (removed["added"], removed["removed"]) == (0, 1)
+    assert deps.blockers(repo, 2, open_numbers={1, 2}) == []
+
+
 def test_stored_holds_nothing_when_the_store_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
     monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)

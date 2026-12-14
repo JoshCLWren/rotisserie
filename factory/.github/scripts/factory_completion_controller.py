@@ -284,12 +284,10 @@ def worker_health_state(
     if normalized in {
         "success",
         "no_work", "no_capacity",
-        "healthy / productive",
-        "healthy / idle",
+        "healthy / productive", "healthy / idle",
         "work_failure",
         # Historical aliases.
-        "no_change",
-        "policy_blocked",
+        "no_change", "policy_blocked",
     }:
         return "healthy"
     if normalized in {
@@ -298,7 +296,7 @@ def worker_health_state(
         "model_policy_violation",
         "model missing",
     } or "model missing" in normalized:
-        return "unavailable"
+        return "unavailable" if now_epoch < updated + cooldown_seconds(outcome) else "degraded"
     cooldown = cooldown_seconds(outcome)
     if cooldown > 0 and now_epoch < updated + cooldown:
         return "cooling"
@@ -568,7 +566,7 @@ def candidate_is_batch_executable(
 def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]:
     """Signal dispatcher completion mode without directly assigning or launching entries.
 
-    Completion drain wakes dispatcher completion mode and does not directly
+    The entry completion signal wakes dispatcher roster mode and does not directly
     assign or launch Factory entries. Demand-driven completion allocation
     runs inside the dispatcher serialization boundary.
     """
@@ -625,7 +623,7 @@ def assign_completion_batch(*, now_epoch: int | None = None) -> dict[str, object
 
     Deprecated: use signal_completion_mode() instead. This method now
     delegates to signal_completion_mode() to satisfy the contract that
-    completion drain contains no direct assignment path.
+    the completion signal contains no direct assignment path.
     """
     return signal_completion_mode(now_epoch=now_epoch)
 

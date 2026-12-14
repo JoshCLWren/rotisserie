@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 
+from rotisserie.factory_console import provenance
 from rotisserie.factory_console.commands import (
     _shared,
     backoffs,
@@ -12,6 +13,7 @@ from rotisserie.factory_console.commands import (
     labels,
     recap,
     schema,
+    scorecard,
     self_review,
     store,
     turning,
@@ -50,6 +52,11 @@ def add_parser(
     )
     factory.add_argument(
         "--max-age", type=int, default=0, help="reads: reuse cached GitHub answers"
+    )
+    factory.add_argument(
+        "--version",
+        action=provenance.VersionAction,
+        help="print the console version and exit",
     )
     commands = factory.add_subparsers(dest="factory_command", metavar="COMMAND")
 
@@ -121,17 +128,6 @@ def add_parser(
         "--no-wait", action="store_true", help="do not wait for the claim to be released"
     )
     _common(cancel)
-
-    report = commands.add_parser("report", help="what happened since you last looked")
-    report.add_argument(
-        "--since", default="12h", help="how far back: 12h, 2d, or a date (default 12h)"
-    )
-    _common(report)
-
-    stats = commands.add_parser("stats", help="which providers and models actually deliver")
-    stats.add_argument("--window", choices=("24h", "7d"), default="7d")
-    stats.add_argument("--provider", help="only this provider")
-    _common(stats)
 
     settings = commands.add_parser("settings", help="view or change factory limits and priorities")
     settings.add_argument(
@@ -347,6 +343,18 @@ def add_parser(
     shut.add_argument("--yes", "-y", action="store_true", help="do not ask first")
     _common(shut)
 
+    ok = commands.add_parser(
+        "approve",
+        help="record an outside approval at a PR's current head",
+        description="Post the owner-account approval comment the merge gate accepts; the reviewer "
+        "model must differ from the head author (GitHub rejects a formal self-approval).",
+    )
+    ok.add_argument("what", help="pr:N")
+    ok.add_argument("--model", required=True, help="reviewer model id")
+    ok.add_argument("--note", default="", help="review note; the head SHA is added")
+    ok.add_argument("--dry-run", action="store_true", help="print without posting")
+    _common(ok)
+
     health = commands.add_parser(
         "doctor", help="is the factory itself healthy (stats, dashboard, scheduler, gates)"
     )
@@ -354,6 +362,9 @@ def add_parser(
         "--fix",
         action="store_true",
         help="make the safe repairs it finds (e.g. re-run the stats publisher when stale)",
+    )
+    health.add_argument(
+        "--preflight", action="store_true", help="the three fast trust checks for agents"
     )
     _common(health)
 
@@ -469,8 +480,7 @@ def add_parser(
         fleet.add_argument("change" if name == "providers" else "words", nargs="*", metavar=words)
         fleet.add_argument("--reason", default="", help="why it is turned off (shown in listings)")
         if name == "models":
-            fleet.add_argument("--billing", **_shared.BILLING_OPTION)
-            _shared.add_model_boost_arguments(fleet)
+            _shared.add_model_arguments(fleet)
         elif name == "providers":
             _shared.add_provider_audit_arguments(fleet)
         _common(fleet)
@@ -480,6 +490,7 @@ def add_parser(
     labels.add_parser(commands)
     crashes.add_parser(commands)
     recap.add_parser(commands)
+    scorecard.add_parser(commands)
     self_review.add_parser(commands)
     heal.add_parser(commands)
     store.add_parser(commands)

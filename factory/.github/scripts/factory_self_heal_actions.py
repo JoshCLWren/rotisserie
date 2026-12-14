@@ -280,7 +280,12 @@ def sync_conflicts(
 
     A PR GitHub still reports as conflicting needs code judgment: the attempt
     is recorded and the PR is left to merge-conflict work. Without the store
-    there is no once-per-head record, so nothing is attempted.
+    there is no once-per-head record, so nothing is attempted. The merge is
+    ``factory_branch_sync``'s one trusted path (``trusted_sync``: the same
+    lease choice and compare-and-swap as the dispatcher's queued pass), paid
+    from ``budget`` so the tick's syncs stay within one shared bound; a PR
+    this sweep synced has its queue label cleared so the queued pass that
+    follows in the same tick does not sync it again.
     """
     import factory_branch_sync as branch_sync
 
@@ -329,7 +334,7 @@ def sync_conflicts(
             base = pull.get("base")
             ref = str(base.get("ref") or "") if isinstance(base, Mapping) else ""
             view = branch_sync.PullView(
-                number, "open", head, frozenset(names), ref or "main", "clean"
+                number, "open", head, frozenset(names), ref or "main", state
             )
             outcome = (sync or _sync)(branch_sync, github.repo, view)
             if outcome.status != branch_sync.SYNCED:
@@ -350,26 +355,20 @@ def sync_conflicts(
                     text=text,
                 )
             )
+            if branch_sync.QUEUE_LABEL in names:
+                _dequeue(github, number, branch_sync.QUEUE_LABEL)
     return done
 
 
-def _sync(branch_sync: Any, repo: str, view: Any) -> Any:
-    hub = branch_sync.GhHub(repo)
-    holder = f"self-heal-{os.environ.get('GITHUB_RUN_ID', 'local')}"
-    leases = (
-        branch_sync.NeonLeases(repo, holder)
-        if os.environ.get("FACTORY_STATE_DSN_FILE")
-        else branch_sync.LabelLeases(hub, {view.number: view})
-    )
-    request = branch_sync.Request(view.number, view.head)
-    reader = os.environ.get("GH_TOKEN")
-    writer = os.environ.get("FACTORY_SYNC_GH_TOKEN")
-    if writer:
-        os.environ["GH_TOKEN"] = writer
+def _dequeue(github: heal.GitHub, number: int, label: str) -> None:
+    """Clear a queued sync this sweep just performed, so the queued pass cannot redo it."""
     try:
-        return branch_sync.sync_pull(hub, leases, request, snapshot={view.number: view})
-    finally:
-        if reader is None:
-            os.environ.pop("GH_TOKEN", None)
-        else:
-            os.environ["GH_TOKEN"] = reader
+        github.api(f"issues/{number}/labels/{label}", "--method", "DELETE")
+    except Exception:  # noqa: BLE001 - the queued pass re-checks the head and stays idempotent
+        pass
+
+
+def _sync(branch_sync: Any, repo: str, view: Any) -> Any:
+    """The one trusted sync path: ``factory_branch_sync.trusted_sync`` (leases + CAS)."""
+    holder = f"self-heal-{os.environ.get('GITHUB_RUN_ID', 'local')}"
+    return branch_sync.trusted_sync(repo, view, holder=holder)

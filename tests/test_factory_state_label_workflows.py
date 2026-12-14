@@ -53,6 +53,10 @@ def test_the_pr_review_wakeup_and_label_claim_wake_only_on_their_own_label() -> 
     assert "github.event.action == 'labeled' && github.event.label.name == 'factory:review'" in (
         review
     )
+    assert (
+        "github.event.action == 'labeled' && github.event.label.name == 'factory:unowned' "
+        "&& contains(github.event.pull_request.labels.*.name, 'factory:review')"
+    ) in review
     claim = (WORKFLOWS / "rotisserie-label-claim.yml").read_text()
     assert "github.event.label.name == 'factory:claimed')" in claim
 

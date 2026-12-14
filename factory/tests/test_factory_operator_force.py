@@ -205,7 +205,9 @@ def test_worker_accepts_a_forced_pull_request_that_is_not_normally_executable(mo
     monkeypatch.setattr(controller, 'gh_json', lambda argv: [[{'body': marker}]])
     monkeypatch.setattr(controller, 'comment_is_trusted', lambda _c: True)
     assert controller.validate_assignment('9', json.dumps(context)) == context
-    # Without operator provenance the ordinary rule still applies.
+    # Without operator provenance the ordinary rule still applies: a clean skip.
     monkeypatch.setattr(controller, 'gh_json', lambda argv: [[{'body': marker.replace('source=operator:', '')}]])
-    with pytest.raises(ValueError, match='waiting or no longer executable'):
-        controller.validate_assignment('9', json.dumps(context))
+    skipped = controller.validate_assignment('9', json.dumps(context))
+    assert skipped['kind'] == 'none'
+    assert skipped['reason'] == 'assignment_not_executable'
+    assert 'waiting or no longer executable' in str(skipped['detail'])

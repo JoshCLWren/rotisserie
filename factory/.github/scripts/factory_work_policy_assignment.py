@@ -55,8 +55,39 @@ def candidate_is_independent_for_worker(candidate: Candidate, worker: str) -> bo
 
 
 def worker_delivery_role(worker: str) -> str:
-    """No provider/model pins dictate intake or completion preferences."""
-    del worker
+    """Return ``'reviewer'`` only for workers of review-preferred sources.
+
+    The marker is declarative per-source config (provider registry /
+    native-source list), never a model pin. It only reorders targeted
+    review dispatch: candidate independence filtering stays authoritative,
+    and the starter/finisher ordering branches below are untouched, so
+    non-review ordering is unchanged.
+    """
+    try:
+        from factory_worker_slots import all_identities, source_review_preferred
+
+        source = all_identities().get(worker)
+    except (ImportError, ValueError):
+        return ''
+    if source is not None and source_review_preferred(source):
+        return 'reviewer'
+    return ''
+
+
+def preferred_dispatch_role(kind: str, action: str, stage: str | None) -> str:
+    """Delivery role targeted dispatch tries first for this target.
+
+    Review-stage targets (explicit ``review`` action, or an ``advance``
+    PR whose current stage is ``factory:review``) prefer ``'reviewer'``
+    workers; every other target keeps the established starter/finisher
+    mapping, which no current source marker satisfies.
+    """
+    if kind == 'issue':
+        return 'starter'
+    if action == 'review' or stage == 'factory:review':
+        return 'reviewer'
+    if action in {'review-findings', 'ci-repair'}:
+        return 'finisher'
     return ''
 
 

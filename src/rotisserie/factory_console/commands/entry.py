@@ -14,9 +14,11 @@ from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import EXIT_INTERRUPTED, EXIT_OK, EXIT_USAGE
 from rotisserie.factory_console.commands.agents import cmd_external, cmd_wait_for_work
 from rotisserie.factory_console.commands.alerts import cmd_alerts
+from rotisserie.factory_console.commands.approval import cmd_approve
 from rotisserie.factory_console.commands.assign import cmd_assign, cmd_assigned
 from rotisserie.factory_console.commands.attempts import cmd_attempts, cmd_splits
 from rotisserie.factory_console.commands.backoffs import cmd_backoffs
+from rotisserie.factory_console.commands.cache_trim import cmd_cache_trim
 from rotisserie.factory_console.commands.claims import (
     cmd_claim,
     cmd_finish,
@@ -58,6 +60,7 @@ from rotisserie.factory_console.commands.recap import cmd_recap
 from rotisserie.factory_console.commands.report import cmd_report, cmd_stats
 from rotisserie.factory_console.commands.run import cmd_run
 from rotisserie.factory_console.commands.schema import cmd_schema
+from rotisserie.factory_console.commands.scorecard import cmd_scorecard
 from rotisserie.factory_console.commands.self_review import cmd_allow_self_review
 from rotisserie.factory_console.commands.settings import cmd_prioritize, cmd_settings
 from rotisserie.factory_console.commands.status import cmd_cancel, cmd_status
@@ -178,6 +181,7 @@ def _help_text() -> str:
             "  baste turning       is work moving: Turning, Slowing or Burning (--follow alerts)",
             "  baste recap         morning summary: the answer first, plain words",
             "  baste report        what merged, failed and is stuck",
+            "  baste scorecard     collisions and stalls as leading indicators (--since 24h|7d)",
             "  baste failures      failed worker runs by job and step",
             "  baste stats         reliable providers and models",
             "  baste settings      limits, worker counts, priorities",
@@ -206,6 +210,7 @@ def _help_text() -> str:
             "  baste backoffs      what keeps each provider waiting, and until when",
             "  baste health reset MODEL --via github  clear one model's health and backoffs",
             "  baste db-usage      Turso rows, storage and quota this month",
+            "  baste cache-trim    trim shared cargo target caches by age (--apply deletes)",
             "  baste labels [N]    what each factory label means; --audit runs the label doctor",
             "  baste store selftest  test the factory store; store export backs it up",
             "  baste schema        store tables, indexes and the last schema upgrade",
@@ -268,6 +273,7 @@ HANDLERS = {
     "unstick": cmd_unstick,
     "outcomes": cmd_outcomes,
     "close": cmd_close,
+    "approve": cmd_approve,
     "checks": cmd_checks,
     "review": cmd_review,
     "allow-self-review": cmd_allow_self_review,
@@ -294,9 +300,11 @@ HANDLERS = {
     "incident": cmd_incident,
     "backoffs": cmd_backoffs,
     "db-usage": cmd_db_usage,
+    "cache-trim": cmd_cache_trim,
     "crashes": cmd_crashes,
     "schema": cmd_schema,
     "recap": cmd_recap,
+    "scorecard": cmd_scorecard,
     "heal": cmd_heal,
     "alerts": cmd_alerts,
     "attempts": cmd_attempts,

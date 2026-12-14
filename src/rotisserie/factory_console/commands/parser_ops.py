@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands import alerts, attempts, health_reset, prs
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands import alerts, attempts, cache_trim, health_reset, prs
+from rotisserie.factory_console.commands.parser_insight import _common, _via
 from rotisserie.factory_console.service import assign_task, pause
 
 ASSIGN_HELP = (
@@ -78,7 +78,20 @@ def add_operator_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     result.add_argument("--interval", type=int, default=30, help="seconds between checks (30)")
     result.add_argument("--timeout", type=int, default=3600, help="give up after (3600; 0 never)")
     _common(result)
+    report = commands.add_parser("report", help="what happened since you last looked")
+    report.add_argument(
+        "--since", default="12h", help="how far back: 12h, 2d, or a date (default 12h)"
+    )
+    _common(report)
+
+    stats = commands.add_parser("stats", help="which providers and models actually deliver")
+    stats.add_argument("--window", choices=("24h", "7d"), default="7d")
+    stats.add_argument("--provider", help="only this provider")
+    _via(stats)
+    _common(stats)
+
     health_reset.add_parser(commands)
     attempts.add_parser(commands)
     alerts.add_parser(commands)
     prs.add_parser(commands)
+    cache_trim.add_parser(commands)

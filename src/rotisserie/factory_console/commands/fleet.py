@@ -4,15 +4,23 @@ import argparse
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from rotisserie.factory_console import runtime
+from rotisserie.factory_console.commands import availability
 from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, discover_models
 from rotisserie.factory_console.commands.report import _count, _load_stats, _provider_rows, _window
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import Obj, items, string
-from rotisserie.factory_console.service import billing, fleet, model_exclusions, providers
+from rotisserie.factory_console.service import (
+    billing,
+    fleet,
+    model_availability,
+    model_exclusions,
+    providers,
+)
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
-from rotisserie.factory_console.ui import local_time
+from rotisserie.factory_console.ui import duration, local_time
 from rotisserie.factory_console.work import current_work
 
 AUDIT_MIN_RUNS = 10
@@ -111,6 +119,7 @@ def cmd_providers(context: Context, arguments: argparse.Namespace) -> Outcome:
                 "disabled_reason": off.reason if off else None,
                 "working_now": working.get(provider.name, 0),
                 "model_prefix": provider.model_prefix or None,
+                "model_prefixes": list(provider.prefixes) or None,
             }
         )
     for name, title in sorted(fleet.extra_lanes().items()):
@@ -125,6 +134,7 @@ def cmd_providers(context: Context, arguments: argparse.Namespace) -> Outcome:
                 "disabled_reason": off.reason if off else None,
                 "working_now": None,
                 "model_prefix": None,
+                "model_prefixes": None,
             }
         )
     console.heading("Providers")
@@ -255,7 +265,11 @@ def _audit(context: Context, arguments: argparse.Namespace, words: list[str]) ->
 
 
 def cmd_models(context: Context, arguments: argparse.Namespace) -> Outcome:
-    usage = "baste models PROVIDER, disable|enable|boost|unboost PROVIDER MODEL"
+    usage = "baste models PROVIDER, availability [PROVIDER/MODEL...], disable|enable|boost|unboost"
+    if arguments.words[:1] == ["availability"]:
+        return availability.cmd_availability(
+            context, arguments.words[1:], getattr(arguments, "via", "direct")
+        )
     if arguments.words[:1] == ["boost"]:
         return _boost_model(context, arguments)
     if arguments.words[:1] == ["unboost"]:
@@ -305,10 +319,14 @@ def _boost_model(context: Context, arguments: argparse.Namespace) -> Outcome:
     except fleet.SwitchError as exc:
         raise UsageError(str(exc)) from None
     context.console.ok(
-        f"Boosted {change.model} on {fleet.display_name(change.provider)}",
+        f"Saved boost for {change.model} on {fleet.display_name(change.provider)}",
         _until_word(change.until) + (f": {change.reason}" if change.reason else ""),
     )
-    context.console.note("The next assignment tries it first; one worker per model still holds.")
+    context.console.note(
+        "A redline attempt requires this exact free route and available reservation capacity."
+        if change.until and change.until > int(context.clock.now().timestamp())
+        else "Not redlining: set --until to a future expiry for this pair."
+    )
     return Outcome(Result.COMPLETED, EXIT_OK, change.to_dict())
 
 
@@ -327,6 +345,22 @@ def _unboost_model(context: Context, arguments: argparse.Namespace) -> Outcome:
     return Outcome(Result.COMPLETED, EXIT_OK, change.to_dict())
 
 
+def _qualify(provider: runtime.Provider, model: str) -> str:
+    """The full provider-qualified model ID for a recorded model."""
+    prefixes = provider.prefixes
+    if not prefixes or any(model.startswith(prefix) for prefix in prefixes):
+        return model
+    return prefixes[0] + model
+
+
+def _bare(provider: runtime.Provider, model: str) -> str:
+    """Strip whichever exact-model prefix the provider uses."""
+    for prefix in provider.prefixes:
+        if model.startswith(prefix):
+            return model[len(prefix) :]
+    return model
+
+
 def _list_models(context: Context, provider_name: str) -> Outcome:
     console = context.console
     provider = runtime.resolve_provider(provider_name)
@@ -337,12 +371,9 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
             if string(entry, "source") == provider.source:
                 counts = _window(entry, "7d")
                 model = string(entry, "model")
-                full = (
-                    model
-                    if model.startswith(provider.model_prefix)
-                    else provider.model_prefix + model
+                record[_qualify(provider, model)] = (
+                    f"{_count(counts, 'delivered')} PRs / {_count(counts, 'runs')} runs"
                 )
-                record[full] = f"{_count(counts, 'delivered')} PRs / {_count(counts, 'runs')} runs"
     models = discover_models(provider)
     known = {model for model, _ in models}
     rows = [[model, record.get(model, ""), origin] for model, origin in models]
@@ -359,11 +390,36 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
         if source == provider.source and model not in listed
     ]
     rows.sort(key=lambda row: (row[1] == "", row[0]))
-    shown = [[*row, _reason(switched.model_off(provider.source, row[0])) or "on"] for row in rows]
+    now = context.clock.now()
+    availability = model_availability.read(stats, now) if stats is not None else None
+
+    def boundary(model: str) -> dict[str, Any]:
+        return availability.find(provider, model) if availability else {}
+
+    def available(model: str) -> str:
+        found = boundary(model)
+        try:
+            until = datetime.fromisoformat(str(found.get("available_after")))
+        except TypeError, ValueError:
+            return str(found.get("status") or "") if found else ""
+        if until <= now:
+            return "now"
+        return f"in {duration((until - now).total_seconds())} ({local_time(until)})"
+
+    shown = [
+        [
+            row[0],
+            row[1],
+            row[2],
+            available(row[0]),
+            _reason(switched.model_off(provider.source, row[0])) or "on",
+        ]
+        for row in rows
+    ]
     excluded = model_exclusions.read(stats, context.clock.now()) if stats is not None else None
 
     def refused(model: str) -> str | None:
-        recorded = model.removeprefix(provider.model_prefix)
+        recorded = _bare(provider, model)
         return excluded.reason(provider, recorded, model) if excluded else None
 
     console.heading(f"{provider.name} models")
@@ -374,12 +430,17 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
         console.line("This provider picks its model automatically; use 'auto'.")
     elif not rows:
         console.line("No models discovered. You can still pass an exact model ID.")
-    console.table(["Model", "Last 7 days", "Source", "Switch"], shown)
+    console.table(["Model", "Last 7 days", "Source", "Available", "Switch"], shown)
     console.line()
     for (source, model), item in sorted(boosted.items()):
         if source == provider.source:
             context_note = f" ({item.reason})" if item.reason else ""
-            console.note(f"Boosted: {model} {_until_word(item.until)}{context_note}")
+            label = (
+                "Redline requested"
+                if item.until and item.until > int(context.clock.now().timestamp())
+                else "Not redlining"
+            )
+            console.note(f"{label}: {model} {_until_word(item.until)}{context_note}")
     console.note(
         "A listed model is not proof it will run: "
         "the worker checks price and access when it starts."
@@ -403,6 +464,9 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
                     "disabled": switched.model_off(provider.source, r[0]) is not None,
                     "disabled_reason": _off_reason(switched.model_off(provider.source, r[0])),
                     "excluded": refused(r[0]),
+                    "available_after": boundary(r[0]).get("available_after"),
+                    "availability_status": boundary(r[0]).get("status"),
+                    "availability_basis": boundary(r[0]).get("basis"),
                     "boosted_until": (
                         item.until
                         if (item := boosted.get((provider.source, r[0]))) is not None

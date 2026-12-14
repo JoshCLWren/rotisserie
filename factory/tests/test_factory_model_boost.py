@@ -84,7 +84,7 @@ def _catalog(*models: str) -> dict:
     return {"data": [{"id": model, "supported_parameters": ["tools"]} for model in models]}
 
 
-def test_a_boosted_pair_overrides_its_cooldown_and_is_chosen(
+def test_ordinary_unmarked_selection_never_overrides_cooldown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from factory_model_failover import select_next
@@ -97,19 +97,15 @@ def test_a_boosted_pair_overrides_its_cooldown_and_is_chosen(
     selected = select_next(
         "nvidia", "567", set(), {"nvidia": [candidates[2]]}, catalog_json=_catalog(*candidates)
     )
-    assert selected["model"] == candidates[2]
+    assert selected["model"] != candidates[2]
 
 
-def test_a_boost_puts_its_source_first_in_the_offer() -> None:
-    """The assignment switches to the eager model's source; the model does not."""
-    from factory_worker_slots import offer, resolve
+def test_unadmitted_boost_does_not_reorder_the_raw_source_offer() -> None:
+    from factory_worker_slots import offer
 
-    env = {
-        "FACTORY_SLOTS_PER_PROVIDER": "2",
-        boost.BOOSTS_VAR: json.dumps([{"source": "nvidia", "model": "sample/alpha"}]),
-    }
-    first = resolve(offer(0, env)[0], env)
-    assert first.source == "nvidia"
+    env = {"FACTORY_SLOTS_PER_PROVIDER": "2"}
+    raw = json.dumps([{"source": "opencode-free", "model": "subq", "until": 2_100_000_000}])
+    assert offer(0, env) == offer(0, {**env, boost.BOOSTS_VAR: raw})
 
 
 def _go(*models: str) -> dict:
@@ -187,8 +183,8 @@ def test_active_matches_the_shown_and_bare_model_id() -> None:
 
 
 
-def test_jev_chooses_only_among_a_boosted_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A boost is a directive: Jev sees it and chooses only among its workers."""
+def test_jev_chooses_only_an_exact_target_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A boost is a directive: Jev sees it and chooses only among exact slots."""
     import factory_jev_shadow as shadow
     from factory_worker_slots import worker_id
 
@@ -196,8 +192,9 @@ def test_jev_chooses_only_among_a_boosted_source(monkeypatch: pytest.MonkeyPatch
     opencode = worker_id("opencode-free", 0)
     monkeypatch.setenv(
         boost.BOOSTS_VAR,
-        json.dumps([{"source": "opencode-free", "model": "subq-savant-1.4-free"}]),
+        json.dumps([{"source": "opencode-free", "model": "opencode-go/subq-savant-1.4-free", "until": 2_100_000_000}]),
     )
+    sibling = worker_id("opencode-free", 2)
     seen: dict[str, object] = {}
 
     def choose(payload: dict, _key: str) -> dict:
@@ -217,10 +214,11 @@ def test_jev_chooses_only_among_a_boosted_source(monkeypatch: pytest.MonkeyPatch
         }
 
     ordered, report = shadow.choose_worker_order(
-        [nvidia, opencode], {"workers": []}, "key", client=choose
+        [sibling, nvidia, opencode], {"workers": []}, "key", client=choose
     )
     assert report["status"] == "chosen"
     assert ordered[0] == opencode
     assert seen["criteria"] == {opencode}
     assert seen["evidence"][nvidia]["boosted"] is False
-    assert seen["evidence"][opencode]["boosted"] is True
+    assert seen["evidence"][sibling]["boosted"] is False
+    assert seen["evidence"][opencode]["redline_model"] == "opencode-go/subq-savant-1.4-free"

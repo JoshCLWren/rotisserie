@@ -28,6 +28,14 @@ from factory_provider_registry import PROVIDERS
 # endpoints. They are not model identifiers or a list of permitted models.
 # ``omniroute-free`` is offered only while its explicit enable gate is on.
 NATIVE_SOURCES = ("opencode-free", "openrouter-free", "kilo-auto", "omniroute-free")
+# Declarative per-source delivery markers, next to the source list above.
+# A review-preferred source has proven semantic-review delivery and its
+# workers are tried first for review-stage targeted dispatch (ordering only;
+# the independence filter in candidate selection stays authoritative).
+# ``opencode-free`` is the privileged OpenCode Go/Zen lane: the factory's
+# operator-pinned manual model (``opencode-go/hy4-flash-free``) and first
+# catalog preference both draw from it (factory_opencode_go.py).
+REVIEW_PREFERRED_SOURCES = frozenset({"opencode-free"})
 IDENTITY_NAMESPACE = 1_000_000_000_000
 IDENTITY_MULTIPLIER = 100
 MAX_SLOTS_PER_SOURCE = 99
@@ -48,6 +56,19 @@ class WorkerSlot:
             "scheduler": self.scheduler,
             "display_name": f"{self.source} catalog slot {self.index + 1}",
         }
+
+
+def source_review_preferred(source: str) -> bool:
+    """Whether a source is marked proven for semantic-review delivery.
+
+    Union of both carriers: a registry ``review_preferred`` marker or
+    membership in ``REVIEW_PREFERRED_SOURCES`` counts; neither carrier
+    silently overrides the other.
+    """
+    spec = PROVIDERS.get(source)
+    if spec is not None and spec.review_preferred:
+        return True
+    return source in REVIEW_PREFERRED_SOURCES
 
 
 def sources() -> tuple[str, ...]:
@@ -151,32 +172,25 @@ def resolve(worker: str, env: Mapping[str, str] | None = None) -> WorkerSlot:
     raise ValueError("unknown or inactive worker slot")
 
 
-def offer(tick: int, env: Mapping[str, str] | None = None) -> list[str]:
+def offer(tick: int, env: Mapping[str, str] | None = None, limit: int = 0) -> list[str]:
     """Rotate by source, then slot; capability and health filters run afterward.
 
-    An active operator boost puts its source first, so the assignment itself
-    switches to the source of the eager model. Model selection still happens
-    inside the assigned source.
+    Redline priority is applied after hard admission and ordinary ranking. A
+    positive ``limit`` bounds the candidate window *before* the store-backed
+    filters: at 99 slots per source a full offer is thousands of workers, and
+    eligibility reads one model-health row set per distinct pair. Rotation still
+    advances the offset each tick, so every slot is offered over time.
     """
     count = slot_count(env)
     source_names = list(offered_sources(env))
     rotated = source_names[tick % len(source_names):] + source_names[:tick % len(source_names)]
-    try:
-        from factory_model_boost import active as active_boosts
-
-        boosted = {source for (source, _model) in active_boosts(env=env)}
-    except ImportError:  # trusted staged copies may carry only this module
-        boosted = set()
-    if boosted:
-        rotated = [source for source in rotated if source in boosted] + [
-            source for source in rotated if source not in boosted
-        ]
     offset = (tick // len(source_names)) % count
-    return [
+    values = [
         worker_id(source, (offset + index) % count)
         for index in range(count)
         for source in rotated
     ]
+    return values[:limit] if limit > 0 else values
 
 
 def main() -> int:
@@ -184,6 +198,7 @@ def main() -> int:
     parser.add_argument("command", choices=("list", "resolve", "offer", "sources"))
     parser.add_argument("--worker")
     parser.add_argument("--tick", type=int, default=0)
+    parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
     try:
         if args.command == "sources":
@@ -195,7 +210,7 @@ def main() -> int:
                 parser.error("--resolve requires --worker")
             value = resolve(args.worker).as_record()
         else:
-            value = offer(args.tick)
+            value = offer(args.tick, limit=args.limit)
     except ValueError as exc:
         parser.error(str(exc))
     print(json.dumps(value, separators=(",", ":"), sort_keys=True))

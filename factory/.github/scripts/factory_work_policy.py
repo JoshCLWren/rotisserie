@@ -13,6 +13,7 @@ from factory_work_policy_assignment import (
     candidate_is_independent_for_worker,
     order_candidates_for_worker,
     plan_distinct_assignments,
+    preferred_dispatch_role,
     review_capacity_worker,
     review_share_for_backlog,
     worker_delivery_role,

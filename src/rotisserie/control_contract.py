@@ -34,6 +34,7 @@ READ_ONLY = frozenset(
     (
         "status",
         "recap",
+        "scorecard",
         "turning",
         "heal",
         "alerts",
@@ -98,6 +99,7 @@ WRITE_OPERATIONS = frozenset(
         "labels",
         "estimate_neon",
         "close",
+        "approve",
         "backoffs_reset",
         "allow_self_review",
         "store_selftest",
@@ -124,6 +126,7 @@ _READ_PARAMETERS = {
     "report": {"since"},
     "prs": {"since"},
     "recap": {"since"},
+    "scorecard": {"since"},
     "heal": {"since"},
     "attempts": {"since"},
     "splits": {"since"},
@@ -208,13 +211,24 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
         if mode not in ("selftest", "export", "migrate"):
             raise InvalidRequest("Invalid store mode")
         args.extend((mode, "--run", _match(_string(query, "run", required=True), RUN_ID, "run")))
-    elif name in ("report", "failures", "recap", "heal", "crashes", "attempts", "splits", "prs"):
+    elif name in (
+        "report",
+        "failures",
+        "recap",
+        "heal",
+        "crashes",
+        "attempts",
+        "splits",
+        "prs",
+        "scorecard",
+    ):
         defaults = {
             "failures": "10h",
             "heal": "24h",
             "crashes": "6h",
             "attempts": "24h",
             "prs": "24h",
+            "scorecard": "24h",
         }
         default = {**defaults, "splits": "3d"}.get(name, "12h")
         since = _string(query, "since") or default
@@ -320,6 +334,18 @@ def _close(data: Mapping[str, Any]) -> list[str]:
     return args
 
 
+def _approve(data: Mapping[str, Any]) -> list[str]:
+    target = _match(_string(data, "target", required=True), PR, "target")
+    model = _match(_string(data, "model", required=True), MODEL, "model")
+    note = _string(data, "note") or ""
+    if len(note) > MAX_BODY:
+        raise InvalidRequest("Approval note is too long")
+    args = ["approve", target, f"--model={model}"]
+    if note.strip():
+        args.append(f"--note={note.strip()}")
+    return args
+
+
 def _assign(data: Mapping[str, Any]) -> list[str]:
     target = _match(_string(data, "target", required=True), TARGET, "target")
     agent = _match(_string(data, "agent", required=True), AGENT, "agent")
@@ -381,6 +407,8 @@ def write_command(data: Mapping[str, Any]) -> list[str]:
         return [name, _match(_string(data, "target", required=True), TARGET, "target"), "--no-wait"]
     if name == "close":
         return _close(data)
+    if name == "approve":
+        return _approve(data)
     if name == "schema_apply":
         return ["schema", "--apply", "--via", "github"]
     if name == "backoffs_reset":

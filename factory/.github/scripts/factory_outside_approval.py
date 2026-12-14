@@ -8,12 +8,15 @@ factory_outside_verdict.py. That approval makes the PR ``factory:ready``, and
 the ready drain merges it after its usual exact-head gates. Safeguards: the
 approval is on the current head, the approver's model authored no commit on
 the PR and is not the recorded head author, and no change request from anyone
-stands on the same head. The acceptance gate stays with factory reviewers.
+stands on the same head. A head change (a rebase, a base retarget) does not void
+an approval whose comment carries ``Patch-Id`` and ``Patch-Digest`` lines equal to
+those of the PR's own diff now; any other difference needs a new approval. The acceptance gate stays with factory reviewers.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -28,9 +31,12 @@ import factory_review_exclusion as exclusion
 import factory_review_policy as policy
 
 Fetch = Callable[[str], object]
+Diff = Callable[[int], str]
 ORIGIN = "outside-approval"
 MODEL_VALUE = re.compile(r"(?m)^Model:[ \t]*(?P<value>\S.*?)[ \t]*$")
 LEGACY_REPAIR = re.compile(r"-factory-review-v\d+:(?P<head>[0-9a-f]{40}):changes-required -->")
+PATCH_ID = re.compile(r"(?m)^Patch-Id:[ \t]*(?P<value>[0-9a-f]{40})[ \t]*$")
+PATCH_DIGEST = re.compile(r"(?m)^Patch-Digest:[ \t]*(?P<value>[0-9a-f]{64})[ \t]*$")
 UNTRUSTED_REVIEWERS = frozenset({"coderabbitai", "coderabbitai[bot]"})
 HELD = frozenset(
     {
@@ -52,9 +58,48 @@ class Approval:
     model: str = ""
     url: str = ""
     login: str = ""
+    carried_patch_id: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+def patch_identity(diff: str) -> tuple[str, str] | None:
+    """The identity of a PR's own patch: ``git patch-id --stable`` plus a whitespace-exact digest.
+
+    The patch-id ignores line numbers, context and whitespace, so it survives a rebase.
+    The digest covers every added and removed line byte for byte (and the file headers),
+    so an indentation-only edit, which patch-id cannot see, still changes the identity.
+    ``None`` when either cannot be computed: the caller then carries nothing.
+    """
+    if not diff.strip():
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "patch-id", "--stable"], input=diff, text=True, capture_output=True, check=True
+        )
+    except OSError, subprocess.CalledProcessError:
+        return None
+    fields = proc.stdout.split()
+    if not fields or not re.fullmatch(r"[0-9a-f]{40}", fields[0]):
+        return None
+    changed = "\n".join(
+        line
+        for line in diff.split("\n")
+        if line and line[0] != " " and not line.startswith(("@@", "index "))
+    )
+    return fields[0], hashlib.sha256(changed.encode()).hexdigest()
+
+
+def patch_lines(identity: tuple[str, str]) -> str:
+    """The two body lines that bind an approval to a patch."""
+    return f"Patch-Id: {identity[0]}\nPatch-Digest: {identity[1]}"
+
+
+def patch_of(body: str) -> tuple[str, str] | None:
+    unfenced = "\n".join(line for line, fenced in verdicts.lines(body) if not fenced)
+    ids, digests = PATCH_ID.findall(unfenced), PATCH_DIGEST.findall(unfenced)
+    return (ids[-1], digests[-1]) if ids and digests else None
 
 
 def _rows(value: object) -> list[dict[str, Any]]:
@@ -115,10 +160,16 @@ def latest_approval(
     *,
     head: str,
     owner: str,
+    carry: tuple[str, str] | None = None,
 ) -> Mapping[str, Any] | None:
+    """The newest owner approval on ``head``, or (with ``carry``) on any head of the same patch."""
     rows: list[tuple[str, Mapping[str, Any]]] = []
     for review in reviews:
-        if review.get("commit_id") != head or not verdicts.owner_authored(review, owner):
+        if not verdicts.owner_authored(review, owner):
+            continue
+        if carry is None and review.get("commit_id") != head:
+            continue
+        if carry is not None and patch_of(str(review.get("body") or "")) != carry:
             continue
         body = str(review.get("body") or "")
         formal = str(review.get("state") or "").upper() == "APPROVED" and approver_model(body)
@@ -128,7 +179,7 @@ def latest_approval(
         body = str(comment.get("body") or "")
         if (
             verdicts.owner_authored(comment, owner)
-            and verdicts.names_head(body, head)
+            and (patch_of(body) == carry if carry is not None else verdicts.names_head(body, head))
             and verdicts.verdict_of(body) == "approve"
         ):
             rows.append((str(comment.get("created_at") or ""), comment))
@@ -138,6 +189,44 @@ def latest_approval(
         if f"{policy.MARKER_PREFIX}-factory-" not in str(row.get("body") or "")
     ]
     return max(rows, key=lambda pair: pair[0])[1] if rows else None
+
+
+def _stamp(row: Mapping[str, Any]) -> str:
+    return str(row.get("submitted_at") or row.get("created_at") or "")
+
+
+def carried_approval(
+    reviews: list[dict[str, Any]],
+    comments: list[Mapping[str, Any]],
+    *,
+    owner: str,
+    current: tuple[str, str],
+) -> Mapping[str, Any] | None:
+    """An owner approval of this same patch on an earlier head, unless a later change request exists."""
+    found = latest_approval(reviews, comments, head="", owner=owner, carry=current)
+    if found is None:
+        return None
+    approved_at = _stamp(found)
+    for review in reviews:
+        login = str((review.get("user") or {}).get("login") or "")
+        body = str(review.get("body") or "")
+        if login in UNTRUSTED_REVIEWERS or _stamp(review) <= approved_at:
+            continue
+        if str(review.get("state") or "").upper() == "CHANGES_REQUESTED" or (
+            verdicts.owner_authored(review, owner)
+            and verdicts.verdict_of(body) == "changes-requested"
+        ):
+            return None
+    for comment in comments:
+        body = str(comment.get("body") or "")
+        if (
+            _stamp(comment) > approved_at
+            and verdicts.owner_authored(comment, owner)
+            and f"{policy.MARKER_PREFIX}-factory-" not in body
+            and verdicts.verdict_of(body) == "changes-requested"
+        ):
+            return None
+    return found
 
 
 def change_request(
@@ -188,7 +277,8 @@ def commit_models(commits: Iterable[Mapping[str, Any]]) -> list[str]:
     ]
 
 
-def evaluate(fetch: Fetch, pr: int, *, owner: str) -> Approval:
+def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> Approval:
+    """``diff`` reads the PR's own diff; without it an approval is never carried across a head change."""
     pull = fetch(f"pulls/{pr}")
     pull = pull if isinstance(pull, dict) else {}
     head = str((pull.get("head") or {}).get("sha") or "")
@@ -197,6 +287,15 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str) -> Approval:
     reviews = _paged(fetch, f"pulls/{pr}/reviews")
     comments = exclusion.comment_records(fetch, pr)
     found = latest_approval(reviews, comments, head=head, owner=owner)
+    carried = ""
+    if found is None and diff is not None:
+        try:
+            current = patch_identity(diff(pr))
+        except RuntimeError, OSError, ValueError, subprocess.CalledProcessError:
+            current = None
+        if current is not None:
+            found = carried_approval(reviews, comments, owner=owner, current=current)
+            carried = current[0]
     if found is None:
         return Approval(False, "no outside approval on the current head", head)
     body = str(found.get("body") or "")
@@ -219,6 +318,9 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str) -> Approval:
     for author in [*authors, *recorded.excluded]:
         if same_model(model, author):
             return Approval(False, f"{model} authored this PR ({author})", head, model, url, login)
+    if carried:
+        reason = f"outside approval carried across a head change: patch-id {carried} is unchanged"
+        return Approval(True, reason, head, model, url, login, carried)
     return Approval(True, "outside approval at the current head", head, model, url, login)
 
 
@@ -248,7 +350,9 @@ def authorization(
 ) -> dict[str, object] | None:
     """The outside approval that authorizes merging ``head``, recorded in the store."""
     try:
-        approval = evaluate(fetch or _fetch(repo), pr, owner=repo.split("/", 1)[0])
+        approval = evaluate(
+            fetch or _fetch(repo), pr, owner=repo.split("/", 1)[0], diff=_diff(repo)
+        )
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"outside approval for #{pr} unreadable: {exc}", file=sys.stderr)
         return None
@@ -273,6 +377,19 @@ def _fetch(repo: str) -> Fetch:
     return read
 
 
+def _diff(repo: str) -> Diff:
+    def read(pr: int) -> str:
+        proc = subprocess.run(
+            ["gh", "api", "-H", "Accept: application/vnd.github.diff", f"repos/{repo}/pulls/{pr}"],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return proc.stdout
+
+    return read
+
+
 def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]:
     """Move an outside-approved factory PR in review to ``factory:ready``."""
     read = fetch or _fetch(repo)
@@ -286,7 +403,7 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
     body = str(pull.get("body") or "") if isinstance(pull, dict) else ""
     if MANUAL_ONLY.search(re.sub(r"```.*?```|`[^`\n]*`", "", body, flags=re.S)):
         return {"pr": pr, "promoted": False, "reason": "the PR is manual-only"}
-    approval = evaluate(read, pr, owner=repo.split("/", 1)[0])
+    approval = evaluate(read, pr, owner=repo.split("/", 1)[0], diff=_diff(repo))
     if not approval.approved:
         return {"pr": pr, "promoted": False, **approval.to_dict()}
     stages = {"factory:review", "factory:changes-requested", "factory:ci"}
@@ -294,7 +411,16 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
     keep = sorted(labels - stages - owners - {"factory:available", "factory:approved"})
     next_labels = [*keep, *(sorted(owners) or ["factory:unowned"])[:1], "factory:ready"]
     subprocess.run(
-        ["gh", "api", "--method", "PUT", f"repos/{repo}/issues/{pr}/labels", "--input", "-"],
+        [
+            "gh",
+            "api",
+            "--method",
+            "PUT",
+            f"repos/{repo}/issues/{pr}/labels",
+            "--input",
+            "-",
+            "--silent",
+        ],
         input=json.dumps({"labels": next_labels}),
         text=True,
         capture_output=True,
@@ -312,7 +438,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "promote":
         result = promote(args.repo, args.pr)
     else:
-        result = evaluate(_fetch(args.repo), args.pr, owner=args.repo.split("/", 1)[0]).to_dict()
+        result = evaluate(
+            _fetch(args.repo), args.pr, owner=args.repo.split("/", 1)[0], diff=_diff(args.repo)
+        ).to_dict()
     print(json.dumps(result, sort_keys=True))
     return 0
 

@@ -102,7 +102,10 @@ def test_jitter_is_before_attempt_marker_and_skips_pin_and_retry() -> None:
     assert fn is not None
     assert "record_terminal_outcome" not in fn.group()
     assert "record_model_failover_failure" not in fn.group()
-    assert worker.index("  factory_inference_jitter\n  log \"FACTORY_EXECUTION_CANDIDATE") > fn.end()
+    jitter = worker.index("  factory_inference_jitter\n", fn.end())
+    assert jitter < worker.index('log "FACTORY_EXECUTION_CANDIDATE', jitter)
+    guard = worker.split("factory_verify_redline() {", 1)[1].split("\n}", 1)[0]
+    assert guard.index('factory_model_redline.py" launch') < guard.index('log "FACTORY_EXECUTION_CANDIDATE')
     script = (
         fn.group() + "\n"
         + 'log() { echo "$*"; }; sleep() { echo "SLEEP:$1"; }; '
