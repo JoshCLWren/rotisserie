@@ -43,6 +43,7 @@ RUNTIME_MODULES = (
     "factory_model_availability",
     "factory_redline_cooldown",
     "factory_redline_project",
+    "factory_turso_loops",
 )
 
 # Siblings the modules above import, at load or inside functions; never loaded by name.
@@ -123,7 +124,6 @@ RUNTIME_DEPENDENCIES = (
     "factory_turso_exports",
     "factory_turso_external",
     "factory_turso_leases",
-    "factory_turso_loops",
     "factory_turso_model_reservations",
     "factory_turso_model_reset",
     "factory_turso_operations",

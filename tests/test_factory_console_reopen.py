@@ -1,0 +1,240 @@
+"""``baste reopen`` undoes a factory closure; ``baste parks`` shows what is benched."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from test_factory_console import (  # type: ignore[import-not-found]
+    REPO,
+    FakeGitHub,
+    fake,
+    invoke,
+)
+
+from rotisserie.factory_console import runtime
+from rotisserie.factory_console.service import loops
+from rotisserie.factory_console.service import reopen as reopen_service
+
+__all__ = ["fake"]
+
+HEAD = "d" * 40
+TITLE = "Normalize the API key at one credential boundary"
+
+
+def marker_comment(kind: str, *, head: str = HEAD, pr: int = 5766) -> dict[str, Any]:
+    rules = runtime.module("factory_self_heal_rules")
+    body = rules.comment_body(
+        kind=kind, pr=pr, head=head, ref=f"review-{head[:12]}", text="Parked it."
+    )
+    return {"user": {"login": "github-actions[bot]", "type": "Bot"}, "body": body}
+
+
+def pull(
+    *,
+    state: str = "closed",
+    labels: tuple[str, ...] = ("factory:parked", "factory:1234", "agent:bob", "priority:P1"),
+    head: str = HEAD,
+) -> dict[str, Any]:
+    return {
+        "number": 5766,
+        "title": TITLE,
+        "html_url": f"https://github.com/{REPO}/pull/5766",
+        "state": state,
+        "head": {"sha": head, "ref": "factory/work"},
+        "labels": [{"name": name} for name in labels],
+    }
+
+
+def release_called(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
+    calls: list[tuple[object, ...]] = []
+    turso = runtime.module("factory_turso_loops")
+
+    def release(repo: str, number: int, head: str, ref: str) -> bool:
+        calls.append((repo, number, head, ref))
+        return True
+
+    monkeypatch.setattr(turso, "release", release)
+    return calls
+
+
+def posted_comment(fake: FakeGitHub, number: int = 5766) -> str:
+    for call in fake.calls:
+        path = next((item for item in call if f"issues/{number}/comments" in item), "")
+        if call[:3] == ["api", "--method", "POST"] and path and "body=" in " ".join(call):
+            body = next(item for item in call if item.startswith("body="))
+            return str(body).removeprefix("body=")
+    raise AssertionError("no comment was posted")
+
+
+def test_reopen_releases_the_park_and_reages_the_item(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = release_called(monkeypatch)
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull()
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 0
+    assert "Reopened PR #5766" in out
+    assert "reset attempts" in out
+    assert calls and calls[0][1:3] == (5766, HEAD)
+    assert ["pr", "reopen", "5766", "--repo", REPO] in fake.calls
+    rules = runtime.module("factory_self_heal_rules")
+    marker = rules.parse_marker(posted_comment(fake).splitlines()[0])
+    assert marker is not None and marker["kind"] == "loop-released" and marker["head"] == HEAD
+    deleted = {
+        call[3].rsplit("/", 1)[-1]
+        for call in fake.calls
+        if call[:3] == ["api", "--method", "DELETE"] and "/labels/" in call[3]
+    }
+    assert deleted == {"factory%3Aparked", "factory%3A1234", "agent%3Abob"}
+    added = {
+        call[call.index("-f") + 1].removeprefix("labels[]=")
+        for call in fake.calls
+        if call[:3] == ["api", "--method", "POST"] and call[3].endswith("/labels")
+    }
+    assert added == {"factory", "factory:review", "factory:unowned"}
+    # The release supersedes the park comment: the console's own decision now
+    # sees no hold at that head.
+    assert loops.park_hold([marker_comment("loop-parked")], pr=5766, head=HEAD) is not None
+    assert (
+        loops.park_hold(
+            [marker_comment("loop-parked"), marker_comment("loop-released")],
+            pr=5766,
+            head=HEAD,
+        )
+        is None
+    )
+
+
+def test_reopen_resets_the_attempts_that_would_park_again() -> None:
+    """A release re-ages the loop window: runs before it stop counting."""
+    turso = runtime.module("factory_turso_loops")
+    item_loop = runtime.module("factory_item_loop")
+    rows = [
+        {
+            "id": 1,
+            "created_at": 100,
+            "pr": "5766",
+            "head": HEAD,
+            "stage": "factory:review",
+            "kind": "loop-parked",
+        },
+        {
+            "id": 2,
+            "created_at": 200,
+            "pr": "5766",
+            "head": HEAD,
+            "stage": "factory:review",
+            "kind": "loop-released",
+        },
+    ]
+    park = turso.parks(rows)["pr:5766"]
+    assert turso.parked_heads(park) == set()
+    released_at = datetime.fromtimestamp(200, UTC)
+    failed = [
+        item_loop.Run(datetime.fromtimestamp(100 + minute * 10, UTC), "review", "m", "work_failure")
+        for minute in range(6)
+    ]
+    open_items = {"pr:5766": ["factory", "factory:review"]}
+    assert (
+        item_loop.find(
+            {"pr:5766": failed},
+            now=datetime.fromtimestamp(150, UTC),
+            open_items=open_items,
+            parked_at={"pr:5766": datetime.fromtimestamp(90, UTC)},
+        )
+        != []
+    )
+    assert (
+        item_loop.find(
+            {"pr:5766": failed},
+            now=datetime.fromtimestamp(250, UTC),
+            open_items=open_items,
+            parked_at={"pr:5766": released_at},
+        )
+        == []
+    )
+
+
+def test_reopen_refuses_an_open_unparked_pull_request(fake: FakeGitHub) -> None:
+    fake.routes[r"pulls/5766$"] = pull(
+        state="open", labels=("factory", "factory:review", "factory:unowned")
+    )
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 3
+    assert "already open and not parked" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not any(call[:3] == ["api", "--method", "POST"] for call in fake.calls)
+
+
+def test_reopen_refuses_an_active_claim(fake: FakeGitHub) -> None:
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory:parked", "factory:claimed"))
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 3
+    assert "held by factory:claimed" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+
+
+def test_direct_reopen_refuses_when_it_cannot_release_the_store_park(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: False)
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory:parked",))
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 3
+    assert "--via github" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+
+
+def test_reopen_via_github_runs_the_trusted_workflow(fake: FakeGitHub) -> None:
+    fake.routes[r"actions/runs/900$"] = {"id": 900, "status": "completed", "conclusion": "success"}
+    fake.artifacts["rotisserie-label-claim-900"] = {
+        "command": "reopen",
+        "reopened": [
+            {
+                "pr": 5766,
+                "head": HEAD,
+                "park_released": True,
+                "labels_after": ["factory", "factory:review", "factory:unowned"],
+            }
+        ],
+        "refused": [],
+        "result": "completed",
+        "exit_code": 0,
+    }
+    code, out = invoke(["reopen", "pr:5766", "--yes", "--via", "github"])
+    assert code == 0
+    assert "Reopened PR #5766" in out
+    assert fake.dispatch_inputs() == {"mode": "reopen", "targets": "pr:5766"}
+
+
+def test_reopen_without_yes_changes_nothing_outside_a_terminal(
+    fake: FakeGitHub,
+) -> None:
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory:parked",))
+    code, out = invoke(["reopen", "pr:5766"])
+    assert code == 3
+    assert "Add --yes" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+
+
+def test_reopen_refuses_an_issue(fake: FakeGitHub) -> None:
+    code, out = invoke(["reopen", "issue:5", "--yes"])
+    assert code == 2
+    assert "reopen takes pull requests" in out
+
+
+def test_parks_lists_the_head_and_reason(fake: FakeGitHub) -> None:
+    fake.routes[r"pulls\?state=open"] = [
+        pull(state="open", labels=("factory", "factory:review", "factory:parked"))
+    ]
+    fake.routes["search/issues"] = {"items": [{"number": 5766}]}
+    fake.routes[r"issues/5766/comments"] = [marker_comment("loop-parked")]
+    code, out = invoke(["parks"])
+    assert code == 0
+    assert "Self-heal parks (1)" in out
+    assert "#5766" in out
+    assert HEAD[:12] in out
+    assert "Parked it." in out

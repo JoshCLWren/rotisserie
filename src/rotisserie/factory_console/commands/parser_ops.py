@@ -9,6 +9,7 @@ from rotisserie.factory_console.commands import (
     health_reset,
     migrations,
     prs,
+    reopen,
 )
 from rotisserie.factory_console.commands.parser_insight import _common, _via
 from rotisserie.factory_console.service import assign_task, pause
@@ -103,3 +104,4 @@ def add_operator_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     prs.add_parser(commands)
     migrations.add_parser(commands)
     cache_trim.add_parser(commands)
+    reopen.add_parser(commands)

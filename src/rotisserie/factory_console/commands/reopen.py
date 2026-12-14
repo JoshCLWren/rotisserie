@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import argparse
+
+from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
+from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands.why import _bridge_failed
+from rotisserie.factory_console.context import Context, UsageError
+from rotisserie.factory_console.service import bridge, loops, reopen, review
+from rotisserie.factory_console.tracker import EXIT_CODES, Result
+
+REOPEN_HELP = """\
+Reopen a pull request the factory closed, and stop the factory closing it again.
+
+  baste reopen pr:5766
+  baste reopen pr:5766 pr:5781 --yes
+
+For each pull request it:
+
+1. releases the loop park in the factory store when this machine can reach it,
+   and always writes the trusted park-release comment the console reads;
+2. re-ages the item, so only worker runs after the reopen count toward a new
+   park instead of the closed attempt's runs;
+3. reopens the pull request;
+4. sets labels to factory, factory:review and factory:unowned, dropping stale
+   stages and claim labels while keeping unrelated labels.
+
+It refuses to touch a pull request that is already open and not parked, that is
+claimed by a worker or outside agent, or that is already merged. Outside a
+terminal nothing changes without --yes. When the park must be released but this
+machine cannot reach the factory store, use --via github: the adopter's trusted
+workflow has the store and runs the same command there.
+"""
+
+PARKS_HELP = """\
+List the pull requests the factory parked, with the head and the reason.
+
+A park holds a pull request while its head stays the same. The console reads the
+trusted self-heal park comments, which the dispatcher writes after the store
+event, so this list is the factory's own view of what is benched and why.
+Reopen the ones you want back with `baste reopen pr:N`.
+"""
+PARK_LIST_LIMIT = 100
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    reopen_parser = commands.add_parser(
+        "reopen",
+        help=REOPEN_HELP.splitlines()[0],
+        description=REOPEN_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    reopen_parser.add_argument("what", nargs="+", help="pr:N (one or more)")
+    reopen_parser.add_argument("--yes", "-y", action="store_true", help="do not ask first")
+    reopen_parser.add_argument(
+        "--via",
+        choices=("direct", "github"),
+        default="direct",
+        help="github runs the adopter's trusted workflow, which has the factory store",
+    )
+    _common(reopen_parser)
+    parks = commands.add_parser(
+        "parks",
+        help=PARKS_HELP.splitlines()[0],
+        description=PARKS_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _common(parks)
+
+
+def _render(
+    context: Context,
+    reopened: list[dict[str, object]],
+    refused: list[dict[str, object]],
+) -> None:
+    console = context.console
+    for row in reopened:
+        number = row.get("pr")
+        head = str(row.get("head") or "")
+        console.ok(f"Reopened PR #{number} at {head[:12] or 'unknown head'}")
+        if row.get("park_released"):
+            console.line("      released the park in the factory store")
+        elif row.get("release_url"):
+            console.line(
+                "      posted the trusted park release; this machine did not record the store "
+                "release, so use --via github if the park must end now"
+            )
+        if row.get("park_released") or row.get("release_url"):
+            console.line("      reset attempts: only worker runs after now count toward a new park")
+        labels = row.get("labels_after")
+        if isinstance(labels, list) and labels:
+            console.line(f"      labels: {', '.join(str(label) for label in labels)}")
+        if row.get("release_url"):
+            console.line(f"      release record: {row['release_url']}")
+    for row in refused:
+        if row.get("reason"):
+            console.warn(str(row["reason"]))
+
+
+def _confirm(context: Context, arguments: argparse.Namespace, count: int) -> Outcome | None:
+    if arguments.yes:
+        return None
+    if not context.interactive:
+        context.console.line("Nothing was changed. Add --yes to reopen these pull requests.")
+        return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], {})
+    if context.prompt.confirm(f"Reopen {count} pull request(s)?", default=False):
+        return None
+    context.console.line("Nothing was changed.")
+    return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], {})
+
+
+def cmd_reopen(context: Context, arguments: argparse.Namespace) -> Outcome:
+    console = context.console
+    numbers = []
+    for what in arguments.what:
+        kind, number = _split_target(what)
+        if kind != "pr":
+            raise UsageError("reopen takes pull requests: pr:N (issues are not parked)")
+        numbers.append(number)
+    if arguments.via == "github":
+        stopped = _confirm(context, arguments, len(numbers))
+        if stopped is not None:
+            return stopped
+        console.waiting("Reopening through the trusted factory workflow on GitHub")
+        try:
+            workflow = reopen.via_github(
+                context.github, context.clock, numbers, started=context.progress
+            )
+        except bridge.BridgeError as exc:
+            return _bridge_failed(context, exc, "The reopen workflow gave no result")
+        console.finish()
+        reopened_rows = _rows(workflow.get("reopened"))
+        refused_rows = _rows(workflow.get("refused"))
+        _render(context, reopened_rows, refused_rows)
+        workflow["reopened"] = reopened_rows
+        workflow["refused"] = refused_rows
+        result = Result.COMPLETED if reopened_rows else Result.NO_WORK
+        return Outcome(result, EXIT_CODES[result], workflow)
+    now = context.clock.now()
+    data: dict[str, object] = {"reopened": [], "refused": []}
+    plans: list[reopen.Plan] = []
+    refused: list[dict[str, object]] = []
+    for number in numbers:
+        try:
+            found = reopen.plan(context.github, number, now=now)
+        except reopen.Refused as exc:
+            refused.append({"pr": number, "reason": str(exc)})
+            continue
+        plans.append(found)
+        state = "closed" if found.state == "closed" else "open and parked"
+        console.line(
+            f"  {console.dot} PR #{found.pr} {found.title} ({state}); "
+            "reopen, release the park, reset attempts, labels to factory/factory:review/"
+            "factory:unowned"
+        )
+    data["refused"] = refused
+    data["plans"] = [plan.to_dict() for plan in plans]
+    _render(context, [], refused)
+    if not plans:
+        console.line("Nothing was reopened.")
+        return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
+    stopped = _confirm(context, arguments, len(plans))
+    if stopped is not None:
+        stopped.data = data
+        return stopped
+    if any(plan.parked for plan in plans) and not reopen.store_reachable():
+        console.fail(
+            "The factory store is not reachable from here, so the park cannot be released. "
+            "Re-run with --via github to use the adopter's trusted workflow."
+        )
+        return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
+    done: list[dict[str, object]] = []
+    for item in plans:
+        try:
+            row = reopen.reopen(context.github, item.pr, now=now)
+        except reopen.Refused as exc:
+            refused.append({"pr": item.pr, "reason": str(exc)})
+            continue
+        done.append(row.to_dict())
+    _render(context, done, refused)
+    data["reopened"] = done
+    data["refused"] = refused
+    result = Result.COMPLETED if done else Result.NO_WORK
+    return Outcome(result, EXIT_CODES[result], data)
+
+
+def cmd_parks(context: Context, arguments: argparse.Namespace) -> Outcome:
+    console = context.console
+    now = context.clock.now()
+    console.waiting("Reading the pull requests the factory parked")
+    pulls = review.open_pulls(context.github)
+    found = loops.parked(context.github, now=now, pulls=pulls, limit=PARK_LIST_LIMIT)
+    console.finish()
+    console.heading(f"Self-heal parks ({len(found)})" if found else "Self-heal parks")
+    if not found:
+        console.line("No pull request is parked.")
+    for row in found:
+        head = str(row.get("head") or "")
+        title = str(row.get("title") or "")
+        console.line(f"  #{row['number']} {title}")
+        console.line(
+            f"      head {head[:12] or 'unknown'} · {row.get('text') or 'no reason recorded'}"
+        )
+    data: dict[str, object] = {"parks": found}
+    return Outcome(Result.COMPLETED, EXIT_OK, data)

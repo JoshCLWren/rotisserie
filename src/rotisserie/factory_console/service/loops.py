@@ -170,6 +170,44 @@ def live(
     return rows
 
 
+def park_hold(records: Sequence[Obj], *, pr: int, head: str) -> dict[str, str] | None:
+    """The park still on at ``head``, or None when a later release ended it.
+
+    A park and its release are both trusted self-heal comments. Only the newest
+    one at the current head decides the hold, exactly as the store does.
+    """
+    rules = runtime.module("factory_self_heal_rules")
+    holds = [
+        heal
+        for heal in rules.heals(records, pr=pr)
+        if heal["kind"] in (rules.LOOP_PARKED, rules.LOOP_RELEASED) and heal["head"] == head
+    ]
+    return holds[-1] if holds and holds[-1]["kind"] == rules.LOOP_PARKED else None
+
+
+def park_at(github: GitHub, *, pull: Obj, now: datetime) -> dict[str, str] | None:
+    """The park on one PR at its current head, read from its trusted comments."""
+    number = integer(pull, "number") or 0
+    head = string(obj(pull.get("head")), "sha")
+    if not number or not head:
+        return None
+    since = (now - PARK_LOOKBACK).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    records = review._pages(github, f"issues/{number}/comments?since={since}", limit=3)
+    return park_hold(records, pr=number, head=head)
+
+
+def release_park(github: GitHub, number: int, head: str, ref: str) -> bool:
+    """End a park in the factory store (the same call a targeted run makes).
+
+    False means there was no park to end, or this machine cannot reach the
+    store. The trusted release comment still supersedes the park here.
+    """
+    try:
+        return bool(runtime.module("factory_turso_loops").release(github.repo, number, head, ref))
+    except Exception:  # noqa: BLE001 - a missing store must never block the operator
+        return False
+
+
 def parked(
     github: GitHub,
     *,
@@ -179,7 +217,6 @@ def parked(
     incident_issues: Collection[int] = (),
 ) -> list[dict[str, object]]:
     """Open PRs the factory parked at their current head, in any stage (the hold is still on)."""
-    rules = runtime.module("factory_self_heal_rules")
     by_number = {integer(pr, "number") or 0: pr for pr in pulls}
     since = (now - PARK_LOOKBACK).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     query = f'repo:{github.repo} is:pr is:open "Factory self-heal" "Parked" in:comments'
@@ -191,18 +228,16 @@ def parked(
             continue
         records = review._pages(github, f"issues/{number}/comments?since={since}", limit=3)
         head = string(obj(pr.get("head")), "sha")
-        holds = [
-            heal
-            for heal in rules.heals(records, pr=number)
-            if heal["kind"] in (rules.LOOP_PARKED, rules.LOOP_RELEASED) and heal["head"] == head
-        ]
-        if holds and holds[-1]["kind"] == rules.LOOP_PARKED:
+        hold = park_hold(records, pr=number, head=head)
+        if hold is not None:
             rows.append(
                 {
                     "number": number,
                     "title": string(pr, "title"),
                     "url": string(pr, "html_url"),
-                    "text": holds[-1]["text"],
+                    "head": head,
+                    "ref": hold["ref"],
+                    "text": hold["text"],
                 }
             )
     mark_incidents(rows, pulls, incident_issues)
