@@ -275,9 +275,34 @@ def commit(repo: Path, message: str, *, budget: Budget) -> str:
     return must_git(repo, "rev-parse", "HEAD", budget=budget).strip()
 
 
-def push(repo: Path, branch: str, *, budget: Budget) -> Run:
-    """Push the checked-out commit to ``branch`` without force."""
-    return git(repo, "push", "--porcelain", "origin", f"HEAD:refs/heads/{branch}", budget=budget)
+def staged_index(repo: Path, *, budget: Budget) -> dict[str, str]:
+    """Map each indexed path to its staged blob sha(s), for change detection."""
+    result = git(repo, "ls-files", "-s", budget=budget)
+    if not result.ok:
+        raise GitError(f"could not read the index: {result.tail(200)}")
+    entries: dict[str, set[str]] = {}
+    for line in result.out.splitlines():
+        if "\t" not in line:
+            continue
+        meta, path = line.split("\t", 1)
+        parts = meta.split()
+        if len(parts) >= 2:
+            entries.setdefault(path, set()).add(parts[1])
+    return {path: ",".join(sorted(shas)) for path, shas in entries.items()}
+
+
+def push(repo: Path, branch: str, expected_head: str, *, budget: Budget) -> Run:
+    """Push the checked-out commit to ``branch``, leased to the planned head.
+
+    The lease makes the push itself a compare-and-swap: it succeeds only
+    while the remote branch still points at ``expected_head`` (the head the
+    plan was made from), so a branch that moved in either direction —
+    including rewound to an ancestor — refuses the push.
+    """
+    lease = f"--force-with-lease=refs/heads/{branch}:{expected_head}"
+    return git(
+        repo, "push", "--porcelain", lease, "origin", f"HEAD:refs/heads/{branch}", budget=budget
+    )
 
 
 def command_argv(command: str) -> tuple[str, ...]:

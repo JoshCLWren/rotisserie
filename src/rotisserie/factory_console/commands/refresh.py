@@ -53,8 +53,9 @@ commits behind, whether a trial merge conflicts, and one verdict:
   SKIP-<reason>           not a candidate: not-approved, behind-0, numeric-owner,
                           blocked, claimed, draft, fork, unknown, fetch-failed
 
-Skipped are pull requests that are not approved at the current head (a GitHub
-APPROVED review, or the factory's factory:ready stage), already contain main,
+Skipped are pull requests without a GitHub APPROVED review at the current
+head (the factory:ready label alone does not count: it can predate the head),
+already contain main,
 are held by a numeric worker label or a local claim, or carry a
 blocked/parked label. Nothing is claimed, no label is changed, and the push is
 never forced: if the branch moved, the push is refused and reported.
@@ -166,14 +167,15 @@ def _plan_one(
     reason = refresh.holds(pull)
     if reason:
         return refresh.plan(pull, behind=None, conflicts=None, reason=reason)
-    if not pull.ready:
-        try:
-            reviews = _reviews(context.github, pull.number)
-        except GitHubError as exc:
-            return _skip(pull, "unknown", f"reviews unreadable: {exc}")
-        if not refresh.approved_at_head(reviews, pull.head):
-            return _skip(pull, "not-approved", "no approval at the current head")
-        pull = replace(pull, approved=True)
+    # Exact-head approval is always re-read: neither the factory:ready label
+    # nor a row-level reviewDecision is tied to this head SHA here.
+    try:
+        reviews = _reviews(context.github, pull.number)
+    except GitHubError as exc:
+        return _skip(pull, "unknown", f"reviews unreadable: {exc}")
+    if not refresh.approved_at_head(reviews, pull.head):
+        return _skip(pull, "not-approved", "no approval at the current head")
+    pull = replace(pull, approved=True, ready=False)
     local = refresh_git.object_exists(repo, pull.head, budget=budget)
     try:
         behind = (
@@ -209,6 +211,8 @@ def _execute_one(
     build_budget: refresh_git.Budget,
 ) -> dict[str, object]:
     result: dict[str, object] = {"pr": item.pr, "branch": item.branch}
+    if item.branch == base:
+        return {**result, "status": "skipped", "reason": f"refusing to push to {base}"}
     try:
         merged = refresh_git.merge_main(repo, item.head, main, budget=budget)
     except refresh_git.GitError as exc:
@@ -219,6 +223,9 @@ def _execute_one(
             refresh_git.abort_merge(repo, budget=budget)
             files = ", ".join(merged.conflicts) or "unknown files"
             return {**result, "status": "skipped", "reason": f"conflicts: {files}"}
+        # A regenerate command could stage changes itself; snapshot the
+        # index so staged non-snapshot edits cannot ride into the commit.
+        index_before = refresh_git.staged_index(repo, budget=budget)
         regenerated = refresh_git.run_command(
             repo, arguments.regenerate_command, budget=build_budget
         )
@@ -237,8 +244,18 @@ def _execute_one(
                 "status": "skipped",
                 "reason": f"the regenerated snapshot does not check: {checked.tail(200)}",
             }
+        index_after = refresh_git.staged_index(repo, budget=budget)
+        staged_changed = [
+            path
+            for path in set(index_before) | set(index_after)
+            if index_before.get(path) != index_after.get(path)
+        ]
         pending = refresh_git.pending_paths(repo, budget=budget)
-        outside = [path for path in pending if not refresh.snapshot_match(path, snapshot_paths)]
+        outside = [
+            path
+            for path in [*pending, *staged_changed]
+            if not refresh.snapshot_match(path, snapshot_paths)
+        ]
         if outside:
             refresh_git.abort_merge(repo, budget=budget)
             return {
@@ -261,7 +278,7 @@ def _execute_one(
         message = f"Merge {base} into {item.branch}"
     try:
         sha = refresh_git.commit(repo, message, budget=budget)
-        pushed = refresh_git.push(repo, item.branch, budget=budget)
+        pushed = refresh_git.push(repo, item.branch, item.head, budget=budget)
     except refresh_git.GitError as exc:
         return {**result, "status": "error", "reason": str(exc)}
     if not pushed.ok:
@@ -337,6 +354,11 @@ def cmd_refresh(context: Context, arguments: argparse.Namespace) -> Outcome:
             base = next((pull.base for pull in pulls if pull.base), base)
             main, note = refresh_git.main_revision(repo, base, budget=budget)
             if note:
+                if arguments.execute:
+                    raise UsageError(
+                        f"could not fetch current {base}; refusing to execute "
+                        f"against a stale local ref: {note}"
+                    )
                 degraded.append(note)
             if not main:
                 raise UsageError(f"cannot read {base} in {checkout}: {note}")
@@ -345,14 +367,21 @@ def cmd_refresh(context: Context, arguments: argparse.Namespace) -> Outcome:
                 pulls = [pull for pull in pulls if pull.number in numbers]
                 for missing in numbers:
                     if missing not in known:
+                        verdict, reason = "SKIP-not-found", "no such pull request"
+                        try:
+                            found = obj(context.github.repo_api(f"pulls/{missing}"))
+                        except GitHubError:
+                            found = {}
+                        if found.get("state") or found.get("number"):
+                            verdict, reason = "SKIP-closed", "pull request is not open"
                         plans.append(
                             refresh.Plan(
                                 pr=missing,
                                 title="",
                                 head="",
                                 branch="",
-                                verdict="SKIP-not-found",
-                                reason="no open pull request with that number",
+                                verdict=verdict,
+                                reason=reason,
                             )
                         )
             pulls.sort(key=lambda pull: pull.number)

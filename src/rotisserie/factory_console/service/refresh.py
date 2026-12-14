@@ -9,7 +9,9 @@ person. It reads nothing and runs nothing.
 
 The rules are deliberately conservative:
 
-- only an open, non-draft, approved (or factory:ready) pull request is a candidate;
+- only an open, non-draft pull request with a GitHub APPROVED review at its
+  current head is a candidate (a factory:ready label alone is not approval:
+  it is not tied to a head SHA and can predate the current head);
 - a numeric owner label (a worker holds it), a factory:local claim, or a
   blocked/parked label skips it;
 - a branch already containing main (behind 0) is skipped;
@@ -135,7 +137,7 @@ def precheck(pull: Pull) -> str:
     reason = holds(pull)
     if reason:
         return reason
-    return "" if (pull.approved or pull.ready) else "not-approved"
+    return "" if pull.approved else "not-approved"
 
 
 def parse_reviews(rows: Iterable[Mapping[str, object]]) -> tuple[Review, ...]:

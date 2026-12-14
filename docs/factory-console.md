@@ -969,8 +969,9 @@ baste refresh --snapshot-path frontend/src/generated/openapi.json
 baste refresh --execute --snapshot-path frontend/src/generated/openapi.json
 ```
 
-It considers open pull requests that are approved at the current head (a GitHub
-`APPROVED` review, or the factory's `factory:ready` stage) and behind main, and
+It considers open pull requests with a GitHub `APPROVED` review at the current
+head (the `factory:ready` label alone does not count: it is not tied to a head
+SHA and can predate it) and behind main, and
 skips drafts, forks, PRs with a numeric owner label, a `factory:local` claim, or
 a blocked/parked label. Each candidate gets a trial merge (bounded, in the
 clone) and one verdict: `REFRESHABLE-CLEAN` (merges with no conflict),

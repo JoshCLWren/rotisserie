@@ -148,7 +148,8 @@ def pull(**overrides: object) -> refresh.Pull:
 
 def test_precheck_skips_each_held_state_and_accepts_a_plain_approved_pr() -> None:
     assert refresh.precheck(pull()) == ""
-    assert refresh.precheck(pull(approved=False, ready=True)) == ""
+    # The ready label alone is not approval: it is not tied to a head SHA.
+    assert refresh.precheck(pull(approved=False, ready=True)) == "not-approved"
     assert refresh.precheck(pull(draft=True)) == "draft"
     assert refresh.precheck(pull(approved=False)) == "not-approved"
     assert refresh.precheck(pull(labels=("factory:1234",))) == "numeric-owner"
@@ -291,3 +292,88 @@ def test_cli_execute_regenerates_a_snapshot_only_conflict(
     pushed = git(origin, "rev-parse", "feature", bare=True)
     blob = git(origin, "show", f"{pushed}:{SNAPSHOT}", bare=True)
     assert blob == "regenerated"
+
+
+def test_cli_ready_label_without_head_approval_is_not_a_candidate(
+    tmp_path: Path, fake: FakeGitHub
+) -> None:
+    work, origin, head = make_repo(tmp_path)
+    before = git(origin, "rev-parse", "feature", bare=True)
+    fake.routes["pr-list"] = [pr_row(9, head, labels=("factory", "factory:ready"), approved=True)]
+    fake.routes["pulls/9/reviews"] = [review("b" * 40)]  # approval of an older head
+    code, out = invoke(["refresh", "--checkout", str(work)])
+    assert code == 0, out
+    assert "SKIP-not-approved" in out
+    assert git(origin, "rev-parse", "feature", bare=True) == before
+
+
+def test_cli_execute_refuses_a_regeneration_that_stages_other_files(
+    tmp_path: Path, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity(monkeypatch)
+    work, origin, head = make_repo(tmp_path, conflict=SNAPSHOT)
+    script = tmp_path / "regenerate.sh"
+    script.write_text(
+        f"#!/bin/sh\nprintf 'regenerated\\n' > {SNAPSHOT}\n"
+        "printf 'evil\\n' > README.md\ngit add README.md\n"
+    )
+    script.chmod(0o755)
+    fake.routes["pr-list"] = [pr_row(10, head)]
+    fake.routes["pulls/10/reviews"] = [review(head)]
+    code, out = invoke(
+        [
+            "refresh",
+            "--checkout",
+            str(work),
+            "--execute",
+            "--snapshot-path",
+            SNAPSHOT,
+            "--regenerate-command",
+            str(script),
+            "--check-command",
+            "true",
+        ]
+    )
+    assert code == 0, out
+    assert "skipped" in out and "README.md" in out
+    assert git(origin, "rev-parse", "feature", bare=True) == head
+
+
+def test_cli_execute_push_lease_refuses_a_branch_that_already_moved(
+    tmp_path: Path, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity(monkeypatch)
+    work, origin, head = make_repo(tmp_path)
+    # The branch moves after PR #11's planned head: PR #12 sits on the moved
+    # head, so #11's leased push must refuse while #12's lands.
+    git(work, "checkout", "-q", "feature")
+    (work / "more.txt").write_text("more\n")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "feature moves")
+    moved = git(work, "rev-parse", "HEAD")
+    git(work, "push", "-q", "origin", "feature")
+    git(work, "checkout", "-q", "main")
+    fake.routes["pr-list"] = [pr_row(11, head), pr_row(12, moved)]
+    fake.routes["pulls/11/reviews"] = [review(head)]
+    fake.routes["pulls/12/reviews"] = [review(moved)]
+    code, out = invoke(["refresh", "--checkout", str(work), "--execute"])
+    assert code == 0, out
+    assert "PR #11: skipped" in out and "push refused" in out
+    assert "PR #12: pushed" in out
+    pushed = git(origin, "rev-parse", "feature", bare=True)
+    parents = git(origin, "rev-list", "--parents", "-n", "1", pushed, bare=True).split()
+    assert len(parents) == 3 and parents[1] == moved
+
+
+def test_cli_execute_fails_closed_when_main_cannot_be_fetched(
+    tmp_path: Path, fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity(monkeypatch)
+    work, origin, head = make_repo(tmp_path)
+    git(work, "remote", "set-url", "origin", str(tmp_path / "nonexistent.git"))
+    fake.routes["pr-list"] = [pr_row(13, head)]
+    fake.routes["pulls/13/reviews"] = [review(head)]
+    code, out = invoke(["refresh", "--checkout", str(work), "--execute"])
+    assert code != 0, out
+    assert "refusing to execute" in out
+    assert git(origin, "rev-parse", "feature", bare=True) == head
