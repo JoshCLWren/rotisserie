@@ -197,14 +197,18 @@ def dispatch(
     *,
     limit: int,
 ) -> tuple[Suggestion, ...]:
-    """The oldest claimable items, each with its lane's next model.
+    """Main-breakage items first, then the oldest claimable, each with its lane's next model.
 
     Repair items alternate through the implementer lanes; review items
     alternate between the review lanes. Ready items need the merge drain, not
     a worker, so they carry no model.
     """
     rows = [row for name in GROUP_ORDER for row in groups.get(name, ())]
-    rows.sort(key=lambda row: (-row.age_hours, row.target))
+    # Main-breakage fixes outrank age: while main is red they are the only
+    # pieces that may merge, so the waiting fix dispatches first.
+    rows.sort(
+        key=lambda row: (0 if "main-breakage" in row.labels else 1, -row.age_hours, row.target)
+    )
     repair = review = 0
     found: list[Suggestion] = []
     for row in rows[: max(limit, 0)]:
