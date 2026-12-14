@@ -139,11 +139,32 @@ jobs:
               echo "Check is stale or PR is no longer eligible: #${pr}"
               continue
             fi
-            # A live worker lease already owns the next action; its own
-            # handoff (and a later check completion) wakes the PR. Every
-            # dispatcher pass costs hundreds of shared installation requests.
-            if jq -e '[.labels[].name | select(test("^factory:([0-9]+|local)$"))] | length > 0' \
-              <<< "$current" >/dev/null; then
+            # Lease-first suppression (advisory wake): a store holder
+            # already owns the next action -- its own handoff (and a later
+            # check completion) wakes the PR -- and an authoritatively
+            # empty store wins over a stale owner label. The store steps
+            # above run only on the review-failure path; without that
+            # checkout/store this falls back to owner labels, and the
+            # dispatcher rechecks atomically either way. A configured
+            # but unreadable store fails closed (no wake on a label guess).
+            if ! PR="$pr" PR_LABELS="$(jq -r '[.labels[].name] | join(",")' <<<"$current")" python3 -c '
+          import os, re, sys
+          sys.path.insert(0, ".github/scripts")
+          try:
+              import factory_lease_first as lease_first
+          except ImportError:
+              lease_first = None
+          labels = [label for label in os.environ["PR_LABELS"].split(",") if label]
+          label_leased = any(re.fullmatch(r"factory:([0-9]+|local)", label) for label in labels)
+          if lease_first is None:
+              sys.exit(1 if label_leased else 0)
+          lookup = lease_first.lookup(os.environ["GITHUB_REPOSITORY"], int(os.environ["PR"]))
+          if lookup.source == lease_first.UNAVAILABLE:
+              sys.exit(1)
+          if lookup.consulted:
+              sys.exit(1 if lookup.row else 0)
+          sys.exit(1 if label_leased else 0)
+            '; then
               echo "PR #${pr} is leased by an active worker; no wakeup"
               continue
             fi

@@ -75,6 +75,7 @@ elif args[:2] == ["api", "repos/example/widgets/pulls/14"]:
         "state": "open", "draft": False, "base": {"ref": "main"},
         "labels": [
             {"name": "factory:unowned"},
+            *([{"name": "factory:77"}] if os.environ.get("STALE_LABEL") else []),
             {"name": "factory:changes-requested" if os.environ.get("MOVED") else "factory:review"},
         ],
     }))
@@ -96,6 +97,7 @@ else:
         ({"MOVED": "1"}, False),
         ({"OUTSIDE_CLAIM": "1"}, False),
         ({"NEON_DOWN": "1"}, False),
+        ({"STALE_LABEL": "1"}, True),
         ({"FACTORY_REPO_VARS": '{"FACTORY_DISABLED_PROVIDERS": "local-ollama"}'}, False),
         ({"FACTORY_REPO_VARS": '{"FACTORY_DISABLED_PROVIDERS": "kilo-auto"}'}, True),
     ],
@@ -115,6 +117,7 @@ def test_auto_dispatch_respects_busy_gpu_factory_leases_and_fresh_pr_stage(
         "PATH": f"{tmp_path}:{env['PATH']}",
         "GITHUB_REPOSITORY": "example/widgets",
         "REVIEW_PROVIDER_URL": "https://fake-ollama.invalid",
+        "FACTORY_STATE_SQLITE": str(tmp_path / "fake-store.sqlite3"),
         "DISPATCH_LOG": str(log),
         **extra,
     })
@@ -122,13 +125,17 @@ def test_auto_dispatch_respects_busy_gpu_factory_leases_and_fresh_pr_stage(
     scripts.mkdir(parents=True)
     for name in ("local_review_contract.py", "factory_issue_acceptance.py",
                  "factory_acceptance_criteria.py", "factory_adopter.py",
-                 "factory_fleet_switch.py", "factory_settings.py"):
+                 "factory_fleet_switch.py", "factory_settings.py", "factory_lease_first.py"):
         shutil.copy(ROOT / ".github" / "scripts" / name, scripts / name)
     (scripts / "factory_state_ledger.py").write_text(
         "import os\n"
-        "def enabled():\n    return not os.environ.get('NEON_DOWN')\n"
-        "def external_holder(repo, number):\n"
-        "    return {'actor': 'agent'} if os.environ.get('OUTSIDE_CLAIM') else None\n"
+        "def enabled():\n    return bool(os.environ.get('FACTORY_STATE_SQLITE'))\n"
+        "def target_lease(repo, number):\n"
+        "    if os.environ.get('NEON_DOWN'):\n"
+        "        raise RuntimeError('store unavailable')\n"
+        "    if os.environ.get('OUTSIDE_CLAIM'):\n"
+        "        return {'worker': '', 'operation': 'external:agent/label'}\n"
+        "    return None\n"
     )
     result = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", dispatch_script()],

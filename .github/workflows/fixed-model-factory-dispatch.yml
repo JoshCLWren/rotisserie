@@ -1044,23 +1044,32 @@ jobs:
           if ! jq -e '
             .state == "open" and .draft == false and .base.ref == "main"
             and any(.labels[]?; .name == "factory:review")
-            and any(.labels[]?; .name == "factory:unowned")
-            and all(.labels[]?; (.name | test("^factory:[0-9]+$") | not))
           ' <<< "$current" >/dev/null; then
-            echo "PR #${pr} changed ownership or stage; skipping Ollama dispatch"
+            echo "PR #${pr} changed stage; skipping Ollama dispatch"
             exit 0
           fi
-          # Outside-agent claims (#191) set no owner label; only the store knows.
-          if ! PR="$pr" python3 - <<'PY'
-          import os, sys
+          # Lease-first ownership: the store owns lease truth. Any store
+          # holder blocks (factory worker or outside claim, which sets no
+          # owner label); an authoritatively empty store wins over a stale
+          # owner label; an unreadable configured store fails closed.
+          # Owner labels (factory:unowned, no numeric owner) decide only
+          # when no store is configured in this job.
+          owner_labels="$(jq -r '[.labels[].name] | join(",")' <<< "$current")"
+          if ! PR="$pr" OWNER_LABELS="$owner_labels" python3 - <<'PY'
+          import os, re, sys
           sys.path.insert(0, ".github/scripts")
-          import factory_state_ledger as ledger
-          if not ledger.enabled():
+          import factory_lease_first as lease_first
+          lookup = lease_first.lookup(os.environ["GITHUB_REPOSITORY"], int(os.environ["PR"]))
+          if lookup.source == lease_first.UNAVAILABLE:
               sys.exit(1)
-          sys.exit(1 if ledger.external_holder(os.environ["GITHUB_REPOSITORY"], int(os.environ["PR"])) else 0)
+          if lookup.consulted:
+              sys.exit(1 if lookup.row else 0)
+          labels = [label for label in os.environ["OWNER_LABELS"].split(",") if label]
+          owned = any(re.fullmatch(r"factory:[0-9]+", label) for label in labels)
+          sys.exit(0 if "factory:unowned" in labels and not owned else 1)
           PY
           then
-            echo "PR #${pr} is held by an outside claim, or claims are unreadable; skipping Ollama"
+            echo "PR #${pr} is held by a lease, or claims are unreadable; skipping Ollama"
             exit 0
           fi
           echo "Dispatching automatic local Ollama review of PR #${pr}"

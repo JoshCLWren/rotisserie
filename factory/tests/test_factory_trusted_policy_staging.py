@@ -134,6 +134,7 @@ def test_checkpoint_handoff_stages_every_imported_module(tmp_path: Path) -> None
         "factory_adopter.py",
         "factory_crash.py",
         "factory_issue_pr_guard.py",
+        "factory_lease_first.py",
     )
     for name in bundle:
         assert f".github/scripts/{name}" in staging, name

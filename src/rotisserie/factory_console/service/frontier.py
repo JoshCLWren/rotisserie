@@ -204,7 +204,11 @@ def from_snapshot(
         if action is None:
             blockers.append("No executable controller action for the current PR stage")
             action = "inspect"
-        if owner not in (None, "", "factory:unowned"):
+        # Lease-first display: when the store answered (no lease_problem) an
+        # owner label alone never blocks -- the store lease check below
+        # decides. Labels are consulted only when the store was not
+        # consulted, and then the unknown-lease hold already applies.
+        if lease_problem and owner not in (None, "", "factory:unowned"):
             blockers.append(f"GitHub still identifies an owner: {owner}")
         unknown = [lease_problem] if lease_problem else []
         touched = [number]

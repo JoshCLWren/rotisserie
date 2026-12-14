@@ -113,7 +113,10 @@ def test_check_wakeup_dispatches_unowned_pr_once_checks_finish(tmp_path: Path) -
 
 def test_pr_review_wakeup_skips_leased_prs() -> None:
     script = _step("factory-pr-review-wakeup.yml", "Validate current PR and wake canonical dispatcher")
-    assert 'test("^factory:([0-9]+|local)$")' in script
+    # Lease-first: the store lookup decides suppression (owner labels are
+    # only the unconfigured fallback inside factory_lease_first).
+    assert "import factory_lease_first as lease_first" in script
+    assert "lease_first.lookup" in script
     assert script.index("leased by an active worker") < script.index("gh workflow run")
 
 

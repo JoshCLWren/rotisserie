@@ -15,3 +15,6 @@ jobs:
   rotisserie:
     cache-mode: read
     uses: JoshCLWren/rotisserie/.github/workflows/factory-migration-lane-release.yml@main
+    secrets:
+      FACTORY_TURSO_URL: ${{ secrets.FACTORY_TURSO_URL }}
+      FACTORY_TURSO_READ_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}

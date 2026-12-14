@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 from factory_adopter import AdopterConfigError, repository
 import factory_crash
+import factory_lease_first as lease_first
 import factory_migration_families as migration_families
 
 REPO = repository()
@@ -109,7 +110,7 @@ def label_names(value: object) -> frozenset[str]:
     return frozenset(names)
 
 
-def plan_lane(prs: Iterable[MigrationPr]) -> tuple[int | None, tuple[int, ...], int | None]:
+def plan_lane(prs: Iterable[MigrationPr], store_holders: dict[int, Any] | None = None) -> tuple[int | None, tuple[int, ...], int | None]:
     """Return (holder, PRs to park, waiter to release) for one snapshot.
 
     An actively leased finalizer wins the lane so reconciliation never steals a
@@ -117,11 +118,17 @@ def plan_lane(prs: Iterable[MigrationPr]) -> tuple[int | None, tuple[int, ...], 
     leased, fail closed and let those workers finish/release before mutating
     lifecycle state. Without an active lease, prefer the PR furthest through
     finalization, then the oldest PR for deterministic tie-breaking.
+
+    ``store_holders`` is the lease-first evidence (``factory_lease_first``):
+    when given, a store lease row -- including an outside claim with no
+    owner label -- makes a finalizer leased, and an authoritatively
+    empty store means a stale owner label leases nothing. ``None`` keeps
+    the label fallback for processes without a configured store.
     """
     rows = list(prs)
     active = [pr for pr in rows if pr.is_active_finalizer]
     waiting = [pr for pr in rows if pr.is_waiting]
-    leased = [pr for pr in active if pr.active_owner is not None]
+    leased = [pr for pr in active if (store_holders.get(pr.number) is not None if store_holders is not None else pr.active_owner is not None)]
 
     if len(leased) > 1:
         numbers = ", ".join(f"#{pr.number}" for pr in sorted(leased, key=lambda row: row.number))
@@ -153,7 +160,7 @@ def plan_lane(prs: Iterable[MigrationPr]) -> tuple[int | None, tuple[int, ...], 
 
 
 def plan_lanes(
-    prs: Iterable[MigrationPr],
+    prs: Iterable[MigrationPr], store_holders: dict[int, Any] | None = None,
 ) -> tuple[dict[str, int], tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
     """(holder per family, PRs to park, waiters to release, stale waiters) for one snapshot.
 
@@ -166,7 +173,7 @@ def plan_lanes(
     park: set[int] = set()
     freed: set[int] = set()
     for name in sorted({family for pr in rows for family in pr.families}):
-        holder, parked, release = plan_lane(pr for pr in rows if name in pr.families)
+        holder, parked, release = plan_lane((pr for pr in rows if name in pr.families), store_holders)
         if holder is not None:
             holders[name] = holder
         park.update(parked)
@@ -225,15 +232,9 @@ def ensure_wait_label() -> None:
     probe = run_gh(["api", f"repos/{REPO}/labels/{WAIT_LABEL}"], check=False)
     if probe.strip():
         return
-    run_gh(
-        ["api", "--method", "POST", f"repos/{REPO}/labels", "--input", "-"],
-        input_json={
-            "name": WAIT_LABEL,
-            "color": "D4C5F9",
-            "description": "Migration PR waiting for the serialized finalization lane",
-        },
-        check=False,
-    )
+    run_gh(["api", "--method", "POST", f"repos/{REPO}/labels", "--input", "-"], check=False,
+           input_json={"name": WAIT_LABEL, "color": "D4C5F9",
+                       "description": "Migration PR waiting for the serialized finalization lane"})
     # A concurrent reconciler may have won the label-create race. Re-read the
     # authoritative label instead of treating a duplicate-create response as fatal.
     run_gh(["api", f"repos/{REPO}/labels/{WAIT_LABEL}"])
@@ -336,11 +337,7 @@ def linked_issue(pr: MigrationPr) -> int | None:
 
 
 def factory_labels_for_wait(current: set[str]) -> set[str]:
-    labels = {
-        label
-        for label in current
-        if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label != "factory"
-    }
+    labels = {label for label in current if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label != "factory"}
     labels.update({"factory", "factory:unowned", "factory:blocked", WAIT_LABEL})
     return labels
 
@@ -366,15 +363,7 @@ def issue_labels_for_wait(current: set[str]) -> set[str]:
         and label != "factory"
         and not RALPH_STATUS_RE.match(label)
     }
-    labels.update(
-        {
-            "factory",
-            "factory:unowned",
-            "factory:blocked",
-            WAIT_LABEL,
-            "ralph-status:blocked",
-        }
-    )
+    labels.update({"factory", "factory:unowned", "factory:blocked", WAIT_LABEL, "ralph-status:blocked"})
     return labels
 
 
@@ -387,14 +376,7 @@ def issue_labels_for_review(current: set[str]) -> set[str]:
         and label not in {"factory", WAIT_LABEL}
         and not RALPH_STATUS_RE.match(label)
     }
-    labels.update(
-        {
-            "factory",
-            "factory:unowned",
-            "factory:review",
-            "ralph-status:in-review",
-        }
-    )
+    labels.update({"factory", "factory:unowned", "factory:review", "ralph-status:in-review"})
     return labels
 
 
@@ -429,7 +411,14 @@ def release_pr(pr: MigrationPr) -> None:
 def reconcile(*, dry_run: bool = False) -> dict[str, Any]:
     migration_prs = current_migration_prs()
     by_number = {pr.number: pr for pr in migration_prs}
-    holders, park, release, stale = plan_lanes(migration_prs)
+    # Lease-first holder derivation: the store owns lease truth when it is
+    # configured here; a configured-but-unreadable store fails closed (no
+    # park/release on label guesses), an unconfigured one keeps labels.
+    lease_source, store_map, lease_error = lease_first.store_holders(REPO, by_number)
+    if lease_source == lease_first.UNAVAILABLE:
+        raise LaneConflictError(f"factory store lease read unavailable: {lease_error}")
+    holders, park, release, stale = plan_lanes(
+        migration_prs, store_map if lease_source == lease_first.STORE else None)
 
     if not dry_run:
         # Only a genuine park transition needs a GitHub label-existence probe.
@@ -437,7 +426,8 @@ def reconcile(*, dry_run: bool = False) -> dict[str, Any]:
             ensure_wait_label()
         for number in park:
             pr = by_number[number]
-            if pr.active_owner is not None:
+            leased = store_map.get(number) is not None if lease_source == lease_first.STORE else pr.active_owner is not None
+            if leased:
                 raise LaneConflictError(f"refusing to park actively leased migration PR #{number}")
             park_pr(pr)
         for number in (*release, *stale):
@@ -464,6 +454,7 @@ def reconcile(*, dry_run: bool = False) -> dict[str, Any]:
         "orphans_released": orphans,
         "waiting": waiting,
         "dry_run": dry_run,
+        "lease_source": lease_source,
     }
     print(json.dumps(result, sort_keys=True))
     return result
