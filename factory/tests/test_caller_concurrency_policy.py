@@ -39,7 +39,6 @@ def _job_concurrency(name: str, job: str) -> dict:
 @pytest.mark.parametrize(
     ("name", "target"),
     [
-        ("factory-check-projection.yml", "github.event.workflow_run.pull_requests[0].number"),
         ("factory-pr-review-wakeup.yml", "github.event.pull_request.number"),
         ("factory-issue-wakeup.yml", "github.event.issue.number"),
     ],
@@ -51,10 +50,28 @@ def test_wakeups_collapse_per_target(name: str, target: str) -> None:
     assert "queue" not in concurrency
 
 
-def test_check_wakeup_reusable_backstop_also_collapses() -> None:
-    concurrency = _job_concurrency("factory-check-projection.yml", "wake")
-    assert concurrency["cancel-in-progress"] is True
+def test_check_projection_is_a_durable_writer_that_never_cancels() -> None:
+    """The wake job persists a cooldown row no later completion replays."""
+    concurrency = _concurrency("factory-check-projection.yml")
+    assert concurrency["cancel-in-progress"] is False
     assert "github.event.workflow_run.pull_requests[0].number" in concurrency["group"]
+
+
+def test_check_wakeup_reusable_backstop_serialises_the_store_write() -> None:
+    concurrency = _job_concurrency("factory-check-projection.yml", "wake")
+    assert concurrency["cancel-in-progress"] is False
+    assert "github.event.workflow_run.pull_requests[0].number" in concurrency["group"]
+
+
+def test_reconciler_never_cancels_and_keeps_an_issue_write_lane() -> None:
+    """The caller cannot see the linked issue, so issue writers share one lane."""
+    concurrency = _concurrency("factory-issue-pr-state-reconciler.yml")
+    assert concurrency["cancel-in-progress"] is False
+    group = concurrency["group"]
+    assert "'issue-write'" in group
+    assert "github.event.pull_request.number" in group
+    assert "github.event.issue.number" in group
+    assert group != "factory-issue-pr-state-reconciler"
 
 
 def test_label_claim_serialises_per_target_and_never_cancels() -> None:
@@ -100,7 +117,7 @@ def test_install_renders_the_policy_and_is_idempotent(tmp_path: Path) -> None:
     install.install(repo, source="example/rotisserie", ref=REF)
     workflows = repo / ".github" / "workflows"
     rendered = yaml.safe_load((workflows / "factory-check-projection.yml").read_text())
-    assert rendered["concurrency"]["cancel-in-progress"] is True
+    assert rendered["concurrency"]["cancel-in-progress"] is False
     first = {path.name: path.read_bytes() for path in workflows.glob("*.yml")}
     install.install(repo, source="example/rotisserie", ref=REF)
     second = {path.name: path.read_bytes() for path in workflows.glob("*.yml")}

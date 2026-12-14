@@ -17,10 +17,13 @@
 # Issue state is shared by every PR linked to that issue, and
 # replace_issue_state reads labels before it PUTs a replacement, so the
 # installed caller serialises per target and never cancels: cancellation can
-# leave a transition unapplied. Keying on the PR (all PR-scoped events) or the
-# issue (plain issue comments) keeps independent targets parallel; one global
-# group serialised them behind each other and reproduced the queue stall. A
-# newer run recomputes routing from live PR state, never from the payload.
+# leave a transition unapplied. The linked issue number is only known inside
+# this job (parsed from the head ref), so every issue-mutating event -
+# pull_request_target, the hourly sweep and manual dispatch - shares one
+# issue-write lane; review, comment and edited events only touch their own PR
+# and keep a per-PR lane, which keeps independent PRs parallel instead of
+# queueing behind each other. A newer run recomputes routing from live PR
+# state, never from the payload.
 name: Factory Issue PR State Reconciler
 on:
   workflow_call:

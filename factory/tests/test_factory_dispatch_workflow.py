@@ -285,7 +285,8 @@ def test_event_wakeup_never_checks_out_untrusted_pr_code_or_assigns_workers() ->
 
     assert "actions: write" in wake
     assert "pull-requests: read" in wake
-    assert "cancel-in-progress: false" in wake
+    assert "cancel-in-progress: true" in wake
+    assert "queue: single" not in wake
     assert "ref: ${{ github.event.repository.default_branch }}" in wake
     assert "persist-credentials: false" in wake
     assert "github.event.pull_request.head.sha" not in wake

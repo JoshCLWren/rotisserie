@@ -12,11 +12,13 @@ permissions:
   actions: write
   pull-requests: read
 concurrency:
-  # Per-PR collapse. Four workflows completing on every PR used to queue one
-  # wake bridge per completion; a newer completion reads strictly better check
-  # state, so the older pending or running bridge is cancelled, not queued.
+  # Per-PR serialisation, never cancellation. On a failed PR-Agent or Local
+  # Ollama review the wake job persists an exact-head cooldown row
+  # (factory_state_operations.py ingest-check -> factory_pr_stage_retry), and a
+  # later completion carries a different event that never replays it. Four
+  # workflows complete per PR, so the lane stays per PR but queues in order.
   group: factory-check-projection-${{ github.event.workflow_run.pull_requests[0].number || github.run_id }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   rotisserie:
     cache-mode: read
