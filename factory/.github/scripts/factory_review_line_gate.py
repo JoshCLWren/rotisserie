@@ -149,7 +149,10 @@ def superseded(ctl: Any, *, pr: int, head: str, verdict: str) -> list[str]:
     threads = (((data.get("data") or {}).get("repository") or {}).get("pullRequest") or {}).get(
         "reviewThreads"
     ) or {}
-    if (threads.get("pageInfo") or {}).get("hasNextPage"):
+    page_info = threads.get("pageInfo") if isinstance(threads, dict) else None
+    if not isinstance(page_info, dict) or not isinstance(page_info.get("hasNextPage"), bool):
+        raise RuntimeError("review thread pagination metadata was invalid")
+    if page_info["hasNextPage"]:
         raise RuntimeError("review threads were only partially read")
     return findings.superseded_threads(
         threads.get("nodes") or [], pr=pr, head=head, verdict=verdict

@@ -269,6 +269,22 @@ def test_a_fix_that_is_not_in_the_head_leaves_the_thread_open() -> None:
     assert done["status"] == "fix-not-in-head" and hub.resolved == []
 
 
+@pytest.mark.parametrize(
+    "page_info", ["MISSING", None, {"hasNextPage": "no"}, {"hasNextPage": True}]
+)
+def test_unproven_comment_pagination_never_resolves_a_thread(page_info: object) -> None:
+    """Round-6: self-heal resolves only threads whose comments are proven complete."""
+    hub = Hub()
+    shape = thread(GREPTILE, FIXED)
+    if page_info == "MISSING":
+        del shape["comments"]["pageInfo"]
+    else:
+        shape["comments"]["pageInfo"] = page_info
+    hub.threads = [pr_node(shape)]
+    actions.resolve_answered_threads(hub, Store(), [], budget())
+    assert hub.resolved == [] and hub.writes == []
+
+
 # Merge conflicts --------------------------------------------------------------
 
 

@@ -35,10 +35,19 @@ def _thread(login: str) -> dict:
 
 def test_exact_head_coderabbit_thread_is_ignored_but_human_thread_blocks() -> None:
     gate = controller_module().interpret_review_threads
-    assert gate([_thread("coderabbitai[bot]")], head=HEAD)["decision"] == "pass"
-    assert gate([_thread("coderabbitai")], head=HEAD)["decision"] == "pass"
-    assert gate([_thread("human-reviewer")], head=HEAD)["decision"] == "deny"
-    assert gate([_thread("coderabbitai[bot]"), _thread("human-reviewer")], head=HEAD)["decision"] == "deny"
+    assert (
+        gate([_thread("coderabbitai[bot]")], head=HEAD, has_next_page=False)["decision"] == "pass"
+    )
+    assert gate([_thread("coderabbitai")], head=HEAD, has_next_page=False)["decision"] == "pass"
+    assert gate([_thread("human-reviewer")], head=HEAD, has_next_page=False)["decision"] == "deny"
+    assert (
+        gate(
+            [_thread("coderabbitai[bot]"), _thread("human-reviewer")],
+            head=HEAD,
+            has_next_page=False,
+        )["decision"]
+        == "deny"
+    )
 
 
 def test_retired_bot_rest_comments_do_not_require_graphql() -> None:
@@ -78,12 +87,22 @@ def _factory_finding(severity: str, *replies: str) -> dict:
 def test_factory_non_blocking_finding_thread_never_holds_the_head() -> None:
     """#6385: an approved head went back to repair over its own non-blocking note, then got closed."""
     gate = controller_module().interpret_review_threads
-    assert gate([_factory_finding("non-blocking")], head=HEAD)["decision"] == "pass"
-    assert gate([_factory_finding("blocking")], head=HEAD)["decision"] == "deny"
-    assert gate([_factory_finding("non-blocking", "human-reviewer")], head=HEAD)["decision"] == "deny"
+    assert (
+        gate([_factory_finding("non-blocking")], head=HEAD, has_next_page=False)["decision"]
+        == "pass"
+    )
+    assert (
+        gate([_factory_finding("blocking")], head=HEAD, has_next_page=False)["decision"] == "deny"
+    )
+    assert (
+        gate([_factory_finding("non-blocking", "human-reviewer")], head=HEAD, has_next_page=False)[
+            "decision"
+        ]
+        == "deny"
+    )
     spoofed = _factory_finding("non-blocking")
     spoofed["comments"]["nodes"][0]["author"] = {"login": "human-reviewer"}
-    assert gate([spoofed], head=HEAD)["decision"] == "deny"
+    assert gate([spoofed], head=HEAD, has_next_page=False)["decision"] == "deny"
 
 
 def test_ready_merge_drain_no_longer_accepts_or_passes_jev_secret() -> None:

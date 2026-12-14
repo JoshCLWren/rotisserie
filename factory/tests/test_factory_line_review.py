@@ -164,6 +164,7 @@ def factory_thread(
         "isOutdated": False,
         "path": "app/run.py",
         "comments": {
+            "pageInfo": {"hasNextPage": False},
             "nodes": [
                 {
                     "author": {"login": "github-actions", "__typename": "Bot"},
@@ -251,9 +252,8 @@ class FakeGitHub:
             )
             return {}
         if "reviewThreads" in path:
-            return {
-                "data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": self.threads}}}}
-            }
+            threads = {"nodes": self.threads, "pageInfo": {"hasNextPage": False}}
+            return {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}
         raise AssertionError(f"unexpected gh call {args}")
 
 

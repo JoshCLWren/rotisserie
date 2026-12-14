@@ -199,7 +199,12 @@ def resolve_answered_threads(
                 continue
             for thread in listing.get("nodes") or []:
                 page = thread.get("comments") if isinstance(thread, Mapping) else None
-                if not isinstance(page, Mapping) or (page.get("pageInfo") or {}).get("hasNextPage"):
+                page_info = page.get("pageInfo") if isinstance(page, Mapping) else None
+                if (
+                    not isinstance(page, Mapping)
+                    or not isinstance(page_info, Mapping)
+                    or page_info.get("hasNextPage") is not False
+                ):
                     continue
                 fix = factory_thread_fix(github, thread, number, head)
                 if fix and thread.get("id"):

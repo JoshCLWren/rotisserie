@@ -702,7 +702,7 @@ def test_stale_unresolved_thread_on_older_head_does_not_block():
             },
         }
     ]
-    result = controller.interpret_review_threads(nodes, head=HEAD)
+    result = controller.interpret_review_threads(nodes, head=HEAD, has_next_page=False)
     assert result["decision"] == "pass"
 
 
@@ -717,7 +717,7 @@ def test_unresolved_thread_on_current_head_denies():
             },
         }
     ]
-    result = controller.interpret_review_threads(nodes, head=HEAD)
+    result = controller.interpret_review_threads(nodes, head=HEAD, has_next_page=False)
     assert result["decision"] == "deny"
 
 

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 SCRIPT_DIR = Path(__file__).parent
 CONTROLLER_PATH = SCRIPT_DIR / "factory-review-controller.py"
@@ -151,9 +155,130 @@ def test_quota_only_greptile_review_does_not_block_current_head(monkeypatch):
 
     monkeypatch.setattr(controller, "gh_json", fake_gh_json)
     assert controller.current_head_review_gate(1507, HEAD)["decision"] == "pass"
-    assert controller.interpret_required_checks(
-        [{"name": "CI Summary", "state": "SUCCESS"}], command_status=0, stderr=""
-    )["decision"] == "pass"
-    assert controller.interpret_required_checks(
-        [{"name": "CI Summary", "state": "FAILURE"}], command_status=1, stderr=""
-    )["decision"] == "deny"
+    assert (
+        controller.interpret_required_checks(
+            [{"name": "CI Summary", "state": "SUCCESS"}], command_status=0, stderr=""
+        )["decision"]
+        == "pass"
+    )
+    assert (
+        controller.interpret_required_checks(
+            [{"name": "CI Summary", "state": "FAILURE"}], command_status=1, stderr=""
+        )["decision"]
+        == "deny"
+    )
+
+
+def _unresolved_thread(comments: object) -> list[dict[str, object]]:
+    return [{"isResolved": False, "comments": comments}]
+
+
+def _comments(page_info: object) -> dict[str, object]:
+    comments: dict[str, object] = {"nodes": [{"commit": {"oid": OLD_HEAD}}]}
+    if page_info != "MISSING":
+        comments["pageInfo"] = page_info
+    return comments
+
+
+@pytest.mark.parametrize(
+    "page_info",
+    ["MISSING", None, {}, {"hasNextPage": "no"}, {"hasNextPage": 0}, {"hasNextPage": 1}, "yes"],
+)
+def test_interpret_rejects_unproven_nested_comment_pagination(page_info: object) -> None:
+    """Round-6: missing/non-boolean nested pageInfo is retry, never complete."""
+    controller = load_controller()
+    result = controller.interpret_review_threads(
+        _unresolved_thread(_comments(page_info)), head=HEAD, has_next_page=False
+    )
+    assert result["decision"] == "retry"
+
+
+@pytest.mark.parametrize("outer", [None, "no", 0, 1, ""])
+def test_interpret_rejects_unproven_outer_pagination(outer: object) -> None:
+    controller = load_controller()
+    result = controller.interpret_review_threads(
+        _unresolved_thread(_comments({"hasNextPage": False})), head=HEAD, has_next_page=outer
+    )
+    assert result["decision"] == "retry"
+
+
+def test_interpret_outer_pagination_has_no_lenient_default() -> None:
+    controller = load_controller()
+    nodes = _unresolved_thread(_comments({"hasNextPage": False}))
+    assert controller.interpret_review_threads(nodes, head=HEAD)["decision"] == "retry"
+    assert (
+        controller.interpret_review_threads(nodes, head=HEAD, has_next_page=True)["decision"]
+        == "retry"
+    )
+    assert (
+        controller.interpret_review_threads(nodes, head=HEAD, has_next_page=False)["decision"]
+        == "pass"
+    )
+
+
+def _gate_with_graphql_threads(monkeypatch, threads: object):
+    controller = load_controller()
+
+    def fake_gh_json(args, **_kwargs):
+        if "reviews?per_page=100" in args[-1]:
+            return [[]]
+        if "comments?per_page=100" in args[-1]:
+            return [[{"commit_id": HEAD}]]
+        if "graphql" in args:
+            return {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(controller, "gh_json", fake_gh_json)
+    return controller.current_head_review_gate(1507, HEAD)
+
+
+@pytest.mark.parametrize(
+    "threads",
+    [
+        {"nodes": []},
+        {"nodes": [], "pageInfo": None},
+        {"nodes": [], "pageInfo": {"hasNextPage": "no"}},
+        {"nodes": [], "pageInfo": {"hasNextPage": True}},
+        {
+            "nodes": _unresolved_thread({"nodes": [{"commit": {"oid": HEAD}}]}),
+            "pageInfo": {"hasNextPage": False},
+        },
+        {
+            "nodes": _unresolved_thread(_comments({"hasNextPage": 0})),
+            "pageInfo": {"hasNextPage": False},
+        },
+        None,
+    ],
+)
+def test_current_head_gate_graphql_unproven_pagination_retries(
+    monkeypatch, threads: object
+) -> None:
+    assert _gate_with_graphql_threads(monkeypatch, threads)["decision"] == "retry"
+
+
+def _load_line_gate():
+    spec = importlib.util.spec_from_file_location(
+        "factory_review_line_gate_under_test", SCRIPT_DIR / "factory_review_line_gate.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("page_info", ["MISSING", None, {"hasNextPage": "no"}])
+def test_line_gate_superseded_rejects_unproven_pagination(page_info: object) -> None:
+    controller = load_controller()
+    line_gate = _load_line_gate()
+    connection: dict[str, object] = {"nodes": []}
+    if page_info != "MISSING":
+        connection["pageInfo"] = page_info
+    payload = {"data": {"repository": {"pullRequest": {"reviewThreads": connection}}}}
+    ctl = SimpleNamespace(
+        REPO="acme/widgets",
+        gh_json=lambda _args, **_kwargs: payload,
+        json_object=controller.json_object,
+    )
+    with pytest.raises(RuntimeError, match="pagination"):
+        line_gate.superseded(ctl, pr=1507, head=HEAD, verdict="approve")

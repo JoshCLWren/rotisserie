@@ -1411,11 +1411,20 @@ def interpret_review_threads(
     nodes: object | None,
     *,
     head: str,
-    has_next_page: bool = False,
+    has_next_page: bool | None = None,
 ) -> GateResult:
-    """Pure exact-head unresolved-thread interpretation."""
-    if has_next_page:
+    """Pure exact-head unresolved-thread interpretation.
+
+    Pagination completeness is never a lenient default: the outer thread
+    connection is proven by an explicit ``has_next_page is False`` (``True``
+    means truncated, ``None``/missing/non-boolean means unproven), and every
+    unresolved thread's nested comments connection must carry a boolean
+    ``pageInfo.hasNextPage`` (``False`` = all comments inspected), else retry.
+    """
+    if has_next_page is True:
         return gate_result("retry", "review thread pagination was incomplete")
+    if has_next_page is not False:
+        return gate_result("retry", "review thread pagination metadata was invalid")
     if not isinstance(nodes, list):
         return gate_result("retry", "review thread payload was unavailable")
     for node in nodes:
@@ -1426,7 +1435,12 @@ def interpret_review_threads(
         comments = node.get("comments")
         if not isinstance(comments, dict):
             return gate_result("retry", "unresolved review thread lacked comment metadata")
-        if bool((comments.get("pageInfo") or {}).get("hasNextPage")):
+        page_info = comments.get("pageInfo")
+        if not isinstance(page_info, dict) or not isinstance(page_info.get("hasNextPage"), bool):
+            return gate_result(
+                "retry", "unresolved review thread comment pagination metadata was invalid"
+            )
+        if page_info["hasNextPage"]:
             return gate_result("retry", "review thread comments were only partially inspected")
         comment_nodes = comments.get("nodes")
         if not isinstance(comment_nodes, list) or not comment_nodes:
@@ -1536,13 +1550,18 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
     except RuntimeError as exc:
         detail = redact_review_text(str(exc))[-500:]
         return gate_result("retry", f"review threads could not be inspected: {detail}")
-    threads = (
-        result.get("data", {}).get("repository", {}).get("pullRequest", {}).get("reviewThreads", {})
-    )
+    data = result.get("data") if isinstance(result, dict) else None
+    repository = data.get("repository") if isinstance(data, dict) else None
+    pull_request = repository.get("pullRequest") if isinstance(repository, dict) else None
+    threads = pull_request.get("reviewThreads") if isinstance(pull_request, dict) else None
+    if not isinstance(threads, dict):
+        return gate_result("retry", "review thread payload was unavailable")
+    page_info = threads.get("pageInfo")
+    outer_has_next = page_info.get("hasNextPage") if isinstance(page_info, dict) else None
     return interpret_review_threads(
         threads.get("nodes"),
         head=head,
-        has_next_page=bool((threads.get("pageInfo") or {}).get("hasNextPage")),
+        has_next_page=outer_has_next,
     )
 
 
