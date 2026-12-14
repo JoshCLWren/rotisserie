@@ -245,17 +245,80 @@ def _resolve(
     return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "sync-chain-too-long")
 
 
-def comment_records(fetch: Fetch, pr: int, *, limit: int = 30) -> list[dict[str, Any]]:
-    """Every issue comment on the PR, 100 per read."""
+class IncompleteHistory(ValueError):
+    """A paged history could not be proven complete; callers must not mint from it."""
+
+
+PAGE_SIZE = 100
+
+
+def _strict_page(fetch: Fetch, path: str) -> list[dict[str, Any]]:
+    """One provably well-formed page: a list of at most ``PAGE_SIZE`` objects.
+
+    Anything else — an error dict, ``None`` from an empty body, a scalar, a
+    non-object row, an oversized page, or a failed read — is not a short
+    history; it is an unreadable one, and raises :class:`IncompleteHistory`.
+    """
+    try:
+        payload = fetch(path)
+    except Exception as exc:  # noqa: BLE001 - a failed read proves nothing
+        raise IncompleteHistory(f"unreadable history page {path}: {exc}") from exc
+    if not isinstance(payload, list):
+        raise IncompleteHistory(f"malformed history page {path}: not a list")
+    if len(payload) > PAGE_SIZE:
+        raise IncompleteHistory(f"malformed history page {path}: more than {PAGE_SIZE} rows")
+    if any(not isinstance(row, dict) for row in payload):
+        raise IncompleteHistory(f"malformed history page {path}: non-object row")
+    return list(payload)
+
+
+def paged_records(fetch: Fetch, path: str, *, limit: int = 30) -> list[dict[str, Any]]:
+    """Every row of a 100-per-page list endpoint, or :class:`IncompleteHistory`.
+
+    Completeness is proven only by a short (``< PAGE_SIZE``) well-formed
+    page terminating the scan, or — when exactly ``limit`` full pages were
+    read — by a provably empty probe of the next page. A malformed page is
+    never silently treated as the end of the history.
+    """
     rows: list[dict[str, Any]] = []
     for page in range(1, limit + 1):
-        batch = [
-            _obj(row) for row in _rows(fetch(f"issues/{pr}/comments?per_page=100&page={page}"))
-        ]
+        batch = _strict_page(fetch, f"{path}?per_page={PAGE_SIZE}&page={page}")
         rows += batch
-        if len(batch) < 100:
-            break
+        if len(batch) < PAGE_SIZE:
+            return rows
+    probe_path = f"{path}?per_page={PAGE_SIZE}&page={limit + 1}"
+    if _strict_page(fetch, probe_path):
+        raise IncompleteHistory(f"history continues past the {limit}-page cap at {path}")
     return rows
+
+
+def comment_records(fetch: Fetch, pr: int, *, limit: int = 30) -> list[dict[str, Any]]:
+    """Every issue comment on the PR, complete or :class:`IncompleteHistory`."""
+    return paged_records(fetch, f"issues/{pr}/comments", limit=limit)
+
+
+def records_from_slurp_pages(pages: object) -> list[dict[str, Any]]:
+    """Issue-comment records from ``gh --paginate --slurp`` output.
+
+    The carry's veto scan reads this history (through the review
+    controller), so a malformed page must never be skipped or read as an
+    empty/short history: an approval on page 1 with a veto on an unreadable
+    later page would otherwise carry. Production slurp yields a list of
+    list pages; a bare object, ``None``, a flat/mixed list, a non-list
+    page, or a non-object row is unreadable and raises ``RuntimeError``,
+    exactly like a failed ``gh`` read.
+    """
+    if not isinstance(pages, list):
+        raise RuntimeError("issue comments are unreadable: not a page list")
+    records: list[dict[str, Any]] = []
+    for page in pages:
+        if not isinstance(page, list):
+            raise RuntimeError("issue comment page is unreadable: not a list")
+        for item in page:
+            if not isinstance(item, dict):
+                raise RuntimeError("issue comment row is unreadable: not an object")
+            records.append(item)
+    return records
 
 
 def for_pull(

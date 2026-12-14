@@ -472,7 +472,7 @@ def _fetch_issue_comment_records(pr_number: int) -> list[dict[str, Any]]:
             f"repos/{REPO}/issues/{pr_number}/comments?per_page=100",
         ]
     )
-    return flatten_pages(pages)
+    return _review_exclusion.records_from_slurp_pages(pages)
 
 
 def review_comment_bodies(pr_number: int) -> list[str]:

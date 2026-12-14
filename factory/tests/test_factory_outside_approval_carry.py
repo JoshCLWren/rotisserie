@@ -123,6 +123,51 @@ def test_a_change_request_before_the_approval_does_not_block_it() -> None:
     assert carry(REBASED, comments=[approval_comment(PATCH)], reviews=[earlier]).approved
 
 
+def _with_payload(prefix: str, payload: object) -> Any:
+    inner = base.fetcher(comments=[approval_comment(PATCH)])
+
+    def read(path: str) -> object:
+        if path.startswith(prefix):
+            return payload
+        return inner(path)
+
+    return read
+
+
+@pytest.mark.parametrize("payload", [{"message": "oops"}, None, "", ["not-an-object"]])
+def test_a_malformed_comment_page_never_carries(payload: object) -> None:
+    found = outside.evaluate(
+        _with_payload(f"issues/{base.PR}/comments", payload),
+        base.PR,
+        owner="acme",
+        diff=lambda _pr: REBASED,
+    )
+    assert not found.approved
+    assert "incomplete" in found.reason
+
+
+def test_a_malformed_reviews_page_never_carries() -> None:
+    found = outside.evaluate(
+        _with_payload(f"pulls/{base.PR}/reviews", None),
+        base.PR,
+        owner="acme",
+        diff=lambda _pr: REBASED,
+    )
+    assert not found.approved
+    assert "incomplete" in found.reason
+
+
+def test_a_malformed_commits_page_never_carries() -> None:
+    found = outside.evaluate(
+        _with_payload(f"pulls/{base.PR}/commits", {"message": "oops"}),
+        base.PR,
+        owner="acme",
+        diff=lambda _pr: REBASED,
+    )
+    assert not found.approved
+    assert "incomplete" in found.reason
+
+
 def test_an_approval_at_the_current_head_is_not_reported_as_carried() -> None:
     found = carry(REBASED, comments=[base.verdict("approve")])
     assert found.approved

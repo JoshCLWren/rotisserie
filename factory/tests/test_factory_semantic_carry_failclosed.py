@@ -16,6 +16,7 @@ base = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(base)
 
 carry = base.carry
+exclusion = carry.exclusion
 
 
 @pytest.mark.parametrize(
@@ -94,16 +95,48 @@ def test_an_unrelated_old_head_never_binds() -> None:
     assert api.carried([base.marker(base.OLD)]) == set()
 
 
+def _paged_fetch(pages: dict[int, object]) -> Any:
+    def fetch(path: str) -> object:
+        page = int(path.rsplit("page=", 1)[1])
+        payload = pages[page]
+        if isinstance(payload, Exception):
+            raise payload
+        return payload
+
+    return fetch
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"message": "oops"}, None, "", "oops", 42, ["not-an-object"], [{}] * 101],
+)
+def test_a_malformed_first_comment_page_is_incomplete_not_empty(payload: object) -> None:
+    with pytest.raises(exclusion.IncompleteHistory):
+        exclusion.comment_records(lambda _p: payload, base.PR)
+
+
+@pytest.mark.parametrize(
+    "last_page",
+    [{"message": "oops"}, None, "", RuntimeError("truncated body"), ["not-an-object"]],
+)
+def test_a_malformed_later_comment_page_is_incomplete(last_page: object) -> None:
+    fetch = _paged_fetch({1: [{}] * 100, 2: last_page, 3: [{"body": "late veto"}]})
+    with pytest.raises(exclusion.IncompleteHistory):
+        exclusion.comment_records(fetch, base.PR)
+
+
+def test_a_short_well_formed_page_proves_the_history_complete() -> None:
+    rows = [{"body": "one"}, {"body": "two"}]
+    assert exclusion.comment_records(_paged_fetch({1: rows}), base.PR) == rows
+    assert exclusion.comment_records(_paged_fetch({1: []}), base.PR) == []
+
+
 def test_comment_history_at_the_cap_fails_closed() -> None:
-    capped = [{}] * 3000
-    assert not carry._history_complete(lambda _p: [{"body": "late veto"}], base.PR, capped)
-    assert carry._history_complete(lambda _p: [], base.PR, capped)
-
-    def boom(_path: str) -> object:
-        raise RuntimeError("404 Not Found")
-
-    assert not carry._history_complete(boom, base.PR, capped)
-    assert carry._history_complete(boom, base.PR, capped[:2999])
+    full = {page: [{}] * 100 for page in range(1, 31)}
+    assert len(exclusion.comment_records(_paged_fetch({**full, 31: []}), base.PR)) == 3000
+    for probe in ([{"body": "late veto"}], {"message": "oops"}, None, RuntimeError("404")):
+        with pytest.raises(exclusion.IncompleteHistory):
+            exclusion.comment_records(_paged_fetch({**full, 31: probe}), base.PR)
 
 
 def _reconcile_with_comment(row: dict[str, Any]) -> tuple[dict[str, object], list[list[str]]]:
@@ -137,6 +170,85 @@ def _reconcile_with_comment(row: dict[str, Any]) -> tuple[dict[str, object], lis
     return result, written
 
 
+def _trusted_row(body: str) -> dict[str, Any]:
+    return {"user": {"login": "github-actions[bot]"}, "author_association": "NONE", "body": body}
+
+
+def _reconcile_with_pages(
+    pages: dict[int, object],
+) -> tuple[dict[str, object], list[list[str]]]:
+    api = base.FakeAPI()
+
+    def fetch(path: str) -> object:
+        if path.startswith("pulls/"):
+            return {
+                "state": "open",
+                "draft": False,
+                "body": "Closes #9",
+                "labels": [
+                    {"name": name}
+                    for name in ("factory", "factory:review", "factory:unowned")
+                ],
+                "head": {"sha": base.NEW, "ref": "factory/11-9-x"},
+                "base": {"ref": "main"},
+            }
+        if path.startswith("issues/"):
+            return _paged_fetch(pages)(path)
+        return api.fetch(path)
+
+    written: list[list[str]] = []
+    result = carry.reconcile(
+        "acme/widgets",
+        base.PR,
+        fetch=fetch,
+        diff_fetch=api.diff_fetch,
+        put_labels=lambda _repo, _pr, names: written.append(names),
+    )
+    return result, written
+
+
+def _approval_row() -> dict[str, Any]:
+    return _trusted_row(base.marker(base.OLD))
+
+
+def _veto_row() -> dict[str, Any]:
+    return _trusted_row(base.marker(base.OLD, verdict="repair", reviewer="90"))
+
+
+def test_a_malformed_middle_page_with_a_later_veto_never_mints() -> None:
+    pages: dict[int, object] = {
+        1: [_approval_row(), *[{}] * 99],
+        2: {"message": "oops"},
+        3: [_veto_row()],
+    }
+    result, written = _reconcile_with_pages(pages)
+    assert result["minted"] is False
+    assert "incomplete" in str(result["reason"])
+    assert written == []
+
+
+@pytest.mark.parametrize(
+    "last_page", [None, "", {"message": "oops"}, RuntimeError("truncated body")]
+)
+def test_a_truncated_last_page_never_mints(last_page: object) -> None:
+    result, written = _reconcile_with_pages({1: [_approval_row(), *[{}] * 99], 2: last_page})
+    assert result["minted"] is False
+    assert "incomplete" in str(result["reason"])
+    assert written == []
+
+
+def test_a_complete_clean_paged_history_still_mints() -> None:
+    result, written = _reconcile_with_pages({1: [_approval_row(), *[{}] * 99], 2: [{}]})
+    assert result["minted"] is True
+    assert written and "factory:approved" in written[0]
+
+
+def test_a_complete_history_with_a_later_veto_never_mints() -> None:
+    result, written = _reconcile_with_pages({1: [_approval_row(), _veto_row()]})
+    assert result["minted"] is False
+    assert written == []
+
+
 def test_a_marker_from_an_untrusted_actor_never_mints() -> None:
     row = {
         "user": {"login": "mallory"},
@@ -157,6 +269,38 @@ def test_a_marker_from_the_owner_still_mints() -> None:
     result, written = _reconcile_with_comment(row)
     assert result["minted"] is True
     assert written and "factory:approved" in written[0]
+
+
+def test_controller_comment_pages_fail_closed_on_a_malformed_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    controller = base.load_controller()
+    row = {"body": "approval"}
+    for pages in (
+        [[row], None],
+        [[row], {"message": "oops"}],
+        [[row], "oops"],
+        [[row, "not-an-object"]],
+        [row],
+        [{"message": "oops"}],
+        {"message": "oops"},
+        None,
+        "oops",
+    ):
+        monkeypatch.setattr(controller, "gh_json", lambda *_a, _p=pages, **_k: _p)
+        with pytest.raises(RuntimeError):
+            controller._fetch_issue_comment_records(base.PR)
+
+
+def test_controller_comment_pages_accept_well_formed_slurp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    controller = base.load_controller()
+    first, second = {"body": "one"}, {"body": "two"}
+    monkeypatch.setattr(controller, "gh_json", lambda *_a, **_k: [[first], [second]])
+    assert controller._fetch_issue_comment_records(base.PR) == [first, second]
+    monkeypatch.setattr(controller, "gh_json", lambda *_a, **_k: [[]])
+    assert controller._fetch_issue_comment_records(base.PR) == []
 
 
 def test_carry_modules_are_listed_for_the_overlay() -> None:

@@ -272,20 +272,6 @@ def approvers(comments: Iterable[str], *, pr: int, head: str, repo: str) -> set[
     )
 
 
-def _history_complete(read: Fetch, pr: int, records: list[dict[str, Any]]) -> bool:
-    """Whether ``comment_records`` provably returned the whole comment history.
-
-    ``exclusion.comment_records`` stops after 30 full pages of 100. Exactly
-    that many rows means the next page was never read, so a veto beyond the
-    cap could be missed: probe page 31 and fail closed unless it is
-    provably empty. A short history (a page broke the loop) is complete.
-    """
-    if len(records) < 30 * 100:
-        return True
-    probe = _safe(read, f"issues/{pr}/comments?per_page=100&page=31")
-    return isinstance(probe, list) and not probe
-
-
 def _put_labels(repo: str, pr: int, labels: list[str]) -> None:
     _gh_api(
         repo,
@@ -335,8 +321,12 @@ def reconcile(
     stages = labels & STAGE_LABELS
     if stages != {"factory:review"}:
         return {"pr": pr, "minted": False, "reason": f"stage is {sorted(stages) or 'unset'}"}
-    records = exclusion.comment_records(read, pr)
-    if not _history_complete(read, pr, records):
+    try:
+        records = exclusion.comment_records(read, pr)
+    except exclusion.IncompleteHistory:
+        # Malformed/truncated pagination, a failed read, or history past the
+        # read cap: completeness is unproven, so a later veto cannot be
+        # ruled out and no approval carries.
         return {
             "pr": pr,
             "minted": False,
