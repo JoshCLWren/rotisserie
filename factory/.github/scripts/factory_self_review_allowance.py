@@ -95,15 +95,15 @@ def human_actor(event: Mapping[str, Any]) -> str:
 
 def issue_events(fetch: Fetch, pr: int) -> list[dict[str, Any]] | None:
     """Every issue event on the PR in order, or ``None`` when any page is unreadable."""
-    rows: list[dict[str, Any]] = []
-    for page in range(1, MAX_EVENT_PAGES + 1):
-        batch = fetch(f"issues/{pr}/events?per_page=100&page={page}")
-        if not isinstance(batch, list):
-            return None
-        rows += [_obj(row) for row in batch]
-        if len(batch) < 100:
-            return sorted(rows, key=lambda row: int(row.get("id") or 0))
-    return None
+    # One authority for paged history: a malformed page raises instead of
+    # ending the read as if the event history were complete.
+    from factory_review_exclusion import paged_records
+
+    try:
+        rows = paged_records(fetch, f"issues/{pr}/events", limit=MAX_EVENT_PAGES)
+    except (RuntimeError, OSError, ValueError):
+        return None
+    return sorted(rows, key=lambda row: int(row.get("id") or 0))
 
 
 def markers(comments: Iterable[str], pr: int) -> list[dict[str, str]]:

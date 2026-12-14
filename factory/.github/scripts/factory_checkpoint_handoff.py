@@ -47,17 +47,10 @@ def obj(endpoint: str) -> dict:
 
 
 def pages(endpoint: str) -> list[dict]:
-    """Read complete lists, failing closed at a bounded pagination limit."""
-    result = []
-    for page in range(1, 101):
-        join = "&" if "?" in endpoint else "?"
-        data = api(f"{endpoint}{join}per_page=100&page={page}")
-        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
-            raise RuntimeError(f"Expected GitHub list: {endpoint}")
-        result.extend(data)
-        if len(data) < 100:
-            return result
-    raise RuntimeError("Checkpoint pagination exceeded bound; no destructive action")
+    """Read complete lists through the one strict helper, failing closed."""
+    from factory_review_exclusion import paged_records
+
+    return paged_records(api, endpoint, limit=100)
 
 
 def checkpoint_refs(repo: str, run_id: str | None = None) -> list[dict]:

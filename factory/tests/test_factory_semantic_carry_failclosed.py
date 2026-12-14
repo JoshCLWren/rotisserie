@@ -424,3 +424,22 @@ def test_carry_modules_are_listed_for_the_overlay() -> None:
     listed = overlay.read_text(encoding="utf-8").split()
     assert ".github/scripts/factory_semantic_carry.py" in listed
     assert ".github/scripts/factory_semantic_carry_rules.py" in listed
+
+
+def test_paged_records_until_stops_only_on_a_proven_page() -> None:
+    pages = {
+        "items?per_page=100&page=1": [{"id": 1}] * 100,
+        "items?per_page=100&page=2": [{"id": 2}],
+    }
+    rows = exclusion.paged_records_until(
+        lambda path: pages[path], "items", lambda batch: len(batch) < 100
+    )
+    assert len(rows) == 101
+
+
+def test_paged_records_until_rejects_a_malformed_page() -> None:
+    def fetch(path: str) -> object:
+        return [{"id": 1}] * 100 if path.endswith("page=1") else {"message": "rate limited"}
+
+    with pytest.raises(exclusion.IncompleteHistory):
+        exclusion.paged_records_until(fetch, "items", lambda batch: len(batch) < 100)

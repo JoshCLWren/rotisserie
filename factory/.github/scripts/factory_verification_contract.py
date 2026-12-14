@@ -182,29 +182,25 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
     stamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
     if not isinstance(when, str) or not stamp.fullmatch(when):
         return False
+    from factory_review_exclusion import IncompleteHistory, paged_records
+
     rows = []
     # Do not download an unbounded PR history or accept a partial history.
-    for page_number in range(1, 11):
-        page = api(f"issues/{pr}/comments?per_page=100&page={page_number}")
-        if not isinstance(page, list) or len(page) > 100:
-            raise ContractError("prior review history unavailable")
-        for comment in page:
-            if not isinstance(comment, dict):
-                raise ContractError("invalid prior review history")
-            if not policy.trusted_comment_bodies([comment]):
-                continue
-            created, updated = comment.get("created_at"), comment.get("updated_at")
-            if not all(isinstance(v, str) and stamp.fullmatch(v) for v in (created, updated)):
-                raise ContractError("prior review timestamp unavailable")
-            if created > when:
-                continue
-            if not created <= updated <= when:
-                raise ContractError("pre-merge review history was edited or is inconsistent")
-            rows.append(comment)
-        if len(page) < 100:
-            break
-    else:
-        raise ContractError("prior review history exceeds verification limit")
+    try:
+        history = paged_records(api, f"issues/{pr}/comments", limit=10)
+    except IncompleteHistory as exc:
+        raise ContractError("prior review history unavailable") from exc
+    for comment in history:
+        if not policy.trusted_comment_bodies([comment]):
+            continue
+        created, updated = comment.get("created_at"), comment.get("updated_at")
+        if not all(isinstance(v, str) and stamp.fullmatch(v) for v in (created, updated)):
+            raise ContractError("prior review timestamp unavailable")
+        if created > when:
+            continue
+        if not created <= updated <= when:
+            raise ContractError("pre-merge review history was edited or is inconsistent")
+        rows.append(comment)
     trusted, models = policy.trusted_comment_bodies(rows), policy.controller_comment_bodies(rows)
     # Review order matters. A newer exact-head repair/terminal verdict invalidates
     # earlier approvals. Do not treat a later edit as historical authorization.

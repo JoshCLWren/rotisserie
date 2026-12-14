@@ -374,6 +374,31 @@ def paged_records(fetch: Fetch, path: str, *, limit: int = 30) -> list[dict[str,
     return rows
 
 
+def paged_records_until(
+    fetch: Fetch,
+    path: str,
+    stop: Callable[[list[dict[str, Any]]], bool],
+    *,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """Rows of a list endpoint up to a caller-proven stop page, or ``error``.
+
+    Each page is validated by :func:`_strict_page` exactly like
+    :func:`paged_records`; the scan ends only when ``stop(page)`` is true for a
+    well-formed page, so an early cutoff never has to trust an unreadable page.
+    Reaching ``limit`` pages without a stop raises :class:`IncompleteHistory`.
+    Use this only for a bounded, deliberately early-terminating scan; a full
+    history uses :func:`paged_records`.
+    """
+    rows: list[dict[str, Any]] = []
+    for page in range(1, limit + 1):
+        batch = _strict_page(fetch, _page_path(path, page))
+        rows += batch
+        if stop(batch):
+            return rows
+    raise IncompleteHistory(f"history continues past the {limit}-page cap at {path}")
+
+
 def comment_records(fetch: Fetch, pr: int, *, limit: int = 30) -> list[dict[str, Any]]:
     """Every issue comment on the PR, complete or :class:`IncompleteHistory`."""
     return paged_records(fetch, f"issues/{pr}/comments", limit=limit)
