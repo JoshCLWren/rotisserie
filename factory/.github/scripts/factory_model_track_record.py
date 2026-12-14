@@ -31,7 +31,10 @@ Rule, per provider, over the models that are already eligible:
   evidence capped at ``EVIDENCE_CAP`` trials. The win probabilities are capped
   at ``MAX_SHARE`` so concurrent workers spread; the pick's cycle position
   rotates per dispatch tick and phase-shifts per worker (see ``pick``), so
-  concurrent workers spread instead of stacking. A hot model (``hot``) may
+  concurrent workers spread instead of stacking. Shares are floored and
+  quantized to integer cycle slots, at least one per tried model when they
+  fit, so a fixed worker picks each at least once per ``ROTATION_CYCLE`` ticks.
+  A hot model (``hot``) may
   take up to ``HOT_MAX_SHARE``: about
   68% of all picks while untried models exist (0.8 x 0.85), 85% when none do,
   and the other tried models keep at least 15%.
@@ -90,6 +93,8 @@ DRAWS = 400
 # across it instead of clumping in one segment.
 ROTATION_CYCLE = 1000
 WORKER_PHASE_STRIDE = 37
+# Smallest tried share: one weighted-segment cycle position.
+MIN_TRIED_SHARE = 1.0 / ((1.0 - EXPLORE_SHARE) * ROTATION_CYCLE)
 MAX_AGE_SECONDS = 2 * 24 * 3600
 NON_MODEL_FAILURES = frozenset(
     {"control_plane_failure", "no_capacity", "environment_failure", "worker_environment_failure"}
@@ -326,7 +331,7 @@ def _score(record: Record, prior: float) -> tuple[float, float]:
 
 
 def shares(source: str, tried: dict[str, Record], prior: float | None = None) -> dict[str, float]:
-    """Thompson win probabilities, capped per model; the same for every worker."""
+    """Thompson win probabilities, capped and floored per model; same for every worker."""
     names = sorted(tried)
     if prior is None:
         prior = fleet_prior({(source, name): record for name, record in tried.items()})
@@ -344,21 +349,8 @@ def shares(source: str, tried: dict[str, Record], prior: float | None = None) ->
         return result
     top = setting("HOT_MAX_SHARE", HOT_MAX_SHARE)
     cap = {n: max(MAX_SHARE, min(top, 1.0)) if hot(tried[n], prior) else MAX_SHARE for n in names}
-    capped: set[str] = set()
-    while True:
-        over = [n for n in names if n not in capped and result[n] > cap[n] + 1e-12]
-        if not over:
-            return result
-        for name in over:
-            capped.add(name)
-            excess = result[name] - cap[name]
-            result[name] = cap[name]
-            rest = [n for n in names if n not in capped]
-            if not rest:
-                return result
-            total = sum(result[n] for n in rest)
-            for other in rest:
-                result[other] += excess * (result[other] / total if total else 1 / len(rest))
+    from factory_weighted_rotation import capped_shares
+    return capped_shares(result, cap, MIN_TRIED_SHARE)
 
 
 def pick(
@@ -369,9 +361,12 @@ def pick(
     ``rotation`` is the existing dispatch/run sequence (the caller's
     ``GITHUB_RUN_ID``); ``worker`` spreads concurrent slots in the same
     tick. The eligible set is ordered by sorted model id, and every branch
-    rotates over it: successive ticks with a static set visit every member
-    before any repeats, and the same tick, worker and eligible set always
-    make the same pick. No hash decides the winner.
+    rotates over it deterministically: uniform and explore picks visit
+    every member before any repeats; weighted picks give every tried model
+    a cycle slot (rotating when tried outnumber weighted positions), so
+    a fixed worker picks each tried model at least once per ROTATION_CYCLE
+    ticks in the usual case, tightly for a one-slot model. Same tick,
+    worker and set always make the same pick. No hash decides it.
     """
     if not models:
         raise ValueError("no eligible models")
@@ -390,7 +385,10 @@ def pick(
             )
     skipped = f"skipped {len(bad)} proven-bad; " if bad else ""
     tick = int(rotation)
-    worker_value = int(worker) if str(worker).isdecimal() else 0
+    worker_text = str(worker)
+    if worker_text and not worker_text.isdecimal():
+        raise ValueError(f"invalid worker {worker!r}: expected empty or a numeric slot ID")
+    worker_value = int(worker_text) if worker_text.isdecimal() else 0
     position = (tick + WORKER_PHASE_STRIDE * worker_value) % ROTATION_CYCLE
     sampled = {
         m: r
@@ -412,8 +410,8 @@ def pick(
     explore = EXPLORE_SHARE
     if untried and len(tried) == 1:
         explore = min(1.0, max(EXPLORE_SHARE, 1.0 - setting("MAX_SHARE", MAX_SHARE)))
-    point = position / ROTATION_CYCLE
-    if untried and point < explore:
+    spent_positions = int(round(explore * ROTATION_CYCLE)) if untried else 0
+    if untried and position < spent_positions:
         index = (tick + worker_value) % len(untried)
         model = untried[index]
         record = found.get((source, model))
@@ -429,22 +427,28 @@ def pick(
         )
     prior = fleet_prior(found)
     weights = shares(source, tried, prior)
-    # Partition the cycle: when untried models exist the explore segment
-    # [0, explore) is spent above, so each tried model owns the next
-    # share*(1-explore) of the cycle in sorted order.
-    spent = explore if untried else 0.0
-    segment = point - spent
+    # Partition the cycle into integer positions: the explore segment
+    # [0, spent_positions) is spent above, and each tried model owns its
+    # share of the remaining positions in sorted order, at least one
+    # position, so no tried model falls between integer positions.
+    from factory_weighted_rotation import cycle_slots
+
+    weighted_positions = ROTATION_CYCLE - spent_positions
+    cycle_index = (tick + WORKER_PHASE_STRIDE * worker_value) // ROTATION_CYCLE
+    slots = cycle_slots(weights, weighted_positions, cycle_index)
+    remaining = position - spent_positions
     chosen = sorted(tried)[-1]
     for name in sorted(tried):
-        segment -= weights[name] * (1.0 - spent)
-        if segment < 0:
+        remaining -= slots[name]
+        if remaining < 0:
             chosen = name
             break
     record = tried[chosen]
     return chosen, (
         f"{skipped}track record: {record.successes} of {record.trials} {record.basis} runs "
         f"succeeded in {WINDOW}; score {record.successes / record.trials:.2f}; "
-        f"pick share {weights[chosen]:.2f}{'; hot' if hot(record, prior) else ''}; "
+        f"pick share {weights[chosen]:.4g}{'; hot' if hot(record, prior) else ''}; "
+        f"cycle slots {slots[chosen]}/{weighted_positions}; "
         f"rotation tick {tick}, cycle position {position}/{ROTATION_CYCLE}"
     )
 

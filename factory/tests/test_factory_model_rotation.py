@@ -112,6 +112,87 @@ def test_rotation_excludes_ineligible_models_and_spreads_concurrent_workers(hist
     assert spread == {"lab/a", "lab/b", "lab/c", "lab/d"}
 
 
+TRIED_ZERO_SHARE_ROWS = {
+    # 20/40, 3/50 and 1/10: all tried (>= MIN_TRIALS, >0 successes) and none
+    # proven bad (success rates 50%, 6% and 10%). Over the 400 Thompson draws
+    # in shares() lab/mmm-mid wins none of them, so its pre-floor share is 0.
+    "lab/aaa-strong": window(20, 20),
+    "lab/mmm-mid": window(3, 47),
+    "lab/zzz-weak": window(1, 9),
+}
+TRIED_ZERO_SHARE_MODELS = tuple(TRIED_ZERO_SHARE_ROWS)
+
+
+def test_tried_model_with_zero_thompson_draws_keeps_a_nonzero_share_floor(history) -> None:
+    """The reviewer scenario at the shares() level: a tried-but-weak model
+    must not be estimated at exactly zero and then starve forever."""
+    history(TRIED_ZERO_SHARE_ROWS)
+    tried = {m: track.records()[(SOURCE, m)] for m in TRIED_ZERO_SHARE_MODELS}
+    assert not any(record.proven_bad for record in tried.values())
+    found = track.shares(SOURCE, tried)
+    # One weighted cycle position in the worst case for >=2 tried models
+    # (untried models spend EXPLORE_SHARE of the cycle first).
+    floor = 1.0 / ((1.0 - track.EXPLORE_SHARE) * track.ROTATION_CYCLE)
+    assert found["lab/mmm-mid"] == pytest.approx(floor)
+    assert all(share >= floor for share in found.values())
+    assert sum(found.values()) == pytest.approx(1.0)
+    assert found["lab/aaa-strong"] <= track.HOT_MAX_SHARE
+
+
+def test_cycle_slots_give_every_tried_model_a_position(history) -> None:
+    from factory_weighted_rotation import cycle_slots
+
+    # Zero-share models still own the minimum one position; the slot is
+    # taken from the largest allocation so the total stays exact.
+    assert cycle_slots({"a": 0.85, "b": 0.0, "c": 0.15}, 1000) == {"a": 849, "b": 1, "c": 150}
+    # More tried models than positions in one cycle: the one-slot floor
+    # window rotates by cycle, so every model is inside it within
+    # ceil(len(models) / positions) cycles.
+    weights = {"a": 0.6, "b": 0.3, "c": 0.1}
+    seen = [
+        {name for name, slots in cycle_slots(weights, 2, cycle_index).items() if slots}
+        for cycle_index in range(2)
+    ]
+    assert seen == [{"a", "b"}, {"a", "c"}]
+
+
+@pytest.mark.parametrize("extra_untried", [(), (NEW,)])
+def test_tried_models_are_picked_within_one_rotation_cycle(history, extra_untried) -> None:
+    """Starvation bound for the weighted (previously unseen) branch.
+
+    A fixed worker steps one cycle position per tick, and every tried model
+    owns at least one weighted position per ROTATION_CYCLE cycle, so within
+    ROTATION_CYCLE ticks each tried model is picked at least once and the
+    gap between its picks never exceeds ROTATION_CYCLE. The bound is tight:
+    lab/mmm-mid owns exactly one weighted position, so it repeats exactly
+    every ROTATION_CYCLE ticks. Proven-bad models are the only exclusion,
+    and none of these rows is proven bad.
+    """
+    history(TRIED_ZERO_SHARE_ROWS)
+    eligible = (*TRIED_ZERO_SHARE_MODELS, *extra_untried)
+    picks = [
+        track.pick(SOURCE, eligible, rotation=r, worker="7")[0]
+        for r in range(2 * track.ROTATION_CYCLE)
+    ]
+    bound = track.ROTATION_CYCLE
+    for model in eligible:
+        seen = [i for i, picked in enumerate(picks) if picked == model]
+        assert seen, f"{model} was never picked in {len(picks)} ticks"
+        assert seen[0] < bound
+        gaps = [later - earlier for earlier, later in zip(seen, seen[1:], strict=False)]
+        assert gaps and max(gaps) <= bound, f"{model} starved for {max(gaps)} ticks"
+    mid_seen = [i for i, picked in enumerate(picks) if picked == "lab/mmm-mid"]
+    mid_gaps = [later - earlier for earlier, later in zip(mid_seen, mid_seen[1:], strict=False)]
+    assert max(mid_gaps) == bound
+
+
+@pytest.mark.parametrize("worker", ["abc", "-1", "7x"])
+def test_pick_rejects_a_malformed_worker_instead_of_silently_using_zero(history, worker) -> None:
+    history({})
+    with pytest.raises(ValueError, match="worker"):
+        track.pick(SOURCE, (PROVEN, NEW), rotation=0, worker=worker)
+
+
 def test_explore_rotation_visits_every_untried_model_before_repeating(history) -> None:
     history({PROVEN: window(30, 10)})
     untried = ("lab/new-a", "lab/new-b", "lab/new-c")

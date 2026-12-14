@@ -162,7 +162,7 @@ def test_cross_provider_fallback_retains_exact_pair_identity() -> None:
         seen.append(pair)
     sources = [source for source, _ in seen]
     # The assigned provider is exhausted first; each fallback provider's
-    # models are then tried consecutively (provider order is hash rotation).
+    # models are then tried consecutively (fallback providers in fleet order).
     assert sources[:2] == ["nvidia", "nvidia"]
     assert sorted(sources[2:4]) == sorted(sources[2:4][:1] * 2)
     assert sorted(sources[4:6]) == sorted(sources[4:6][:1] * 2)
