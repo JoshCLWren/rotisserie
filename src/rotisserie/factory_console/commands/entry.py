@@ -58,6 +58,7 @@ from rotisserie.factory_console.commands.prs import (
 )
 from rotisserie.factory_console.commands.ready import cmd_ready
 from rotisserie.factory_console.commands.recap import cmd_recap
+from rotisserie.factory_console.commands.refill import cmd_refill
 from rotisserie.factory_console.commands.reopen import cmd_parks, cmd_reopen
 from rotisserie.factory_console.commands.report import cmd_report, cmd_stats
 from rotisserie.factory_console.commands.run import cmd_run
@@ -189,6 +190,7 @@ def _help_text() -> str:
             "  baste settings      limits, worker counts, priorities",
             "  baste why [issue:N] why work is or is not being picked up",
             "  baste ready         claimable work in the order the dispatcher takes it",
+            "  baste refill        keep local lanes hot: claims, claimable queue, next dispatch",
             "  baste next         ranked read-only work offers for agents",
             "  baste wait-for-work [--can ACTION]  wait until an agent can take work",
             "  baste reserve-next --client AGENT [--can ACTION] [--target pr:N]",
@@ -285,6 +287,7 @@ HANDLERS = {
     "groom": cmd_groom,
     "conflicts": cmd_conflicts,
     "prs": cmd_prs,
+    "refill": cmd_refill,
     "sync": cmd_sync,
     "leases": cmd_leases,
     "doctor": cmd_doctor,

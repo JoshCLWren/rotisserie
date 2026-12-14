@@ -269,6 +269,7 @@ CACHED_COMMANDS = frozenset(
         "checks",
         "review",
         "conflicts",
+        "refill",
         "migrations",
         "runs",
         "follow",
