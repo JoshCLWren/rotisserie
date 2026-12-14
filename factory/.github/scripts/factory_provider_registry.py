@@ -54,6 +54,7 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "routeway-free": ProviderSpec("routeway", "ROUTEWAY_API_KEY", "https://api.routeway.ai/v1", "Routeway Free"),
     "requesty-free": ProviderSpec("requesty", "REQUESTY_API_KEY", "https://router.requesty.ai/v1", "Requesty Free"),
     "cheapllm-free": ProviderSpec("cheapllm", "CHEAPLLM_API_KEY", "https://cheapllm.shop/v1", "CheapLLM Free", headers=(("User-Agent", "rotisserie-factory/1.0"),)),
+    "meta": ProviderSpec("meta", "META_API_KEY", "https://api.meta.ai/v1", "Meta (Muse Ember)"),
 }
 
 MODEL_ID_RE = re.compile(r"^[^\s\x00-\x1f]+$")

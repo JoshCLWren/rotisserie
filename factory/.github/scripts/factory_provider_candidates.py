@@ -167,6 +167,10 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     if provider == "cheapllm-free":
         # The free beta publishes exactly one model id.
         return model == "deepseek-v4.1-flash-1017"
+    if provider == "meta":
+        # The Meta lane is pinned to exactly one model by owner rule;
+        # catalog siblings are never auto-discovered into the roster.
+        return model == "muse-ember-1.1"
     return True
 
 

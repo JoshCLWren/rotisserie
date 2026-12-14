@@ -85,6 +85,30 @@ def test_hard_daily_cap_wins_over_derived_store_limit() -> None:
     assert spent["cloudflare-workers-ai"] == 0
 
 
+def test_meta_checked_in_concurrency_default_is_eight() -> None:
+    """Meta budgets eight concurrent Ember workers until an operator row says otherwise."""
+    shares = CAPS.derived_remaining(None, {}, {})
+    assert shares["meta"] == 8
+
+    meta_workers = [slot.worker for slot in SLOTS.slots() if slot.source == "meta"]
+    kept, messages = CAPS.cap_workers(meta_workers, SLOTS.all_identities(), shares)
+    assert kept == meta_workers[:8]
+    assert len(messages) == len(meta_workers) - 8
+
+    # An operator concurrency_limit row is the tunable knob and overrides
+    # the checked-in default in both directions.
+    raised = CAPS.derived_remaining(
+        {"meta": {"concurrency_limit": 20, "active": 4, "daily_limit": None, "today": 0}},
+        {}, {},
+    )
+    assert raised["meta"] == 16
+    lowered = CAPS.derived_remaining(
+        {"meta": {"concurrency_limit": 3, "active": 1, "daily_limit": None, "today": 0}},
+        {}, {},
+    )
+    assert lowered["meta"] == 2
+
+
 def test_derived_share_is_the_minimum_of_available_signals() -> None:
     shares = CAPS.derived_remaining(
         {"nvidia": {"concurrency_limit": 8, "active": 1, "daily_limit": 3, "today": 2}},
