@@ -258,9 +258,17 @@ def test_only_the_serialized_drain_merges_ready_prs() -> None:
     assert "group: factory-ready-merge-drain" in drain
     assert "cancel-in-progress: false" in drain
     merge = drain.index('gh pr merge "$pr"')
-    assert drain.index('"$main_health" gate --repo') < merge
+    attempt_call = 'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
+    # The serialized gate runs before the merge attempt on both paths: the
+    # single-candidate gate, and the batch CAS step inside the landing loop.
+    assert drain.index('"$main_health" gate --repo') < drain.index(attempt_call)
+    landing = drain[drain.index("Batch landing:"):drain.index("One verification dispatch")]
+    assert landing.index('"$batch_script" step') < landing.index(attempt_call)
+    assert "after-merge" not in landing
     assert drain.index("ensure-verification") < merge
-    assert "after-merge --repo" in drain
+    # Exactly two verification dispatches: finish_merge (single path) and
+    # the one batch-end dispatch that replaces per-merge dispatches.
+    assert drain.count("after-merge --repo") == 2
     # One snapshot per run: the gate reuses it and the listing's labels.
     assert '--labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json"' in drain
     assert drain.count("ensure-verification") == 1

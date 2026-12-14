@@ -250,7 +250,11 @@ offers to **take it over** with your provider and model, or to **stop** that
 work.
 
 With both a provider and a model on the command line, it starts at once and
-asks nothing.
+asks nothing. The model may be a full `provider/model` id, a bare model id
+(the named provider scopes it: `baste run opencode-go subq-savant-1.4-free`
+runs `opencode-go/subq-savant-1.4-free`), or one whole `provider/model`
+argument. A full id belonging to another provider is refused, naming the
+expected form.
 
 | Option | Meaning |
 | --- | --- |
@@ -1261,12 +1265,16 @@ those are missing. A workflow without the store URL labels the usage "not in
 use yet".
 
 `pause_new_claims(report, error)` in `factory_turso_usage.py` returns a pause
-when the status is critical or a database error says `BLOCKED`. The dispatcher
-saves the published report to `FACTORY_DB_USAGE_FILE`, and `acquire_lease` and
+when the status is critical or a database error says `BLOCKED`. Claims do not
+read the published report: `claims_paused` reads usage live from the Platform
+API at claim time (one read per minute per process), and `acquire_lease` and
 `acquire_slot` raise `ClaimsPaused` at critical usage, so the factory starts no
-new work. An operator's explicit target, renewals, releases and outside-agent
-claims are not paused by usage; a `BLOCKED` store refuses them on its own.
-Unknown, stale or unconfigured usage never pauses.
+new work. The published snapshot stays display-only (the dispatcher shows its
+status with its age). When a Turso store is configured but usage cannot be
+read — no `FACTORY_TURSO_API_TOKEN` in the claiming job, or an error report —
+new claims fail closed with the reason recorded. An operator's explicit
+target, renewals, releases and outside-agent claims are not paused by usage;
+a `BLOCKED` store refuses them on its own.
 
 Both control rooms show it on the Diagnostics page (Database usage). The
 hosted page serves it from the published snapshot without sign-in.

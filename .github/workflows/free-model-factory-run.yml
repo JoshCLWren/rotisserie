@@ -72,6 +72,8 @@ on:
         required: false
       CHEAPLLM_API_KEY:
         required: false
+      META_API_KEY:
+        required: false
       CLOUDFLARE_API_TOKEN:
         required: false
       AI_GATEWAY_API_KEY:
@@ -275,6 +277,7 @@ jobs:
           TOKEN_HARBOR_API_KEY: ${{ secrets.TOKEN_HARBOR_API_KEY }}
           TYPHOON_API_KEY: ${{ secrets.TYPHOON_API_KEY }}
           CHEAPLLM_API_KEY: ${{ secrets.CHEAPLLM_API_KEY }}
+          META_API_KEY: ${{ secrets.META_API_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
@@ -409,6 +412,7 @@ jobs:
       RUNCRATE_API_KEY: ${{ secrets.RUNCRATE_API_KEY }}
       TOKEN_HARBOR_API_KEY: ${{ secrets.TOKEN_HARBOR_API_KEY }}
       CHEAPLLM_API_KEY: ${{ secrets.CHEAPLLM_API_KEY }}
+      META_API_KEY: ${{ secrets.META_API_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
@@ -621,6 +625,8 @@ jobs:
           if gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/${GITHUB_REPOSITORY}/contents/factory-stats.json?ref=factory-status-live" > "$stats" &&
              jq -e '.models | type == "array"' "$stats" >/dev/null; then
+            generated="$(jq -r '.generated_at // empty' "$stats" 2>/dev/null || true)"
+            echo "Model track record snapshot age: $(python3 .github/scripts/factory_snapshot_age.py "$generated")s (advisory fallback; this pick process holds no store token)"
             echo "FACTORY_TRACK_RECORD_FILE=$stats" >> "$GITHUB_ENV"
           else
             echo "::warning::Model track record unavailable; selection stays uniform"
@@ -677,6 +683,15 @@ jobs:
             first_reserved="$(jq -c '.[0]' <<< "$reserved_pairs")"
             case "$(jq -r '.mode' <<< "$first_reserved")" in
               exact)
+                reserved_source="$(jq -r '.source // empty' <<< "$first_reserved")"
+                reserved_model="$(jq -r '.model // empty' <<< "$first_reserved")"
+                # Owner pin: never dispatch a stale cross-pin reserved pair.
+                if { [[ "$SOURCE" == meta && "$reserved_source" != meta ]] \
+                     || [[ "$SOURCE" != meta && "$reserved_source" == meta && "$REQUESTED_PROVIDER" != meta ]]; } \
+                   || { [[ "$reserved_source" == meta && "$reserved_model" != muse-ember-1.1 ]]; }; then
+                  printf 'no_capacity\tMeta lane is pinned to muse-ember-1.1; refusing reserved pair %s/%s\n' "$reserved_source" "$reserved_model" > "$discovery_outcome"
+                  exit 1
+                fi
                 selection="$first_reserved"
                 reserved_exact=true
                 ;;
@@ -706,6 +721,12 @@ jobs:
               else
                 printf 'no_capacity\t%s; source-wide reservation for %s has no eligible candidate\n' "$reason" "$SOURCE" > "$discovery_outcome"
               fi
+              exit 1
+            fi
+            # Owner pin: a Meta lane with no eligible Meta model is
+            # no_capacity; it never selects across the eligible fleet.
+            if [[ "$SOURCE" == meta ]]; then
+              printf 'no_capacity\tMeta lane is pinned to muse-ember-1.1; no eligible Meta model (%s)\n' "$reason" > "$discovery_outcome"
               exit 1
             fi
             # A pinned provider is never switched: an empty own catalog is no_capacity.
@@ -820,7 +841,7 @@ jobs:
           fi
           # Prefer authenticated Go free models across the existing fleet.
           # No extra OpenCode route, worker identity, or provider-wide ban.
-          if [[ "$effective_model" == auto && "$reserved_exact" != true && "$source_wide" != true && "$REQUESTED_PROVIDER" == auto && -n "${OPENCODE_API_KEY:-}" ]] &&
+          if [[ "$effective_model" == auto && "$reserved_exact" != true && "$source_wide" != true && "$REQUESTED_PROVIDER" == auto && "$SOURCE" != meta && "$selected_source" != meta && -n "${OPENCODE_API_KEY:-}" ]] &&
              jq -e 'index("opencode-free") != null' "$RUNNER_TEMP/factory-fleet-sources.json" >/dev/null; then
             go_args=(--worker "$WORKER" --rotation "${GITHUB_RUN_ID:-0}"
               --exclusions-file "$exclusions_file")
@@ -843,7 +864,7 @@ jobs:
             while why="$(python3 .github/scripts/factory_review_model_guard.py check \
                 --authors-json "${FACTORY_REVIEW_AUTHORS:-[]}" --model "$runtime_model")"; do
               echo "Factory $WORKER: $why; selecting a different reviewer model"
-              if [[ "$REQUESTED_PROVIDER" == auto && "$source_wide" != true ]]; then
+              if [[ "$REQUESTED_PROVIDER" == auto && "$source_wide" != true && "$SOURCE" != meta && "$selected_source" != meta ]]; then
                 avoided+=(--attempted-pair "$(jq -cn --arg s "$selected_source" --arg m "$model" '[$s, $m]')")
                 repick=(--eligible-sources-file "$RUNNER_TEMP/factory-fleet-sources.json"
                   --fleet-catalog-cache "$RUNNER_TEMP/factory-fleet-catalogs.json")

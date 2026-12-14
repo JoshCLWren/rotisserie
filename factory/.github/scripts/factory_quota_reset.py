@@ -99,6 +99,11 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
     "requesty-free": ResetPolicy(DAILY, "account", "inference"),
     # CheapLLM is free during its beta, then an hourly per-account free tier.
     "cheapllm-free": ResetPolicy(DAILY, "account", "inference"),
+    # Meta (Muse Ember promo): one shared team rate/spend ceiling for the
+    # account, so a refusal cools the whole source. When the promo spend
+    # cap stops calls the provider refusal drives provider_quota/throttle;
+    # the lane fails closed, never substitutes another model.
+    "meta": ResetPolicy(DAILY, "account", "inference"),
     "cloudflare-workers-ai": ResetPolicy(DAILY, "account", "inference"),
     # OpenCode Go publishes per-model limits; one model's daily quota must not
     # cool its siblings for the rest of the UTC day.

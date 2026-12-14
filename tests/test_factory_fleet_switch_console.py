@@ -183,7 +183,7 @@ def test_unstick_never_picks_a_disabled_provider_or_model(
     snapshot = stats(
         ("opencode-free", "hy4-flash-free", 10, 9),
         ("opencode-free", "nemotron-free", 10, 5),
-        ("nvidia", "meta/llama-9", 10, 8),
+        ("nvidia", "llama-org/llama-9", 10, 8),
     )
     values = {
         "FACTORY_DISABLED_PROVIDERS": "nvidia",
@@ -193,7 +193,7 @@ def test_unstick_never_picks_a_disabled_provider_or_model(
     _, ranked, *_ = model_choice.choose_models(github, values, NOW, None, None)
     assert [model for _, model, _ in ranked] == ["opencode-go/nemotron-free"]
     _, named, *_ = model_choice.choose_models(github, values, NOW, "nvidia", None)
-    assert [model for _, model, _ in named] == ["nvidia/meta/llama-9"]
+    assert [model for _, model, _ in named] == ["nvidia/llama-org/llama-9"]
     _, unswitched, *_ = model_choice.choose_models(github, {}, NOW, None, None)
     assert len(unswitched) == 3
 

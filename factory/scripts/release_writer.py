@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from pathlib import Path
 from typing import NoReturn
 
 _ALLOWED_VISIBILITY = {"public", "internal"}
@@ -403,39 +404,47 @@ def _fail(message: str) -> NoReturn:
     raise SystemExit(2)
 
 
+def _staged_identity(record: dict[str, object]) -> tuple[object, object, object]:
+    pr = record.get("source_pr_number")
+    return (record.get("source_repository"), str(pr), record.get("source_merge_sha"))
+
+
+def _staged_records(candidate: Path) -> list[dict[str, object]]:
+    parsed = json.loads(candidate.read_text(encoding="utf-8")) if candidate.exists() else []
+    if isinstance(parsed, dict):
+        return [parsed]
+    if isinstance(parsed, list) and all(isinstance(item, dict) for item in parsed):
+        return list(parsed)
+    _fail("staged candidate must be an object or an array of objects")
+
+
 def _staged_request(method: str, url: str, payload: dict[str, object] | None) -> dict[str, object]:
-    """Stage the model's candidate locally, without any database or HTTP access.
-
-    The separate trusted publisher revalidates every field and the exact merged
-    source before committing. A staged record is NOT a durable DB write.
-    """
-    from pathlib import Path
-
-    raw_path = os.environ["RELEASE_WRITER_STAGE_FILE"]
-    candidate = Path(raw_path)
+    """Stage candidates locally (one object, or a batch array); publisher revalidates."""
+    candidate = Path(os.environ["RELEASE_WRITER_STAGE_FILE"])
     if not candidate.is_absolute() or not candidate.parent.is_dir() or candidate.is_symlink():
         _fail("RELEASE_WRITER_STAGE_FILE must be an absolute, non-symlink file path")
     parsed = urllib.parse.urlparse(url)
     if method == "GET" and parsed.path.endswith("/source"):
-        if not candidate.exists():
-            return {"exists": False, "release": None}
-        release = json.loads(candidate.read_text(encoding="utf-8"))
-        params = urllib.parse.parse_qs(parsed.query)
-        if (
-            release.get("source_repository") != params.get("source_repository", [""])[0]
-            or str(release.get("source_pr_number")) != params.get("source_pr_number", [""])[0]
-            or release.get("source_merge_sha") != params.get("source_merge_sha", [""])[0]
-        ):
-            _fail("staged source identity conflict")
-        return {"exists": True, "release": {"id": 0, **release}}
+        query = urllib.parse.parse_qs(parsed.query)
+        keys = ("source_repository", "source_pr_number", "source_merge_sha")
+        wanted = tuple(query.get(key, [""])[0] for key in keys)
+        for release in _staged_records(candidate):
+            if _staged_identity(release) == wanted:
+                return {"exists": True, "release": {"id": 0, **release}}
+        # Absent from a batch stage file is missing, not conflict: publisher revalidates.
+        return {"exists": False, "release": None}
     if method == "PUT" and payload is not None:
-        if candidate.exists():
-            previous = json.loads(candidate.read_text(encoding="utf-8"))
-            if previous != payload:
-                _fail("a different release candidate was already staged")
-        else:
-            with candidate.open("x", encoding="utf-8") as output:
-                json.dump(payload, output, separators=(",", ":"))
+        records = _staged_records(candidate)
+        identity = _staged_identity(payload)
+        for previous in records:
+            if previous == payload:
+                return {"id": 0, **payload}
+            prev = _staged_identity(previous)
+            if prev[0] == identity[0] and (prev[1] == identity[1] or prev[2] == identity[2]):
+                _fail("staged source identity conflict")
+        records.append(payload)
+        with candidate.open("w", encoding="utf-8") as output:
+            json.dump(records[0] if len(records) == 1 else records, output, separators=(",", ":"))
         return {"id": 0, **payload}
     _fail("only source checks and candidate staging are supported during preparation")
 
@@ -481,16 +490,7 @@ def _request(method: str, url: str, payload: dict[str, object] | None = None) ->
 
 
 def _github_request(url: str, *, missing_ok: bool = False) -> object:
-    """Perform a read-only GitHub API request.
-
-    Args:
-        url: Absolute GitHub API URL.
-        missing_ok: When True, a 404 response yields None instead of failing so
-            a stale reference cannot abort context collection.
-
-    Returns:
-        Decoded JSON payload, or None when a missing resource is tolerated.
-    """
+    """Read-only GitHub API request; a 404 yields None when ``missing_ok``."""
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "rotisserie-release-writer",

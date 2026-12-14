@@ -92,7 +92,7 @@ def choose(
         raise PublishedCatalogUnavailableError(f"{source}: no eligible catalog candidates available")
     from factory_model_track_record import pick
 
-    return pick(source, candidates, f"{source}:{worker}:{rotation}")
+    return pick(source, candidates, rotation, worker)
 
 
 def published_catalog(source: str, *, timeout: float = 20) -> dict[str, Any]:

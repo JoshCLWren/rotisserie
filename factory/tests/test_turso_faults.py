@@ -66,6 +66,32 @@ def test_unreachable_store_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None
         core.use_store(None)
 
 
+def test_unreachable_store_fault_wins_over_a_critical_usage_pause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Precedence, store-fault side: even when live usage definitely pauses
+    new claims (critical report, token configured), an unreachable store
+    surfaces as StoreUnavailable — a loud failure — never a graceful
+    ClaimsPaused skip. The reachable-store side (critical usage pauses with
+    nothing written) is pinned in test_store_facades.py."""
+    usage = importlib.import_module("factory_turso_usage")
+    monkeypatch.setattr(
+        usage,
+        "from_env",
+        lambda env: {"status": "critical", "reasons": ["rows written at 97% of quota"]},
+    )
+    monkeypatch.setenv("FACTORY_TURSO_URL", f"http://127.0.0.1:{support.free_port()}")
+    monkeypatch.setenv("FACTORY_TURSO_API_TOKEN", "test-token")
+    monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
+    core.use_store(None)
+    worker = support.uncapped_workers(1)[0]
+    try:
+        with pytest.raises(libsql.StoreUnavailable):
+            leases.acquire_lease(support.repo_name(), worker, [TARGET])
+    finally:
+        core.use_store(None)
+
+
 def test_unconfigured_store_refuses_when_required(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
     monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)

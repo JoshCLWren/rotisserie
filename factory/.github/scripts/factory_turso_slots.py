@@ -66,8 +66,10 @@ def acquire_slot(
     _validate(worker, number, slots, ttl, distinct)
     if not core.enabled():
         return {"status": "conflict", "reason": "ledger_disabled"}
-    core.refuse_if_paused()
+    # Same store-first precedence as acquire_lease: store faults surface
+    # before the usage pause; a paused claim on a reachable store writes nothing.
     db = core.store()
+    core.refuse_if_paused()
     worker_key = _keys(repo, worker, [])[0]
     for _ in range(ATTEMPTS):
         plan = _plan(db, repo, worker, number, slots, distinct)

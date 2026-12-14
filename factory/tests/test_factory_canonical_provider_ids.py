@@ -57,6 +57,22 @@ def test_missing_credentials_and_unknown_sources(registry):
             registry.resolve("groq-free", bad_model, {})
 
 
+def test_meta_ember_resolution_and_missing_credential(registry):
+    env = {"META_API_KEY": "synthetic"}
+    resolution = registry.resolve("meta", "muse-ember-1.1", env)
+    assert resolution["configured"] is True
+    assert resolution["runtime_model"] == "meta/muse-ember-1.1"
+    config = registry.compatible_config("meta", "muse-ember-1.1", env)["providers"]["meta"]
+    assert config["settings"]["baseURL"] == "https://api.meta.ai/v1"
+    assert config["env"] == ["META_API_KEY"]
+    assert config["models"]["muse-ember-1.1"]["modelID"] == "muse-ember-1.1"
+    assert "synthetic" not in str(config)
+    missing = registry.resolve("meta", "muse-ember-1.1", {})
+    assert missing["configured"] is False
+    assert missing["reason"] == "missing-META_API_KEY"
+    assert registry.credential_status("meta", {})["configured"] is False
+
+
 def test_registry_is_integration_metadata_not_model_allowlist(registry):
     assert registry.PROVIDERS
     for source, provider in registry.PROVIDERS.items():

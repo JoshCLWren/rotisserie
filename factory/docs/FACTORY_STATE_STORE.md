@@ -199,6 +199,7 @@ Reset policies per source (`RESET_POLICIES`):
 - `requesty-free`: daily, account. The free tier is 200 requests/day on
   zero-price models.
 - `cheapllm-free`: daily, account. The free beta publishes one model id.
+- `meta`: daily, account. Muse Ember promo lane pinned to `muse-ember-1.1`; one shared team rate/spend ceiling, enforced by the provider. Eight concurrent workers by checked-in default (`SOURCE_CONCURRENCY_DEFAULTS`), tunable via the operator `factory_provider_budget.concurrency_limit` row.
 - `mistral`, `ollama-cloud`, `cohere-eval`: monthly, account.
 - Every other source: no documented reset, so the conservative default is the
   next UTC midnight, account scope.
@@ -427,11 +428,26 @@ in the file `FACTORY_TURSO_TOKEN_FILE`, or `FACTORY_STATE_SQLITE` for a local
 file. `FACTORY_STATE_REQUIRED=true` makes an unconfigured store fatal; each
 reusable workflow sets it whenever the adopter passes the store URL.
 
-New factory claims pause while the published usage report (`db_usage` in
-`factory-stats.json`) is critical: the dispatcher saves it to
-`FACTORY_DB_USAGE_FILE`, and `acquire_lease` and `acquire_slot` raise
-`ClaimsPaused`. An operator's explicit target is not paused by usage. Renewal
-and release never pause. A `BLOCKED` store refuses every request on its own.
+New factory claims pause while live Turso usage is critical:
+`claims_paused` reads the Platform API (`factory_turso_usage.from_env`)
+at claim time, and `acquire_lease` and `acquire_slot` raise
+`ClaimsPaused`. The published `db_usage` in `factory-stats.json` is a
+display-only projection (shown with its snapshot age); it never
+decides. When a Turso store is configured but usage cannot be read
+(no Platform API token in the job, or an error report), new claims
+fail closed with the reason recorded. An operator's explicit target
+is not paused by usage. Renewal and release never pause. A `BLOCKED`
+store refuses every request on its own. Store faults precede the pause:
+an unreachable store raises `StoreUnavailable` (a loud failure), never a
+graceful `ClaimsPaused` skip; on a reachable store the pause still
+grants and writes nothing.
+
+Track-record decisions (model picks, proven-bad skips, cooldown
+relief) likewise read trusted outcomes from the store
+(`export_reliability`) whenever the deciding process can read the
+store; an unreadable consulted store fails closed. Only a process
+with no store access (the run job's advisory pick) falls back to the
+published snapshot, and its age is named in the pick reason.
 
 
 ### Dispatcher review-abort history

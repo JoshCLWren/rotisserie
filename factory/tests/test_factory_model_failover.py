@@ -162,7 +162,7 @@ def test_cross_provider_fallback_retains_exact_pair_identity() -> None:
         seen.append(pair)
     sources = [source for source, _ in seen]
     # The assigned provider is exhausted first; each fallback provider's
-    # models are then tried consecutively (provider order is hash rotation).
+    # models are then tried consecutively (fallback providers in fleet order).
     assert sources[:2] == ["nvidia", "nvidia"]
     assert sorted(sources[2:4]) == sorted(sources[2:4][:1] * 2)
     assert sorted(sources[4:6]) == sorted(sources[4:6][:1] * 2)
@@ -307,7 +307,9 @@ def test_fleet_tries_assigned_source_before_a_proven_model_elsewhere() -> None:
     )
     # The assigned source gets the first chance even when another provider has
     # proven history. A proven model is a fallback, not a universal default.
-    assert (picked["source"], picked["model"]) == ("nvidia", "generated/a")
+    # Within the assigned source the pick is per-tick rotation over the sorted
+    # eligible set: worker 9 at tick 0 lands on index (0 + 9) % 2.
+    assert (picked["source"], picked["model"]) == ("nvidia", "generated/b")
     fallback = select_next_fleet(
         "9", "nvidia", {("nvidia", "generated/a"), ("nvidia", "generated/b")},
         set(), {}, catalogs, set(catalogs),
@@ -421,3 +423,67 @@ def test_assigned_openrouter_source_is_not_overridden_by_opencode() -> None:
         set(catalogs), proven=set(),
     )
     assert selected["source"] == "opencode-free"
+
+
+def test_meta_assignment_never_fails_over_to_another_provider() -> None:
+    """Owner pin: a Meta failure stays Meta or exhausts; it never reroutes."""
+    from factory_model_failover import select_next_fleet
+
+    catalogs = {
+        "meta": _catalog("muse-ember-1.1"),
+        "nvidia": _catalog("generated/a", "generated/b"),
+    }
+    picked = select_next_fleet(
+        "9", "meta", set(), set(), {}, catalogs, set(catalogs), proven=set(),
+    )
+    assert (picked["source"], picked["model"]) == ("meta", "muse-ember-1.1")
+    # The only Meta pair is attempted (quota/throttle/refusal): exhausted,
+    # even though other providers have models and even when Meta is blocked.
+    for blocked in (set(), {"meta"}):
+        with pytest.raises(ExhaustedCandidatesError):
+            select_next_fleet(
+                "9", "meta", {("meta", "muse-ember-1.1")}, blocked, {},
+                catalogs, set(catalogs), proven=set(),
+            )
+    # A cooling Meta account likewise selects nothing elsewhere.
+    with pytest.raises(ExhaustedCandidatesError):
+        select_next_fleet(
+            "9", "meta", set(), set(), {"meta": ["muse-ember-1.1"]},
+            catalogs, set(catalogs), proven=set(),
+        )
+
+
+def test_other_provider_failure_never_lands_on_meta_unpinned() -> None:
+    """Owner pin, converse: Meta is no other provider's failover target."""
+    from factory_model_failover import select_next_fleet
+
+    catalogs = {
+        "meta": _catalog("muse-ember-1.1"),
+        "nvidia": _catalog("generated/a"),
+    }
+    picked = select_next_fleet(
+        "9", "nvidia", set(), set(), {}, catalogs, set(catalogs), proven=set(),
+    )
+    assert picked["source"] == "nvidia"
+    # Nvidia exhausted or excluded: Meta is still not chosen.
+    with pytest.raises(ExhaustedCandidatesError):
+        select_next_fleet(
+            "9", "nvidia", {("nvidia", "generated/a")}, set(), {},
+            catalogs, set(catalogs), proven=set(),
+        )
+    with pytest.raises(ExhaustedCandidatesError):
+        select_next_fleet(
+            "9", "nvidia", set(), set(), {"nvidia": ["generated/a"]},
+            catalogs, set(catalogs), proven=set(),
+        )
+
+
+def test_meta_pin_guards_dispatch_and_worker_failover() -> None:
+    """The workflow executor and the in-lease worker refuse cross-pin picks."""
+    workflow = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
+    assert "Meta lane is pinned to muse-ember-1.1; no eligible Meta model" in workflow
+    assert "refusing reserved pair" in workflow
+    assert '"$SOURCE" != meta' in workflow
+    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    assert "refusing cross-pin failover" in worker
+    assert '"$next_source" == meta && "$next_model" != muse-ember-1.1' in worker

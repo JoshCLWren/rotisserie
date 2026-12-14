@@ -216,6 +216,23 @@ def test_release_writer_contract_requires_scope_fence_contradiction() -> None:
     assert "_validate_publish_grounding" in helper_text
 
 
+def test_release_writer_processes_the_whole_listed_batch_in_one_session() -> None:
+    """One drain run covers every listed PR with per-PR check discipline.
+
+    Returns:
+        None.
+    """
+    agent_text = RELEASE_WRITER_AGENT.read_text(encoding="utf-8")
+    assert "exact batch of merged pull" in agent_text
+    assert "exactly one durable outcome" in agent_text
+    assert "in the listed order" in agent_text
+    assert "move on to the next listed pull request" in agent_text
+    assert "Before moving to the next listed pull request" in agent_text
+    assert "stop the batch immediately" in agent_text
+    assert "do not process any pull request that is not listed" in agent_text
+    assert "exactly one merged pull request per" not in agent_text
+
+
 def test_release_writer_helper_validates_public_evidence_and_grounding() -> None:
     """The credential-holding helper must enforce the classification guardrails.
 

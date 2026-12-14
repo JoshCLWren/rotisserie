@@ -129,7 +129,9 @@ def test_run_workflow_reads_authors_once_and_reselects_without_more_calls() -> N
 
 
 def test_provider_pinned_reviewer_repick_stays_on_that_provider() -> None:
-    """An operator-pinned provider with an automatic model never crosses the fleet."""
+    """An operator-pinned provider with an automatic model never crosses the
+    fleet, and neither does the pinned meta lane (#553: meta runs only
+    muse-ember-1.1, so its re-pick stays in its own catalog)."""
     selector = WORKFLOW.read_text(encoding="utf-8").split(
         "- name: Select execution candidate at dispatch time", 1
     )[1].split("\n      - name:", 1)[0]

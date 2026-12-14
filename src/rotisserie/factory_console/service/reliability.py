@@ -116,18 +116,12 @@ class Choice:
 
 def dispatch_model_id(provider: runtime.Provider, model: str) -> str | None:
     """The exact model ID the dispatcher accepts for a recorded model, if any."""
-    prefixes = provider.prefixes
-    for candidate in (model, *(prefix + model for prefix in prefixes)):
-        if not candidate or (
-            prefixes and not any(candidate.startswith(prefix) for prefix in prefixes)
-        ):
-            continue
-        try:
-            runtime.validate_model(provider, candidate)
-        except ValueError:
-            continue
-        return candidate
-    return None
+    if model == "auto":
+        return None
+    try:
+        return runtime.qualify_model(provider, model)
+    except ValueError:
+        return None
 
 
 def pick_models(

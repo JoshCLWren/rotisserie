@@ -361,8 +361,10 @@ def pause_new_claims(
 ) -> tuple[bool, str]:
     """Pause new claims when usage is critical or the database answers BLOCKED.
 
-    An unknown, stale or missing report never pauses: it is advisory, and the
-    database itself still fails closed when it is unavailable.
+    This is the pure predicate over one already-read report. The
+    decision caller owns unreadable-report handling: ``claims_paused``
+    fails closed when a configured Turso store's usage cannot be read,
+    instead of passing ``None`` here.
     """
     if error is not None and is_blocked(error):
         return True, "the Turso database answered BLOCKED; the monthly quota is exhausted"

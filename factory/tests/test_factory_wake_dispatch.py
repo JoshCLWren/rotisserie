@@ -317,6 +317,93 @@ def test_issue_wakeup_retries_transients_without_failing_the_bridge(tmp_path: Pa
     assert len(_wake_calls(tmp_path)) == 3
 
 
+def _run_pending_probe(tmp_path: Path, *, pending_output: str) -> subprocess.CompletedProcess[str]:
+    """Run factory_wake_pending_for against a gh stub reporting a pending count."""
+    _write_executable(
+        tmp_path / "gh",
+        "#!/usr/bin/env bash\n"
+        'printf "%s\\n" "$*" >> "' + str(tmp_path / "calls") + '"\n'
+        'case "$*" in\n'
+        '  *actions/workflows/fixed-model-factory-dispatch.yml/runs*) '
+        f'printf "%s" "{pending_output}" ;;\n'
+        "esac\n",
+    )
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "acme/widgets",
+    }
+    script = (
+        "source .github/scripts/factory-wake-dispatch.sh\n"
+        'if factory_wake_pending_for fixed-model-factory-dispatch.yml '
+        '"Factory dispatch · pr:42" "PR #42"; then echo SUPPRESSED; '
+        "else echo DISPATCH; fi\n"
+    )
+    return subprocess.run(
+        ["bash", "-c", script], cwd=FACTORY, env=env, text=True, capture_output=True
+    )
+
+
+def test_pending_dispatch_suppresses_a_burst_for_the_same_pr(tmp_path: Path) -> None:
+    """A burst coalesces onto the already-waiting dispatch for the target."""
+    result = _run_pending_probe(tmp_path, pending_output="2")
+    assert result.returncode == 0, result.stderr
+    assert "A dispatch for PR #42 is already waiting; not sending another" in result.stdout
+    assert "SUPPRESSED" in result.stdout
+
+
+def test_no_pending_dispatch_lets_the_wake_through(tmp_path: Path) -> None:
+    """With nothing pending the trigger dispatches normally (no lost wake)."""
+    result = _run_pending_probe(tmp_path, pending_output="0")
+    assert result.returncode == 0, result.stderr
+    assert "DISPATCH" in result.stdout
+    assert "not sending another" not in result.stdout
+
+
+def test_unreadable_pending_count_fails_open_to_a_dispatch(tmp_path: Path) -> None:
+    """A failed pending lookup must never suppress the only wake."""
+    result = _run_pending_probe(tmp_path, pending_output="")
+    assert result.returncode == 0, result.stderr
+    assert "DISPATCH" in result.stdout
+
+
+def test_pr_review_wakeup_coalesces_per_pr_with_one_pending_follow_up() -> None:
+    """Same-PR bursts serialize to one follow-up; distinct PRs run parallel."""
+    text = adopter_view("factory-pr-review-wakeup.yml")
+    parsed = yaml.safe_load(text)
+    concurrency = parsed["concurrency"]
+    assert concurrency["group"] == (
+        "factory-pr-review-wakeup-${{ github.event.pull_request.number }}"
+    )
+    assert concurrency["queue"] == "single"
+    assert concurrency["cancel-in-progress"] is False
+    # The reusable step reuses the shared suppression helper before dispatch.
+    wake = (FACTORY.parent / ".github/workflows/factory-pr-review-wakeup.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "factory_wake_pending_for fixed-model-factory-dispatch.yml" in wake
+    assert '"Factory dispatch · pr:${PR_NUMBER}"' in wake
+    assert wake.index("factory_wake_pending_for") < wake.index(
+        "dispatch_with_retry gh workflow run"
+    )
+
+
+def test_issue_wakeup_lane_is_per_issue_with_one_pending_follow_up() -> None:
+    """The issue bridge keeps its per-target lane and explicit single queue."""
+    parsed = yaml.safe_load(adopter_view("factory-issue-wakeup.yml"))
+    concurrency = parsed["concurrency"]
+    assert concurrency["group"] == "factory-issue-wakeup-${{ github.event.issue.number }}"
+    assert concurrency["queue"] == "single"
+    assert concurrency["cancel-in-progress"] is False
+
+
+def test_hourly_watchdog_remains_the_missed_wake_recovery_path() -> None:
+    """Coalescing never replaces the scheduled tick that re-derives work."""
+    dispatcher = adopter_view("fixed-model-factory-dispatch.yml")
+    assert "cron: '7 * * * *'" in dispatcher
+    assert "github.event_name == 'schedule'" in dispatcher
+
+
 def test_check_wakeup_marks_a_pending_wake_instead_of_failing() -> None:
     source = (REUSABLE / "factory-check-projection.yml").read_text(encoding="utf-8")
     assert "wake_pr" in source

@@ -192,6 +192,15 @@ def test_operator_provider_limits_hold_inside_the_acquisition(env) -> None:
     assert leases.acquire_lease(repo, third, [TARGET + 2]) is None
 
 
+def test_meta_fleet_failover_sources_are_pinned(env) -> None:
+    """Owner pin: Meta exports only itself; others never export Meta."""
+    _, repo = env
+    meta_worker = support.workers_by_source()["meta"][0]
+    other_worker = support.workers_by_source()["nvidia"][0]
+    assert exports.export_fleet_failover_sources(repo, meta_worker) == ["meta"]
+    assert "meta" not in exports.export_fleet_failover_sources(repo, other_worker)
+
+
 def test_daily_usage_and_loop_parks_use_bounded_ranges(env, monkeypatch) -> None:
     db, repo = env
     loops = importlib.import_module("factory_turso_loops")

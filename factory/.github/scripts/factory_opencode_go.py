@@ -175,10 +175,20 @@ def choose(
         # An operator boost is an eager offer: try it before the spread.
         ordered.sort(key=lambda model: 0 if model in eager else 1)
         slot = int(worker) % 100
-        model = ordered[slot % len(ordered)]
-        why = f"slot spread: {len(ordered)} eligible models; worker slot {slot}"
+        # Per-tick rotation over the ordered eligible set: successive ticks
+        # for one worker visit every model before any repeats, while the
+        # worker slot still spreads concurrent workers in the same tick.
+        offset = rotation % len(ordered)
+        model = ordered[(slot + rotation) % len(ordered)]
+        why = (
+            f"slot spread: {len(ordered)} eligible models; worker slot {slot}; "
+            f"rotation offset {offset}/{len(ordered)} at tick {rotation}"
+        )
         if model in eager:
-            why = f"boosted offer; worker slot {slot}"
+            why = (
+                f"boosted offer; worker slot {slot}; "
+                f"rotation offset {offset}/{len(ordered)} at tick {rotation}"
+            )
     provider_id = catalog[model]
     return {"source": SOURCE, "provider": provider_id, "model": model,
             "runtime_model": f"{provider_id}/{model}", "reason": "verified-free-model",

@@ -135,11 +135,25 @@ def publish_payload(connection: _ReleaseConnection, payload: dict[str, object]) 
             )
 
 
-def _load_validated(path: Path, repository: str, pr_number: int) -> dict[str, object]:
-    """Validate untrusted model output against the merged GitHub source."""
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 32768:
+_MAX_CANDIDATE_BYTES = 1_048_576
+
+
+def _candidate_records(path: Path) -> list[dict[str, object]]:
+    """Read one staged candidate, or a batched drain's array of candidates."""
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_CANDIDATE_BYTES:
         raise ValueError("invalid or oversized release candidate")
     raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        return [raw]
+    if isinstance(raw, list) and raw and all(isinstance(item, dict) for item in raw):
+        return list(raw)
+    raise ValueError("invalid release candidate")
+
+
+def _validate_record(
+    raw: dict[str, object], repository: str, pr_number: int
+) -> dict[str, object]:
+    """Validate one untrusted staged record against the merged GitHub source."""
     payload = release_writer._validate_release(json.dumps(raw))
     if payload["source_repository"] != repository or payload["source_pr_number"] != pr_number:
         raise ReleaseIdentityConflictError("candidate does not match requested source")
@@ -157,24 +171,64 @@ def _load_validated(path: Path, repository: str, pr_number: int) -> dict[str, ob
     return payload
 
 
+def _load_validated(path: Path, repository: str, pr_number: int) -> dict[str, object]:
+    """Validate the one staged record for ``pr_number`` in the candidate file."""
+    matches = [
+        raw
+        for raw in _candidate_records(path)
+        if raw.get("source_repository") == repository
+        and raw.get("source_pr_number") == pr_number
+    ]
+    if len(matches) != 1:
+        raise ReleaseIdentityConflictError("candidate does not match requested source")
+    return _validate_record(matches[0], repository, pr_number)
+
+
+def _load_validated_all(path: Path, repository: str) -> list[dict[str, object]]:
+    """Validate every staged record of a batched drain candidate file."""
+    payloads: list[dict[str, object]] = []
+    seen: set[tuple[object, object]] = set()
+    for raw in _candidate_records(path):
+        identity = (raw.get("source_pr_number"), raw.get("source_merge_sha"))
+        if identity in seen:
+            raise ReleaseIdentityConflictError("duplicate staged source identity")
+        seen.add(identity)
+        pr_number = raw.get("source_pr_number")
+        if not isinstance(pr_number, int):
+            raise ReleaseIdentityConflictError("candidate does not match requested source")
+        payloads.append(_validate_record(raw, repository, pr_number))
+    return payloads
+
+
 def main() -> int:
-    """Validate and publish the trusted release candidate to Neon."""
+    """Validate and publish the trusted release candidate(s) to Neon."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--repository", required=True)
-    parser.add_argument("--pr", required=True, type=int)
+    parser.add_argument("--pr", type=int, default=None)
     args = parser.parse_args()
-    if args.pr < 1:
+    if args.pr is not None and args.pr < 1:
         parser.error("--pr must be positive")
-    # Validate before loading any database credential.
-    payload = _load_validated(args.candidate, args.repository, args.pr)
+    # Validate before loading any database credential. With --pr the
+    # historical single-record contract applies; without it every record
+    # staged by one batched drain run is validated and published.
+    if args.pr is not None:
+        payloads = [_load_validated(args.candidate, args.repository, args.pr)]
+    else:
+        payloads = _load_validated_all(args.candidate, args.repository)
     dsn = os.getenv("RELEASE_NEON_DATABASE_URL")
     if not dsn:
         raise RuntimeError("RELEASE_NEON_DATABASE_URL is required only for trusted publication")
     # Credentials must never appear in logs, model prompts, or artifacts.
     with connect(dsn, connect_timeout=15) as connection:
-        outcome = publish_payload(connection, payload)
-    print(json.dumps({"pr": args.pr, "outcome": outcome}, separators=(",", ":")))
+        for payload in payloads:
+            outcome = publish_payload(connection, payload)
+            print(
+                json.dumps(
+                    {"pr": payload["source_pr_number"], "outcome": outcome},
+                    separators=(",", ":"),
+                )
+            )
     return 0
 
 
