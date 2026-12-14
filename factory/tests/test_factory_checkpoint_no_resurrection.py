@@ -5,8 +5,9 @@ its private index from the worker's (possibly stale) base and ran a
 whole-tree ``git add -A``, so a snapshot could re-add files main had
 deleted since dispatch and sweep unrelated generated files. The writer now
 snapshots only paths changed versus the merge-base with current
-``origin/main`` and refuses to publish anything while that merge-base is
-stale.
+``origin/main``, applied onto a seed from canonical current main, and
+publishes that patch from any base (no currency gate): a stale base is
+harmless because untouched paths are never carried in the patch.
 """
 from __future__ import annotations
 
@@ -72,6 +73,15 @@ def wait_for_ref(work: Path, *, run_id: str = '123456') -> str:
     raise AssertionError('model work was not durably committed to remote checkpoint')
 
 
+def wait_for_ref_change(work: Path, previous: str, *, run_id: str = '123456') -> str:
+    for _ in range(60):
+        sha = remote_ref(work, run_id)
+        if sha and sha != previous:
+            return sha
+        time.sleep(.1)
+    raise AssertionError('checkpoint did not advance to a new remote commit')
+
+
 def stop_capture(proc: subprocess.Popen[str]) -> str:
     if proc.poll() is None:
         proc.send_signal(signal.SIGUSR1)
@@ -80,49 +90,155 @@ def stop_capture(proc: subprocess.Popen[str]) -> str:
     return error
 
 
-def advance_main_deleting(tmp_path: Path, work: Path, name: str) -> None:
-    """Delete ``name`` on main from a second clone and push it."""
+def advance_main(
+    tmp_path: Path,
+    work: Path,
+    *,
+    delete: tuple[str, ...] = (),
+    updates: dict[str, str] | None = None,
+) -> None:
+    """Apply deletions/updates on main from a second clone, then push."""
     other = tmp_path / 'other'
     git(tmp_path, 'clone', '--quiet', git(work, 'remote', 'get-url', 'origin'), str(other))
     git(other, 'config', 'user.name', 'Checkpoint Test')
     git(other, 'config', 'user.email', 'checkpoint@example.test')
     git(other, 'switch', '-q', 'main')
-    git(other, 'rm', '-q', name)
-    git(other, 'commit', '-qm', f'delete {name}')
+    for name in delete:
+        git(other, 'rm', '-q', name)
+    for name, content in (updates or {}).items():
+        (other / name).write_text(content)
+    git(other, 'add', '-A')
+    git(other, 'commit', '-qm', 'advance main')
     git(other, 'push', '-q', 'origin', 'main')
 
 
-def test_stale_base_checkpoint_refused_until_rebase_without_resurrection(tmp_path: Path) -> None:
-    """Main deletes a file after the branch point: the stale checkpoint must
-    refuse to publish, and after an explicit rebase onto current main the
-    snapshot must contain the worker edit without resurrecting the file."""
+def stale_branchpoint_repo(tmp_path: Path) -> Path:
+    """Worker branch based on a main that has doomed.txt and shared.txt v1."""
     work = repo(tmp_path)
     git(work, 'switch', 'main')
     (work / 'doomed.txt').write_text('deleted on main\n')
-    git(work, 'add', 'doomed.txt')
-    git(work, 'commit', '-m', 'add doomed')
+    (work / 'shared.txt').write_text('main v1\n')
+    git(work, 'add', 'doomed.txt', 'shared.txt')
+    git(work, 'commit', '-m', 'add doomed and shared')
     git(work, 'push', '-q', 'origin', 'main')
     git(work, 'switch', '-C', 'factory/42-123-test', 'main')
-    advance_main_deleting(tmp_path, work, 'doomed.txt')
+    return work
+
+
+def test_stale_base_checkpoint_publishes_changed_paths_without_resurrection(tmp_path: Path) -> None:
+    """Main deletes a file and updates another after the branch point: the
+    stale-base checkpoint must publish successfully with only the worker's
+    changed paths -- the deleted file stays absent and the untouched file
+    carries main's newer bytes -- and after an explicit rebase onto current
+    main the published snapshot still contains the worker edit without
+    resurrecting the deleted file."""
+    work = stale_branchpoint_repo(tmp_path)
+    advance_main(tmp_path, work, delete=('doomed.txt',), updates={'shared.txt': 'main v2\n'})
     (work / 'tracked.rs').write_text('fn edited() {}\n')
     proc = start(work)
     try:
-        time.sleep(2.5)
-        assert remote_ref(work) == '', 'stale-base snapshot must not publish'
-        git(work, 'commit', '-qam', 'worker edit')
-        git(work, 'fetch', '--quiet', 'origin')
-        git(work, 'rebase', 'origin/main')
         sha = wait_for_ref(work)
         paths = git(work, 'ls-tree', '-r', '--name-only', sha).splitlines()
         assert 'doomed.txt' not in paths, 'main-deleted file must not resurrect'
         assert git(work, 'show', f'{sha}:tracked.rs') == 'fn edited() {}'
+        assert git(work, 'show', f'{sha}:shared.txt') == 'main v2'
+        git(work, 'commit', '-qam', 'worker edit')
+        git(work, 'fetch', '--quiet', 'origin')
+        git(work, 'rebase', 'origin/main')
+        (work / 'tracked.rs').write_text('fn rebased() {}\n')
+        sha = wait_for_ref_change(work, sha)
+        paths = git(work, 'ls-tree', '-r', '--name-only', sha).splitlines()
+        assert 'doomed.txt' not in paths, 'main-deleted file must not resurrect after rebase'
+        assert git(work, 'show', f'{sha}:tracked.rs') == 'fn rebased() {}'
+        assert git(work, 'show', f'{sha}:shared.txt') == 'main v2'
         error = stop_capture(proc)
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-    assert 'stale base' in error
-    assert 'Rebase onto origin/main' in error
+    assert error == ''
+
+
+def test_both_sides_delete_same_file_publishes_without_pathspec_death(tmp_path: Path) -> None:
+    """Worker and main both delete doomed.txt after the branch point: the
+    path is in changed-paths but in neither the seed nor the worktree, so
+    feeding it to the batched add used to die with `fatal: pathspec ...
+    did not match any files` on every tick, killing all later checkpoints.
+    It is now a no-op: the checkpoint publishes (including a second,
+    unrelated edit afterwards) and the file stays absent."""
+    work = stale_branchpoint_repo(tmp_path)
+    advance_main(tmp_path, work, delete=('doomed.txt',), updates={'shared.txt': 'main v2\n'})
+    git(work, 'rm', '-q', 'doomed.txt')
+    (work / 'tracked.rs').write_text('fn edited() {}\n')
+    proc = start(work)
+    try:
+        sha = wait_for_ref(work)
+        paths = git(work, 'ls-tree', '-r', '--name-only', sha).splitlines()
+        assert 'doomed.txt' not in paths, 'both-deleted file must stay absent'
+        assert git(work, 'show', f'{sha}:tracked.rs') == 'fn edited() {}'
+        assert git(work, 'show', f'{sha}:shared.txt') == 'main v2'
+        (work / 'tracked.rs').write_text('fn edited-again() {}\n')
+        sha = wait_for_ref_change(work, sha)
+        paths = git(work, 'ls-tree', '-r', '--name-only', sha).splitlines()
+        assert 'doomed.txt' not in paths, 'both-deleted file must stay absent on later ticks'
+        assert git(work, 'show', f'{sha}:tracked.rs') == 'fn edited-again() {}'
+        error = stop_capture(proc)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert error == ''
+
+
+def test_worker_delete_of_file_main_still_has_publishes_deletion(tmp_path: Path) -> None:
+    """Worker deletes shared.txt (present in the seed from current main,
+    at main's newer bytes): the deletion is staged from the index and the
+    published snapshot no longer contains the path, while untouched
+    doomed.txt rides along at main bytes."""
+    work = stale_branchpoint_repo(tmp_path)
+    advance_main(tmp_path, work, updates={'shared.txt': 'main v2\n'})
+    git(work, 'rm', '-q', 'shared.txt')
+    (work / 'tracked.rs').write_text('fn edited() {}\n')
+    proc = start(work)
+    try:
+        sha = wait_for_ref(work)
+        error = stop_capture(proc)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert error == ''
+    paths = git(work, 'ls-tree', '-r', '--name-only', sha).splitlines()
+    assert 'shared.txt' not in paths, 'worker deletion of a seeded path must publish as a deletion'
+    assert git(work, 'show', f'{sha}:doomed.txt') == 'deleted on main'
+    assert git(work, 'show', f'{sha}:tracked.rs') == 'fn edited() {}'
+
+
+def test_worker_edit_of_file_main_deleted_publishes_worker_version(tmp_path: Path) -> None:
+    """Worker edits doomed.txt after main deleted it: patch semantics
+    preserve the worker's contribution, so the checkpoint carries the
+    worker's bytes for that path. The resulting modify/delete conflict
+    surfaces honestly when the checkpoint ancestry is merged / the PR
+    head is advanced under its existing guards -- it is not resolved
+    (or refused) silently by the checkpoint writer."""
+    work = stale_branchpoint_repo(tmp_path)
+    advance_main(tmp_path, work, delete=('doomed.txt',))
+    (work / 'doomed.txt').write_text('worker edit to doomed\n')
+    (work / 'tracked.rs').write_text('fn edited() {}\n')
+    proc = start(work)
+    try:
+        sha = wait_for_ref(work)
+        error = stop_capture(proc)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert error == ''
+    paths = git(work, 'ls-tree', '-r', '--name-only', sha).splitlines()
+    assert 'doomed.txt' in paths
+    assert git(work, 'show', f'{sha}:doomed.txt') == 'worker edit to doomed'
+    assert git(work, 'show', f'{sha}:tracked.rs') == 'fn edited() {}'
+    assert git(work, 'show', f'{sha}:shared.txt') == 'main v1'
 
 
 def test_checkpoint_snapshots_only_changed_paths_without_sweeping(tmp_path: Path) -> None:

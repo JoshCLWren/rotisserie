@@ -12,10 +12,12 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 CLOSING = re.compile(
-    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|implements|addresses|refs?|part of)"
+    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|implements|addresses|refs?)"
     r"[ \t]*:?[ \t]+#([1-9]\d*)"
 )
+PART_OF = re.compile(r"(?i)\bpart[ \t]+of[ \t]*:?[ \t]+#([1-9]\d*)")
 BRANCH = re.compile(r"^factory/(?:work-checkpoints/issue-|\d+-)([1-9]\d*)[-/]")
+ISSUE_BRANCH = re.compile(r"^issue[-/]([1-9]\d*)(?:[-/]|$)")
 
 
 def _shape(pr: Mapping[str, Any]) -> dict[str, Any]:
@@ -42,7 +44,36 @@ def claims(pr: Mapping[str, Any]) -> int | None:
     if branch:
         return int(branch.group(1))
     found = CLOSING.search(str(shaped["body"] or "")) or CLOSING.search(str(shaped["title"] or ""))
+    if found:
+        return int(found.group(1))
+    part = PART_OF.search(str(shaped["body"] or ""))
+    return int(part.group(1)) if part else None
+
+
+def whole_issue_claims(pr: Mapping[str, Any]) -> int | None:
+    """The issue an open PR claims in full, for admission and eligibility.
+
+    Unlike :func:`claims`, a ``Part of #N`` slice does not suppress the issue:
+    the remaining work is real and the existing intake guard carries merged
+    slices as context instead. A closing/reference line, a factory or
+    checkpoint branch, or an ``issue-N-*`` hand-named branch does suppress it:
+    another worker already holds a live attempt at the whole issue.
+
+    Returns ``None`` for a closed PR. This is the one helper the dispatcher
+    admission path and the PR-open guard share, so a second whole-issue PR is
+    never opened by the factory.
+    """
+    shaped = _shape(pr)
+    state = str(shaped["state"] or "open").lower()
+    if state not in ("open",):
+        return None
+    branch = str(shaped["headRefName"] or "")
+    found = BRANCH.match(branch) or ISSUE_BRANCH.match(branch)
+    if found:
+        return int(found.group(1))
+    found = CLOSING.search(str(shaped["body"] or "")) or CLOSING.search(str(shaped["title"] or ""))
     return int(found.group(1)) if found else None
+
 
 
 def rival_pr(

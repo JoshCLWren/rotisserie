@@ -62,6 +62,32 @@ An issue that passes the common static checks may still fail either selector's
 additional gates. `factory:unowned` means no active factory owner, not that
 all assignment gates have passed.
 
+## One live PR per issue
+
+The factory never starts a second whole-issue attempt. Admission treats an open
+PR that closes, references (`Refs #N`), or is branched for the issue -- a
+`factory/` branch, a `factory/work-checkpoints/issue-N/` checkpoint, or an
+`issue-N-*` hand-named branch -- as a live claim, so the issue is not offered
+for implementation. The worker claim guard (`issue_has_open_factory_pr` in
+`free-model-factory-worker-primitives.sh`) applies the same rule before a
+worker starts, and the checkpoint publish path uses
+`factory_issue_pr_guard.rival_pr` before opening a PR.
+
+A `Part of #N` slice is deliberately not a whole-issue claim: the remaining
+work stays eligible and the merged slice becomes implementation context. If two
+whole-issue PRs do exist anyway (an outside worker started one despite the
+labels), the dispatcher advances one deterministically -- an actively leased PR
+wins, otherwise the most recently updated -- and records the ignored duplicate
+in its log and JSON. The duplicate self-heal sweep then comments on each
+ignored duplicate, closes it as superseded by the kept PR, and keeps its branch;
+a held duplicate is never closed and waits for its release.
+
+Known blind spot: an outside worker that claims an issue only in a comment or
+with an arbitrary branch name that mentions neither the issue number nor a
+closing/reference keyword is invisible until it opens the PR. The PR-open guard
+catches that race at publish time; a claim that never reaches GitHub cannot be
+seen by any local check.
+
 ## Manual-only directive contract
 
 Autonomous execution is excluded by either of these standalone lines, outside
@@ -183,13 +209,14 @@ slots. Within the derived slots, ordering is the existing priority order,
 so a main-breakage repair ranks ahead of normal repairs via its priority
 lane; it does not bypass the ceiling.
 
-Enforcement note: this derivation is the pass-level prefilter. The atomic
-counterpart belongs in the store claim batch, whose boundary is defined by
-the dispatcher lock-shrink lane; that lane lands first and this change is
-rebased onto it before merge, at which point the derived limit is encoded
-as a claim-batch guard (counted from current store rows inside the batch,
-mirroring that lane's entry-cap guard) rather than trusted from the
-snapshot alone.
+Enforcement note: this derivation is the pass-level prefilter, the same
+seam as every other per-action WIP cap (implement, review and findings
+limits are also applied from the dispatch snapshot, then re-evaluated when
+`assign_from_pool` re-lists issues and PRs for each assignment, so the
+derived limit binds across sequential claims in a tick). The store claim
+batch atomically re-validates the entry cap, external WIP and per-source
+budgets against current rows; it does not re-derive per-action lane
+budgets, which remain snapshot-derived exactly as the static caps were.
 
 ## Queue diagnostics
 

@@ -60,6 +60,7 @@ from rotisserie.factory_console.commands.recap import cmd_recap
 from rotisserie.factory_console.commands.report import cmd_report, cmd_stats
 from rotisserie.factory_console.commands.run import cmd_run
 from rotisserie.factory_console.commands.schema import cmd_schema
+from rotisserie.factory_console.commands.scorecard import cmd_scorecard
 from rotisserie.factory_console.commands.self_review import cmd_allow_self_review
 from rotisserie.factory_console.commands.settings import cmd_prioritize, cmd_settings
 from rotisserie.factory_console.commands.status import cmd_cancel, cmd_status
@@ -180,6 +181,7 @@ def _help_text() -> str:
             "  baste turning       is work moving: Turning, Slowing or Burning (--follow alerts)",
             "  baste recap         morning summary: the answer first, plain words",
             "  baste report        what merged, failed and is stuck",
+            "  baste scorecard     collisions and stalls as leading indicators (--since 24h|7d)",
             "  baste failures      failed worker runs by job and step",
             "  baste stats         reliable providers and models",
             "  baste settings      limits, worker counts, priorities",
@@ -302,6 +304,7 @@ HANDLERS = {
     "crashes": cmd_crashes,
     "schema": cmd_schema,
     "recap": cmd_recap,
+    "scorecard": cmd_scorecard,
     "heal": cmd_heal,
     "alerts": cmd_alerts,
     "attempts": cmd_attempts,

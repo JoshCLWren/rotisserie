@@ -14,7 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK_POLICY_SIBLINGS = tuple(
     f"factory_work_policy_{part}.py"
     for part in ("assignment", "backlog", "base", "candidates", "priority", "wip")
-) + ("factory_incident.py", "factory_issue_intake_guard.py", "factory_capacity_policy.py")
+) + (
+    "factory_incident.py",
+    "factory_issue_intake_guard.py",
+    "factory_issue_pr_guard.py",
+    "factory_capacity_policy.py",
+)
 WORKER_SCRIPTS = (
     "free-model-factory-worker.sh",
     "nvidia-factory-worker.sh",
@@ -168,6 +173,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_review_policy.py",
         ".github/scripts/factory_review_exclusion.py",
         ".github/scripts/factory_self_review_allowance.py",
+        ".github/scripts/factory_gh_budget.py",
         ".github/scripts/factory_outside_approval.py",
         ".github/scripts/factory_outside_verdict.py",
         ".github/scripts/factory_issue_acceptance.py",

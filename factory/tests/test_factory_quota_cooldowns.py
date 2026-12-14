@@ -172,6 +172,38 @@ def test_refusal_texts_map_to_kinds_and_waits():
     )
 
 
+def test_relayed_free_429_persists_the_exact_model_boundary(store):
+    now = datetime.now(UTC)
+    found = reset.from_text(
+        "opencode-free",
+        "provider_quota",
+        "FreeUsageLimitError retry_after_ms=7913000",
+        now,
+    )
+    hint = {
+        "source": "opencode-free",
+        "model": "subq-savant-1.4-free",
+        "outcome": "provider_quota",
+        "kind": found.kind,
+        "reset_at": int(found.until.timestamp()),
+        "reset_source": found.reset_source,
+    }
+    assert project(
+        store,
+        61,
+        outcome(61, "provider_quota", source="opencode-free", model="subq-savant-1.4-free",
+                quota_hints=[hint], trusted_source_switch=True),
+    )
+    db, _repo = store
+    (health,) = db.read(
+        "SELECT model, status, last_outcome, cooldown_until FROM factory_model_health"
+    )
+    assert (health["model"], health["status"]) == ("subq-savant-1.4-free", "cooling")
+    assert health["last_outcome"] == "provider_quota"
+    assert health["cooldown_until"] == int(found.until.timestamp())
+    assert not backoffs(store, "provider") and not backoffs(store, "model")
+
+
 def test_marker_round_trip_through_the_trusted_log():
     from factory_state_ledger_events import quota_reset_hints
 

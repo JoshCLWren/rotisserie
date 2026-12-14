@@ -34,6 +34,10 @@ os.environ["GH_CONFIG_DIR"] = _GH_CONFIG_DIR
 # Transient gh failures still retry, without the production backoff.
 os.environ["FACTORY_GH_RETRY_DELAYS"] = "0"
 os.environ["FACTORY_GH_RATE_LIMIT_DELAY"] = "0"
+# The shared budget guard reads `gh api rate_limit` once per process. Tests stub
+# their own call sites, so keep that probe out of every unrelated case; the
+# guard's own tests build an explicit Guard instead.
+os.environ["FACTORY_GH_BUDGET_GUARD"] = "0"
 
 # The suite has no outside-agent claim store. Say so explicitly: inside
 # Actions, an unset setting makes claim-gated controller steps hold closed.

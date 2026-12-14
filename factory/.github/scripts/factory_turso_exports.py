@@ -453,9 +453,13 @@ def export_backoffs(repo: str) -> dict[str, Any]:
                     "outcome": found.get("outcome"),
                     "kind": found.get("kind"),
                     "reset_source": found.get("reset_source", "policy"),
+                    "basis": found.get("basis"),
                     "until": until.isoformat() if isinstance(until, datetime) else None,
                 }
             )
+    from factory_turso_availability import attach_to_backoffs
+
+    attach_to_backoffs(providers, db, repo)
     return {
         "schema_version": 1,
         "generated_at": now.isoformat(),

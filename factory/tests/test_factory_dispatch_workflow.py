@@ -151,8 +151,9 @@ def test_roster_chain_gates_on_dispatched_count_and_dispatch_failed() -> None:
     assert "steps.dispatch_workers.outputs.dispatched_count" in chain_step
     assert "steps.dispatch_workers.outputs.dispatch_failed" in chain_step
     assert '[[ "$dispatch_failed" == "true" || ( "$dispatched_count" =~ ^[0-9]+$ && "$dispatched_count" -gt 0 ) ]]' in chain_step
-    assert '[[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" ]]' in chain_step
-    assert "Trustworthy zero-work tick: ending bounded roster session" in chain_step
+    assert '[[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" && "$backlog_count" == "0" ]]' in chain_step
+    assert "Trustworthy zero-work tick with an empty discovery backlog" in chain_step
+    assert "factory-discovery.json" in chain_step
     # The dispatcher immediately queues the timer, which sleeps outside the
     # lease lock before dispatching a single roster-mode cycle.
     assert "delay_seconds=240" in chain_step
@@ -297,7 +298,7 @@ def test_event_wakeup_never_checks_out_untrusted_pr_code_or_assigns_workers() ->
 
 
 def test_quota_deferred_roster_chains_once_after_verified_reset_without_polling() -> None:
-    """Budget deferral waits for reset; unknown quota never starts a retry loop."""
+    """Budget deferral waits for reset; unreadable quota defers the same way."""
     import os
     import subprocess
     import textwrap
@@ -365,26 +366,22 @@ gh() { printf 'gh:%s\\n' "$*"; }
     assert "gh:workflow run" not in blocked.stdout
     assert "sleep:" not in blocked.stdout
 
-    # A failed or nonnumeric mid-batch quota observation is not proof that
-    # quota was exhausted. Even after productive dispatch, it must not chain.
+    # Unreadable mid-batch quota defers like quota instead of ending the chain.
     unreadable = {
-        **base,
-        "QUOTA_DEFERRED": "",
-        "BUDGET_DEFERRED": "",
-        "BUDGET_UNREADABLE": "true",
-        "DISPATCHED_COUNT": "2",
+        **base, "QUOTA_DEFERRED": "", "BUDGET_DEFERRED": "",
+        "BUDGET_UNREADABLE": "true", "DISPATCHED_COUNT": "2",
     }
-    stopped = subprocess.run(
+    deferred = subprocess.run(
         ["bash", "-c", stub + script], env=unreadable, text=True,
         capture_output=True, check=False,
     )
-    assert stopped.returncode == 0, stopped.stderr
-    assert "gh:workflow run" not in stopped.stdout
-    assert "sleep:" not in stopped.stdout
+    assert deferred.returncode == 0, deferred.stderr
+    assert deferred.stdout.count("gh:workflow run fixed-model-factory-roster-successor.yml") == 1
+    assert "sleep:" not in deferred.stdout
 
 
-def test_non_quota_roster_keeps_normal_cadence_and_stops_on_no_work() -> None:
-    """Ordinary productive and idle ticks retain the preexisting behavior."""
+def test_non_quota_roster_keeps_normal_cadence_and_stops_on_no_work(tmp_path: Path) -> None:
+    """Productive ticks chain; idle ticks end only on a proven-empty backlog."""
     import os
     import subprocess
     import textwrap
@@ -396,12 +393,14 @@ def test_non_quota_roster_keeps_normal_cadence_and_stops_on_no_work() -> None:
         step["run"] for step in steps
         if step.get("name") == "Queue roster successor outside assignment lease lock"
     )
+    (tmp_path / "factory-discovery.json").write_text('{"issues": [], "prs": []}')
     stub = """
 sleep() { printf 'sleep:%s\\n' "$1"; }
 gh() { printf 'gh:%s\\n' "$*"; }
 """
     env = {
         **os.environ,
+        "RUNNER_TEMP": str(tmp_path),
         "GITHUB_REPOSITORY": "acme/widgets",
         "API_RESET_EPOCH": "",
         "QUOTA_DEFERRED": "",
@@ -567,7 +566,8 @@ def _run_chain_step(
     gh = tmp_path / "gh"
     gh.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{log}"\n{gh_body}')
     gh.chmod(0o755)
-    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "acme/widgets",
+    (tmp_path / "factory-discovery.json").write_text('{"issues": [], "prs": []}')
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path), "GITHUB_REPOSITORY": "acme/widgets",
            "DISPATCHED_COUNT": "", "DISPATCH_FAILED": "", "UNAVAILABLE_COUNT": "",
            "BUDGET_DEFERRED": "false", "BUDGET_UNREADABLE": "false", "QUOTA_DEFERRED": "",
            "GITHUB_OUTPUT": str(tmp_path / "output"), **outputs}

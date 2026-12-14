@@ -31,6 +31,7 @@ from factory_work_policy_base import (
     stage_of,
 )
 import factory_issue_intake_guard as intake_guard
+import factory_issue_pr_guard as issue_pr_guard
 from factory_work_policy_wip import budgets, candidate_over_budget, intake_saturated
 from factory_work_policy_wip import gates as wip_gates
 from factory_incident import active as active_incidents
@@ -171,6 +172,18 @@ def pr_suppresses_issue_candidate(pr: dict[str, Any], issue_map: dict[int, dict[
     )
 
 
+def suppressing_issue_numbers(
+    prs: Iterable[Mapping[str, Any]], issue_map: Mapping[int, dict[str, Any]],
+    exempt: set[int] = frozenset(),
+) -> set[int]:
+    """Issues an open PR claims in full; ``exempt`` drops only broad checkpoint/reference claims."""
+    broad = {issue for pr in prs if (issue := issue_pr_guard.whole_issue_claims(pr)) is not None} - exempt
+    narrow = {linked for pr in prs
+              if (linked := linked_issue_from_pr(dict(pr))) is not None
+              and pr_suppresses_issue_candidate(dict(pr), dict(issue_map))}
+    return broad | narrow
+
+
 def parse_depends_on_numbers(body: str) -> set[int]:
     """Return issue numbers declared as explicit prerequisites in the body.
 
@@ -221,12 +234,8 @@ def build_candidates(
     issue_map = {int(issue['number']): issue for issue in issues}
     retry_counts = no_diff_attempts_by_issue or {}
     attempt_records = None if no_diff_attempt_records is None else list(no_diff_attempt_records)
-    suppressing_pr_issues = {
-        linked
-        for pr in prs
-        if (linked := linked_issue_from_pr(pr)) is not None
-        and pr_suppresses_issue_candidate(pr, issue_map)
-    }
+    incident_issues = set(active_incidents(issues, incidents))
+    suppressing_pr_issues = suppressing_issue_numbers(prs, issue_map, exempt=incident_issues)
     open_numbers = {
         int(issue['number'])
         for issue in issues
@@ -246,7 +255,6 @@ def build_candidates(
     # implementation while red PRs wait for the few models that can repair them.
     wip = budgets(issues, prs, wip_limits, pr_wip_limit=pr_wip_limit, external_wip=external_wip)
     intake_full = pr_wip_full or intake_saturated(wip)
-    incident_issues = set(active_incidents(issues, incidents))
     slices = intake_guard.open_slice_issues(prs) if intake_holds else set()
     limit = intake_guard.body_limit()
     candidates: list[Candidate] = []
@@ -417,12 +425,7 @@ def explain_issue_report(
         owning PRs, and the dynamic gate results.
     """
     issue_map = {int(row['number']): row for row in issues}
-    suppressing = {
-        linked
-        for pr in prs
-        if (linked := linked_issue_from_pr(pr)) is not None
-        and pr_suppresses_issue_candidate(pr, issue_map)
-    }
+    suppressing = suppressing_issue_numbers(prs, issue_map)
     non_executable = set(NON_EXECUTABLE_ISSUES)
     incident_issues = sorted(active_incidents([*issues, payload], incidents))
     unauthorized: set[int] = set()
