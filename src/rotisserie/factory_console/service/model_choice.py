@@ -35,7 +35,7 @@ def choose_models(
     """Ranked (provider key, model, why) choices, best first, and why others were skipped."""
     if provider and model:
         found = runtime.resolve_provider(provider)
-        runtime.validate_model(found, model)
+        model = runtime.qualify_model(found, model)
         return "you chose it", [(found.key, model, "you chose it")], (), ()
     step("Reading the published model track records", phase="models")
     stats = reliability.load_stats(github)

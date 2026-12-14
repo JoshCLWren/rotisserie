@@ -185,11 +185,56 @@ def resolve_provider(value: str) -> Provider:
     raise ValueError(f"Unknown provider {value!r}. Available: {known}")
 
 
+def _provider_named(head: str) -> Provider | None:
+    """The provider a key, source, or exact-model prefix head names, if any."""
+    wanted = PROVIDER_ALIASES.get(head, head)
+    for provider in providers():
+        if provider.key == head or provider.source == wanted or head + "/" in provider.prefixes:
+            return provider
+    return None
+
+
+def _exact_unsupported(provider: Provider) -> str:
+    return (
+        f"{provider.key} does not accept an exact model; use 'auto' (baste run {provider.key} auto)"
+    )
+
+
 def validate_model(provider: Provider, model: str) -> None:
-    """Apply the dispatcher's own exact-model syntax rule before submitting."""
+    """The dispatcher's exact-model rule, restated in operator vocabulary."""
     if model == "auto":
         return
-    module("factory_manual_model").validate_model_syntax(provider.source, model)
+    try:
+        module("factory_manual_model").validate_model_syntax(provider.source, model)
+    except ValueError as exc:
+        if not provider.prefixes:
+            raise ValueError(_exact_unsupported(provider)) from exc
+        suffix = ":free" if provider.source == "openrouter-free" else ""
+        expected = " or ".join(f"{prefix}<model>{suffix}" for prefix in provider.prefixes)
+        if str(exc).startswith("Model does not belong"):
+            detail = (
+                f"Model {model!r} does not belong to provider {provider.key!r}; expected {expected}"
+            )
+        else:
+            detail = f"{exc} for {provider.key!r}; expected an exact model as {expected}"
+        raise ValueError(detail) from exc
+
+
+def qualify_model(provider: Provider, model: str) -> str:
+    """Exact model ID for ``provider``: a bare or provider-local ID (nvidia's
+    ``meta/llama-9``) is scoped under the primary prefix, a full accepted
+    ``provider/model`` ID is kept, and ``auto`` passes through."""
+    if model == "auto":
+        return model
+    if not provider.prefixes:
+        raise ValueError(_exact_unsupported(provider))
+    head = model.split("/", 1)[0]
+    if not any(model.startswith(prefix) for prefix in provider.prefixes) and (
+        "/" not in model or _provider_named(head) is None
+    ):
+        model = provider.prefixes[0] + model
+    validate_model(provider, model)
+    return model
 
 
 def worker_sources() -> dict[str, str]:
