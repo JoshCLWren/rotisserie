@@ -111,15 +111,22 @@ def classify(
         # other metadata is needed to know that.
         return SILENCE, "before the park"
     if "event" in record:
-        # Issue timeline events share the read with the three activity
-        # endpoints. A reopen after the park is a person overriding the
-        # factory's closure, whatever the closure record says.
+        # Issue timeline events share the read with the comment endpoints. A
+        # reopen after the park is a person overriding the factory's closure,
+        # and any other event a person caused (a review request, a label) is
+        # engagement too. A bot's bookkeeping event is not.
         name = str(record.get("event") or "")
         if not name:
             return UNKNOWN, "event without a name"
         if name == "reopened":
             return ACTIVITY, "reopened"
-        return SILENCE, f"event {name}"
+        actor = record.get("actor")
+        if not isinstance(actor, Mapping) or not str(actor.get("login") or ""):
+            return UNKNOWN, "event without an actor"
+        login = str(actor["login"])
+        if str(actor.get("type") or "").lower() == "bot" or login.endswith("[bot]"):
+            return SILENCE, f"event {name}"
+        return ACTIVITY, f"{name} by {login}"
     kind = _kind(record)
     if kind is None:
         return UNKNOWN, "review without a readable state"
@@ -173,6 +180,9 @@ def may_close_without_human(ticket: Ticket) -> bool:
     if any(not run.wasted for run in recent[-ticket.needed_runs :]):
         return False
     if (ticket.pr, head) in ticket.closed_heads:
+        return False
+    # An old closure that recorded no head cannot be ruled out for this one.
+    if any(pr == ticket.pr and not closed for pr, closed in ticket.closed_heads):
         return False
     if ticket.activity is None:
         return False

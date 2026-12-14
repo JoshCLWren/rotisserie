@@ -73,6 +73,7 @@ def test_a_proven_quiet_park_may_close() -> None:
         },
         {"needed_runs": 0},
         {"closed_heads": frozenset({(PR, HEAD)})},
+        {"closed_heads": frozenset({(PR, "")})},
         {"activity": None},
         {
             "activity": (
@@ -113,6 +114,7 @@ def test_a_proven_quiet_park_may_close() -> None:
         "a-later-productive-run",
         "no-configured-runs",
         "already-closed-at-this-head",
+        "an-old-closure-with-no-head",
         "unreadable-history",
         "formal-review-after-park",
         "unreadable-review-marker",

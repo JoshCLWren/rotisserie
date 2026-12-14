@@ -118,20 +118,24 @@ def test_known_non_engagement_is_silence_not_unknown() -> None:
     assert classify(bookkeeping)[0] == engagement.SILENCE
 
 
-def test_a_reopen_after_the_park_is_activity_and_other_events_are_not() -> None:
-    reopened = {
-        "event": "reopened",
-        "actor": {"login": "owner"},
-        "created_at": (NOW - timedelta(hours=1)).isoformat(),
-    }
-    labeled = {
+def test_timeline_events_are_read_by_who_caused_them() -> None:
+    fresh = (NOW - timedelta(hours=1)).isoformat()
+    reopened = {"event": "reopened", "actor": {"login": "owner"}, "created_at": fresh}
+    bot_label = {
         "event": "labeled",
+        "actor": {"login": "github-actions[bot]", "type": "Bot"},
         "label": {"name": "factory:parked"},
-        "created_at": (NOW - timedelta(hours=1)).isoformat(),
+        "created_at": fresh,
+    }
+    human_request = {
+        "event": "review_requested",
+        "actor": {"login": "owner", "type": "User"},
+        "created_at": fresh,
     }
     old = {**reopened, "created_at": (NOW - timedelta(hours=10)).isoformat()}
     assert classify(reopened)[0] == engagement.ACTIVITY
-    assert classify(labeled)[0] == engagement.SILENCE
+    assert classify(human_request)[0] == engagement.ACTIVITY
+    assert classify(bot_label)[0] == engagement.SILENCE
     assert classify(old)[0] == engagement.SILENCE
 
 
