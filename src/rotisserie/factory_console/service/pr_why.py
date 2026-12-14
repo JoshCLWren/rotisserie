@@ -13,9 +13,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.github import GitHub, GitHubError, Obj, integer, items, obj, string
-from rotisserie.factory_console.service import label_explain, label_glossary
-from rotisserie.factory_console.service.checks import FAILED
+from rotisserie.factory_console.github import GitHub, GitHubError, Obj, obj, string
+from rotisserie.factory_console.service import checks, label_explain, label_glossary
 
 BLOCK = "block"  # a person or worker must act before it can merge
 WAIT = "wait"  # it merges once something already running finishes
@@ -120,23 +119,6 @@ def _label_reasons(labels: list[str]) -> list[PrReason]:
     return reasons
 
 
-def _latest_runs(github: GitHub, head: str) -> list[Obj]:
-    """The newest check run per name on ``head`` (a re-run supersedes the old attempt)."""
-    newest: dict[str, Obj] = {}
-    page = 1
-    while True:
-        rows = items(
-            github.repo_api(f"commits/{head}/check-runs?per_page=100&page={page}"), "check_runs"
-        )
-        for run in rows:
-            name = string(run, "name")
-            if name not in newest or (integer(run, "id") or 0) > (integer(newest[name], "id") or 0):
-                newest[name] = run
-        if len(rows) < 100:
-            return list(newest.values())
-        page += 1
-
-
 def _check_summary(
     runs: list[Obj],
 ) -> tuple[dict[str, int], tuple[str, ...], tuple[str, ...]]:
@@ -146,7 +128,7 @@ def _check_summary(
     for run in runs:
         if string(run, "status") != "completed":
             pending.append(string(run, "name"))
-        elif string(run, "conclusion") in FAILED:
+        elif string(run, "conclusion") in checks.FAILED:
             failing.append(string(run, "name"))
         else:
             passed += 1  # success, neutral and skipped do not hold a merge
@@ -160,14 +142,19 @@ def _named(names: tuple[str, ...]) -> str:
     return f"{shown} and {extra} more" if extra > 0 else shown
 
 
-def _approval(github: GitHub, number: int) -> dict[str, object]:
-    """The merge gate's own outside-approval verdict for the current head."""
+def approval_verdict(github: GitHub, number: int, *, carry: bool = True) -> dict[str, object]:
+    """The merge gate's own outside-approval verdict for the current head.
+
+    With ``carry=False`` an approval from an earlier head of the same patch is
+    not accepted: only a marker that names the exact current head counts. That
+    is what a batch drain needs before arming an unattended merge.
+    """
     gate = runtime.module("factory_outside_approval")
     fetch: Callable[[str], object] = github.repo_api
     owner = github.repo.split("/", 1)[0]
     try:
         found: dict[str, object] = gate.evaluate(
-            fetch, number, owner=owner, diff=github.diff
+            fetch, number, owner=owner, diff=github.diff if carry else None
         ).to_dict()
     except (GitHubError, RuntimeError, ValueError) as exc:
         return {"approved": False, "reason": f"the approval could not be read ({exc})"}
@@ -210,7 +197,9 @@ def explain_pr(github: GitHub, number: int) -> PrAnswer:
             )
         )
 
-    counts, failing, pending = _check_summary(_latest_runs(github, head)) if head else ({}, (), ())
+    counts, failing, pending = (
+        _check_summary(checks.latest_runs(github, head)) if head else ({}, (), ())
+    )
     if failing:
         reasons.append(
             PrReason(
@@ -227,7 +216,7 @@ def explain_pr(github: GitHub, number: int) -> PrAnswer:
             )
         )
 
-    approval = _approval(github, number)
+    approval = approval_verdict(github, number)
     if approval.get("approved") is not True:
         reasons.append(
             PrReason(

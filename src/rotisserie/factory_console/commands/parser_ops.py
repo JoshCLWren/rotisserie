@@ -6,6 +6,7 @@ from rotisserie.factory_console.commands import (
     alerts,
     attempts,
     cache_trim,
+    drain,
     health_reset,
     migrations,
     prs,
@@ -56,14 +57,16 @@ def add_operator_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     )
     _common(held)
 
-    drain = commands.add_parser(
+    pause_parser = commands.add_parser(
         "pause",
         help="maintenance drain: turn off factory dispatch and claims",
         description=PAUSE_HELP,
     )
-    drain.add_argument("--reason", default="", help="why; shown in status, turning and recap")
-    drain.add_argument("--yes", "-y", action="store_true", help="pause without asking")
-    _common(drain)
+    pause_parser.add_argument(
+        "--reason", default="", help="why; shown in status, turning and recap"
+    )
+    pause_parser.add_argument("--yes", "-y", action="store_true", help="pause without asking")
+    _common(pause_parser)
 
     wake = commands.add_parser(
         "resume",
@@ -104,6 +107,7 @@ def add_operator_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     alerts.add_parser(commands)
     prs.add_parser(commands)
     refill.add_parser(commands)
+    drain.add_parser(commands)
     migrations.add_parser(commands)
     cache_trim.add_parser(commands)
     reopen.add_parser(commands)
