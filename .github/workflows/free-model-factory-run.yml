@@ -621,6 +621,8 @@ jobs:
           if gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/${GITHUB_REPOSITORY}/contents/factory-stats.json?ref=factory-status-live" > "$stats" &&
              jq -e '.models | type == "array"' "$stats" >/dev/null; then
+            generated="$(jq -r '.generated_at // empty' "$stats" 2>/dev/null || true)"
+            echo "Model track record snapshot age: $(python3 .github/scripts/factory_snapshot_age.py "$generated")s (advisory fallback; this pick process holds no store token)"
             echo "FACTORY_TRACK_RECORD_FILE=$stats" >> "$GITHUB_ENV"
           else
             echo "::warning::Model track record unavailable; selection stays uniform"

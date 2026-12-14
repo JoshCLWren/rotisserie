@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Weight an `auto` pick inside the eligible live-catalog set by track record.
 
-Data: the published ``factory-stats.json`` (trusted worker outcomes over seven
-days, refreshed hourly by the status job). The run job reads it once from the
-``factory-status-live`` branch and names the file in
-``FACTORY_TRACK_RECORD_FILE``, so a pick costs no factory store reads.
+Data: trusted worker outcomes over seven days. When this process can
+read the factory store (lease-first: a SQLite env or a live Turso token
+file), records come from the store at decision time and the published
+snapshot never decides; an unreadable consulted store fails closed
+(``TrackRecordUnavailable``). Only a process that cannot read the store
+(the run job's advisory pick, whose token file is already removed)
+falls back to the published ``factory-stats.json`` named by
+``FACTORY_TRACK_RECORD_FILE``, and pick reasons then name its age.
 
 Rule, per provider, over the models that are already eligible:
 
@@ -56,6 +60,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from factory_track_record_store import TrackRecordUnavailable  # noqa: F401  (pick-path callers)
 
 WINDOW = "7d"
 MIN_TRIALS = 3
@@ -236,16 +242,46 @@ def _load(path: str, mtime: int, kind: str) -> dict[tuple[str, str], Record]:
     return parse(stats, kind, datetime.now(UTC))
 
 
-def records(kind: str | None = None) -> dict[tuple[str, str], Record]:
-    """Records for ``kind``; by default the action kind this job runs."""
+def _records(
+    kind: str | None = None, repo: str | None = None
+) -> tuple[dict[tuple[str, str], Record], str]:
+    """``(records, source)``; source is ``store``, ``snapshot`` or ``none``."""
+    wanted = os.environ.get(KIND_ENV, "") if kind is None else kind
+    named = (
+        repo
+        or os.environ.get("FACTORY_TRACK_RECORD_REPO", "")
+        or os.environ.get("GITHUB_REPOSITORY", "")
+    )
+    if named:
+        from factory_track_record_store import store_records, store_usable
+
+        if store_usable():
+            return store_records(named, wanted, parse), "store"
     path = os.environ.get(FILE_ENV, "")
     if not path:
-        return {}
+        return {}, "none"
     try:
         mtime = Path(path).stat().st_mtime_ns
     except OSError:
-        return {}
-    return _load(path, mtime, os.environ.get(KIND_ENV, "") if kind is None else kind)
+        return {}, "none"
+    return _load(path, mtime, wanted), "snapshot"
+
+
+def records(kind: str | None = None, *, repo: str | None = None) -> dict[tuple[str, str], Record]:
+    """Records for ``kind``; by default the action kind this job runs.
+
+    Store-first when the store is usable in this process and a repo is
+    named; the published snapshot is only the unconsulted fallback.
+    """
+    found, _source = _records(kind, repo)
+    return found
+
+
+def snapshot_age_seconds(now: datetime | None = None) -> int:
+    """Age of the published snapshot this process falls back to, via ``age_seconds``."""
+    from factory_snapshot_age import age_of_file
+
+    return age_of_file(os.environ.get(FILE_ENV, ""), now)
 
 
 def has_history(source: str, models: Sequence[str]) -> bool:
@@ -287,10 +323,11 @@ def best(kind: str, skip: Collection[str] = ()) -> tuple[str, str, str] | None:
     ``MIN_TRIALS`` trials, a success, and no proven-bad record, outside the
     ``skip`` sources. None without one.
     """
+    found, origin = _records(kind, None)
     ranked = sorted(
         (
             (-wilson_floor(record), -record.successes, source, model, record)
-            for (source, model), record in records(kind).items()
+            for (source, model), record in found.items()
             if record.trials >= MIN_TRIALS and record.successes > 0 and not record.proven_bad
             and source not in skip
         ),
@@ -299,9 +336,10 @@ def best(kind: str, skip: Collection[str] = ()) -> tuple[str, str, str] | None:
     if not ranked:
         return None
     floor, _, source, model, record = ranked[0]
+    age = f"; snapshot age {snapshot_age_seconds()}s" if origin == "snapshot" else ""
     return source, model, (
         f"track record: {record.successes} of {record.trials} {record.basis} runs succeeded"
-        f" in {WINDOW}; success floor {-floor:.2f}"
+        f" in {WINDOW}; success floor {-floor:.2f}{age}"
     )
 
 
@@ -355,7 +393,8 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
     if not models:
         raise ValueError("no eligible models")
     digest = hashlib.sha256(seed.encode()).digest()
-    found = records()
+    found, origin = _records(None, None)
+    age_note = f"; snapshot age {snapshot_age_seconds()}s" if origin == "snapshot" else ""
     bad = [m for m in models if (r := found.get((source, m))) is not None and r.proven_bad]
     if bad and os.environ.get(PINNED_ENV, "auto") == source:
         bad = []
@@ -374,7 +413,9 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
     tried = {m: r for m, r in sampled.items() if r.successes > 0}
     if not tried:
         need = "a success" if sampled else f"{MIN_TRIALS}+ trials"
-        return legacy, f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}"
+        return legacy, (
+            f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}{age_note}"
+        )
     untried = [m for m in models if m not in tried]
     # MAX_SHARE caps one model's pick share so concurrent workers spread.
     # Apply it even when only one model has a track record; otherwise a single
@@ -392,7 +433,7 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
         )
         return model, (
             f"{skipped}explore: {history} in {WINDOW}; "
-            f"{explore:.0%} of picks try models with little history"
+            f"{explore:.0%} of picks try models with little history{age_note}"
         )
     prior = fleet_prior(found)
     weights = shares(source, tried, prior)
@@ -407,7 +448,7 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
     return chosen, (
         f"{skipped}track record: {record.successes} of {record.trials} {record.basis} runs "
         f"succeeded in {WINDOW}; score {record.successes / record.trials:.2f}; "
-        f"pick share {weights[chosen]:.2f}{'; hot' if hot(record, prior) else ''}"
+        f"pick share {weights[chosen]:.2f}{'; hot' if hot(record, prior) else ''}{age_note}"
     )
 
 

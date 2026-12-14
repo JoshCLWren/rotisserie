@@ -23,6 +23,29 @@ from tests import turso_support as support
 BIG = "x" * 17_000
 
 
+def seed_track_events(db, repo: str, counts: dict[tuple[str, str], tuple[int, int]]) -> None:
+    """Store worker outcomes ((source, model) -> (completed, failed)) for track reads."""
+    insert = (
+        "INSERT INTO factory_state_events (repo, origin, event_type, subject_type,"
+        " source, model, outcome_class, created_at, detail)"
+        " VALUES (:r, 'test', :t, 'worker', :s, :m, :o, unixepoch() - 3600,"
+        " '{\"delivery_outcome\": \"persisted\"}')"
+    )
+    statements = []
+    for (source, model), (completed, failed) in counts.items():
+        statements += [
+            (insert, {"r": repo, "t": "worker_completed", "s": source, "m": model, "o": "success"})
+        ] * completed
+        statements += [
+            (
+                insert,
+                {"r": repo, "t": "worker_failed", "s": source, "m": model, "o": "work_failure"},
+            )
+        ] * failed
+    if statements:
+        db.batch(statements)
+
+
 @pytest.fixture(params=support.kinds())
 def env(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     stamp = datetime.now(UTC).isoformat()
@@ -42,6 +65,10 @@ def env(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Monk
     )
     monkeypatch.setenv(track.FILE_ENV, str(stats))
     with support.bound(request.param, tmp_path / "state.sqlite", monkeypatch) as (db, repo):
+        # Store-first: the bound store (named via GITHUB_REPOSITORY) decides
+        # track records; the snapshot file above never overrides it.
+        seed_track_events(db, repo, {("opencode-free", "planner"): (9, 1)})
+        monkeypatch.setenv("GITHUB_REPOSITORY", repo)
         yield db, repo
 
 
@@ -316,7 +343,15 @@ def test_a_resent_split_goes_to_another_proven_provider(
     env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every resend of split:5743 went to the cooling openrouter-free account on Nov 26."""
-    _, repo = env
+    db, repo = env
+    seed_track_events(
+        db,
+        repo,
+        {
+            ("openrouter-free", "recursive/flint-v1.0:free"): (19, 1),
+            ("opencode-free", "planner"): (9, 1),
+        },
+    )
     stamp = datetime.now(UTC).isoformat()
     strong = {"completed": 19, "failed": 1, "delivered": 19}
     window = {"completed": 9, "failed": 1, "delivered": 9}

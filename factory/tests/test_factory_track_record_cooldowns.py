@@ -64,10 +64,40 @@ def stats(tmp_path, monkeypatch):
     return path
 
 
+COUNTS = {HOT: (30, 10), MID: (8, 32), WEAK: (2, 40), NEW: (0, 1)}
+
+
+def _seed_store(db, repo: str) -> None:
+    """Seed the store events the stats fixture publishes, three days ago.
+
+    Three days keeps them inside the 7d track-record window but outside
+    the 24h recent-success window, exactly like an aged snapshot.
+    """
+    insert = (
+        "INSERT INTO factory_state_events (repo, origin, event_type, subject_type,"
+        " source, model, outcome_class, created_at, detail)"
+        " VALUES (:r, 'test', :t, 'worker', 'nvidia', :m, :o,"
+        " unixepoch() - 259200, '{\"delivery_outcome\": \"persisted\"}')"
+    )
+    statements = []
+    for model, (completed, failed) in COUNTS.items():
+        statements += [
+            (insert, {"r": repo, "t": "worker_completed", "m": model, "o": "success"})
+        ] * completed
+        statements += [
+            (insert, {"r": repo, "t": "worker_failed", "m": model, "o": "work_failure"})
+        ] * failed
+    db.batch(statements)
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch, stats):
     with support.bound("file", tmp_path / "state.sqlite", monkeypatch) as (db, repo):
         support.use_roster(monkeypatch, {"7": ("nvidia", "")})
+        _seed_store(db, repo)
+        # Lease-first: with the store usable and a repo named, decisions
+        # read these store events; the stats-file snapshot never decides.
+        monkeypatch.setenv("GITHUB_REPOSITORY", repo)
         yield db, repo
 
 
@@ -164,11 +194,31 @@ def test_a_proven_bad_model_gets_the_full_curve(store):
     assert wait(model_row(store, WEAK)) == 300
 
 
-def test_without_stats_a_hot_model_gets_the_full_curve(store, monkeypatch):
-    monkeypatch.delenv(track.FILE_ENV)
+def test_without_store_history_a_model_gets_the_full_curve(store, monkeypatch, tmp_path):
+    # Even a snapshot file claiming this model is hot grants no relief:
+    # the consulted store has no history for it, and the store decides.
+    ghost = "vendor/ghost"
+    path = tmp_path / "ghost-stats.json"
+    path.write_text(
+        json.dumps(
+            {
+                "generated_at": datetime.now(UTC).isoformat(),
+                "models": [
+                    {
+                        "source": "nvidia",
+                        "model": ghost,
+                        "windows": {"7d": window(30, 10), "24h": window(30, 10)},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(track.FILE_ENV, str(path))
     for run_id in (51, 52):
-        assert operations.record_runtime(store[1], run_id, outcome(HOT, "work_failure"))
-    assert wait(model_row(store, HOT)) == 300
+        assert operations.record_runtime(store[1], run_id, outcome(ghost, "work_failure"))
+    assert wait(model_row(store, ghost)) == 300
+    assert "kept_hot" not in json.loads(model_row(store, ghost)["detail"])
 
 
 def test_faults_climb_fibonacci_to_two_hours_and_old_strikes_decay(store):

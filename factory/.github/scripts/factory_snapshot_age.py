@@ -23,6 +23,26 @@ def age_seconds(generated_at: str, now: datetime | None = None) -> int:
     return max(0, int(((now or datetime.now(UTC)) - stamp).total_seconds()))
 
 
+def age_of_file(path: str, now: datetime | None = None) -> int:
+    """Age in seconds of a published snapshot JSON file's generated_at stamp.
+
+    ``counts_generated_at`` wins when present (the status job copies
+    ``generated_at`` there); a missing or unreadable file is unknown age.
+    """
+    stamp = ""
+    if path:
+        import json
+        from pathlib import Path
+
+        try:
+            stats = json.loads(Path(path).read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            stats = {}
+        if isinstance(stats, dict):
+            stamp = str(stats.get("counts_generated_at") or stats.get("generated_at") or "")
+    return age_seconds(stamp, now)
+
+
 def main(argv: list[str]) -> int:
     print(age_seconds(argv[1] if len(argv) > 1 else ""))
     return 0
