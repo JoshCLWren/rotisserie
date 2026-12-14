@@ -437,7 +437,10 @@ decides. When a Turso store is configured but usage cannot be read
 (no Platform API token in the job, or an error report), new claims
 fail closed with the reason recorded. An operator's explicit target
 is not paused by usage. Renewal and release never pause. A `BLOCKED`
-store refuses every request on its own.
+store refuses every request on its own. Store faults precede the pause:
+an unreachable store raises `StoreUnavailable` (a loud failure), never a
+graceful `ClaimsPaused` skip; on a reachable store the pause still
+grants and writes nothing.
 
 Track-record decisions (model picks, proven-bad skips, cooldown
 relief) likewise read trusted outcomes from the store

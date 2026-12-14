@@ -42,8 +42,12 @@ def acquire_lease(
     """Claim UUID on success, ``None`` on conflict or ineligibility, ``''`` without a store.
 
     The factory's own picks raise ``ClaimsPaused`` while store usage is
-    critical. An operator's explicit target (``explicit``) is never paused by
-    usage; an exhausted store still refuses it.
+    critical. Store faults precede that pause: an unreachable or BLOCKED
+    store surfaces as ``StoreUnavailable``/``StoreBlocked`` (a loud failure),
+    never silenced into a graceful pause skip, while a paused claim on a
+    reachable store still grants nothing. An operator's explicit target
+    (``explicit``) is never paused by usage; an exhausted store still
+    refuses it.
     """
     if (not WORKER_RE.fullmatch(worker) or not numbers or any(n <= 0 for n in numbers)
             or (run_id and not run_id.isdecimal())):
@@ -53,12 +57,14 @@ def acquire_lease(
     if not core.enabled():
         _unconfigured("trusted factory dispatcher requires the factory store")
         return ""
+    # Touch the store before the usage pause so its faults win precedence
+    # (see the docstring); the pause below still writes nothing.
+    db = core.store()
     if not explicit:
         core.refuse_if_paused()
     from factory_capacity_policy import entry_unit_cap
     from factory_turso_operations import eligible_source
 
-    db = core.store()
     source = eligible_source(db, repo, worker, explicit=explicit)
     if source is None:
         return None
