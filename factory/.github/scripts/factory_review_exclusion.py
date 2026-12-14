@@ -252,24 +252,34 @@ class IncompleteHistory(ValueError):
 PAGE_SIZE = 100
 
 
-def _strict_page(fetch: Fetch, path: str) -> list[dict[str, Any]]:
+def _strict_rows(
+    payload: object, label: str, error: type[Exception]
+) -> list[dict[str, Any]]:
     """One provably well-formed page: a list of at most ``PAGE_SIZE`` objects.
 
     Anything else — an error dict, ``None`` from an empty body, a scalar, a
-    non-object row, an oversized page, or a failed read — is not a short
-    history; it is an unreadable one, and raises :class:`IncompleteHistory`.
+    non-object row, or an oversized page — is not a short history; it is an
+    unreadable one, and raises ``error``. This is the one strict page
+    validator every paged-history reader in the carry/approval path shares:
+    per-page fetches raise :class:`IncompleteHistory`, ``gh --slurp`` readers
+    raise ``RuntimeError`` like a failed ``gh`` read.
     """
+    if not isinstance(payload, list):
+        raise error(f"malformed {label}: not a list")
+    if len(payload) > PAGE_SIZE:
+        raise error(f"malformed {label}: more than {PAGE_SIZE} rows")
+    if any(not isinstance(row, dict) for row in payload):
+        raise error(f"malformed {label}: non-object row")
+    return list(payload)
+
+
+def _strict_page(fetch: Fetch, path: str) -> list[dict[str, Any]]:
+    """One provably well-formed fetched page, or :class:`IncompleteHistory`."""
     try:
         payload = fetch(path)
     except Exception as exc:  # noqa: BLE001 - a failed read proves nothing
         raise IncompleteHistory(f"unreadable history page {path}: {exc}") from exc
-    if not isinstance(payload, list):
-        raise IncompleteHistory(f"malformed history page {path}: not a list")
-    if len(payload) > PAGE_SIZE:
-        raise IncompleteHistory(f"malformed history page {path}: more than {PAGE_SIZE} rows")
-    if any(not isinstance(row, dict) for row in payload):
-        raise IncompleteHistory(f"malformed history page {path}: non-object row")
-    return list(payload)
+    return _strict_rows(payload, f"history page {path}", IncompleteHistory)
 
 
 def paged_records(fetch: Fetch, path: str, *, limit: int = 30) -> list[dict[str, Any]]:
@@ -298,26 +308,49 @@ def comment_records(fetch: Fetch, pr: int, *, limit: int = 30) -> list[dict[str,
 
 
 def records_from_slurp_pages(pages: object) -> list[dict[str, Any]]:
-    """Issue-comment records from ``gh --paginate --slurp`` output.
+    """List-endpoint records from ``gh --paginate --slurp`` output.
 
-    The carry's veto scan reads this history (through the review
-    controller), so a malformed page must never be skipped or read as an
-    empty/short history: an approval on page 1 with a veto on an unreadable
-    later page would otherwise carry. Production slurp yields a list of
-    list pages; a bare object, ``None``, a flat/mixed list, a non-list
-    page, or a non-object row is unreadable and raises ``RuntimeError``,
-    exactly like a failed ``gh`` read.
+    Every veto/approval history reader in the carry path reads through
+    here, so a malformed page must never be skipped or read as an
+    empty/short history: an approval on page 1 with a ``CHANGES_REQUESTED``
+    review or veto on an unreadable later page would otherwise pass.
+    Production slurp yields a non-empty list of list pages, each at most
+    ``PAGE_SIZE`` objects; a bare object, ``None``, an empty page list, a
+    flat/mixed list, a non-list or oversized page, or a non-object row is
+    unreadable and raises ``RuntimeError``, exactly like a failed ``gh``
+    read. Completeness is gh's pagination over well-formed pages: an empty
+    history is ``[[]]``, never a missing/``None`` page.
     """
-    if not isinstance(pages, list):
-        raise RuntimeError("issue comments are unreadable: not a page list")
+    if not isinstance(pages, list) or not pages:
+        raise RuntimeError("slurp pages are unreadable: not a page list")
     records: list[dict[str, Any]] = []
-    for page in pages:
-        if not isinstance(page, list):
-            raise RuntimeError("issue comment page is unreadable: not a list")
-        for item in page:
-            if not isinstance(item, dict):
-                raise RuntimeError("issue comment row is unreadable: not an object")
-            records.append(item)
+    for index, page in enumerate(pages):
+        records += _strict_rows(page, f"slurp page {index + 1}", RuntimeError)
+    return records
+
+
+def search_records_from_slurp_pages(pages: object) -> list[dict[str, Any]]:
+    """Search rows from ``gh --paginate --slurp`` search output.
+
+    Search pages are envelope objects (``{total_count, items}``), not list
+    pages, so they need their own shape at this one strict validator: each
+    page must be an envelope whose ``items`` is a well-formed page and whose
+    ``total_count``, when present, is a non-negative integer. An error
+    dict, ``None``, a list page, or an oversized/malformed ``items`` page
+    raises ``RuntimeError`` like a failed ``gh`` read.
+    """
+    if not isinstance(pages, list) or not pages:
+        raise RuntimeError("search pages are unreadable: not a page list")
+    records: list[dict[str, Any]] = []
+    for index, page in enumerate(pages):
+        if not isinstance(page, dict) or "items" not in page:
+            raise RuntimeError(f"search page {index + 1} is unreadable: not a search envelope")
+        total = page.get("total_count")
+        if total is not None and (
+            isinstance(total, bool) or not isinstance(total, int) or total < 0
+        ):
+            raise RuntimeError(f"search page {index + 1} is unreadable: bad total_count")
+        records += _strict_rows(page["items"], f"search page {index + 1} items", RuntimeError)
     return records
 
 

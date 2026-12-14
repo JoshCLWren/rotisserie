@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import factory_review_exclusion as exclusion  # noqa: E402
 import factory_review_findings as findings  # noqa: E402
 
 LINE_VERDICTS = frozenset({findings.APPROVE, findings.REPAIR, findings.REJECT})
@@ -89,7 +90,7 @@ def head_files(ctl: Any, pr: int) -> list[dict[str, Any]]:
     pages = ctl.gh_json(
         ["api", "--paginate", "--slurp", f"repos/{ctl.REPO}/pulls/{pr}/files?per_page=100"]
     )
-    return list(ctl.flatten_pages(pages))
+    return exclusion.records_from_slurp_pages(pages)
 
 
 def post(
@@ -113,7 +114,7 @@ def post(
         return "GitHub did not return the posted review"
     if not payload["comments"]:
         return ""
-    rows = ctl.flatten_pages(
+    rows = exclusion.records_from_slurp_pages(
         ctl.gh_json(
             ["api", "--paginate", "--slurp", f"repos/{ctl.REPO}/pulls/{pr}/comments?per_page=100"]
         )

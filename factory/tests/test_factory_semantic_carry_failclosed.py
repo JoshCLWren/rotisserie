@@ -303,6 +303,122 @@ def test_controller_comment_pages_accept_well_formed_slurp(
     assert controller._fetch_issue_comment_records(base.PR) == []
 
 
+def test_slurp_pages_reject_oversized_and_pageless_payloads() -> None:
+    for pages in ([[{}] * 101], [], [[{"body": "x"}], None], None, {"message": "oops"}):
+        with pytest.raises(RuntimeError):
+            exclusion.records_from_slurp_pages(pages)
+
+
+def test_search_slurp_pages_expand_only_valid_envelopes() -> None:
+    row = {"number": 7}
+    assert exclusion.search_records_from_slurp_pages([{"total_count": 1, "items": [row]}]) == [row]
+    assert exclusion.search_records_from_slurp_pages([{"total_count": 0, "items": []}]) == []
+    for pages in ([{"message": "oops"}], None, [], [[row]], [{"items": [{}] * 101}]):
+        with pytest.raises(RuntimeError):
+            exclusion.search_records_from_slurp_pages(pages)
+
+
+_CLEAN_REVIEW = {"state": "APPROVED", "commit_id": base.NEW, "user": {"login": "someone"}}
+_VETO_REVIEW = {
+    "state": "CHANGES_REQUESTED",
+    "commit_id": base.NEW,
+    "user": {"login": "someone"},
+}
+_OLD_COMMENT = {"commit_id": base.OLD, "user": {"login": "someone"}}
+
+
+def _gate_with_pages(monkeypatch: pytest.MonkeyPatch, reviews: object, comments: object) -> Any:
+    controller = base.load_controller()
+
+    def fake_gh(args: list[str], **_kwargs: object) -> object:
+        joined = " ".join(args)
+        if "reviews?per_page=100" in joined:
+            return reviews
+        if "comments?per_page=100" in joined:
+            return comments
+        if "graphql" in joined:
+            return {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}}
+                        }
+                    }
+                }
+            }
+        raise AssertionError(f"unexpected gh call: {args}")
+
+    monkeypatch.setattr(controller, "gh_json", fake_gh)
+    return controller
+
+
+@pytest.mark.parametrize(
+    "reviews",
+    [
+        [[_CLEAN_REVIEW], None],
+        [[_CLEAN_REVIEW], {"message": "oops"}],
+        [{"message": "truncated"}],
+        None,
+        [[_CLEAN_REVIEW, "not-a-row"]],
+        [[_CLEAN_REVIEW] * 101],
+        [],
+    ],
+)
+def test_review_gate_retries_on_malformed_review_pages(
+    monkeypatch: pytest.MonkeyPatch, reviews: object
+) -> None:
+    controller = _gate_with_pages(monkeypatch, reviews, [[]])
+    assert controller.current_head_review_gate(base.PR, base.NEW)["decision"] == "retry"
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        [[_OLD_COMMENT], None],
+        [[_OLD_COMMENT], {"message": "oops"}],
+        [{"message": "truncated"}],
+        None,
+        [[_OLD_COMMENT, "not-a-row"]],
+        [[_OLD_COMMENT] * 101],
+        [],
+    ],
+)
+def test_review_gate_retries_on_malformed_inline_comment_pages(
+    monkeypatch: pytest.MonkeyPatch, comments: object
+) -> None:
+    controller = _gate_with_pages(monkeypatch, [[]], comments)
+    assert controller.current_head_review_gate(base.PR, base.NEW)["decision"] == "retry"
+
+
+@pytest.mark.parametrize(
+    "comments", [None, [[_OLD_COMMENT], None], [{"message": "oops"}], [[_OLD_COMMENT] * 101]]
+)
+def test_review_thread_query_required_never_passes_on_malformed_pages(
+    monkeypatch: pytest.MonkeyPatch, comments: object
+) -> None:
+    controller = _gate_with_pages(monkeypatch, [[]], [[]])
+    result = controller.review_thread_query_required(comments, head=base.NEW)
+    assert result is not None and result["decision"] == "retry"
+
+
+def test_review_gate_honors_a_complete_veto_and_clean_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vetoed = _gate_with_pages(monkeypatch, [[_VETO_REVIEW]], [[]])
+    assert vetoed.current_head_review_gate(base.PR, base.NEW)["decision"] == "deny"
+    clean = _gate_with_pages(monkeypatch, [[_CLEAN_REVIEW]], [[_OLD_COMMENT]])
+    assert clean.current_head_review_gate(base.PR, base.NEW)["decision"] == "pass"
+
+
+def test_line_gate_head_files_fail_closed_on_a_malformed_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    controller = _gate_with_pages(monkeypatch, [[]], [[]])
+    monkeypatch.setattr(controller, "gh_json", lambda *_a, **_k: [[{"filename": "a.py"}], None])
+    with pytest.raises(RuntimeError):
+        controller.line_gate.head_files(controller, base.PR)
+
+
 def test_carry_modules_are_listed_for_the_overlay() -> None:
     overlay = Path(base.SCRIPTS).parents[1] / "install" / "overlay-paths.txt"
     listed = overlay.read_text(encoding="utf-8").split()

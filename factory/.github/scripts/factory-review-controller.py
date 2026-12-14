@@ -368,36 +368,6 @@ def linked_issue_for_pr(pr_number: int, branch: str | None) -> int | None:
     return linked_issue_mode_for_pr(pr_number, branch)[0]
 
 
-def flatten_pages(value: object | None) -> list[dict[str, Any]]:
-    """Flatten gh api --paginate --slurp JSON pages into item dicts.
-
-    ``--slurp`` normally yields a list of pages (each page a list of items),
-    but a single-page response can arrive as one bare object. Both shapes
-    narrow through :func:`json_object` so the str-key invariant is checked,
-    not assumed.
-    """
-    top = json_object(value)
-    if top is not None:
-        return [top]
-    pages = json_array(value)
-    if pages is None:
-        return []
-    result: list[dict[str, Any]] = []
-    for page in pages:
-        page_obj = json_object(page)
-        if page_obj is not None:
-            result.append(page_obj)
-            continue
-        page_items = json_array(page)
-        if page_items is None:
-            continue
-        for item in page_items:
-            item_obj = json_object(item)
-            if item_obj is not None:
-                result.append(item_obj)
-    return result
-
-
 # One controller invocation reads a PR's comments for several trust streams
 # (review markers, model markers, provenance). They are one endpoint, so fetch
 # it once and pass the state along; any write this process makes drops it.
@@ -1191,38 +1161,22 @@ def list_ci_pr_numbers() -> list[int]:
                 f"search/issues?per_page=100&q=repo:{REPO}+type:pr+state:open+label:factory:ci",
             ]
         )
-        flat = flatten_pages(pages)
-        # Search API returns objects with `items`; pulls API returns flat lists.
+        # Strict search-envelope slurp: a malformed/error page raises
+        # RuntimeError, caught below, and enumeration falls back to the
+        # high-limit pr list instead of silently skipping a truncated page.
+        flat = _review_exclusion.search_records_from_slurp_pages(pages)
         numbers: list[int] = []
-        for page in flat:
-            if isinstance(page, dict) and isinstance(page.get("items"), list):
-                for item in page["items"]:
-                    if isinstance(item, dict) and item.get("number") is not None:
-                        try:
-                            numbers.append(int(item["number"]))
-                        except (TypeError, ValueError):
-                            continue
-            elif isinstance(page, dict) and page.get("number") is not None:
+        for item in flat:
+            if item.get("number") is not None:
                 try:
-                    numbers.append(int(page["number"]))
+                    numbers.append(int(item["number"]))
                 except (TypeError, ValueError):
                     continue
-            elif isinstance(page_rows := cast(object, page), list):
-                for item in cast(list[object], page_rows):
-                    if isinstance(item, dict) and item.get("number") is not None:
-                        try:
-                            numbers.append(int(item["number"]))
-                        except (TypeError, ValueError):
-                            continue
         if numbers:
             return sorted(set(numbers))
-        # If search returned no items but succeeded, treat as empty rather than fallback.
-        if isinstance(pages, list) and flat == []:
-            # Check whether pages was an empty search result (total_count 0)
-            # vs actual failure; empty success should return []
-            for pg in pages if isinstance(pages, list) else []:
-                if isinstance(pg, dict) and "total_count" in pg:
-                    return []
+        # Search proved complete with no items (total_count 0): empty, no fallback.
+        if flat == []:
+            return []
     except (RuntimeError, json.JSONDecodeError, ValueError):
         pass
     # Fallback: high-limit pr list (handles pagination internally) for resilience.
@@ -1501,9 +1455,15 @@ def review_thread_query_required(comments: object | None, *, head: str) -> GateR
     A review thread cannot exist without at least one inline review comment. If REST
     proves every inline comment belongs to an older head, unresolved thread state
     cannot block the exact current head and the GraphQL query is unnecessary. A
-    missing commit id fails closed by requiring the GraphQL query.
+    missing commit id fails closed by requiring the GraphQL query. A malformed
+    or truncated slurp page fails closed as ``retry``: an unreadable page must
+    never be read as "no current-head comments" and pass the gate.
     """
-    rows = flatten_pages(comments)
+    try:
+        rows = _review_exclusion.records_from_slurp_pages(comments)
+    except RuntimeError as exc:
+        detail = redact_review_text(str(exc))[-500:]
+        return gate_result("retry", f"review comments could not be inspected: {detail}")
     for comment in rows:
         author = (comment.get("user") or {}).get("login")
         if author in {"coderabbitai", "coderabbitai[bot]"}:
@@ -1519,10 +1479,13 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
         pages = gh_json(
             ["api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{pr_number}/reviews?per_page=100"]
         )
-    except RuntimeError as exc:
+        # Strict slurp parse inside the retry arm: a malformed/truncated page
+        # raises like a failed gh read, never a pass that hides a veto.
+        reviews = _review_exclusion.records_from_slurp_pages(pages)
+    except (RuntimeError, json.JSONDecodeError) as exc:
         detail = redact_review_text(str(exc))[-500:]
         return gate_result("retry", f"review submissions could not be inspected: {detail}")
-    for review in flatten_pages(pages):
+    for review in reviews:
         author = (review.get("user") or {}).get("login")
         if author in {"coderabbitai", "coderabbitai[bot]"}:
             continue
@@ -1538,7 +1501,7 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
                 f"repos/{REPO}/pulls/{pr_number}/comments?per_page=100",
             ]
         )
-    except RuntimeError as exc:
+    except (RuntimeError, json.JSONDecodeError) as exc:
         detail = redact_review_text(str(exc))[-500:]
         return gate_result("retry", f"review comments could not be inspected: {detail}")
 
