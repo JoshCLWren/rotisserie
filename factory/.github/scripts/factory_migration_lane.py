@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """Serialize final integration for factory PRs that change database migrations.
 
-An adopter's migration family (``factory_migration_families``: Alembic by default,
-Refinery or another declared in adopter config) needs one ordered history, so PRs
-that change the same family cannot safely finish review/CI/merge in parallel. This
-controller keeps ordinary implementation parallel, but parks all except one PR per
-family once they reach the finalization stages that can lead to merge. A PR still
-marked waiting that no longer changes a migration is released.
+One ordered history per migration family, so same-family PRs park behind a
+single holder once they reach finalization; a released waiter that no
+longer changes a migration is freed.
 """
 
 from __future__ import annotations
@@ -65,6 +62,7 @@ class MigrationPr:
     families: frozenset[str] = frozenset({DEFAULT_FAMILY})
     body: str = ""
     title: str = ""
+    versions: tuple[tuple[str, int], ...] = ()
 
     @property
     def stage(self) -> str | None:
@@ -113,17 +111,10 @@ def label_names(value: object) -> frozenset[str]:
 def plan_lane(prs: Iterable[MigrationPr], store_holders: dict[int, Any] | None = None) -> tuple[int | None, tuple[int, ...], int | None]:
     """Return (holder, PRs to park, waiter to release) for one snapshot.
 
-    An actively leased finalizer wins the lane so reconciliation never steals a
-    PR out from under a running worker. If more than one finalizer is actively
-    leased, fail closed and let those workers finish/release before mutating
-    lifecycle state. Without an active lease, prefer the PR furthest through
-    finalization, then the oldest PR for deterministic tie-breaking.
-
-    ``store_holders`` is the lease-first evidence (``factory_lease_first``):
-    when given, a store lease row -- including an outside claim with no
-    owner label -- makes a finalizer leased, and an authoritatively
-    empty store means a stale owner label leases nothing. ``None`` keeps
-    the label fallback for processes without a configured store.
+    A leased finalizer wins; several leases fail closed. ``store_holders``
+    is lease-first evidence (None = label fallback). Unleased, an active
+    finalizer with an earlier shared-family version must land first;
+    blocked waiters never block the holder. Then furthest stage, oldest.
     """
     rows = list(prs)
     active = [pr for pr in rows if pr.is_active_finalizer]
@@ -137,8 +128,10 @@ def plan_lane(prs: Iterable[MigrationPr], store_holders: dict[int, Any] | None =
     if leased:
         holder = leased[0]
     elif active:
+        ordered = [pr for pr in active if not any(
+            o.number != pr.number and migration_families.has_earlier_version(o.versions, pr.versions) for o in active)]
         holder = min(
-            active,
+            ordered or active,
             key=lambda pr: (
                 STAGE_PRIORITY.get(pr.stage or "", len(STAGE_PRIORITY)),
                 pr.created_at,
@@ -162,11 +155,7 @@ def plan_lane(prs: Iterable[MigrationPr], store_holders: dict[int, Any] | None =
 def plan_lanes(
     prs: Iterable[MigrationPr], store_holders: dict[int, Any] | None = None,
 ) -> tuple[dict[str, int], tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
-    """(holder per family, PRs to park, waiters to release, stale waiters) for one snapshot.
-
-    Each family is its own lane. A waiter is released only when no other PR holds
-    any family it touches; a waiter that touches no family any more is stale.
-    """
+    """(holder per family, PRs to park, waiters to release, stale waiters)."""
     rows = list(prs)
     by_number = {pr.number: pr for pr in rows}
     holders: dict[str, int] = {}
@@ -187,6 +176,22 @@ def plan_lanes(
     release = tuple(sorted(released))
     stale = tuple(sorted(pr.number for pr in rows if pr.is_waiting and not pr.families))
     return holders, tuple(sorted(park)), release, stale
+
+
+def holder_blocker_report(prs: Iterable[MigrationPr], holder_number: int) -> dict[str, list[int]]:
+    """Earlier-version pieces wrt the holder: active ones must land first.
+
+    Blocked/migration-wait ones are ignored; the holder proceeds.
+    """
+    rows = list(prs)
+    holder = next((pr for pr in rows if pr.number == holder_number), None)
+    if holder is None:
+        return {"must_land_first": [], "ignored_blocked": []}
+    earlier = [pr for pr in rows if pr.number != holder.number
+               and migration_families.has_earlier_version(pr.versions, holder.versions)]
+    must = sorted(pr.number for pr in earlier if pr.is_active_finalizer)
+    ignored = sorted(pr.number for pr in earlier if not pr.is_active_finalizer)
+    return {"must_land_first": must, "ignored_blocked": ignored}
 
 
 def run_gh(args: list[str], *, input_json: object | None = None, check: bool = True) -> str:
@@ -235,8 +240,7 @@ def ensure_wait_label() -> None:
     run_gh(["api", "--method", "POST", f"repos/{REPO}/labels", "--input", "-"], check=False,
            input_json={"name": WAIT_LABEL, "color": "D4C5F9",
                        "description": "Migration PR waiting for the serialized finalization lane"})
-    # A concurrent reconciler may have won the label-create race. Re-read the
-    # authoritative label instead of treating a duplicate-create response as fatal.
+    # A concurrent reconciler may have won the label-create race; re-read it.
     run_gh(["api", f"repos/{REPO}/labels/{WAIT_LABEL}"])
 
 
@@ -261,22 +265,31 @@ def pr_changed_files(pr_number: int) -> list[dict[str, Any]]:
     return flatten_pages(pages)
 
 
-def touched_families(number: int, sha: str, memo: Any) -> frozenset[str]:
-    """A head's changed files never change, so its families are kept by SHA."""
+def _touched(number: int, sha: str, memo: Any) -> tuple[frozenset[str], tuple[tuple[str, int], ...]]:
+    """A head's families and migration versions, kept by SHA (files never change)."""
     known = memo.get(sha) if sha else None
-    if isinstance(known, list):
-        return frozenset(str(name) for name in known)
-    found: frozenset[str] = frozenset().union(*map(changed_families, pr_changed_files(number)))
+    if isinstance(known, dict):
+        versions = tuple((str(f), int(v)) for f, v in known.get("versions", []))
+        return frozenset(str(n) for n in known.get("families", [])), versions
+    rows = pr_changed_files(number)
+    changes = [c for row in rows for c in migration_families.changes(row, declared())]
+    fams = frozenset(change.family for change in changes)
+    vers = tuple(sorted({(c.family, c.version) for c in changes if c.version is not None}))
+    found = (fams, vers)
     if sha:
-        memo.put(sha, sorted(found))
+        memo.put(sha, {"families": sorted(found[0]), "versions": [list(v) for v in found[1]]})
     return found
+
+
+def touched_families(number: int, sha: str, memo: Any) -> frozenset[str]:
+    return _touched(number, sha, memo)[0]
 
 
 def current_migration_prs() -> list[MigrationPr]:
     """Load only factory PRs currently relevant to migration finalization."""
     from factory_head_memo import HeadMemo
 
-    memo = HeadMemo(REPO, f"migration-families-{migration_families.fingerprint(declared())}")
+    memo = HeadMemo(REPO, f"migration-families-{migration_families.fingerprint(declared())}-v2")
     heads: set[str] = set()
     result: list[MigrationPr] = []
     for pr in open_pull_requests():
@@ -285,9 +298,7 @@ def current_migration_prs() -> list[MigrationPr]:
             continue
         if bool(pr.get("draft")):
             continue
-        # Building/blocked PRs cannot occupy or wait for a finalization
-        # slot unless explicitly marked as migration waiters. Avoid one
-        # paginated changed-files read for every irrelevant factory PR.
+        # Irrelevant stages skip the changed-files read unless marked waiting.
         if not ((set(labels) & set(FINALIZATION_STAGES)) or WAIT_LABEL in labels):
             continue
         number = int(pr.get("number") or 0)
@@ -296,7 +307,7 @@ def current_migration_prs() -> list[MigrationPr]:
         head = pr.get("head") or {}
         sha = str(head.get("sha") or "") if isinstance(head, dict) else ""
         heads.add(sha)
-        families = touched_families(number, sha, memo)
+        families, versions = _touched(number, sha, memo)
         if not families and WAIT_LABEL not in labels:
             continue
         branch = str(head.get("ref") or "") if isinstance(head, dict) else ""
@@ -309,6 +320,7 @@ def current_migration_prs() -> list[MigrationPr]:
                 families=families,
                 body=str(pr.get("body") or ""),
                 title=str(pr.get("title") or ""),
+                versions=versions,
             )
         )
     memo.save(heads)
@@ -411,9 +423,7 @@ def release_pr(pr: MigrationPr) -> None:
 def reconcile(*, dry_run: bool = False) -> dict[str, Any]:
     migration_prs = current_migration_prs()
     by_number = {pr.number: pr for pr in migration_prs}
-    # Lease-first holder derivation: the store owns lease truth when it is
-    # configured here; a configured-but-unreadable store fails closed (no
-    # park/release on label guesses), an unconfigured one keeps labels.
+    # Lease-first: a configured-but-unreadable store fails closed below.
     lease_source, store_map, lease_error = lease_first.store_holders(REPO, by_number)
     if lease_source == lease_first.UNAVAILABLE:
         raise LaneConflictError(f"factory store lease read unavailable: {lease_error}")
@@ -445,8 +455,11 @@ def reconcile(*, dry_run: bool = False) -> dict[str, Any]:
         {*(pr.number for pr in migration_prs if pr.is_waiting and pr.number not in freed), *park}
     )
     distinct = sorted(set(holders.values()))
+    empty = {"must_land_first": [], "ignored_blocked": []}
+    blockers = holder_blocker_report(migration_prs, distinct[0]) if len(distinct) == 1 else empty
     result = {
         "holder": distinct[0] if len(distinct) == 1 else None,
+        "holder_blockers": blockers,
         "lanes": dict(sorted(holders.items())),
         "parked": list(park),
         "released": release[0] if len(release) == 1 else (list(release) or None),
@@ -476,14 +489,12 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except GitHubQuotaDeferredError:
-        # Keep migration PR owners and stages untouched until GitHub API reset.
-        # Regular dispatcher/recovery schedules provide the next attempt.
+        # Owners/stages stay untouched until GitHub API reset; schedules retry.
         print(json.dumps({"status": "deferred", "reason": "github_api_rate_limit"}, sort_keys=True))
         raise SystemExit(0) from None
     except LaneConflictError as exc:
         print(f"migration finalization lane conflict: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
-    except AdopterConfigError as exc:
-        # Fail closed like a lane conflict: no migration PR moves until the config is fixed.
+    except AdopterConfigError as exc:  # fail closed like a lane conflict
         print(f"::error::migration lane config: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc

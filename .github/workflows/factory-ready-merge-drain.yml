@@ -311,14 +311,18 @@ jobs:
       # GitHub auto-merge fires on GitHub's own check state and ignores factory
       # labels: a request armed while a PR was ready can land it after a
       # blocked/migration-wait/changes-requested label appears, or while a
-      # batch probe is still validating the combined tree. The factory never
-      # arms auto-merge (its merges are immediate and guarded), so every
-      # attached request on a factory PR is stale and is disarmed first.
-      - name: Disarm stale factory auto-merge requests
+      # batch probe is still validating the combined tree. The guard therefore
+      # disarms held/failed/stale-base pieces with a per-piece reason, arms
+      # eligible pieces whose checks are still pending (auto-merge waits for
+      # them; a cancelled latest run is rerun first), and leaves
+      # checks-green pieces for the drain step below to land under its gates.
+      - name: Reconcile factory auto-merge requests
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/factory_merge_guard.py disarm --repo "$GITHUB_REPOSITORY"
+        run: >-
+          python3 .github/scripts/factory_merge_guard.py reconcile
+          --repo "$GITHUB_REPOSITORY" --merge-method "${FACTORY_MERGE_METHOD:-squash}"
 
       - name: Check main health before merging
         id: main_health
