@@ -27,6 +27,12 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste doctor` no longer appears to hang on a large factory: each check runs
+  under a GitHub time budget and the whole scan has its own, so a slow read
+  reports `timed out; not checked` and later checks are listed as skipped
+  instead of holding the report for minutes. A hanging `gh` subprocess is now
+  killed at the check's remaining budget rather than only at the per-call
+  timeout, and a read cache lock wait is capped by the same budget.
 - Self-heal no longer closes a pull request. A parked PR is only salvaged (one
   targeted repair when the real diff is small) or left parked with an
   operator note naming the head it judged; the `factory:parked` label and the

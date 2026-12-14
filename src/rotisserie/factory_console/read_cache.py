@@ -203,7 +203,7 @@ class ReadCache:
             total -= size
 
     @contextlib.contextmanager
-    def _lock(self, key: str) -> Iterator[None]:
+    def _lock(self, key: str, wait: float | None = None) -> Iterator[None]:
         if fcntl is None:
             yield
             return
@@ -212,7 +212,8 @@ class ReadCache:
         except OSError:
             yield
             return
-        deadline = time.monotonic() + LOCK_WAIT
+        limit = LOCK_WAIT if wait is None else max(0.0, min(LOCK_WAIT, wait))
+        deadline = time.monotonic() + limit
         locked = False
         try:
             while True:
@@ -230,15 +231,27 @@ class ReadCache:
                 fcntl.flock(handle, fcntl.LOCK_UN)
             os.close(handle)
 
-    def read_through(self, key: str, fetch: Callable[[], str], *, final: bool = False) -> str:
-        """Serve a fresh enough entry, else fetch once for every waiting process."""
+    def read_through(
+        self,
+        key: str,
+        fetch: Callable[[], str],
+        *,
+        final: bool = False,
+        wait: float | None = None,
+    ) -> str:
+        """Serve a fresh enough entry, else fetch once for every waiting process.
+
+        ``wait`` caps how long a lock held by another process is waited for
+        (default ``LOCK_WAIT``); a bounded caller such as ``baste doctor``
+        passes what is left of its budget.
+        """
         if not self._ready():
             return fetch()
         generation = self.generation()
         found = self._load(key, final=final, generation=generation)
         if found is not None:
             return found
-        with self._lock(key):
+        with self._lock(key, wait):
             generation = self.generation()
             found = self._load(key, final=final, generation=generation)
             if found is not None:

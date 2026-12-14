@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import functools
 import re
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -29,6 +30,7 @@ from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
     GitHubRateLimitError,
+    GitHubTimeoutError,
     Obj,
     integer,
     items,
@@ -70,6 +72,11 @@ from rotisserie.factory_console.tracker import (
 )
 
 SCHEDULER_STALE = timedelta(minutes=20)
+# GitHub reads are serial and each one can wait on the network. A check that
+# runs past its share is reported as timed out instead of holding the report.
+CHECK_TIMEOUT = 15.0
+# Even when every check is slow, the whole scan answers within this long.
+DOCTOR_TIMEOUT = 25.0
 # A gate rejecting this share of recent finished workers (and at least this many)
 # is a factory problem, not a model problem.
 SYSTEMIC_SHARE = 0.5
@@ -391,9 +398,33 @@ def run_checks(github: GitHub, *, now: datetime, clock: Clock | None = None) -> 
         ("shared failures", lambda: shared_failures(github, now)),
         ("review deadlocks", lambda: review_deadlocks(github)),
     ]
+    deadline = time.monotonic() + DOCTOR_TIMEOUT
     for index, (name, check) in enumerate(checks):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            skipped = [label for label, _ in checks[index:]]
+            found.append(
+                Finding(
+                    "checks skipped",
+                    "warn",
+                    f"{len(skipped)} checks not run after {DOCTOR_TIMEOUT:g}s: "
+                    + ", ".join(skipped),
+                )
+            )
+            break
         try:
-            found.append(check())
+            with github.bounded(min(CHECK_TIMEOUT, left)):
+                found.append(check())
+        except GitHubTimeoutError:
+            found.append(
+                Finding(
+                    name,
+                    "warn",
+                    "timed out; not checked (GitHub did not answer in time)",
+                    "baste doctor again later; if it keeps timing out, check GitHub "
+                    "status and your connection",
+                )
+            )
         except GitHubRateLimitError as exc:
             found.append(Finding(name, "warn", "not checked: GitHub API is rate limited"))
             found.append(

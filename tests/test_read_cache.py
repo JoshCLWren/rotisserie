@@ -154,6 +154,28 @@ def test_concurrent_panels_make_one_request(tmp_path: Path) -> None:
     assert len(calls) == 1
 
 
+def test_a_bounded_wait_stops_waiting_for_another_processes_lock(tmp_path: Path) -> None:
+    store, _ = cache(tmp_path)
+    holding = threading.Event()
+    release = threading.Event()
+
+    def slow() -> str:
+        holding.set()
+        release.wait(5)
+        return "held elsewhere"
+
+    holder = threading.Thread(target=lambda: store.read_through("k", slow))
+    holder.start()
+    assert holding.wait(5)
+    started = time.monotonic()
+    try:
+        assert store.read_through("k", lambda: "mine", wait=0.1) == "mine"
+    finally:
+        release.set()
+        holder.join()
+    assert time.monotonic() - started < 2
+
+
 def test_failed_reads_are_not_stored(tmp_path: Path) -> None:
     store, _ = cache(tmp_path)
 

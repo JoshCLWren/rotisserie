@@ -1250,7 +1250,11 @@ install rather than factory state — see
 | main verification | the exact default-branch commit failed product CI (fail), or has no product CI run yet (warn: *unverified*, never green) |
 | install provenance | the installed console was built from a dirty checkout, or a wheel's source checkout's `origin/main` has moved past the revision it was built from (warn); for an editable install, the live checkout is dirty, is not on main, or is behind or ahead of `origin/main` (warn); unknown when no checkout is available |
 
-A check that cannot reach GitHub says so instead of failing.
+A check that cannot reach GitHub says so instead of failing. Every check is
+time-bounded, and so is the whole scan: a check that runs past its budget
+reports `timed out; not checked`, and once the scan's own budget is spent the
+remaining checks are listed as skipped. The doctor always answers instead of
+waiting indefinitely on a slow API or a stuck `gh` call.
 
 `baste doctor --preflight` is the fast trust check an agent runs before its
 first read: one line each for install provenance, the GitHub credential, and
