@@ -53,6 +53,7 @@ class Hub:
         self.pull_rows: list[dict[str, Any]] = []
         self.live: dict[int, dict[str, Any]] = {}
         self.threads: list[dict[str, Any]] = []
+        self.thread_pages: list[dict[str, Any]] | None = None
         self.compare_status = "ahead"
         self.writes: list[tuple[str, Any]] = []
         self.resolved: list[str] = []
@@ -86,6 +87,10 @@ class Hub:
         if "resolveReviewThread" in query:
             self.resolved.append(str(variables["thread"]))
             return {"data": {}}
+        if self.thread_pages is not None:
+            cursor = variables.get("cursor")
+            index = 0 if not cursor else int(str(cursor).removeprefix("c"))
+            return {"data": {"repository": {"pullRequests": self.thread_pages[index]}}}
         page = {"pageInfo": {"hasNextPage": False}, "nodes": self.threads}
         return {"data": {"repository": {"pullRequests": page}}}
 

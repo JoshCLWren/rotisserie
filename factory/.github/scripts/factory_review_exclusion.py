@@ -273,6 +273,73 @@ def _strict_rows(
     return list(payload)
 
 
+def strict_graphql_connection(
+    connection: object, label: str, *, error: type[Exception] = IncompleteHistory
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """One GraphQL connection page, or ``error``: proven nodes and pagination.
+
+    The GraphQL twin of :func:`_strict_rows`: the connection must be an
+    object with ``nodes`` (a list of at most ``PAGE_SIZE`` objects) and a
+    ``pageInfo`` object whose ``hasNextPage`` is a boolean. Missing
+    ``nodes``/``pageInfo``, a non-boolean ``hasNextPage``, or ``true``
+    without a non-empty ``endCursor`` proves nothing about completeness
+    and raises ``error`` — never a complete empty connection. Returns
+    ``(nodes, has_next_page, end_cursor)``.
+    """
+    if not isinstance(connection, dict):
+        raise error(f"malformed {label}: pagination connection was not an object")
+    if "nodes" not in connection:
+        raise error(f"malformed {label}: pagination connection missing nodes")
+    nodes = _strict_rows(connection["nodes"], f"{label} nodes", error)
+    page_info = connection.get("pageInfo")
+    if not isinstance(page_info, dict):
+        raise error(f"malformed {label}: pagination metadata missing pageInfo")
+    has_next = page_info.get("hasNextPage")
+    if not isinstance(has_next, bool):
+        raise error(f"malformed {label}: pagination hasNextPage was not a boolean")
+    cursor = page_info.get("endCursor")
+    if has_next and (not isinstance(cursor, str) or not cursor):
+        raise error(f"malformed {label}: pagination hasNextPage without endCursor")
+    return nodes, has_next, cursor if isinstance(cursor, str) and cursor else None
+
+
+def paged_graphql_records(
+    fetch_page: Callable[[str | None], object],
+    label: str,
+    *,
+    limit: int = 10,
+    error: type[Exception] = IncompleteHistory,
+) -> list[dict[str, Any]]:
+    """Every node of a cursor-paginated GraphQL connection, or ``error``.
+
+    ``fetch_page(cursor)`` returns the connection for the page after
+    ``cursor`` (``None`` for the first page). Completeness is proven only
+    by a terminal page validated by :func:`strict_graphql_connection`
+    whose ``hasNextPage`` is ``False``; reaching ``limit`` non-terminal
+    pages, a malformed page, or a cursor that does not advance raises
+    ``error`` instead of returning a partial listing.
+    """
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    seen: set[str] = set()
+    for _ in range(limit):
+        try:
+            connection = fetch_page(cursor)
+        except Exception as exc:  # noqa: BLE001 - a failed read proves nothing
+            raise error(f"unreadable {label} page: {exc}") from exc
+        nodes, has_next, next_cursor = strict_graphql_connection(
+            connection, label, error=error
+        )
+        rows += nodes
+        if not has_next:
+            return rows
+        if next_cursor is None or next_cursor in seen:
+            raise error(f"malformed {label}: pagination cursor did not advance")
+        seen.add(next_cursor)
+        cursor = next_cursor
+    raise error(f"history continues past the {limit}-page cap at {label}")
+
+
 def _strict_page(fetch: Fetch, path: str) -> list[dict[str, Any]]:
     """One provably well-formed fetched page, or :class:`IncompleteHistory`."""
     try:

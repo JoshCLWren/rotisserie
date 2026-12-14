@@ -32,7 +32,7 @@ FAILURE_STATUSES = frozenset(
 )
 THREADS = (
     "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
-    "pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id "
+    "pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage endCursor} nodes{id "
     "isResolved comments(first:1){nodes{body author{login __typename}}}}}}}}"
 )
 RESOLVE = "mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id}}}"
@@ -127,36 +127,36 @@ def post(
 def superseded(ctl: Any, *, pr: int, head: str, verdict: str) -> list[str]:
     """Read before posting, so an unreadable thread list never leaves a duplicate review."""
     owner, name = ctl.REPO.split("/", 1)
-    data = (
-        ctl.json_object(
-            ctl.gh_json(
-                [
-                    "api",
-                    "graphql",
-                    "-F",
-                    f"owner={owner}",
-                    "-F",
-                    f"name={name}",
-                    "-F",
-                    f"number={pr}",
-                    "-f",
-                    f"query={THREADS}",
-                ]
-            )
+    raw = ctl.json_object(
+        ctl.gh_json(
+            [
+                "api",
+                "graphql",
+                "-F",
+                f"owner={owner}",
+                "-F",
+                f"name={name}",
+                "-F",
+                f"number={pr}",
+                "-f",
+                f"query={THREADS}",
+            ]
         )
-        or {}
     )
-    threads = (((data.get("data") or {}).get("repository") or {}).get("pullRequest") or {}).get(
-        "reviewThreads"
-    ) or {}
-    page_info = threads.get("pageInfo") if isinstance(threads, dict) else None
-    if not isinstance(page_info, dict) or not isinstance(page_info.get("hasNextPage"), bool):
-        raise RuntimeError("review thread pagination metadata was invalid")
-    if page_info["hasNextPage"]:
+    outer = raw.get("data") if isinstance(raw, dict) else None
+    repository = outer.get("repository") if isinstance(outer, dict) else None
+    pull_request = repository.get("pullRequest") if isinstance(repository, dict) else None
+    threads = pull_request.get("reviewThreads") if isinstance(pull_request, dict) else None
+    # One strict paged-history helper: missing nodes/pageInfo, a
+    # non-boolean hasNextPage, or an oversized page raises RuntimeError
+    # (the caller fails the review run closed) instead of reading the
+    # thread list as empty and posting a duplicate review.
+    nodes, has_next, _cursor = exclusion.strict_graphql_connection(
+        threads, "review threads", error=RuntimeError
+    )
+    if has_next:
         raise RuntimeError("review threads were only partially read")
-    return findings.superseded_threads(
-        threads.get("nodes") or [], pr=pr, head=head, verdict=verdict
-    )
+    return findings.superseded_threads(nodes, pr=pr, head=head, verdict=verdict)
 
 
 def run(

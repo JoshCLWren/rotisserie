@@ -282,3 +282,38 @@ def test_line_gate_superseded_rejects_unproven_pagination(page_info: object) -> 
     )
     with pytest.raises(RuntimeError, match="pagination"):
         line_gate.superseded(ctl, pr=1507, head=HEAD, verdict="approve")
+
+
+def _line_gate_superseded(connection: object) -> list[str]:
+    controller = load_controller()
+    line_gate = _load_line_gate()
+    payload = {"data": {"repository": {"pullRequest": {"reviewThreads": connection}}}}
+    ctl = SimpleNamespace(
+        REPO="acme/widgets",
+        gh_json=lambda _args, **_kwargs: payload,
+        json_object=controller.json_object,
+    )
+    return line_gate.superseded(ctl, pr=1507, head=HEAD, verdict="approve")
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        {"pageInfo": {"hasNextPage": False}},  # missing nodes (round-7)
+        {"nodes": None, "pageInfo": {"hasNextPage": False}},
+        {"nodes": [{} for _ in range(101)], "pageInfo": {"hasNextPage": False}},
+        {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}},
+    ],
+)
+def test_line_gate_superseded_rejects_incomplete_thread_connection(
+    connection: object,
+) -> None:
+    with pytest.raises(RuntimeError):
+        _line_gate_superseded(connection)
+
+
+def test_line_gate_superseded_accepts_a_complete_thread_connection() -> None:
+    complete = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+    assert _line_gate_superseded(complete) == []
+    with_a_node = {"nodes": [{}], "pageInfo": {"hasNextPage": False}}
+    assert _line_gate_superseded(with_a_node) == []

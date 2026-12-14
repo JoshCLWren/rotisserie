@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import factory_crash
+import factory_review_exclusion as exclusion
 import factory_review_findings as findings
 import factory_self_heal as heal
 import factory_self_heal_rules as rules
@@ -138,20 +139,21 @@ def heal_empty_verdicts(
 
 def _thread_pages(github: heal.GitHub) -> list[dict[str, Any]]:
     owner, name = github.repo.split("/", 1)
-    found: list[dict[str, Any]] = []
-    cursor: str | None = None
-    for _ in range(10):
+
+    def page(cursor: str | None) -> object:
         variables: dict[str, object] = {"owner": owner, "name": name}
         if cursor:
             variables["cursor"] = cursor
         data = github.graphql(THREADS, **variables)
-        page = (((data.get("data") or {}).get("repository") or {}).get("pullRequests")) or {}
-        found += [node for node in page.get("nodes") or [] if isinstance(node, dict)]
-        info = page.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
-            break
-        cursor = str(info.get("endCursor") or "")
-    return found
+        outer = data.get("data") if isinstance(data, Mapping) else None
+        repository = outer.get("repository") if isinstance(outer, Mapping) else None
+        return repository.get("pullRequests") if isinstance(repository, Mapping) else None
+
+    # One strict paged-history helper: a missing pageInfo/nodes page, a
+    # non-terminal page at the cap, or a failed read raises
+    # IncompleteHistory (the sweep records the step error and acts on
+    # nothing) instead of resolving threads from a partial listing.
+    return exclusion.paged_graphql_records(page, "self-heal pull request listing", limit=10)
 
 
 def _contains(github: heal.GitHub, fix: str, head: str) -> bool:
