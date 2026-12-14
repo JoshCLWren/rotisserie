@@ -34,8 +34,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     concurrency:
+      # Backstop for adopters that have not synced the caller yet: serialise per
+      # PR, never cancel. A failed review persists an exact-head cooldown row
+      # (ingest-check -> factory_pr_stage_retry) that no later completion
+      # replays, so a cancelled run would lose it. The caller carries the same
+      # policy. Advisory wake dispatches in this job are recoverable; the store
+      # write is not, and it decides the lane.
       group: factory-check-wakeup-${{ github.event.workflow_run.pull_requests[0].number }}
-      queue: single
       cancel-in-progress: false
     env:
       REVIEW_FAILURE: ${{ (github.event.workflow_run.name == 'PR-Agent Advisory Review' || github.event.workflow_run.name == 'Local Ollama Review') && github.event.workflow_run.conclusion == 'failure' }}

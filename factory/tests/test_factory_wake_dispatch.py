@@ -367,16 +367,16 @@ def test_unreadable_pending_count_fails_open_to_a_dispatch(tmp_path: Path) -> No
     assert "DISPATCH" in result.stdout
 
 
-def test_pr_review_wakeup_coalesces_per_pr_with_one_pending_follow_up() -> None:
-    """Same-PR bursts serialize to one follow-up; distinct PRs run parallel."""
+def test_pr_review_wakeup_collapses_per_pr() -> None:
+    """Same-PR bursts keep only the newest wake; distinct PRs run parallel."""
     text = adopter_view("factory-pr-review-wakeup.yml")
     parsed = yaml.safe_load(text)
     concurrency = parsed["concurrency"]
     assert concurrency["group"] == (
         "factory-pr-review-wakeup-${{ github.event.pull_request.number }}"
     )
-    assert concurrency["queue"] == "single"
-    assert concurrency["cancel-in-progress"] is False
+    assert concurrency["cancel-in-progress"] is True
+    assert "queue" not in concurrency
     # The reusable step reuses the shared suppression helper before dispatch.
     wake = (FACTORY.parent / ".github/workflows/factory-pr-review-wakeup.yml").read_text(
         encoding="utf-8"
@@ -388,13 +388,13 @@ def test_pr_review_wakeup_coalesces_per_pr_with_one_pending_follow_up() -> None:
     )
 
 
-def test_issue_wakeup_lane_is_per_issue_with_one_pending_follow_up() -> None:
-    """The issue bridge keeps its per-target lane and explicit single queue."""
+def test_issue_wakeup_collapses_per_issue() -> None:
+    """The issue bridge keeps its per-target lane and cancels the older wake."""
     parsed = yaml.safe_load(adopter_view("factory-issue-wakeup.yml"))
     concurrency = parsed["concurrency"]
     assert concurrency["group"] == "factory-issue-wakeup-${{ github.event.issue.number }}"
-    assert concurrency["queue"] == "single"
-    assert concurrency["cancel-in-progress"] is False
+    assert concurrency["cancel-in-progress"] is True
+    assert "queue" not in concurrency
 
 
 def test_hourly_watchdog_remains_the_missed_wake_recovery_path() -> None:

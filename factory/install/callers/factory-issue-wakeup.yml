@@ -6,9 +6,11 @@ permissions:
   actions: write
   contents: read
 concurrency:
+  # Per-issue collapse: the wake re-reads live issue state and suppresses a
+  # burst when a dispatch for the issue is already waiting, so the newest event
+  # cancels the older pending or running wake instead of queueing it.
   group: factory-issue-wakeup-${{ github.event.issue.number }}
-  queue: single
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   rotisserie:
     cache-mode: read

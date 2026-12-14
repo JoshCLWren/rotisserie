@@ -16,7 +16,17 @@ permissions:
   issues: write
   pull-requests: write
 concurrency:
-  group: ${{ (github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event_name == 'issue_comment' || (github.event_name == 'pull_request_target' && github.event.action == 'edited')) && format('factory-greptile-routing-pr-{0}', github.event.pull_request.number || github.event.issue.number) || 'factory-issue-pr-state-reconciler' }}
+  # Serialise every issue writer, never cancel. replace_issue_state reads the
+  # live labels and then PUTs a replacement with no compare-and-swap, so a run
+  # cancelled between those steps can leave a transition unapplied. The linked
+  # issue number is parsed from the head ref inside the job, so the caller
+  # expression cannot key on it: all issue-mutating runs (pull_request_target,
+  # the hourly sweep and manual dispatch) share one issue-write lane so two PRs
+  # for one issue, or a sweep racing a PR event, can never replace the same
+  # labels concurrently. Review, comment and edited events only touch their own
+  # PR, so they keep a per-PR lane and independent PRs stay parallel instead of
+  # queueing behind each other.
+  group: factory-issue-pr-state-reconciler-${{ (github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event_name == 'issue_comment' || (github.event_name == 'pull_request_target' && github.event.action == 'edited')) && format('pr-{0}', github.event.pull_request.number || github.event.issue.number) || 'issue-write' }}
   cancel-in-progress: false
 jobs:
   rotisserie:
