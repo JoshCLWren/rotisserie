@@ -168,6 +168,7 @@ def test_a_fresh_park_is_left_open_with_an_operator_note(env) -> None:
     assert found[0]["status"] == "parked" and found[0]["head"] == HEAD
     assert "left it open" in found[0]["text"] and "baste close" in found[0]["text"]
     assert "baste reopen" in found[0]["text"]
+    assert "4 of 4 worker runs changed nothing." in found[0]["text"]
     assert f"pulls/{PR}" not in hub.paths()
     assert hub.writes == []
 

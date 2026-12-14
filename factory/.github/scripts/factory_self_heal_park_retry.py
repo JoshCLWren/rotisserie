@@ -254,14 +254,17 @@ def salvage(
     return {"kind": rules.PARK_RETRY, "pr": pr, "status": "salvaged", "action": action}
 
 
-def operator_note(pull: Mapping[str, Any], disposition: Mapping[str, str]) -> str:
+def operator_note(
+    pull: Mapping[str, Any], disposition: Mapping[str, str], park_text: str = ""
+) -> str:
     """What the sweep observed and what a person might do about it."""
     pr, head = _number(pull), _head(pull)
     reason = disposition.get("reason") or "the evidence did not choose a safe action"
+    park = f" Park: {park_text}" if park_text else ""
     return (
-        f"Parked #{pr} at `{head[:12]}` and left it open: {reason}. A human decides"
-        f" what happens next: close it with `baste close pr:{pr} --reason ...`, push a"
-        f" fix, or re-age the park with `baste reopen pr:{pr} --yes`."
+        f"Parked #{pr} at `{head[:12]}` and left it open: {reason}.{park} A human"
+        f" decides what happens next: close it with `baste close pr:{pr} --reason ...`,"
+        f" push a fix, or re-age the park with `baste reopen pr:{pr} --yes`."
     )
 
 
@@ -310,7 +313,7 @@ def resolve_long_parks(
                     "head": _head(pull),
                     "status": "parked",
                     "reason": disposition["reason"],
-                    "text": operator_note(pull, disposition),
+                    "text": operator_note(pull, disposition, found["texts"].get(pr, "")),
                 }
             )
             continue
