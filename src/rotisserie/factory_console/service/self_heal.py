@@ -23,8 +23,9 @@ WORDS = {
     "loop-parked": "parked a looping item",
     "loop-released": "ended a park",
     "park-retry": "sent one forced run to a long park",
-    "park-closed": "closed a parked PR as a failed attempt",
-    "duplicate-closed": "closed a duplicate PR",
+    "park-closed": "closed a parked PR as a failed attempt (historical)",
+    "duplicate-closed": "closed a duplicate PR (historical)",
+    "duplicate-parked": "parked a duplicate PR for a person to close",
 }
 
 

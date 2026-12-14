@@ -15,6 +15,7 @@ is still parked, only later than a head whose code is what keeps failing.
 A run that delivered work (pushed repairs or opened the PR) counts as progress
 even when its agent then hit the deadline.
 Runs before the item's last park do not count, so an owner's retry starts fresh.
+Neither does a run that names another head: a push invalidates its evidence.
 
 ``baste turning``, ``baste recap``, ``baste doctor``, both control rooms, the
 dispatcher's cooling and the self-heal sweep all call ``find``. Pure: callers
@@ -141,6 +142,16 @@ def evidence_seconds(window_seconds: int) -> int:
     return max(window_seconds, INFRA_BACKSTOP_WINDOW_SECONDS)
 
 
+def on_head(run: Run, current_head: str) -> bool:
+    """A run that names its head is evidence about that head only.
+
+    A push invalidates the evidence recorded before it, so a moved head starts
+    its own count instead of inheriting the failures of the head it replaced.
+    Runs that name no head (repairs, CI work) carry no such claim.
+    """
+    return not current_head or not run.head or run.head == current_head
+
+
 def limits() -> tuple[int, int]:
     """(runs, window seconds): environment overrides, else the defaults."""
     try:
@@ -195,7 +206,11 @@ def assess(
         start = since
     counted = tuple(
         sorted(
-            (run for run in runs if start < run.at <= now and run.counted),
+            (
+                run
+                for run in runs
+                if start < run.at <= now and run.counted and on_head(run, current_head)
+            ),
             key=lambda run: run.at,
         )
     )
