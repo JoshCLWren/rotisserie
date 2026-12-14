@@ -45,7 +45,6 @@ FACTORY_WORKFLOW_NAMES = frozenset(
         "Fixed Model Factory Entry",
         "Factory Status Pages",
         "Factory Ready Merge Drain",
-        "Factory Completion Drain",
     }
 )
 ACTIVE_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})

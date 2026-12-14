@@ -2,15 +2,16 @@
 
 Worker IDs name roster slots, and later runs reuse them, so a live run for a
 worker does not prove that the worker's current claim is its own. The owner of
-a claim is the Entry run recorded on its worker row at worker start. Without
-that record, it is a run for the same worker created within minutes after the
-claim, because the dispatcher claims first and dispatches second.
+a claim is the Entry run recorded on its worker row: the dispatcher records
+it in the same tick that dispatches the run (``bind_claim_run``), and the
+worker re-records it at start. There is no inference from nearby runs: a
+run queued long after its claim would fall outside any dispatch window, and
+the claim would then sit unowned until its TTL expired.
 
-A claim is renewed only while its owner runs and is otherwise left to expire.
-It is released at once only when its recorded run has completed: an inferred
-owner may be a fast-failing earlier run of the same worker, so it never
-releases. A live fork repair run for the worker, dispatched after the claim,
-keeps the claim, because fork runs record no run ID.
+A claim is renewed only while its recorded owner runs and is otherwise left
+to expire. It is released at once only when its recorded run has completed.
+A live fork repair run for the worker, dispatched after the claim, keeps the
+claim, because fork runs record no run ID.
 """
 
 from __future__ import annotations
@@ -19,14 +20,12 @@ import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 FORK_WORKFLOW = "factory-fork-execution.yml"
-WORKFLOWS = ("free-model-factory-entry.yml", FORK_WORKFLOW)
 LIVE_STATUSES = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
 CLOCK_SKEW_SECONDS = 120
-DISPATCH_WINDOW_SECONDS = 900
 LOOKUP_LIMIT = 20
 TITLE_RE = re.compile(r"\bFactory\s+(\d+)\b")
 
@@ -82,7 +81,7 @@ class Owner:
     def describe(self) -> str:
         if not self.run_id:
             return "no owning run found"
-        how = "recorded" if self.recorded else "dispatched"
+        how = "recorded" if self.recorded else "fork repair"
         return f"run {self.run_id} ({how}), {self.state}"
 
 
@@ -116,8 +115,9 @@ def is_fork_run(run: Run) -> bool:
 
 
 def _since_claim(
-    lease: Mapping[str, Any], runs: Sequence[Run], workers: Mapping[str, str], window: int
+    lease: Mapping[str, Any], runs: Sequence[Run], workers: Mapping[str, str]
 ) -> list[Run]:
+    """Runs for the lease's worker created after the claim; used only for fork runs."""
     acquired = github_timestamp_epoch(lease.get("acquired_at"))
     if acquired is None:
         return []
@@ -126,7 +126,7 @@ def _since_claim(
         created = github_timestamp_epoch(run.get("created_at"))
         if created is None or run_worker(run, workers) != str(lease["worker"]):
             continue
-        if acquired - CLOCK_SKEW_SECONDS <= created <= acquired + window:
+        if created >= acquired - CLOCK_SKEW_SECONDS:
             found.append(run)
     return found
 
@@ -135,7 +135,7 @@ def owner_of(lease: Mapping[str, Any], runs: Sequence[Run], workers: Mapping[str
     claim, worker = str(lease["claim_id"]), str(lease["worker"])
     forks = [
         run
-        for run in _since_claim(lease, runs, workers, 10**9)
+        for run in _since_claim(lease, runs, workers)
         if is_fork_run(run) and run_state(run) == "running"
     ]
     if forks:
@@ -145,33 +145,16 @@ def owner_of(lease: Mapping[str, Any], runs: Sequence[Run], workers: Mapping[str
         found = [run for run in runs if str(run.get("id") or "") == recorded]
         state = run_state(found[0]) if found else "unknown"
         return Owner(claim, worker, recorded, state, True)
-    candidates = _since_claim(lease, runs, workers, DISPATCH_WINDOW_SECONDS)
-    if not candidates:
-        return Owner(claim, worker, "", "unknown", False)
-    live = [run for run in candidates if run_state(run) == "running"]
-    chosen = live[0] if live else min(candidates, key=lambda run: str(run.get("created_at")))
-    return Owner(claim, worker, str(chosen.get("id") or ""), run_state(chosen), False)
-
-
-def _iso(epoch: int) -> str:
-    return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return Owner(claim, worker, "", "unknown", False)
 
 
 def _lookup(get: Get, lease: Mapping[str, Any]) -> list[Run]:
+    """Fetch the one recorded run; unrecorded claims have no owner to look up."""
     recorded = str(lease.get("run_id") or "")
-    if recorded.isdecimal():
-        run = get(f"actions/runs/{recorded}")
-        return [run] if isinstance(run, dict) else []
-    acquired = github_timestamp_epoch(lease.get("acquired_at"))
-    if acquired is None:
+    if not recorded.isdecimal():
         return []
-    window = f"{_iso(acquired - CLOCK_SKEW_SECONDS)}..{_iso(acquired + DISPATCH_WINDOW_SECONDS)}"
-    found: list[Run] = []
-    for workflow in WORKFLOWS:
-        page = get(f"actions/workflows/{workflow}/runs?created={window}&per_page=100")
-        runs = page.get("workflow_runs") if isinstance(page, dict) else None
-        found.extend(run for run in runs or [] if isinstance(run, dict))
-    return found
+    run = get(f"actions/runs/{recorded}")
+    return [run] if isinstance(run, dict) else []
 
 
 def claim_owners(
@@ -179,13 +162,13 @@ def claim_owners(
     get: Get,
     live_runs: Iterable[Run] = (),
     workers: Mapping[str, str] | None = None,
-    *,
-    infer: bool = True,
 ) -> list[Owner]:
     """The owner of each active worker claim; a failed lookup leaves that owner unknown.
 
-    ``infer`` also lists the runs dispatched right after an unrecorded claim. The
-    controller skips it: an inferred owner can only renew, and its live runs are known.
+    Only claims with a recorded run ID resolve an owner. Unrecorded claims —
+    legacy rows from before dispatch-time recording, or a dispatch whose
+    same-tick recording failed — stay unknown and are left to expire at their
+    TTL; they are never renewed or released on inferred evidence.
     """
     workers = dict(workers or {})
     runs = list(live_runs)
@@ -193,7 +176,7 @@ def claim_owners(
     lookups = 0
     for lease in worker_claims(leases):
         owner = owner_of(lease, runs, workers)
-        wanted = infer or bool(lease.get("run_id"))
+        wanted = bool(lease.get("run_id"))
         if owner.state == "unknown" and wanted and lookups < LOOKUP_LIMIT:
             lookups += 1
             try:
@@ -218,7 +201,6 @@ def reconcile(repo: str, get: Get, active: object, ledger: Any) -> list[Owner]:
         get,
         getattr(active, "live_runs", ()),
         getattr(active, "run_workers", {}),
-        infer=False,
     )
     running = [owner.claim_id for owner in owners if owner.state == "running"]
     if running:

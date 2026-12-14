@@ -32,7 +32,7 @@ def test_store_step_masks_and_writes_only_a_private_token_file() -> None:
 
 def test_every_store_job_removes_the_token_and_uses_the_right_token() -> None:
     found = store_workflows()
-    assert len(found) == 14
+    assert len(found) == 15
     for path in found:
         text = path.read_text()
         doc = yaml.safe_load(text)

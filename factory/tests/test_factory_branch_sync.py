@@ -1,8 +1,10 @@
 """Exclusive, compare-and-swap branch sync (no network)."""
+
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +13,9 @@ import yaml
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github/scripts"
 sys.path.insert(0, str(SCRIPTS))
-SPEC = importlib.util.spec_from_file_location("factory_branch_sync_test", SCRIPTS / "factory_branch_sync.py")
+SPEC = importlib.util.spec_from_file_location(
+    "factory_branch_sync_test", SCRIPTS / "factory_branch_sync.py"
+)
 assert SPEC is not None and SPEC.loader is not None
 sync = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = sync
@@ -141,19 +145,28 @@ def test_label_fallback_says_neon_was_not_consulted_and_respects_owner_labels():
 
 
 def test_run_caps_writes_not_reads():
-    pulls = {
-        n: sync.PullView(n, "open", HEAD, frozenset(), "main") for n in (1, 2, 3)
-    }
+    pulls = {n: sync.PullView(n, "open", HEAD, frozenset(), "main") for n in (1, 2, 3)}
     hub, leases = FakeHub(), FakeLeases()
     outcomes = sync.run(hub, leases, [sync.Request(n) for n in (1, 2, 3)], limit=2, snapshot=pulls)
     assert [outcome.pr for outcome in outcomes] == [1, 2]
 
 
 def test_snapshot_reads_rest_and_gh_pr_list_rows():
-    rest = {"number": 5, "state": "open", "head": {"sha": HEAD}, "base": {"ref": "main"},
-            "labels": [{"name": "factory-sync-main"}], "mergeable_state": "behind"}
-    listed = {"number": 6, "headRefOid": MOVED, "baseRefName": "trunk",
-              "labels": [{"name": "factory:12"}], "mergeStateStatus": "DIRTY"}
+    rest = {
+        "number": 5,
+        "state": "open",
+        "head": {"sha": HEAD},
+        "base": {"ref": "main"},
+        "labels": [{"name": "factory-sync-main"}],
+        "mergeable_state": "behind",
+    }
+    listed = {
+        "number": 6,
+        "headRefOid": MOVED,
+        "baseRefName": "trunk",
+        "labels": [{"name": "factory:12"}],
+        "mergeStateStatus": "DIRTY",
+    }
     flat = {"number": 7, "head": HEAD, "base": "main", "labels": ["x"]}
     pulls = sync.snapshot_from_rows([rest, listed, flat])
     assert pulls[5].labels == {"factory-sync-main"} and pulls[5].base == "main"
@@ -164,15 +177,23 @@ def test_snapshot_reads_rest_and_gh_pr_list_rows():
 
 def test_update_errors_are_classified():
     assert sync.classify_update_error("gh: merge conflict between base and head") == "conflict"
-    assert sync.classify_update_error("expected head sha didn't match current head ref") == "head-moved"
+    assert (
+        sync.classify_update_error("expected head sha didn't match current head ref")
+        == "head-moved"
+    )
     assert sync.classify_update_error("HTTP 502") == "other"
 
 
 def test_queued_tick_costs_one_list_plus_one_compare_and_update_per_pr(monkeypatch, capsys):
     calls: list[str] = []
     rows = [
-        {"number": 7, "state": "open", "head": HEAD, "base": "main",
-         "labels": ["factory-sync-main"]},
+        {
+            "number": 7,
+            "state": "open",
+            "head": HEAD,
+            "base": "main",
+            "labels": ["factory-sync-main"],
+        },
         {"number": 8, "state": "open", "head": MOVED, "base": "main", "labels": []},
     ]
 
@@ -229,17 +250,107 @@ def test_neon_leases_name_the_holder_and_never_accept_an_unconfigured_ledger():
         leases.acquire(2)
 
 
+def test_leases_for_picks_store_leases_only_when_the_store_is_configured(monkeypatch):
+    made: list[tuple] = []
+
+    class FakeStoreLeases:
+        consulted = True
+
+        def __init__(self, repo, holder):
+            made.append((repo, holder))
+
+    monkeypatch.setattr(sync, "StoreLeases", FakeStoreLeases)
+    monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
+    monkeypatch.delenv("FACTORY_STATE_REQUIRED", raising=False)
+    monkeypatch.setenv("FACTORY_TURSO_URL", "libsql://example")
+    leases = sync.leases_for("o/r", FakeHub(), "tick-1")
+    assert isinstance(leases, FakeStoreLeases) and made == [("o/r", "tick-1")]
+    monkeypatch.delenv("FACTORY_TURSO_URL")
+    fallback = sync.leases_for("o/r", FakeHub(), "tick-1")
+    assert isinstance(fallback, sync.LabelLeases) and fallback.consulted is False
+    monkeypatch.setenv("FACTORY_STATE_REQUIRED", "true")
+    with pytest.raises(RuntimeError, match="store leases are required"):
+        sync.leases_for("o/r", FakeHub(), "tick-1")
+
+
+def test_store_leases_name_an_outside_agent_holder():
+    class Ledger:
+        def target_lease(self, repo, number):
+            return None
+
+        def external_holder(self, repo, number):
+            return {"client": "codex-cli"}
+
+    leases = sync.StoreLeases("o/r", "scheduler-1", Ledger())
+    assert leases.holder(7) == "outside agent codex-cli"
+
+
+@pytest.mark.parametrize("held", ["agent:codex", "factory:claimed"])
+def test_label_fallback_treats_agent_and_claim_labels_as_holders(held):
+    pulls = snap(labels=frozenset({"factory", held}))
+    hub = FakeHub()
+    result = sync.sync_pull(hub, sync.LabelLeases(hub, pulls), sync.Request(7), snapshot=pulls)
+    assert result.status == sync.HELD and held in result.text
+    assert not any(call[0] == "update" for call in hub.calls)
+
+
+def test_trusted_sync_merges_under_store_leases_with_the_writer_token(monkeypatch):
+    seen: dict[str, object] = {}
+
+    class Hub(FakeHub):
+        def update_branch(self, number, expected_head):
+            seen["token"] = os.environ.get("GH_TOKEN")
+            super().update_branch(number, expected_head)
+
+    monkeypatch.setattr(sync, "GhHub", lambda repo: Hub())
+    monkeypatch.setattr(sync, "StoreLeases", lambda repo, holder: FakeLeases())
+    monkeypatch.setenv("FACTORY_TURSO_URL", "libsql://example")
+    monkeypatch.setenv("GH_TOKEN", "reader-token")
+    monkeypatch.setenv("FACTORY_SYNC_GH_TOKEN", "writer-token")
+    view = sync.PullView(7, "open", HEAD, frozenset(), "main")
+    outcome = sync.trusted_sync("o/r", view, holder="self-heal-1")
+    assert outcome.status == sync.SYNCED and outcome.neon is True
+    assert seen["token"] == "writer-token"
+    assert os.environ["GH_TOKEN"] == "reader-token"
+
+
+def test_trusted_sync_falls_back_to_labels_only_without_a_store(monkeypatch):
+    hub = FakeHub()
+    monkeypatch.setattr(sync, "GhHub", lambda repo: hub)
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
+    monkeypatch.delenv("FACTORY_STATE_REQUIRED", raising=False)
+    monkeypatch.delenv("FACTORY_SYNC_GH_TOKEN", raising=False)
+    view = sync.PullView(7, "open", HEAD, frozenset({"factory:9"}), "main")
+    outcome = sync.trusted_sync("o/r", view, holder="self-heal-1")
+    assert outcome.status == sync.HELD and outcome.neon is False
+    assert not any(call[0] == "update" for call in hub.calls)
+
+
 def test_dispatcher_runs_the_bounded_leased_sync_pass():
-    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/fixed-model-factory-dispatch.yml")
+    workflow = (
+        Path(__file__).resolve().parents[2] / ".github/workflows/fixed-model-factory-dispatch.yml"
+    )
     jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
     steps = {step.get("name"): step for step in jobs["dispatch"]["steps"]}
     step = steps["Sync queued factory PRs with main under store leases"]
     assert "steps.api_budget.outputs.allow == 'true'" in step["if"]
     assert "!(inputs.target || inputs.provider)" in step["if"]
     assert "steps.main_health.outputs.state != 'red'" in step["if"]
-    assert "factory_branch_sync.py --queued --max 5" in step["run"]
     assert "--force" not in step["run"] and "git push" not in step["run"]
+    # One shared per-tick budget (the queued pass's bound): the self-heal sweep
+    # runs first, publishes syncs_used, and this pass spends only the remainder.
+    assert sync.TICK_SYNC_BUDGET == 5
+    assert "remaining=$((5 - ${SELF_HEAL_SYNCS:-0}))" in step["run"]
+    assert 'factory_branch_sync.py --queued --max "$remaining"' in step["run"]
+    assert step["env"]["SELF_HEAL_SYNCS"] == "${{ steps.self-heal.outputs.syncs_used }}"
+    heal = steps["Clear self-healable factory stalls"]
+    assert heal.get("id") == "self-heal"
+    assert "syncs_used" in heal["run"] and "self-heal-sweep.json" in heal["run"]
     names = list(steps)
     assert names.index("Configure the factory store") < names.index(
+        "Sync queued factory PRs with main under store leases"
+    )
+    assert names.index("Clear self-healable factory stalls") < names.index(
         "Sync queued factory PRs with main under store leases"
     )

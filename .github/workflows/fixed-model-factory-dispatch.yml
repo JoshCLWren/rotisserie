@@ -2,7 +2,12 @@
 # five-minute chain without relying on GitHub's throttled cron delivery.
 # Coalesce repeated targeted wakeups for the same target and action. Distinct
 # manual actions and measurements stay independent; an in-progress dispatch is
-# never cancelled. The job-level group still serializes every lease writer.
+# never cancelled. Lease safety is the store's guarded claim batch, not a
+# repository-wide job lock: lane groups below only coalesce duplicate runs
+# within one target, provider, worker or completion source, while roster,
+# schedule and smoke passes each get a run-unique group so their read and
+# reconcile phases can overlap. The only serialized section is the claim
+# transaction itself.
 name: Fixed Model Factory Dispatcher
 on:
   workflow_call:
@@ -166,12 +171,28 @@ jobs:
     outputs:
       rescue_delay: ${{ steps.chain.outputs.rescue_delay }}
     # Lease safety lives in the store: every claim is one guarded batch that
-    # refuses a held worker, a held target, a spent cap or a WIP overshoot. So a
-    # plain targeted wakeup (target, no provider) queues only behind runs for the
-    # same target, not behind every roster and completion run. Roster, provider
-    # and force-slot runs keep the one shared group.
+    # refuses a held worker, a held target, a spent cap or a WIP overshoot, so
+    # this job-level group only coalesces duplicate runs within a lane. Plain
+    # targeted wakeups queue per target, provider and force-slot runs per
+    # provider/model, explicit workers per worker and completions per source
+    # run. Roster, schedule and smoke passes fall through to a run-unique
+    # group: their snapshot, reconcile, ranking and dispatch reads overlap,
+    # and only the store claim batches serialize. GitHub concurrency is
+    # job-scoped, so splitting read from claim phases would need a second job
+    # plus artifact plumbing for the snapshot, stats and ranking files; the
+    # atomic claim makes that machinery unnecessary. Duplicated reconcile
+    # writes are recomputed from fresh reads (label PUTs, CAS branch sync
+    # under a store operation lease, self-heal once-per-head checks), so a
+    # rare overlap repeats an idempotent transition at worst. Atomicity
+    # boundary: snapshots, ranking and eligibility filters in the unlocked
+    # phase are advisory selection only; every admission decision (worker and
+    # target freeness, per-source concurrency and daily budgets, the daily
+    # source cap, slot distinctness, external WIP growth, the entry cap for
+    # non-explicit claims, and the urgent-reserve guard) is re-read and
+    # re-validated inside the one claim batch statement, so two overlapping
+    # passes racing one budget or capacity unit admit exactly one claim.
     concurrency:
-      group: ${{ inputs.target && !inputs.provider && format('fixed-model-factory-dispatch-target-{0}', inputs.target) || 'fixed-model-factory-dispatch' }}
+      group: ${{ inputs.target && !inputs.provider && format('fixed-model-factory-dispatch-target-{0}', inputs.target) || inputs.provider && format('fixed-model-factory-dispatch-provider-{0}-{1}', inputs.provider, inputs.model || 'auto') || inputs.worker && format('fixed-model-factory-dispatch-worker-{0}', inputs.worker) || inputs.source_run_id && format('fixed-model-factory-dispatch-completion-{0}', inputs.source_run_id) || inputs.measure && format('fixed-model-factory-dispatch-measure-{0}', github.run_id) || format('fixed-model-factory-dispatch-run-{0}', github.run_id) }}
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
@@ -585,8 +606,13 @@ jobs:
       # open-PR list, one paginated GraphQL thread read, one comment read per
       # changes-requested PR, and at most 10 writes plus 3 merges. A parked PR
       # closes as a failed attempt and its issue is requeued; an issue's second
-      # failed attempt labels it umbrella so the split sweep splits it.
+      # failed attempt labels it umbrella so the split sweep splits it. Its
+      # merges are the first charge on the tick's one shared sync budget (5,
+      # the queued pass's bound): the sweep publishes syncs_used and the
+      # queued pass below spends only the remainder, so a tick never moves
+      # more than 5 heads by syncing, however the triggers divide the work.
       - name: Clear self-healable factory stalls
+        id: self-heal
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
         continue-on-error: true
         shell: bash
@@ -601,7 +627,11 @@ jobs:
           if [[ -s "${FACTORY_STATS_FILE:-}" ]] && jq -e '.models | type == "array"' "$FACTORY_STATS_FILE" >/dev/null 2>&1; then
             export FACTORY_TRACK_RECORD_FILE="$FACTORY_STATS_FILE"
           fi
-          python3 .github/scripts/factory_self_heal.py sweep --max-syncs "$syncs" --max-actions 10
+          python3 .github/scripts/factory_self_heal.py sweep --max-syncs "$syncs" --max-actions 10 \
+            | tee "$RUNNER_TEMP/self-heal-sweep.json"
+          used="$(jq -r '.syncs_used // 0' "$RUNNER_TEMP/self-heal-sweep.json" 2>/dev/null || echo 0)"
+          [[ -n "$used" ]] || used=0
+          echo "syncs_used=$used" >> "$GITHUB_OUTPUT"
 
       # Rotisserie owns branch synchronization: `rotisserie factory sync` (or an
       # operator) queues a PR with the factory-sync-main label, and this pass
@@ -609,7 +639,8 @@ jobs:
       # no worker can be assigned mid-sync and a held PR is never touched. The
       # update is a compare-and-swap on the head, never a force push. Cost: one
       # open-PR list, then one compare per queued PR and one update-branch
-      # (plus one label removal) per PR it finishes. Bounded to 5 writes.
+      # (plus one label removal) per PR it finishes. Bounded by what remains
+      # of the tick's shared 5-write sync budget after the self-heal sweep.
       - name: Sync queued factory PRs with main under store leases
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider) && steps.main_health.outputs.state != 'red'
         continue-on-error: true
@@ -618,9 +649,12 @@ jobs:
           # A PAT-made merge commit starts the PR's CI; a GITHUB_TOKEN one does
           # not, and the drain then dispatches recovery CI for the new head.
           GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN || github.token }}
+          SELF_HEAL_SYNCS: ${{ steps.self-heal.outputs.syncs_used }}
         run: |
           set -Eeuo pipefail
-          python3 .github/scripts/factory_branch_sync.py --queued --max 5 \
+          remaining=$((5 - ${SELF_HEAL_SYNCS:-0}))
+          [[ "$remaining" -ge 0 ]] || remaining=0
+          python3 .github/scripts/factory_branch_sync.py --queued --max "$remaining" \
             --holder "scheduler-${GITHUB_RUN_ID}"
 
       - name: Trigger merge drain on dispatcher cadence
@@ -770,9 +804,12 @@ jobs:
             echo "Factory ${worker} assignment: ${assignment}"
             while (( attempt <= 3 )); do
               echo "Starting Factory ${worker} (dispatch attempt ${attempt}/3)"
-              if gh workflow run free-model-factory-entry.yml --ref main -f worker="$worker" -f assignment="$assignment"; then
+              if dispatch_output="$(gh workflow run free-model-factory-entry.yml --ref main -f worker="$worker" -f assignment="$assignment")"; then
                 dispatched_count=$((dispatched_count + 1))
-                python3 .github/scripts/factory_active_workers.py note-dispatched --worker "$worker" || true
+                printf '%s\n' "$dispatch_output"
+                claim_id="$(jq -r '.claim_id // empty' <<< "$assignment" 2>/dev/null || true)"
+                entry_run_id="$(printf '%s' "$dispatch_output" | sed -n 's#.*/actions/runs/\([0-9][0-9]*\).*#\1#p' | head -n 1)"
+                python3 .github/scripts/factory_active_workers.py note-dispatched --worker "$worker" --claim-id "$claim_id" --run-id "$entry_run_id" || true
                 return 0
               fi
               python3 .github/scripts/factory_active_workers.py forget || true
@@ -1143,23 +1180,19 @@ jobs:
           fi
           # GitHub throttles scheduled delivery to roughly hourly. Only
           # roster-mode work schedules a successor, and a trustworthy zero-work
-          # tick ends that chain. Dispatch the independent delay workflow NOW,
-          # then release both this job's shared assignment lock and this
-          # workflow's ingress lock. The successor cannot claim any work.
+          # tick with an empty discovery backlog ends that chain. Dispatch the
+          # independent delay workflow NOW, outside this job's lane group and
+          # the caller's ingress lane. The successor cannot claim any work; it
+          # only sleeps, then wakes one roster pass.
           dispatched_count="${DISPATCHED_COUNT:-}"
           dispatch_failed="${DISPATCH_FAILED:-}"
 
-          # A mid-batch observation failure is not a confirmed reserve hit.
-          # End the roster chain, leaving the hourly watchdog as fallback.
-          if [[ "${BUDGET_UNREADABLE:-}" == "true" ]]; then
-            echo "::warning::Unverified REST quota: ending roster without retry"
-            exit 0
-          fi
-
-          # A valid low REST budget must not kill the roster chain until GitHub's
-          # next hourly watchdog. Delegate the quota-reset delay without polling
-          # or holding either concurrency lock.
-          # This job holds the assignment lock, so retry without sleeping.
+          # A low or unreadable REST budget must not kill the roster chain
+          # until GitHub's next hourly watchdog. Both defer to the reset epoch
+          # this job already observed, under the same plausibility bounds, by
+          # delegating the delay to the timer workflow without polling or
+          # sleeping here. Retries below never sleep while this job holds its
+          # lane group.
           source .github/scripts/factory-wake-dispatch.sh
           FACTORY_WAKE_ATTEMPTS=3 FACTORY_WAKE_NO_SLEEP=1
           export FACTORY_WAKE_ATTEMPTS FACTORY_WAKE_NO_SLEEP
@@ -1178,20 +1211,32 @@ jobs:
               echo "::warning::REST quota reset delay ${delay_seconds}s is implausible; refusing chain"
               return 1
             fi
-            echo "REST reserve reached; queueing roster for quota reset in ${delay_seconds}s"
+            echo "REST budget deferred or unreadable; queueing roster for quota reset in ${delay_seconds}s"
             dispatch_with_retry gh workflow run fixed-model-factory-roster-successor.yml \
               --repo "$GITHUB_REPOSITORY" --ref main -f "delay_seconds=$delay_seconds" \
               || { echo "rescue_delay=${delay_seconds}" >> "$GITHUB_OUTPUT"; return 1; }
           }
 
-          if [[ "${QUOTA_DEFERRED:-}" == "true" || "${BUDGET_DEFERRED:-}" == "true" ]]; then
+          if [[ "${QUOTA_DEFERRED:-}" == "true" || "${BUDGET_DEFERRED:-}" == "true" || "${BUDGET_UNREADABLE:-}" == "true" ]]; then
             defer_until_reset
             exit 0
           fi
 
+          # The snapshot this job captured at tick start is still on disk.
+          # A trustworthy zero with open issues or PRs in it means workers,
+          # capacity or eligibility were idle this tick, not that the backlog
+          # drained, so the chain defers to the timer successor instead of
+          # ending and waiting for the hourly cron. An unreadable snapshot
+          # stays unknown and also chains; only a proven-empty backlog ends.
+          backlog_count=""
+          if [[ -s "$RUNNER_TEMP/factory-discovery.json" ]]; then
+            backlog_count="$(jq -r '((.issues // []) | length) + ((.prs // []) | length)' "$RUNNER_TEMP/factory-discovery.json" 2>/dev/null || true)"
+          fi
+
           chain_roster_successor() {
-            # Never sleep while holding fixed-model-factory-dispatch's shared
-            # assignment lock or its workflow-level ingress lock.
+            # Never sleep while holding any lease, this job's lane concurrency
+            # group, or the caller's workflow-level ingress lane. The timer
+            # workflow owns the delay and holds no lease or lane at all.
             dispatch_with_retry gh workflow run fixed-model-factory-roster-successor.yml \
               --repo "$GITHUB_REPOSITORY" --ref main -f delay_seconds=240 \
               || { echo "rescue_delay=240" >> "$GITHUB_OUTPUT"; return 1; }
@@ -1204,15 +1249,18 @@ jobs:
             # Unavailable workers say nothing about the queue; keep the chain.
             echo "No dispatch, but ${UNAVAILABLE_COUNT} worker(s) were unavailable; chaining roster successor"
             chain_roster_successor
+          elif [[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" && "$backlog_count" == "0" ]]; then
+            echo 'Trustworthy zero-work tick with an empty discovery backlog: ending bounded roster session; hourly watchdog cron remains armed'
           elif [[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" ]]; then
-            echo 'Trustworthy zero-work tick: ending bounded roster session; hourly watchdog cron remains armed'
+            echo "Trustworthy zero-work tick but the discovery backlog is ${backlog_count:-unknown}; chaining roster successor instead of ending the chain"
+            chain_roster_successor
           else
             echo "Dispatch outputs missing or untrustworthy (dispatched_count=${dispatched_count:-<unset>}, dispatch_failed=${dispatch_failed:-<unset>}); chaining roster successor"
             chain_roster_successor
           fi
 
-  # The dispatch job holds the assignment lock and cannot sleep. When its
-  # quick retries all fail, back off here, after that lock is released.
+  # The dispatch job cannot sleep without delaying its lane. When its
+  # quick retries all fail, back off here, after the dispatch job ends.
       - name: Remove the factory store token
         if: always()
         run: rm -f "$RUNNER_TEMP/factory-store-token"

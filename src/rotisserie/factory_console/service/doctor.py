@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
-from rotisserie.factory_console import runtime
+from rotisserie.factory_console import provenance, runtime
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
@@ -40,6 +40,7 @@ from rotisserie.factory_console.github import (
 from rotisserie.factory_console.service import (
     baseline,
     checks,
+    install_provenance,
     main_health,
     outcomes,
     providers,
@@ -417,6 +418,8 @@ def run_checks(github: GitHub, *, now: datetime, clock: Clock | None = None) -> 
             break  # Do not continue hammering a throttled GitHub API.
         except GitHubError as exc:
             found.append(Finding(name, "warn", f"could not check: {exc}"))
+    # Local, so it still answers when GitHub is rate limited or down.
+    found.append(install_provenance.check(provenance.load(), now))
     return found
 
 

@@ -291,6 +291,9 @@ def sweep(
         out["conflicts"] = actions.sync_conflicts(github, store, pulls, budget, sync=sync)
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         out["conflicts"] = [{"error": f"{type(exc).__name__}: {exc}"}]
+    # Sync budget this sweep consumed, so the dispatcher can charge it against
+    # the one per-tick bound shared with the queued branch-sync pass.
+    out["syncs_used"] = max_syncs - budget.syncs
     return out
 
 

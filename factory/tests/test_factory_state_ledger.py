@@ -202,16 +202,15 @@ def test_trusted_heartbeat_events_extend_current_nonexpired_lease() -> None:
 def test_completion_dispatch_persists_real_worker_outcomes() -> None:
     root = Path(__file__).resolve().parents[1]
     entry = adopter_view("free-model-factory-entry.yml")
-    drain = adopter_view("factory-completion-drain.yml")
     assert "persist_outcome:" in entry
     assert "needs: run" in entry
     assert "if: ${{ always() }}" in entry
     assert "actions/jobs/${job_id}/logs" in entry
     assert "factory_state_ledger.py runtime-outcome" in entry
-    assert "gh workflow run factory-completion-drain.yml" in entry
-    assert "persist_outcome:" not in drain
-    assert "source_run_id" in drain
-    assert "factory-store" not in drain
+    assert "gh workflow run fixed-model-factory-dispatch.yml" in entry
+    assert "-f mode=roster" in entry
+    assert '-f source_run_id="$GITHUB_RUN_ID"' in entry
+    assert "factory-store" in entry.split("  persist_outcome:", 1)[1]
     # Model execution is confined to the reusable runner, which has no Neon
     # secret. The separate post-run collector receives the restricted DSN.
     assert "validate_assignment:" in adopter_view("free-model-factory-run.yml")
@@ -262,15 +261,15 @@ def test_completion_persistence_is_not_queued_behind_dispatch() -> None:
     """The only serialized entry signal is for capacity, never event writes."""
     root = Path(__file__).resolve().parents[1]
     entry = adopter_view("free-model-factory-entry.yml")
-    drain = adopter_view("factory-completion-drain.yml")
     assert "  persist_outcome:" in entry
     assert "  signal_completion:" in entry
     collector = entry.split("  persist_outcome:", 1)[1]
     assert "concurrency:" not in collector
     assert "factory-store" in collector
     assert 'if: ${{ always() }}' in collector
-    assert "  persist_outcome:" not in drain
-    assert "group: factory-completion-drain-ingress" in drain
+    signal_job = yaml.safe_load(entry)["jobs"]["signal_completion"]
+    assert "concurrency" not in signal_job
+    assert set(signal_job["needs"]) == {"run", "persist_outcome"}
 
 
 

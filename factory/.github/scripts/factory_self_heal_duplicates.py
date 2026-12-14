@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Duplicate PRs resolve themselves: the factory keeps one PR per issue and closes the rest.
+"""Duplicate PRs resolve themselves: one PR advances, the others are closed.
 
-Two or more open PRs that deliver the same issue (the ``factory:duplicate``
-rule, ``factory_state_labels.duplicate_groups``) are one too many. The sweep
-keeps the PR with green CI at its head; among several (or none), the one with
-fewer open blocking findings (unresolved review threads); then the older one.
+Two or more open PRs that claim the same issue are one too many. The keeper is
+chosen by ``factory_duplicate_pr_selection``: an actively leased PR wins, else
+the most recently updated one. Every other PR is commented on first and then
+closed as **superseded by #kept**; its branch stays, so nothing is silently
+deleted. Before closing, the sweep lists the files only that PR changed and
+leaves the same list on the kept PR as trusted repair context
+(``factory_duplicate_context``). The issue also gets one deduplicated comment so
+an operator can see why two PRs became one.
 
-Before it closes a duplicate, the sweep comments on it with a link to the kept
-PR and the files it changed that the kept PR does not, and leaves the same list
-on the kept PR as a trusted comment that the next repair run reads as context
-(``factory_duplicate_context``). The closed branch stays. Only PRs that claim
-the whole issue are closed: a ``Part of #N`` slice or a checkpoint branch never
-is. A PR that a worker holds (a factory owner label) or an outside agent holds
-(``agent:*``) waits for its release, and so does its whole group. The store
-event comes last, so a failed pass is finished by the next one, and a PR the
-factory closed once and someone reopened stays open.
+Only PRs that claim the whole issue are considered: a ``Part of #N`` slice or a
+checkpoint branch never is. A duplicate held by a worker (a factory owner label)
+or an outside agent (``agent:*``) is never closed; the sweep closes every
+unheld duplicate and waits for the held one to be released. The store event
+comes last, so a failed pass is finished by the next one, and a PR the factory
+closed once and someone reopened stays open.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import factory_duplicate_context as duplicate_context
+import factory_duplicate_pr_selection as selection_policy
 import factory_self_heal as heal
 import factory_self_heal_rules as rules
 from factory_issue_intake_guard import CHECKPOINT_BRANCH_RE, PART_OF_RE
@@ -30,12 +32,6 @@ from factory_work_policy_base import linked_issue_from_pr, owner_of
 
 MAX_GROUPS = 2
 MAX_FILES = 40
-GREEN = frozenset({"success", "skipped", "neutral"})
-THREADS = """query($owner: String!, $name: String!, $pr: Int!) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-    reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes {
-      author { login } } } } } } } }"""
-IGNORED = frozenset({"coderabbitai", "coderabbitai[bot]"})
 
 
 def _head(row: Mapping[str, Any]) -> str:
@@ -52,48 +48,10 @@ def held(row: Mapping[str, Any]) -> str:
     return f"worker {owner}" if owner not in (None, "factory:unowned") else ""
 
 
-def green(github: heal.GitHub, head: str) -> bool:
-    rows = github.api(f"commits/{head}/check-runs?per_page=100")
-    runs = rows.get("check_runs") if isinstance(rows, Mapping) else None
-    if not isinstance(runs, list) or not runs:
-        return False
-    return all(
-        run.get("status") == "completed" and run.get("conclusion") in GREEN for run in runs
-    )
-
-
-def open_findings(github: heal.GitHub, number: int) -> int:
-    owner, name = github.repo.split("/", 1)
-    data = github.graphql(THREADS, owner=owner, name=name, pr=number)
-    threads = (
-        (((data.get("data") or {}).get("repository") or {}).get("pullRequest") or {})
-        .get("reviewThreads", {})
-        .get("nodes")
-        or []
-    )
-    count = 0
-    for thread in threads:
-        first = ((thread.get("comments") or {}).get("nodes") or [{}])[0]
-        login = str((first.get("author") or {}).get("login") or "")
-        if not thread.get("isResolved") and login not in IGNORED:
-            count += 1
-    return count
-
-
-def keeper(github: heal.GitHub, rows: Sequence[Mapping[str, Any]]) -> tuple[int, str]:
-    """The PR to keep and why: green CI at head, then fewer open findings, then older."""
-    passing = {int(row["number"]): green(github, _head(row)) for row in rows}
-    pool = [row for row in rows if passing[int(row["number"])]] or list(rows)
-    if len(pool) == 1:
-        return int(pool[0]["number"]), "green CI at its head"
-    findings = {int(row["number"]): open_findings(github, int(row["number"])) for row in pool}
-    fewest = min(findings.values())
-    pool = [row for row in pool if findings[int(row["number"])] == fewest]
-    if len(pool) == 1:
-        return int(pool[0]["number"]), f"fewest open review findings ({fewest})"
-    oldest = min(pool, key=lambda row: (str(row.get("created_at") or ""), int(row["number"])))
-    basis = "green CI, " if any(passing.values()) else ""
-    return int(oldest["number"]), f"{basis}{fewest} open findings, and the oldest"
+def keeper(rows: Sequence[Mapping[str, Any]], issue: int) -> tuple[int, str]:
+    """The PR to keep and why, from the shared duplicate selection rule."""
+    chosen = selection_policy.select(rows, issue)
+    return chosen.picked, chosen.reason
 
 
 def files(github: heal.GitHub, number: int) -> list[str]:
@@ -130,16 +88,16 @@ def close_duplicate(
     github: heal.GitHub, store: heal.Store, issue: int, kept: int, why: str,
     pull: Mapping[str, Any], kept_files: set[str],
 ) -> dict[str, Any]:
-    """Comment on both PRs and close; the store event comes last, and each step repeats safely."""
+    """Comment first, then close as superseded; the branch stays and the step repeats safely."""
     number, head = int(pull["number"]), _head(pull)
     branch = (pull.get("head") or {}).get("ref") or ""
     extra = [path for path in files(github, number) if path not in kept_files]
     listed = ", ".join(f"`{path}`" for path in extra[:MAX_FILES]) or "none"
     more = f" and {len(extra) - MAX_FILES} more" if len(extra) > MAX_FILES else ""
     text = (
-        f"Closed #{number} as a duplicate: #{kept} delivers the same issue #{issue} and stays"
-        f" ({why}). Files this PR changed that #{kept} does not: {listed}{more}. The branch"
-        f" `{branch}` stays. Reopen this PR to undo."
+        f"Closed #{number} as a superseded duplicate: #{kept} is the live attempt for issue"
+        f" #{issue} and stays ({why}). Files this PR changed that #{kept} does not:"
+        f" {listed}{more}. The branch `{branch}` stays. Reopen this PR to undo."
     )
     ref = f"dup-{kept}-{number}"
     if not any(
@@ -153,18 +111,29 @@ def close_duplicate(
     marker = duplicate_context.marker(kept, number)
     if not any(marker in str(row.get("body") or "") for row in github.comments(kept)):
         context = (
-            f"{marker}\n\n{duplicate_context.HEADLINE} #{number} was closed as a duplicate of"
-            f" this PR (issue #{issue}). It changed files this PR does not: {listed}{more}. The"
-            f" next repair reads them from branch `{branch}` and ports what this PR needs."
+            f"{marker}\n\n{duplicate_context.HEADLINE} #{number} was closed as a superseded"
+            f" duplicate of this PR (issue #{issue}). It changed files this PR does not:"
+            f" {listed}{more}. The next repair reads them from branch `{branch}` and ports what"
+            " this PR needs."
         )
         github.api(f"issues/{kept}/comments", "--method", "POST", payload={"body": context})
+    issue_marker = duplicate_context.issue_marker(issue, kept, number)
+    if not any(issue_marker in str(row.get("body") or "") for row in github.comments(issue)):
+        issue_text = (
+            f"{issue_marker}\n\n{duplicate_context.HEADLINE} #{number} was closed as a"
+            f" superseded duplicate of #{kept}, the live PR for this issue ({why}). The branch"
+            f" `{branch}` stays; reopen the PR to undo."
+        )
+        github.api(
+            f"issues/{issue}/comments", "--method", "POST", payload={"body": issue_text}
+        )
     github.api(f"pulls/{number}", "--method", "PATCH", payload={"state": "closed"})
     store.record(
         [heal.event(kind=rules.DUPLICATE_CLOSED, pr=number, head=head, ref=ref, text=text,
                     kept=kept, issue=issue, files=extra[:MAX_FILES])]
     )
-    return {"kind": rules.DUPLICATE_CLOSED, "pr": number, "kept": kept, "files": extra,
-            "text": text}
+    return {"kind": rules.DUPLICATE_CLOSED, "pr": number, "kept": kept, "issue": issue,
+            "files": extra, "text": text, "action": "closed superseded duplicate"}
 
 
 def resolve_duplicates(
@@ -173,7 +142,7 @@ def resolve_duplicates(
     pulls: Sequence[Mapping[str, Any]],
     budget: Any,
 ) -> list[dict[str, Any]]:
-    """Keep one open PR per issue; close the others with their extra files as context."""
+    """Keep one open PR per issue; comment on and close every unheld duplicate."""
     import factory_state_labels as state
 
     if not store.enabled():
@@ -193,18 +162,29 @@ def resolve_duplicates(
         ]
         if len(rows) < 2:
             continue
-        holders = {int(row["number"]): held(row) for row in rows}
-        if any(holders.values()):
-            done.append({"issue": issue, "status": "waiting for release",
-                         "held": {n: why for n, why in holders.items() if why}})
+        kept, why = keeper(rows, issue)
+        holders = {int(row["number"]): held(row) for row in rows if int(row["number"]) != kept}
+        if not any(not reason for reason in holders.values()):
+            done.extend(
+                {"issue": issue, "pr": number, "kept": kept,
+                 "status": "waiting for release", "held": reason}
+                for number, reason in holders.items()
+            )
             continue
         if resolved >= MAX_GROUPS or budget.dry_run or not budget.take():
-            done.append({"issue": issue, "status": "would-resolve", "prs": numbers})
+            done.append({"issue": issue, "status": "would-resolve", "prs": numbers,
+                         "kept": kept})
             continue
         resolved += 1
-        kept, why = keeper(github, rows)
         kept_files = set(files(github, kept))
         for row in rows:
-            if int(row["number"]) != kept:
-                done.append(close_duplicate(github, store, issue, kept, why, row, kept_files))
+            number = int(row["number"])
+            if number == kept:
+                continue
+            holder = holders[number]
+            if holder:
+                done.append({"issue": issue, "pr": number, "kept": kept,
+                             "status": "waiting for release", "held": holder})
+                continue
+            done.append(close_duplicate(github, store, issue, kept, why, row, kept_files))
     return done

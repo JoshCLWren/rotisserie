@@ -20,12 +20,21 @@ from typing import Any
 from factory_adopter import MARKER_PREFIX
 
 MARKER = "factory-duplicate-closed-v1"
+ISSUE_MARKER = "factory-duplicate-issue-v1"
 CONTEXT_RE = re.compile(rf"<!-- {MARKER_PREFIX}-{MARKER}:kept-(?P<kept>\d+):closed-(?P<closed>\d+) -->")
 HEADLINE = "**Factory duplicate:**"
 
 
 def marker(kept: int, closed: int) -> str:
     return f"<!-- {MARKER_PREFIX}-{MARKER}:kept-{kept}:closed-{closed} -->"
+
+
+def issue_marker(issue: int, kept: int, closed: int) -> str:
+    """The dedupe marker for the one closure comment left on the issue."""
+    return (
+        f"<!-- {MARKER_PREFIX}-{ISSUE_MARKER}:issue-{issue}:kept-{kept}:"
+        f"closed-{closed} -->"
+    )
 
 
 def context(records: Sequence[Mapping[str, Any]], pr: int) -> str:

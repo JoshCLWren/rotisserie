@@ -1,9 +1,13 @@
 """Live cooldowns are independent of historical reliability counts."""
 
 from datetime import UTC, datetime
+from typing import cast
 
-from rotisserie.factory_console.github import Obj
-from rotisserie.factory_console.service.live_health import model_health
+import pytest
+
+from rotisserie.factory_console.github import GitHub, Obj
+from rotisserie.factory_console.service.live_health import model_health, read_current
+from rotisserie.factory_console.tracker import Clock
 
 NOW = datetime(2026, 12, 8, 15, tzinfo=UTC)
 LATER = "2026-12-08T16:00:00+00:00"
@@ -15,6 +19,30 @@ def test_missing_or_cleared_live_health() -> None:
     assert model_health({"providers": {}}, "a", "x", NOW) == (
         {"status": "no active cooldown"},
         False,
+    )
+
+
+def test_a_direct_health_read_never_starts_a_workflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rendering a report must not dispatch the label claim workflow."""
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
+
+    class NoReads:
+        def repo_api(self, *_args: object, **_kwargs: object) -> Obj:
+            raise AssertionError("a report started a GitHub read")
+
+        def workflow_run(self, *_args: object, **_kwargs: object) -> str:
+            raise AssertionError("a report started a workflow")
+
+    assert (
+        read_current(
+            cast(GitHub, NoReads()),
+            Clock(now=lambda: NOW, sleep=lambda _: None),
+            via="direct",
+        )
+        is None
     )
 
 

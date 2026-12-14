@@ -11,18 +11,28 @@ from rotisserie.factory_console.service.sync import store_configured
 from rotisserie.factory_console.tracker import Clock
 
 
-def read_current(github: GitHub, clock: Clock) -> Obj | None:
-    """Read through an existing trusted boundary; never use historical health as live."""
+def read_current(github: GitHub, clock: Clock, *, via: str = "direct") -> Obj | None:
+    """Read through an existing trusted boundary; never use historical health as live.
+
+    ``direct`` uses this machine's store connection only. A report must not
+    start a workflow run just to render, so it returns None rather than
+    dispatching one. ``github`` is the caller explicitly asking to start the
+    adopter's label claim workflow and wait for it.
+    """
+    if via not in ("direct", "github"):
+        raise ValueError("via must be direct or github")
     try:
         if store_configured():
             data = backoffs.read_direct(github.repo)
-        else:
+        elif via == "github":
             workflow = obj(github.repo_api(f"actions/workflows/{backoffs.LABEL_WORKFLOW}"))
             if string(workflow, "state") != "active":
                 return None
             data = backoffs.read_via_github(github, clock)
             if obj(cast(Obj, data).get("bridge")).get("conclusion") != "success":
                 return None
+        else:
+            return None
     except RuntimeError, OSError, ValueError:
         return None
     found = cast(Obj, data)

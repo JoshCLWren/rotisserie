@@ -1,0 +1,187 @@
+"""Trimmed bulk scans, one inventory read per pass, and batched detail reads."""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+budget = importlib.import_module("factory_gh_budget")
+discovery = importlib.import_module("factory_discovery")
+
+RESET = 1_800_000_000
+
+
+def load_controller():
+    path = SCRIPTS / "factory-work-controller.py"
+    spec = importlib.util.spec_from_file_location("budget_paths_controller", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def controller():
+    return load_controller()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_process_state():
+    budget.forget_probe()
+    budget.forget_guard()
+    yield
+    budget.forget_probe()
+    budget.forget_guard()
+
+
+@pytest.fixture
+def inventory(tmp_path, monkeypatch):
+    monkeypatch.setenv("FACTORY_DISCOVERY_DIR", str(tmp_path / "run-local"))
+    monkeypatch.delenv("FACTORY_DISCOVERY_TARGET", raising=False)
+    return tmp_path / "run-local"
+
+
+def test_bulk_issue_scan_requests_no_body(controller, inventory, monkeypatch):
+    """The listing pays for labels and timestamps only; the body is not in the argv."""
+    calls: list[list[str]] = []
+    hydrated: list[list[int]] = []
+    rows = [
+        {"number": 11, "title": "eligible", "labels": [{"name": "factory:unowned"}],
+         "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"},
+        {"number": 12, "title": "done", "labels": [{"name": "factory"}, {"name": "ralph-status:done"}],
+         "createdAt": "2026-01-02T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z"},
+        {"number": 13, "title": "blocked", "labels": [{"name": "factory"}, {"name": "factory:blocked"}],
+         "createdAt": "2026-01-03T00:00:00Z", "updatedAt": "2026-01-03T00:00:00Z"},
+        {"number": 14, "title": "owned", "labels": [{"name": "factory:7"}, {"name": "factory:review"}],
+         "createdAt": "2026-01-04T00:00:00Z", "updatedAt": "2026-01-04T00:00:00Z"},
+        {"number": 15, "title": "staged", "labels": [{"name": "factory:unowned"}, {"name": "factory:building"}],
+         "createdAt": "2026-01-05T00:00:00Z", "updatedAt": "2026-01-05T00:00:00Z"},
+        {"number": 16, "title": "in progress", "labels": [{"name": "factory:unowned"}, {"name": "ralph-status:in-progress"}],
+         "createdAt": "2026-01-06T00:00:00Z", "updatedAt": "2026-01-06T00:00:00Z"},
+    ]
+
+    def gh(args):
+        calls.append(list(args))
+        return rows
+
+    monkeypatch.setattr(controller, "gh_json", gh)
+    monkeypatch.setattr(discovery, "hydrate",
+                        lambda repo, kind, found, numbers, run=None: hydrated.append(list(numbers)) or 0)
+
+    controller.list_issues()
+
+    fields = calls[0][calls[0].index("--json") + 1]
+    assert fields == "number,title,labels,createdAt,updatedAt"
+    assert "body" not in fields.split(",")
+    # Every row a controller consumer can read a body for is detailed; terminal rows are not.
+    # `factory:blocked` without an owner is skipped by label rule before any repair
+    # write (and its stored dependency links are kept as unknown), so it is not read.
+    assert hydrated == [[11, 14, 15, 16]]
+
+
+def test_a_manual_only_repair_guard_still_sees_the_body(controller, monkeypatch):
+    """Owned/staged rows keep their manual-only hold, so no repair writes to them."""
+    writes: list[tuple] = []
+    monkeypatch.setattr(controller, "replace_factory_labels",
+                        lambda *args, **kwargs: writes.append(args) or True)
+    held = {"number": 41, "body": "<!-- factory-execution:manual-only -->",
+            "labels": [{"name": "factory:unowned"}, {"name": "factory:building"}]}
+    ordinary = {"number": 42, "body": "Ordinary work.",
+                "labels": [{"name": "factory:unowned"}, {"name": "factory:building"}]}
+
+    repaired = controller.reconcile_contradictory_labels([held, ordinary], [])
+
+    assert repaired == [42]
+    assert [call[0] for call in writes] == [42]
+
+
+def test_split_checks_still_fire_on_the_hydrated_candidate(controller, inventory, monkeypatch):
+    """The size check reads a real body, so an oversized candidate is still asked."""
+    row = {"number": 51, "title": "huge",
+           "labels": [{"name": "factory:unowned"}],
+           "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+
+    def hydrate(repo, kind, rows, numbers, run=None):
+        rows[0]["body"] = "x" * 40_000
+        return 1
+
+    monkeypatch.setattr(controller, "gh_json", lambda args: [row])
+    monkeypatch.setattr(discovery, "hydrate", hydrate)
+
+    issue, = controller.list_issues()
+    reason = controller.factory_issue_intake_guard.split_reason(issue, limit=16_000)
+
+    assert reason is not None and "over the 16,000-character limit" in reason
+
+
+def test_a_blocked_issues_dependency_link_survives_the_body_free_pass(controller, inventory, monkeypatch):
+    """The reviewer's case: a blocked row is not hydrated, and its stored link is kept."""
+    row = {"number": 13, "title": "blocked",
+           "labels": [{"name": "factory"}, {"name": "factory:blocked"},
+                      {"name": "factory:unowned"}, {"name": "ralph-status:pending"}],
+           "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+    hydrated: list[int] = []
+    statements: list[object] = []
+    (factory_deps,) = [controller.factory_deps]
+    monkeypatch.setattr(factory_deps, "read_links", lambda repo: [factory_deps.Link(1, 13, "blocks", "body")])
+    monkeypatch.setattr(factory_deps, "_store", lambda: type(
+        "Store", (), {"batch": lambda self, rows: statements.extend(rows)})())
+    monkeypatch.setattr(controller, "gh_json", lambda args: [row])
+    monkeypatch.setattr(discovery, "hydrate", lambda repo, kind, rows, numbers, run=None: hydrated.extend(numbers) or 0)
+
+    rows = controller.list_issues()
+    reconciled = factory_deps.reconcile("o/r", rows)
+
+    # The repair skips a blocked row by label rule, so its body is never fetched.
+    assert hydrated == [] and "body" not in rows[0]
+    # And the store never treats a body-free row as "declares nothing".
+    assert reconciled["removed"] == 0 and statements == []
+
+
+def test_one_inventory_read_per_pass(controller, inventory, monkeypatch):
+    """A second identical read inside the pass is served from the run-local inventory."""
+    calls: list[list[str]] = []
+
+    def gh(args):
+        calls.append(list(args))
+        return [{"number": 5, "title": "t", "labels": [{"name": "factory:done"}],
+                 "createdAt": "", "updatedAt": ""}]
+
+    monkeypatch.setattr(controller, "gh_json", gh)
+    monkeypatch.setattr(discovery, "hydrate", lambda *args, **kwargs: 0)
+
+    first = controller.list_issues()
+    second = controller.list_issues()
+
+    assert first == second and len(calls) == 1
+
+
+def test_hydrate_batches_bodies_once_and_keeps_them(inventory):
+    """Detail reads are batched and written back, so the next process reuses them."""
+    asked: list[list[str]] = []
+    rows = [{"number": number, "title": "t", "labels": []} for number in (1, 2, 3)]
+    discovery._write_snapshot("o/r", "issue", rows)
+
+    def run(command):
+        asked.append(command)
+        return subprocess.CompletedProcess(
+            command, 0, json.dumps({"data": {"repository": {
+                "i1": {"body": "one"}, "i2": {"body": "two"}, "i3": {"body": None}}}}), "")
+
+    assert discovery.hydrate("o/r", "issue", rows, [1, 2, 3], run=run) == 3
+    assert len(asked) == 1 and "api" in asked[0] and "graphql" in asked[0]
+    assert [row["body"] for row in rows] == ["one", "two", ""]
+    # The answer is in this job's inventory: a later process reads no body again.
+    assert [row["body"] for row in discovery.read_snapshot("o/r", "issue") or []] == ["one", "two", ""]
+    assert discovery.hydrate("o/r", "issue", rows, [1, 2, 3], run=run) == 0
+    assert len(asked) == 1
