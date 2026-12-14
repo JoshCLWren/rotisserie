@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from tests.test_factory_merge_guard import MODULE
 
 
@@ -119,7 +120,9 @@ def _reconcile_fake() -> tuple[object, list[str]]:
             return "a" * 40
         if "/compare/" in joined:
             return '{"status": "ahead"}'
-        if args[:2] in (["api", "graphql"], ["run", "rerun"]):
+        if args[:2] == ["run", "list"]:
+            return "0"  # no manual Deploy Production run already queued
+        if args[:2] in (["api", "graphql"], ["run", "rerun"], ["workflow", "run"]):
             mutations.append(joined)
             return "{}"
         raise AssertionError(args)
@@ -130,9 +133,7 @@ def _reconcile_fake() -> tuple[object, list[str]]:
 def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Path) -> None:
     gh, mutations = _reconcile_fake()
     summary = tmp_path / "summary.md"
-    result = MODULE.reconcile(
-        "owner/repo", "squash", summary_path=str(summary), gh=gh  
-    )
+    result = MODULE.reconcile("owner/repo", "squash", summary_path=str(summary), gh=gh)
     assert [row["pr"] for row in result["armed"]] == [1]
     assert [(row["pr"], row["run_id"]) for row in result["rerun_armed"]] == [(4, 99)]
     assert {row["pr"] for row in result["disarmed"]} == {2, 3, 6}
@@ -141,6 +142,14 @@ def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Pa
     assert any("run rerun 99 --repo owner/repo" in call for call in mutations)
     assert any("enablePullRequestAutoMerge" in call and "PR_1" in call for call in mutations)
     assert any("enablePullRequestAutoMerge" in call and "PR_4" in call for call in mutations)
+    # Arming dispatches Deploy Production once, after the last enable: a
+    # token auto-merge landing fires no push event to trigger it.
+    dispatches = [i for i, call in enumerate(mutations) if call.startswith("workflow run")]
+    enables = [i for i, call in enumerate(mutations) if "enablePullRequestAutoMerge" in call]
+    assert len(dispatches) == 1 and dispatches[0] > enables[-1]
+    assert "deploy-production.yml --repo owner/repo --ref main" in mutations[dispatches[0]]
+    assert "source=factory-merge" in mutations[dispatches[0]]
+    assert "reason=Factory auto-merge armed PR(s): #1, #4" in mutations[dispatches[0]]
     reasons = {row["pr"]: row["reason"] for row in result["disarmed"]}
     assert reasons[2] == "checks failed at this head"
     assert "hold labels present" in reasons[3]
@@ -150,9 +159,54 @@ def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Pa
 
 def test_reconcile_dry_run_reports_the_plan_without_mutating() -> None:
     gh, mutations = _reconcile_fake()
-    result = MODULE.reconcile("owner/repo", "squash", dry_run=True, gh=gh)  
+    result = MODULE.reconcile("owner/repo", "squash", dry_run=True, gh=gh)
     assert [row["pr"] for row in result["armed"]] == [1]
     assert [row["pr"] for row in result["rerun_armed"]] == [4]
     assert mutations == []
 
 
+def test_deploy_dispatch_helper_retries_and_stays_nonfatal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FACTORY_DEPLOY_DISPATCH_RETRY_SLEEP", "0")
+    calls: list[str] = []
+
+    def flaky(args: list[str]) -> str:
+        calls.append(" ".join(args))
+        if args[:2] == ["run", "list"]:
+            return "0"
+        if sum(c.startswith("workflow run") for c in calls) < 3:
+            raise RuntimeError("boom")
+        return ""
+
+    assert MODULE.factory_dispatch_production_deploy("owner/repo", "r", gh=flaky) is True
+    assert sum(c.startswith("workflow run") for c in calls) == 3
+
+    def always_fails(args: list[str]) -> str:
+        if args[:2] == ["run", "list"]:
+            return "0"
+        raise RuntimeError("boom")
+
+    assert MODULE.factory_dispatch_production_deploy("o/r", "r", gh=always_fails) is False
+
+
+def test_deploy_dispatch_helper_skips_when_off_or_manual_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FACTORY_DEPLOY_DISPATCH", "off")
+    seen: list[str] = []
+    assert (
+        MODULE.factory_dispatch_production_deploy(
+            "o/r", "r", gh=lambda args: seen.append("x") or ""
+        )
+        is False
+    )
+    assert seen == []
+    monkeypatch.setenv("FACTORY_DEPLOY_DISPATCH", "on")
+
+    def manual_queued(args: list[str]) -> str:
+        seen.append(" ".join(args))
+        return "1" if args[:2] == ["run", "list"] else ""
+
+    assert MODULE.factory_dispatch_production_deploy("o/r", "r", gh=manual_queued) is False
+    assert seen and all(c.startswith("run list") for c in seen)

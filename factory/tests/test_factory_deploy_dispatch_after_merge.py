@@ -93,6 +93,16 @@ def test_every_bot_merge_path_dispatches_deploy_production() -> None:
     )
 
 
+def test_merge_guard_arm_path_dispatches_deploy_production() -> None:
+    # The merge guard enables auto-merge (a bot merge path): after arming it
+    # must dispatch Deploy Production, since the landing fires no push event.
+    rel = ".github/scripts/factory_merge_guard.py"
+    assert rel in bot_merge_paths()
+    text = _path(rel).read_text(encoding="utf-8")
+    assert "from factory_deploy_dispatch import factory_dispatch_production_deploy" in text
+    assert "factory_dispatch_production_deploy(repo, reason, gh=gh)" in text
+
+
 def test_worker_merges_dispatch_right_after_the_merge() -> None:
     for rel, hits in bot_merge_paths().items():
         if rel in EXEMPT or not rel.endswith(".sh"):
@@ -231,7 +241,10 @@ def test_drains_dispatch_one_deploy_after_the_last_merge(tmp_path: Path) -> None
         # loop only, under the batch CAS step before each merge.
         assert len(probes) == 1 and probes[0] < merges[0], (rel, calls)
         assert len(merges) == 2, (rel, calls)
-        assert "--squash --match-head-commit sha100 --subject Fix Roll behavior (#100) --body Fix Roll behavior" in calls[merges[0]]
+        assert (
+            "--squash --match-head-commit sha100 --subject Fix Roll behavior (#100) --body Fix Roll behavior"
+            in calls[merges[0]]
+        )
         assert len(dispatches) == 1, (rel, calls)
         assert dispatches[0] > merges[-1], (rel, calls)
         assert (
@@ -464,5 +477,3 @@ def test_pending_manual_deploy_filter_matches_only_waiting_manual_runs(tmp_path:
     assert _pending_manual_count(tmp_path / "mixed", waiting_manual + not_waiting) == "4"
     assert _pending_manual_count(tmp_path / "none", not_waiting) == "0"
     assert _pending_manual_count(tmp_path / "empty", []) == "0"
-
-

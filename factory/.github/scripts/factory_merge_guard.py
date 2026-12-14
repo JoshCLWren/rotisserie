@@ -1,18 +1,12 @@
 #!/usr/bin/env python3
 """Reconcile GitHub auto-merge on factory PRs with the factory's own gates.
 
-GitHub auto-merge fires on GitHub's own check state and ignores factory
-labels, so an attached request is only left (or newly) armed for a piece
-that already passes the cheap factory gates: exact-head approval,
-mergeable, no hold labels, no active owner, the head contains current
-main, and checks are pending (auto-merge waits for them) or cancelled
-(the latest run is rerun first, then auto-merge waits). A piece whose
-checks already succeed is not armed here: the drain lands it in the same
-run under its full gates (serialized main claim, stale-base preview,
-declared dependencies), and any attached request is disabled before that
-landing. Held, failed, conflicting, unapproved, owner-held, and
-stale-base pieces are disarmed with a per-piece reason in the summary.
-``HOLD_LABELS`` is the one list of labels that mean "do not land this now".
+GitHub auto-merge ignores factory labels, so a request is armed only for a
+piece passing the cheap gates (approval, mergeable, unheld/unowned, contains
+main, checks pending or cancelled-rerun). Checks-green pieces land via the
+drain instead. Arming dispatches Deploy Production once after the last
+enable (a token merge fires no push event); held/failed/conflicting/
+unapproved/owned/stale-base pieces are disarmed with a reason.
 """
 
 from __future__ import annotations
@@ -24,6 +18,8 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+
+from factory_deploy_dispatch import factory_dispatch_production_deploy
 
 HOLD_LABELS = frozenset(
     {
@@ -76,12 +72,7 @@ def active_owner_labels(labels: Iterable[str]) -> list[str]:
 def auto_merge_disarm_reason(
     labels: Iterable[str], auto_merge: object, head_ref: str = ""
 ) -> str | None:
-    """Why an attached auto-merge request must be disabled on labels alone.
-
-    Label state alone disarms only held or not-ready pieces; a ready,
-    unheld piece is decided by ``auto_merge_arm_decision`` from its checks,
-    approval, and base state.
-    """
+    """Why an attached request must be disabled on labels alone (held/not-ready)."""
     if not auto_merge:
         return None
     names = set(labels)
@@ -112,11 +103,7 @@ def interpret_check_runs(rows: Iterable[tuple[str, str]]) -> str:
 
 
 def latest_cancelled_run_id(rows: Iterable[tuple[int, str, str, str]]) -> int | None:
-    """The newest workflow run's id when that run was cancelled, else ``None``.
-
-    Rows are ``(id, name, status, conclusion)`` newest-first, as the Actions
-    runs API returns them.
-    """
+    """Newest workflow run's id when cancelled, else None (rows newest-first)."""
     runs = list(rows)
     return runs[0][0] if runs and runs[0][3] == "cancelled" else None
 
@@ -131,11 +118,7 @@ def auto_merge_arm_decision(
     checks: str = "unknown",
     base_contains: bool | None = None,
 ) -> dict[str, str]:
-    """Arm, rerun+arm, drain-land, disarm, or leave one factory piece.
-
-    Arming is for pieces the drain cannot land yet only because their
-    checks have not finished: auto-merge then waits for those checks.
-    """
+    """Arm, rerun+arm, drain-land, disarm, or leave one factory piece."""
     del auto_merge
     names = set(labels)
     if not is_factory_pr(names, head_ref):
@@ -203,9 +186,11 @@ def head_contains_main(repo: str, main: str, head: str, gh=_gh) -> bool:
 
 def open_pulls(repo: str, gh=_gh) -> list[dict[str, object]]:
     """Open PRs with the fields the reconcile decision reads, bounded per page."""
-    jq = (".[] | {number, node_id, head_ref: .head.ref, head_sha: .head.sha, "
-          "labels: [.labels[].name], mergeable: (.mergeable // \"UNKNOWN\"), "
-          "auto_merge: (.auto_merge != null)}")
+    jq = (
+        ".[] | {number, node_id, head_ref: .head.ref, head_sha: .head.sha, "
+        'labels: [.labels[].name], mergeable: (.mergeable // "UNKNOWN"), '
+        "auto_merge: (.auto_merge != null)}"
+    )
     out = gh(["api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100", "--jq", jq])
     rows: list[dict[str, object]] = []
     for line in out.splitlines():
@@ -275,7 +260,7 @@ def _marker_approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
     collaborator, never an untrusted App), on the body's first line.
     """
     args = ["api", "--paginate", f"repos/{repo}/issues/{pr}/comments?per_page=100", "--jq"]
-    jq = '.[] | {login: .user.login, assoc: .author_association, '
+    jq = ".[] | {login: .user.login, assoc: .author_association, "
     jq += 'app: (.performed_via_github_app.slug // ""), body: .body}'
     for line in gh([*args, jq]).splitlines():
         if not line.strip():
@@ -294,8 +279,9 @@ def _marker_approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
 
 def _exact_head_approved(repo: str, pr: int, head: str, gh=_gh) -> bool:
     """GitHub approval at this head, or the factory's own approval marker."""
-    return (_approved_at_head(repo, pr, head, gh=gh)
-            or _marker_approved_at_head(repo, pr, head, gh=gh))
+    return _approved_at_head(repo, pr, head, gh=gh) or _marker_approved_at_head(
+        repo, pr, head, gh=gh
+    )
 
 
 def _check_run_rows(repo: str, head: str, gh=_gh) -> list[tuple[str, str]]:
@@ -328,8 +314,13 @@ def _mergeable_state(repo: str, pr: int, gh=_gh) -> str:  # GraphQL computes mer
 
 def _summary_lines(result: dict[str, object]) -> list[str]:
     lines = ["", "## Factory auto-merge reconcile", ""]
-    headings = (("armed", "Armed"), ("rerun_armed", "Rerun + armed"),
-                ("drain_land", "Drain will land"), ("disarmed", "Disarmed"), ("skipped", "Skipped"))
+    headings = (
+        ("armed", "Armed"),
+        ("rerun_armed", "Rerun + armed"),
+        ("drain_land", "Drain will land"),
+        ("disarmed", "Disarmed"),
+        ("skipped", "Skipped"),
+    )
     for key, title in headings:
         for row in result.get(key) or []:  # type: ignore[union-attr]
             if isinstance(row, dict):
@@ -357,6 +348,7 @@ def reconcile(
     drain_land: list[dict[str, object]] = []
     skipped: list[dict[str, object]] = []
     errors: list[dict[str, object]] = []
+    armed_now: list[int] = []
     main_sha: str | None = None
     for row in open_pulls(repo, gh=gh):
         labels = row.get("labels")
@@ -386,8 +378,13 @@ def reconcile(
                         main_sha = gh(["api", f"repos/{repo}/commits/main", "--jq", ".sha"]).strip()
                     base_contains = head_contains_main(repo, main_sha, head, gh=gh)
                 decision = auto_merge_arm_decision(
-                    names, attached, head_ref, mergeable=mergeable,
-                    approved_at_head=approved, checks=checks, base_contains=base_contains,
+                    names,
+                    attached,
+                    head_ref,
+                    mergeable=mergeable,
+                    approved_at_head=approved,
+                    checks=checks,
+                    base_contains=base_contains,
                 )
         except (RuntimeError, ValueError) as exc:
             errors.append({"pr": number, "error": str(exc)})
@@ -416,9 +413,13 @@ def reconcile(
                     if not node_id:
                         raise RuntimeError("pull request has no node id")
                     _enable_auto_merge(node_id, merge_method, gh=gh)
+                    armed_now.append(number)
                 (rerun_armed if action == "rerun_and_arm" else armed).append(entry)
             except RuntimeError as exc:
                 errors.append({"pr": number, "error": str(exc)})
+    if armed_now and not dry_run:
+        reason = f"Factory auto-merge armed PR(s): {', '.join(f'#{n}' for n in armed_now)}"
+        factory_dispatch_production_deploy(repo, reason, gh=gh)
     result: dict[str, object] = {
         "armed": armed,
         "rerun_armed": rerun_armed,

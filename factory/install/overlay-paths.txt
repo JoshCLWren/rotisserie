@@ -88,6 +88,7 @@
 .github/scripts/factory_main_health.py
 .github/scripts/factory_memory.py
 .github/scripts/factory_merge_batch.py
+.github/scripts/factory_deploy_dispatch.py
 .github/scripts/factory_merge_guard.py
 .github/scripts/factory_merge_probe.py
 .github/scripts/factory_migration_families.py
