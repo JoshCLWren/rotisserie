@@ -315,5 +315,82 @@ def test_line_gate_superseded_rejects_incomplete_thread_connection(
 def test_line_gate_superseded_accepts_a_complete_thread_connection() -> None:
     complete = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
     assert _line_gate_superseded(complete) == []
-    with_a_node = {"nodes": [{}], "pageInfo": {"hasNextPage": False}}
+    # A thread node carries its nested comments(first:1) connection; a
+    # multi-comment thread (hasNextPage true with a cursor) still proves the
+    # first comment the superseded decision reads.
+    node = {
+        "id": "T1",
+        "comments": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+    }
+    with_a_node = {"nodes": [node], "pageInfo": {"hasNextPage": False}}
     assert _line_gate_superseded(with_a_node) == []
+    multi = {
+        "id": "T1",
+        "comments": {
+            "nodes": [{"body": "x"}],
+            "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
+        },
+    }
+    assert (
+        _line_gate_superseded({"nodes": [multi], "pageInfo": {"hasNextPage": False}}) == []
+    )
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        "MISSING",
+        None,
+        {},
+        {"pageInfo": {"hasNextPage": False}},  # missing nodes
+        {"nodes": None, "pageInfo": {"hasNextPage": False}},
+        {"nodes": [42], "pageInfo": {"hasNextPage": False}},  # non-object row
+        {"nodes": []},  # missing pageInfo
+        {"nodes": [], "pageInfo": {"hasNextPage": "no"}},
+        {"nodes": [], "pageInfo": {"hasNextPage": True}},  # true without cursor
+        {"nodes": [{}] * 101, "pageInfo": {"hasNextPage": False}},  # past the cap
+    ],
+)
+def test_line_gate_superseded_rejects_unproven_nested_comments(comments: object) -> None:
+    """Round-8: the nested comments connection is proven, not defaulted."""
+    node: dict[str, object] = {"id": "T1"}
+    if comments != "MISSING":
+        node["comments"] = comments
+    connection = {"nodes": [node], "pageInfo": {"hasNextPage": False}}
+    with pytest.raises(RuntimeError):
+        _line_gate_superseded(connection)
+
+
+def test_interpret_rejects_over_cap_and_unproven_thread_rows() -> None:
+    """Round-8: caps and boolean isResolved apply at every nesting level."""
+    controller = load_controller()
+    old_thread = _unresolved_thread(_comments({"hasNextPage": False}))
+    over_cap = old_thread * 101
+    assert (
+        controller.interpret_review_threads(over_cap, head=HEAD, has_next_page=False)[
+            "decision"
+        ]
+        == "retry"
+    )
+    wide_comments = {"nodes": [{"commit": {"oid": OLD_HEAD}}] * 101, "pageInfo": {"hasNextPage": False}}
+    assert (
+        controller.interpret_review_threads(
+            _unresolved_thread(wide_comments), head=HEAD, has_next_page=False
+        )["decision"]
+        == "retry"
+    )
+    for resolved in ("false", 1, None):
+        node = {"isResolved": resolved, "comments": _comments({"hasNextPage": False})}
+        assert (
+            controller.interpret_review_threads([node], head=HEAD, has_next_page=False)[
+                "decision"
+            ]
+            == "retry"
+        )
+    missing_resolved = {"comments": _comments({"hasNextPage": False})}
+    assert (
+        controller.interpret_review_threads(
+            [missing_resolved], head=HEAD, has_next_page=False
+        )["decision"]
+        == "retry"
+    )
