@@ -23,10 +23,26 @@ DAILY_CAP_GUARD = (
     " AND event_type = 'worker_assigned' AND source = :source"
     " AND created_at >= unixepoch('now', 'start of day')) < :cap)"
 )
+def concurrency_default(source: str) -> int:
+    """Checked-in per-source concurrency used when no operator budget row exists.
+
+    ``claim_statements`` binds this as ``:concurrency_default`` so the atomic
+    guard enforces the checked-in default (Meta: 8) in the same CAS as an
+    operator ``factory_provider_budget.concurrency_limit`` row, which still
+    overrides it in either direction via the coalesce below.
+    """
+    try:
+        from factory_source_budget import SOURCE_CONCURRENCY_DEFAULTS
+
+        return int(SOURCE_CONCURRENCY_DEFAULTS.get(source, 1_000_000_000))
+    except Exception:  # noqa: BLE001 - staged copies may carry only this module
+        return 1_000_000_000
+
+
 BUDGET_GUARD = (
     "(SELECT count(*) FROM factory_provider_reservation WHERE repo = :repo"
     " AND source = :source AND expires_at > unixepoch()) < coalesce((SELECT concurrency_limit"
-    " FROM factory_provider_budget WHERE repo = :repo AND source = :source), 1000000000)"
+    " FROM factory_provider_budget WHERE repo = :repo AND source = :source), :concurrency_default)"
     " AND (SELECT count(*) FROM factory_state_events WHERE repo = :repo"
     " AND event_type = 'worker_assigned' AND source = :source"
     " AND created_at >= unixepoch('now', 'start of day')) < coalesce((SELECT daily_limit"
@@ -97,6 +113,7 @@ def claim_statements(
             **slot_params,
             "cap": cap,
             "entry_cap": entry_cap,
+            "concurrency_default": concurrency_default(source),
             "source": source,
             "wip_seen": external_wip_seen,
             **urgent_params,

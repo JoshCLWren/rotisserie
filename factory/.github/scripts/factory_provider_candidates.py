@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from factory_provider_registry import PROVIDERS
+from factory_provider_registry import META_MODEL, PROVIDERS
 
 
 
@@ -170,7 +170,7 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     if provider == "meta":
         # The Meta lane is pinned to exactly one model by owner rule;
         # catalog siblings are never auto-discovered into the roster.
-        return model == "muse-ember-1.1"
+        return model == META_MODEL
     return True
 
 

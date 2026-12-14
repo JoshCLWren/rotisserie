@@ -203,7 +203,9 @@ def select_next_fleet(
     An exhausted account quota (factory_quota_reset scope "account") excludes
     every model at that source for the rest of the run.
     The eligible_sources set is the trusted controller's admission projection,
-    not a model roster.
+    not a model roster. The Meta pin narrows it first: a Meta-assigned worker
+    may only ever select Meta, and no other assigned source may select Meta
+    (an explicitly pinned Meta request arrives with original_source Meta).
     """
     from factory_billing_pool import credit_pool_members
 
@@ -215,7 +217,16 @@ def select_next_fleet(
     attempted = set(attempted).union(*(
         pool_excluded(source, catalog) for source, catalog in catalogs.items()
     ))
-    sources = sorted(eligible_sources & set(catalogs) - blocked_providers - exhausted_accounts)
+    from factory_provider_registry import META_SOURCE, restrict_failover_sources
+
+    eligible_sources = restrict_failover_sources(original_source, eligible_sources)
+    # Defense in depth: a catalog snapshot must never smuggle Meta across the
+    # pin even if a caller handed us an unfiltered eligible set above.
+    catalog_sources = restrict_failover_sources(original_source, set(catalogs))
+    sources = sorted(
+        eligible_sources & catalog_sources - blocked_providers - exhausted_accounts
+        - ({META_SOURCE} if original_source != META_SOURCE else set())
+    )
     if original_source in sources:
         sources.remove(original_source)
         sources.insert(0, original_source)

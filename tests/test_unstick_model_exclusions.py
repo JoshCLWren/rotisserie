@@ -17,9 +17,11 @@ from test_factory_console import (  # type: ignore[import-not-found]
     FULL_BACKLOG,
     HEALTHY,
     REPO,
+    START,
     TTY,
     FakeClock,
     FakeGitHub,
+    GitHub,
     fake,
     invoke,
     live_catalog,
@@ -29,6 +31,7 @@ from test_factory_console import (  # type: ignore[import-not-found]
 
 from rotisserie import cli
 from rotisserie.factory_console import commands
+from rotisserie.factory_console.service import model_choice
 from rotisserie.factory_console.service.unstick import Assignment, Task, _assign
 
 __all__ = ["fake", "live_catalog"]
@@ -224,3 +227,17 @@ def test_a_review_skips_the_model_whose_empty_verdict_the_factory_cleared(
     _, found, _ = plan(fake)
     models = {item["task"]["target"]: item["model"] for item in found["assignments"]}
     assert models["pr:301"] == NEXT
+
+
+def test_unstick_never_auto_picks_meta_unless_named(fake: FakeGitHub) -> None:
+    """Owner pin: automatic choice offers Meta only when Meta is named."""
+    fake.routes["secret-list"] = [{"name": "META_API_KEY"}, {"name": "NVIDIA_API_KEY"}]
+    fake.routes["contents/factory-stats.json"] = stats_snapshot(
+        ("meta", "muse-ember-1.1", 10, 9, HEALTHY),
+        ("nvidia", "llama-org/llama-9", 10, 8, HEALTHY),
+    )
+    github = GitHub(REPO)
+    _, ranked, *_ = model_choice.choose_models(github, {}, START, None, None)
+    assert [provider for provider, _, _ in ranked] == ["nvidia"]
+    _, named, *_ = model_choice.choose_models(github, {}, START, "meta", None)
+    assert [(provider, model) for provider, model, _ in named] == [("meta", "meta/muse-ember-1.1")]

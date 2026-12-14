@@ -31,7 +31,7 @@ from factory_turso_model_reservations import (
     SOURCE_WIDE,
     active,
     for_claim,
-    model_concurrency,
+    pair_capacity,
     reserve,
 )
 from factory_work_policy import FIXED_LEASE_TTL_SECONDS
@@ -113,6 +113,16 @@ def reserve_pairs(
             raise RuntimeError("exact redline pair has no remaining reservation capacity")
         return [pair]
     if existing:
+        # A retried preparation must not resurrect a cross-pin pair reserved
+        # before the Meta pin (or by a stale fleet file): Meta assignments
+        # keep only Meta rows, others drop Meta rows unless Meta was pinned.
+        from factory_provider_registry import META_SOURCE
+
+        if source == META_SOURCE:
+            existing = [row for row in existing if row["source"] == META_SOURCE]
+        elif requested_provider != META_SOURCE:
+            existing = [row for row in existing if row["source"] != META_SOURCE]
+    if existing:
         return [
             {
                 "mode": "source" if row["model"] == SOURCE_WIDE else "exact",
@@ -125,6 +135,10 @@ def reserve_pairs(
         ]
     if requested_model != "auto":
         pair = (requested_provider if requested_provider != "auto" else source, requested_model)
+        from factory_provider_registry import META_MODEL, META_SOURCE
+
+        if pair[0] == META_SOURCE and pair[1] != META_MODEL:
+            raise RuntimeError(f"Meta lane is pinned to {META_MODEL}")
         if not reserve(repo, worker, claim_id, pair[0], pair[1], ttl):
             raise RuntimeError(f"requested pair {pair[0]}/{pair[1]} is already reserved")
         return [{"mode": "exact", "source": pair[0], "model": pair[1], "runtime_model": ""}]
@@ -136,6 +150,15 @@ def reserve_pairs(
         eligible = [requested_provider] if requested_provider in eligible else []
         if not eligible:
             raise RuntimeError(f"pinned provider {requested_provider} is not admitted")
+    # Owner pin: Meta assignments never pre-reserve another provider's pair,
+    # and Meta is never pre-reserved for another provider's assignment. An
+    # explicitly pinned provider was folded into `source` above, so a Meta
+    # pin arrives here as assigned Meta and stays admissible.
+    from factory_provider_registry import META_SOURCE, restrict_failover_sources
+
+    eligible = sorted(restrict_failover_sources(source, eligible))
+    if source == META_SOURCE:
+        count = 1
     if not eligible:
         raise RuntimeError("trusted fleet admission is empty")
     cache = catalog_cache or Path("/tmp/factory-fleet-catalogs.json")
@@ -151,7 +174,11 @@ def reserve_pairs(
         for row in active_rows
         if row["model"] != SOURCE_WIDE and row["claim_id"] != claim_id
     )
-    full = {pair for pair, size in occupied.items() if size >= model_concurrency()}
+    full = {
+        pair
+        for pair, size in occupied.items()
+        if size >= pair_capacity(repo, pair[0], pair[1])
+    }
     # Prefer unused models before sharing spare capacity on an occupied pair.
     sharing = False
     attempted: set[tuple[str, str]] = set()
