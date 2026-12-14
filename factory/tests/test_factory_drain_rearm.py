@@ -66,6 +66,70 @@ def test_exact_head_approval_accepts_a_trusted_marker_and_refuses_an_untrusted_o
     assert MODULE._exact_head_approved("owner/repo", 7, head, gh=stranger) is False
 
 
+def _semantic_fake(
+    bodies: list[str],
+    *,
+    producer: str = "muse-ember-1.1-free",
+    login: str = "owner",
+    assoc: str = "OWNER",
+    reviews_head: str | None = None,
+) -> object:
+    def gh(args: list[str]) -> str:
+        joined = " ".join(args)
+        if "/reviews" in joined:
+            return reviews_head or ""
+        if "/issues/" in joined and "/comments" in joined:
+            return "\n".join(
+                json.dumps({"login": login, "assoc": assoc, "app": "", "body": body})
+                for body in bodies
+            )
+        if "/commits/" in joined:
+            return json.dumps({"message": f"piece\n\nModel: {producer}"})
+        raise AssertionError(args)
+
+    return gh
+
+
+def _semantic_body(
+    shown: str, *, model: str = "gpt-6-luna (codex-cli)", verdict: str = "approve"
+) -> str:
+    model_line = f"Model: {model}\n" if model else ""
+    return f"Re-check lane at head `{shown}`.\n\nChecks pass.\n\n{model_line}Verdict: {verdict}"
+
+
+def test_semantic_approval_is_recognized_at_the_current_head() -> None:
+    head = "a" * 40
+    valid = _semantic_fake([_semantic_body(head)])
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=valid) is True
+    short = _semantic_fake([_semantic_body(head[:12])])
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=short) is True
+    stale = _semantic_fake([_semantic_body("b" * 40)])
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=stale) is False
+    no_model = _semantic_fake([_semantic_body(head, model="")])
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=no_model) is False
+
+
+def test_semantic_approval_needs_a_distinct_model_and_no_later_repair() -> None:
+    head = "a" * 40
+    self_model = _semantic_fake(
+        [_semantic_body(head, model="opencode-go/subq-savant-1.4-free")],
+        producer="subq-savant-1.4-free",
+    )
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=self_model) is False
+    repaired = _semantic_fake([_semantic_body(head), _semantic_body(head, verdict="repair")])
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=repaired) is False
+    reapproved = _semantic_fake([_semantic_body(head, verdict="repair"), _semantic_body(head)])
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=reapproved) is True
+    stranger = _semantic_fake([_semantic_body(head)], login="random-user", assoc="NONE")
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=stranger) is False
+
+
+def test_github_approved_review_still_counts_without_comments() -> None:
+    head = "a" * 40
+    fake = _semantic_fake([], reviews_head=head)
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=fake) is True
+
+
 def _reconcile_fake() -> tuple[object, list[str]]:
     """Fake ``gh`` for reconcile: pending=1, failed=2, blocked=3, cancelled=4,
     success=5, numerically owned=6."""
