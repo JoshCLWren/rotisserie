@@ -1175,12 +1175,15 @@ exempts the PR, as for the park itself. Reopening the closed PR undoes the
 closure: the closure record names the head it judged, so a closure the store
 already holds at the current head leaves the PR open for review instead of
 closing it again. The factory does not close one head twice, whatever park
-counter the next sweep would use. An approval recorded at the current head
-also supersedes the park.
+counter the next sweep would use. Any review recorded at the current head after
+the park also supersedes it: an approval, a repair or reject verdict, or a
+substantive review. The park judged one exact head, and once the head moves a
+run that names no head is not evidence about the new head, so a push starts its
+own count instead of inheriting the failures of the head it replaced.
 
-A run that names a head other than the one the PR currently has is not
-evidence about this head, so a push starts its own count instead of inheriting
-the failures of the head it replaced.
+Every terminal worker run records the head it observed, so a run that names a
+head other than the one the PR currently has is not evidence about this head.
+A run with no head at all counts only while no park holds a different head.
 
 A run that delivered work (pushed repairs or opened its PR) counts as progress
 even when its agent then hit the deadline. Runs that failed for a provider or

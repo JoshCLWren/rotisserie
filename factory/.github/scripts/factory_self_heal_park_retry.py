@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import factory_item_loop as loop
@@ -234,11 +234,14 @@ def close(
     reason: str = "",
     *,
     force_split: bool = False,
+    since: datetime | None = None,
 ) -> dict[str, Any]:
     """Comment, hand the issue back and close; the store event comes last.
 
     Each step before the close is safe to repeat, so a failed pass is finished by
-    the next one. A head already approved no longer needs the park's verdict.
+    the next one. A head already approved no longer needs the park's verdict, and
+    neither does a head a reviewer engaged with after the park: any verdict, or a
+    substantive review, makes the park's "nothing changed" premise false.
     """
     pr, head = _number(pull), _head(pull)
     comments = github.comments(pr)
@@ -248,6 +251,10 @@ def close(
         policy.controller_comment_bodies(comments), pr=pr, head=head
     ):
         return {"pr": pr, "status": "approved at the current head"}
+    if since is not None and policy.review_engagement(
+        comments, pr=pr, head=head, since=since
+    ):
+        return {"pr": pr, "status": "reviewed at the current head"}
     text = closing_text(pull, found["texts"].get(pr, ""), last_review(comments), reason)
     ref = f"closed-{park}"
     posted = any(
@@ -461,5 +468,15 @@ def resolve_long_parks(
             done.append(salvage(github, store, pull, park, disposition["reason"]))
             continue
         prefix = "superseded: " if disposition["kind"] == "superseded" else "a failed attempt: "
-        done.append(close(github, store, pull, found, park, prefix + disposition["reason"]))
+        done.append(
+            close(
+                github,
+                store,
+                pull,
+                found,
+                park,
+                prefix + disposition["reason"],
+                since=datetime.fromtimestamp(park, UTC),
+            )
+        )
     return done

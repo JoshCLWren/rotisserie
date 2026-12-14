@@ -68,27 +68,55 @@ class Hub:
         return []
 
 
-def failed_reviews(repo: str, count: int, *, head: str = HEAD) -> None:
-    """Worker review runs that changed nothing, recorded at one exact head."""
+def failed_reviews(repo: str, count: int, *, head: str | None = HEAD) -> None:
+    """Worker review runs that changed nothing, recorded at one exact head.
+
+    ``head=None`` is the real shape of an ordinary run: it names no head, which
+    is why a push used to inherit the failures of the head it replaced.
+    """
     worker = support.uncapped_workers(1)[0]
-    events.record_events(
-        repo,
+    rows = []
+    for n in range(count):
+        row = {
+            "event_type": "worker_failed",
+            "event_id": f"runtime:{700 + n}",
+            "worker": worker,
+            "run_id": str(700 + n),
+            "source": "nvidia",
+            "model": "moonshotai/kimi-k3.1-pro",
+            "outcome_class": "work_failure",
+            "selected_kind": "pr",
+            "selected_number": str(PR),
+            "action_kind": "review",
+        }
+        if head is not None:
+            row["review_head"] = head
+        rows.append(row)
+    events.record_events(repo, rows)
+
+
+def parked(db: Any, repo: str, *, head: str = HEAD) -> None:
+    """A park recorded an hour ago, so later runs are strictly newer than it."""
+    heal.LedgerStore(repo).record(
         [
-            {
-                "event_type": "worker_failed",
-                "event_id": f"runtime:{700 + n}",
-                "worker": worker,
-                "run_id": str(700 + n),
-                "source": "nvidia",
-                "model": "moonshotai/kimi-k3.1-pro",
-                "outcome_class": "work_failure",
-                "selected_kind": "pr",
-                "selected_number": str(PR),
-                "action_kind": "review",
-                "review_head": head,
-            }
-            for n in range(count)
-        ],
+            heal.event(
+                kind=rules.LOOP_PARKED,
+                pr=PR,
+                head=head,
+                ref="review-x",
+                text="4 of 4 worker runs changed nothing.",
+                stage="factory:review",
+            )
+        ]
+    )
+    db.batch(
+        [
+            (
+                "UPDATE factory_state_events SET created_at = created_at - 3600"
+                " WHERE repo = :repo AND detail ->> 'kind' = :kind",
+                {"repo": repo, "kind": rules.LOOP_PARKED},
+            )
+        ]
     )
 
 
@@ -130,3 +158,37 @@ def test_a_moved_head_is_not_closed_on_the_old_heads_evidence(env, monkeypatch) 
     hub = Hub(repo)
     found = loops.park_loops(hub, heal.LedgerStore(repo), [pull()], heal_budget())
     assert found == [] and hub.writes == []
+
+
+def test_a_moved_head_with_no_runs_on_it_is_not_closed(env, monkeypatch) -> None:
+    """Ordinary runs name no head, so the park, not the run, must carry the head.
+
+    The incident's PR was closed on four failures made at the old head after a
+    push, with zero runs at the new one. The park judged head A; head B inherits
+    none of it.
+    """
+    db, repo = env
+    requeues(monkeypatch)
+    parked(db, repo)
+    failed_reviews(repo, loop.RUNS, head=None)
+    hub = Hub(repo)
+    moved = {**pull(), "head": {"sha": "b" * 40}}
+    found = loops.park_loops(hub, heal.LedgerStore(repo), [moved], heal_budget())
+    assert found == [] and hub.writes == []
+
+
+def test_an_unchanged_head_with_headless_failures_still_parks(env, monkeypatch) -> None:
+    """The moved-head rule must not disable a real loop at the head it observed."""
+    _, repo = env
+    monkeypatch.setattr(
+        loops.disposition,
+        "choose",
+        lambda _evidences: {
+            PR: loops.disposition.Disposition(loops.disposition.PRESERVE, 0.5, "evidence")
+        },
+    )
+    failed_reviews(repo, loop.RUNS, head=None)
+    hub = Hub(repo)
+    found = loops.park_loops(hub, heal.LedgerStore(repo), [pull()], heal_budget())
+    assert found[0]["kind"] == rules.LOOP_PARKED
+    assert hub.writes[0][0] == f"issues/{PR}/comments"

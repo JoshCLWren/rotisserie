@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -87,7 +88,14 @@ class Hub:
             pr=PR, head=HEAD, reviewer="8", producer="7", verdict="repair"
         )
         verdict = f"{first}\nThe change misses the null case."
-        return [{"body": verdict, "user": {"login": policy.TRUSTED_COMMENT_LOGIN}}]
+        old = (datetime.now(UTC) - timedelta(hours=10)).isoformat()
+        return [
+            {
+                "body": verdict,
+                "user": {"login": policy.TRUSTED_COMMENT_LOGIN},
+                "created_at": old,
+            }
+        ]
 
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
         raise AssertionError(query)
@@ -237,6 +245,32 @@ def test_an_approved_head_is_not_closed_as_a_failed_attempt(env) -> None:
     hub, found = sweep(repo, Approved(repo))
     assert found == [{"pr": PR, "status": "approved at the current head"}]
     assert f"pulls/{PR}" not in hub.paths()
+
+
+def test_a_repair_review_after_the_park_is_not_closed_as_a_failed_attempt(env) -> None:
+    """Any verdict after the park is engagement, not 'nothing changed'."""
+    db, repo = env
+    park(db, repo, 3)
+
+    class Repaired(Hub):
+        def comments(self, number: int) -> list[dict[str, Any]]:
+            rows = super().comments(number)
+            if number != PR:
+                return rows
+            fresh = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+            return [{**row, "created_at": fresh} for row in rows]
+
+    hub, found = sweep(repo, Repaired(repo))
+    assert found == [{"pr": PR, "status": "reviewed at the current head"}]
+    assert f"pulls/{PR}" not in hub.paths()
+
+
+def test_a_review_before_the_park_does_not_block_the_closure(env) -> None:
+    db, repo = env
+    park(db, repo, 3)
+    hub, found = sweep(repo)
+    assert found[0]["kind"] == rules.PARK_CLOSED
+    assert f"pulls/{PR}" in hub.paths()
 
 
 def test_the_second_failed_attempt_labels_the_issue_for_a_split(env) -> None:

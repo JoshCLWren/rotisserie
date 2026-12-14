@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
 from factory_adopter import MARKER_PREFIX
 # The trailer reader/validator lives in factory_model_trailer (importable
@@ -372,6 +373,60 @@ def current_head_approvers(
         if marker["verdict"] == "approve":
             reviewers.add(marker["reviewer"])
     return reviewers
+
+
+def _at_or_after(comment: Mapping[str, Any], since: datetime | None) -> bool:
+    """Whether a comment is known to be at or after ``since``; unknown is not."""
+    if since is None:
+        return True
+    raw = str(comment.get("created_at") or comment.get("submitted_at") or "")
+    if not raw:
+        return False
+    try:
+        at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return at.replace(tzinfo=at.tzinfo or UTC) >= since
+
+
+def review_engagement(
+    comments: Iterable[Mapping[str, Any]],
+    *,
+    pr: int,
+    head: str,
+    since: datetime | None = None,
+) -> list[str]:
+    """Trusted review activity at one exact head, at or after ``since``.
+
+    Any verdict counts, not only an approval: a repair, reject or
+    changes-requested verdict says a reviewer judged this head, so a park's
+    "nothing changed" premise is false. A substantive prose review from a
+    permitted reviewer counts the same way. This only ever blocks a closure, so
+    a trusted association is accepted here, not just the controller bot.
+    """
+    found: list[str] = []
+    for comment in comments:
+        if not isinstance(comment, Mapping) or not _at_or_after(comment, since):
+            continue
+        if performed_via_untrusted_app(comment):
+            continue
+        user = comment.get("user")
+        if not isinstance(user, Mapping):
+            continue
+        login = str(user.get("login") or "")
+        association = str(comment.get("author_association") or "")
+        if login != TRUSTED_COMMENT_LOGIN and association not in TRUSTED_COMMENT_ASSOCIATIONS:
+            continue
+        body = str(comment.get("body") or "")
+        first = body.splitlines()[0] if body else ""
+        marker = parse_review_marker(first)
+        if marker:
+            if int(marker["pr"]) == pr and marker["head"] == head:
+                found.append(f"{marker['verdict']} by {marker['reviewer']}")
+            continue
+        if has_actionable_review_findings(body):
+            found.append(f"review by {login or association}")
+    return found
 
 
 def head_has_authorized_approval(

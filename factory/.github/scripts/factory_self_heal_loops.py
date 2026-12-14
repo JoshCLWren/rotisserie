@@ -82,6 +82,17 @@ def park_loops(
     threshold, window = loop.limits()
     runs, parks = store.loop_evidence(loop.evidence_seconds(window))
     by_target = {f"pr:{_number(row)}": row for row in pulls if _number(row)}
+    # A park is evidence for the exact head it judged. Once the head moved, a
+    # run that names no head may have run on either side of the push, so it is
+    # not evidence about the new head: four failures at the old head must not
+    # close a head that never ran (comic-pile #6726).
+    for target, park in parks.items():
+        row = by_target.get(target)
+        head = _head(row) if row is not None else ""
+        held = parked_heads(park)
+        # An empty held set is a released park: it no longer judges a head.
+        if head and held and head not in held:
+            runs[target] = [run for run in runs.get(target, []) if run.head]
     found = loop.find(
         runs,
         now=now or datetime.now(UTC),
@@ -207,6 +218,7 @@ def park_loops(
                         stamp,
                         prefix + item.text(),
                         force_split=decision.choice == disposition.SPLIT,
+                        since=park["at"] if park else None,
                     )
                 )
                 continue
