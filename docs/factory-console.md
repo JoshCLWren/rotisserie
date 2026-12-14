@@ -196,6 +196,7 @@ baste doctor      # is the factory itself healthy
 baste doctor --preflight  # is this console trustworthy before an agent's first read
 baste limits      # GitHub API requests remaining and reset times
 baste conflicts pr:N  # which of its files main also changed, and where
+baste refresh     # merge main into approved branches; dry run by default
 ```
 
 The repository is taken from `--repo owner/name`, `FACTORY_REPO`, the nearest
@@ -951,6 +952,40 @@ sweep's conflict sync.
   a queued PR, one label removal) when it's written. The scheduler tick is one
   paginated list call plus about 3 calls per PR it syncs. A tick with nothing
   queued costs one list call.
+
+### Refreshing approved branches locally
+
+`baste sync` asks GitHub to merge the default branch into a PR. When that merge
+conflicts, GitHub refuses and the PR waits for a merge-conflict lane. The usual
+cause is a shared registration file or the generated API snapshot
+(`frontend/src/generated/openapi.json`), which must be regenerated from the
+merged Rust source, never hand-merged.
+
+`baste refresh` does that merge locally, in a throwaway shared clone, and is a
+dry run unless `--execute` is given:
+
+```bash
+baste refresh --snapshot-path frontend/src/generated/openapi.json
+baste refresh --execute --snapshot-path frontend/src/generated/openapi.json
+```
+
+It considers open pull requests with a GitHub `APPROVED` review at the current
+head (the `factory:ready` label alone does not count: it is not tied to a head
+SHA and can predate it) and behind main, and
+skips drafts, forks, PRs with a numeric owner label, a `factory:local` claim, or
+a blocked/parked label. Each candidate gets a trial merge (bounded, in the
+clone) and one verdict: `REFRESHABLE-CLEAN` (merges with no conflict),
+`CONFLICT-SNAPSHOT-ONLY` (every conflicted path is a `--snapshot-path`),
+`CONFLICT-OTHER` (a person resolves it), or `SKIP-<reason>`.
+
+`--execute` pushes only the safe ones, without force: a clean merge is
+committed and pushed to the PR's own branch; a snapshot-only conflict is
+resolved by running `--regenerate-command` and then `--check-command` in the
+clone and committing only the regenerated snapshot. If the branch moved, the
+push is refused and reported. Labels and claims are never touched. A refreshed
+head is a new head, so its exact-head approval has to be renewed (a pure sync
+merge keeps its approval under the review policy; a merge that edited files,
+such as a regenerated snapshot, does not).
 
 `baste leases [pr:N ...]` shows who holds what: every worker and
 target lease row from the factory store (active or expired, with its claim and holder) where
