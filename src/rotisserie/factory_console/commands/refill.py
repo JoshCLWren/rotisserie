@@ -141,7 +141,10 @@ def cmd_refill(context: Context, arguments: argparse.Namespace) -> Outcome:
     )
     groups = refill.queue_groups(pulls, fresh_local=fresh)
     ready = groups["ready-to-merge"]
-    breakage = sum(1 for row in ready if "main-breakage" in row.labels)
+    # A main-breakage fix is usually still needs-review (or locally claimed),
+    # not ready-to-merge: count every open main-breakage pull, or a red main
+    # would report that no fix is waiting while the fix sits in the queue.
+    breakage = sum(1 for row in pulls if "main-breakage" in row.labels)
     suggestions = refill.dispatch(groups, limit=target)
     main = _main(context, degraded=degraded, ready=len(ready), main_breakage=breakage)
     hot = refill.hot(claims, target)

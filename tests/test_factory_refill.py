@@ -15,7 +15,7 @@ from test_factory_console import (  # type: ignore[import-not-found]
 )
 
 from rotisserie.factory_console import work
-from rotisserie.factory_console.service import pull_backlog, refill
+from rotisserie.factory_console.service import main_health, pull_backlog, refill
 
 __all__ = ["fake"]
 
@@ -146,6 +146,18 @@ def test_dispatch_alternates_implementers_and_never_suggests_ember_to_review() -
     assert [row.model for row in merge] == [""]
 
 
+def test_dispatch_puts_a_young_main_breakage_fix_first() -> None:
+    groups = refill.queue_groups(
+        [
+            pull(1, "checks-failing", age_hours=20),
+            pull(2, "review", labels=("main-breakage",), age_hours=1),
+        ]
+    )
+    suggestions = refill.dispatch(groups, limit=20)
+    assert [row.target for row in suggestions] == ["pr:2", "pr:1"]
+    assert suggestions[0].lane == "review"
+
+
 def test_dispatch_respects_the_limit_after_ordering() -> None:
     groups = refill.queue_groups([pull(n, "review", age_hours=n) for n in (1, 2, 3)])
     assert [row.target for row in refill.dispatch(groups, limit=2)] == ["pr:3", "pr:2"]
@@ -270,6 +282,34 @@ def test_baste_refill_reads_one_queue_and_degrades_an_unknown_main(
     assert [row["model"] for row in data["dispatch"] if row["lane"] == "review"] == ["codex"]
     assert data["main"]["state"] == "unknown"
     assert data["hot"] == {"count": 1, "target": 3, "gap": 2}
+
+
+def test_refill_red_main_surfaces_a_needs_review_breakage_fix_as_waiting(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regression: the breakage count used to read only the ready-to-merge
+    # group, so a fix still needing review reported "No main-breakage PR
+    # is waiting" while main was red.
+    monkeypatch.setattr(
+        main_health,
+        "assess",
+        lambda github: main_health.MainHealth(
+            sha="a" * 40, state="red", explanation="product CI failed", workflows=()
+        ),
+    )
+    fake.routes["graphql"] = graphql(
+        node(1, "factory:review", "main-breakage", created_hours=1),
+        node(2, "factory:changes-requested", created_hours=8),
+    )
+    fake.routes[r"issues\?state=open"] = []
+    code, out = invoke(["refill", "--json"], clock=_clock())
+    assert code == 0, out
+    data = json.loads(out)
+    assert data["main"]["state"] == "red"
+    assert "1 main-breakage PR(s) may still merge" in data["main"]["caution"]
+    assert "No main-breakage PR is waiting" not in data["main"]["caution"]
+    assert data["dispatch"][0]["target"] == "pr:1"
+    assert data["dispatch"][0]["lane"] == "review"
 
 
 def test_refill_target_reads_the_environment_and_rejects_bad_values(
