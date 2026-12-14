@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import cast
 
+from rotisserie.factory_console import rest_listing
 from rotisserie.factory_console.read_cache import ReadCache, classify
 
 type JSON = dict[str, JSON] | list[JSON] | str | int | float | bool | None
@@ -54,6 +55,18 @@ class GitHubNotFoundError(GitHubError):
     """The requested GitHub object does not exist or is not visible."""
 
 
+class GitHubGraphQLUnavailableError(GitHubError):
+    """This login or network allows the REST API but refuses GitHub GraphQL.
+
+    ``definitive`` is true only when GitHub says GraphQL is not available at all,
+    not for a refusal that could be transient.
+    """
+
+    def __init__(self, message: str, *, definitive: bool = False) -> None:
+        super().__init__(message)
+        self.definitive = definitive
+
+
 def _classify(message: str) -> GitHubError:
     lower = message.lower()
     if "rate limit" in lower or "abuse detection" in lower:
@@ -83,6 +96,11 @@ def _classify(message: str) -> GitHubError:
         return GitHubAuthError(
             "Your GitHub login lacks permission for this repository "
             "(it needs repo and workflow access). Run: gh auth refresh -s repo,workflow"
+        )
+    if "graphql" in lower and ("http 403" in lower or "not available" in lower):
+        return GitHubGraphQLUnavailableError(
+            "GitHub GraphQL is not available to this login; only the REST API answers.",
+            definitive="not available" in lower,
         )
     if "http 404" in lower or "not found" in lower or "could not resolve to" in lower:
         return GitHubNotFoundError("GitHub says that does not exist or you cannot see it.")
@@ -131,6 +149,11 @@ class GitHub:
         self.calls = 0
         self.cache: ReadCache | None = None
         self.cached_reads = False
+        # True while list reads are being answered from REST instead of GraphQL.
+        self.rest_only = False
+        # Set only when GitHub says GraphQL is not available at all, so later
+        # list reads skip it. A single transient refusal never sets this.
+        self._graphql_unavailable = False
 
     def use_cache(self, cache: ReadCache, *, reads: bool) -> None:
         """Writes always invalidate ``cache``; only a pure read may be served from it."""
@@ -242,9 +265,23 @@ class GitHub:
         return self._call(args)
 
     def gh(self, *args: str, stdin: str | None = None, allow_exit_one: bool = False) -> str:
-        if allow_exit_one:
-            return self._call(list(args), stdin=stdin, allow_exit_one=True)
-        return self._call(list(args), stdin=stdin)
+        rest = stdin is None and rest_listing.supported(args)
+        if rest and self._graphql_unavailable:
+            return rest_listing.run(args, self.api)
+        try:
+            if allow_exit_one:
+                found = self._call(list(args), stdin=stdin, allow_exit_one=True)
+            else:
+                found = self._call(list(args), stdin=stdin)
+        except GitHubGraphQLUnavailableError as error:
+            if not rest:
+                raise
+            self.rest_only = True
+            self._graphql_unavailable = self._graphql_unavailable or error.definitive
+            return rest_listing.run(args, self.api)
+        if rest:
+            self.rest_only = False
+        return found
 
     def workflow_run(self, workflow: str, inputs: dict[str, str], *, ref: str = "main") -> str:
         args = ["workflow", "run", workflow, "--repo", self.repo, "--ref", ref]

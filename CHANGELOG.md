@@ -51,6 +51,15 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste` keeps working where GitHub GraphQL is refused but the REST API
+  answers (fine-grained tokens, sandboxed agent sessions). `gh issue list`,
+  `gh pr list` and `gh pr view` calls with fields REST can reproduce exactly
+  are rebuilt from REST after the first GraphQL refusal; any other call still
+  reports the refusal. `why`, `next`, `leases`, `report`, `sync` and the
+  incident and external-check reads were failing with HTTP 403 there.
+  REST preserves the whole requested list, but reads at most 20 individual
+  PRs for mergeability. Missing or changed-head evidence stays unknown, and
+  the console will not admit new work from an incomplete merge-state snapshot.
 - `baste run` no longer reports "GitHub says that does not exist" right after
   "Request sent": a dispatch run GitHub just created can answer 404 for its jobs
   for a few seconds, so the console reads them again before giving up.
