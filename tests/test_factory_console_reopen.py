@@ -70,9 +70,7 @@ def label_puts(fake: FakeGitHub) -> list[list[str]]:
 
 def put_labels(call: list[str]) -> set[str]:
     return {
-        call[index + 1].removeprefix("labels[]=")
-        for index, item in enumerate(call)
-        if item == "-f"
+        call[index + 1].removeprefix("labels[]=") for index, item in enumerate(call) if item == "-f"
     }
 
 
