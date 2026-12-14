@@ -78,12 +78,14 @@ class FakeAPI:
         new_parents: tuple[str, ...] = (OLD,),
         blobs: dict[tuple[str, str], str] | None = None,
         base_files_present: bool = True,
+        unrelated_head: bool = False,
     ) -> None:
         self.diffs = diffs if diffs is not None else {OLD: PATCH, NEW: REBASED}
         self.base_files = base_files or []
         self.new_parents = new_parents
         self.blobs = blobs or {}
         self.base_files_present = base_files_present
+        self.unrelated_head = unrelated_head
         self.diff_calls: list[str] = []
 
     def diff_fetch(self, path: str) -> str | None:
@@ -92,6 +94,10 @@ class FakeAPI:
 
     def fetch(self, path: str) -> object:
         if path.startswith("compare/"):
+            if path.endswith(f"...{NEW}"):
+                if self.unrelated_head:
+                    raise RuntimeError("404 Not Found")
+                return {"status": "diverged", "merge_base_commit": {"sha": BASE_PARENT}}
             if not self.base_files_present:
                 return {"status": "ahead"}
             return {"files": [{"filename": name} for name in self.base_files]}
@@ -169,16 +175,7 @@ def test_execution_context_change_voids_the_carry(path: str) -> None:
     assert path in found.reason
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "docs/guide.md",
-        "src/other.py",
-        "src/config/deep.yaml",
-        ".github/scripts/tool.py",
-        "README.md",
-    ],
-)
+@pytest.mark.parametrize("path", ["docs/guide.md", "README.md"])
 def test_non_context_base_change_keeps_the_carry(path: str) -> None:
     assert decide(base_side_paths=[path]).carried
 

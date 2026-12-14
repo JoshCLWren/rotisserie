@@ -152,6 +152,8 @@ include = [
   "/factory/.github/scripts/factory_self_heal_rules.py",
   "/factory/.github/scripts/factory_review_exclusion.py",
   "/factory/.github/scripts/factory_outside_approval.py",
+  "/factory/.github/scripts/factory_semantic_carry.py",
+  "/factory/.github/scripts/factory_semantic_carry_rules.py",
   "/factory/.github/scripts/factory_outside_verdict.py",
   "/factory/.github/scripts/factory_self_review_allowance.py",
   "/factory/.github/scripts/factory_label_policy.py",
@@ -294,6 +296,8 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_self_heal_rules.py" = "rotisserie/factory_console/factory_runtime/factory_self_heal_rules.py"
 "factory/.github/scripts/factory_review_exclusion.py" = "rotisserie/factory_console/factory_runtime/factory_review_exclusion.py"
 "factory/.github/scripts/factory_outside_approval.py" = "rotisserie/factory_console/factory_runtime/factory_outside_approval.py"
+"factory/.github/scripts/factory_semantic_carry.py" = "rotisserie/factory_console/factory_runtime/factory_semantic_carry.py"
+"factory/.github/scripts/factory_semantic_carry_rules.py" = "rotisserie/factory_console/factory_runtime/factory_semantic_carry_rules.py"
 "factory/.github/scripts/factory_outside_verdict.py" = "rotisserie/factory_console/factory_runtime/factory_outside_verdict.py"
 "factory/.github/scripts/factory_self_review_allowance.py" = "rotisserie/factory_console/factory_runtime/factory_self_review_allowance.py"
 "factory/.github/scripts/factory_label_policy.py" = "rotisserie/factory_console/factory_runtime/factory_label_policy.py"

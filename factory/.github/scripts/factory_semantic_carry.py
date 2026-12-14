@@ -5,18 +5,20 @@ A sync that moves the head without changing the PR's own patch would
 otherwise discard the approval and re-review a byte-identical patch. The
 approval instead carries when the patch identity at both heads matches
 (``factory_outside_approval.patch_identity``: ``git patch-id --stable`` plus
-a whitespace-exact digest, so indentation-only edits still change it) and
-every safeguard holds. Any doubt fails closed: no computed diff, no carry.
+a whitespace-exact digest) and every safeguard holds. Any doubt fails
+closed: no computed diff, no carry; an unreadable blob, an unclassifiable
+path, or an old head that cannot be bound to this PR's history all void.
 
 Safeguards (issue #520), defined operationally from diff paths:
 
 - Execution context: a base-side change since the approved head branched
-  voids the carry when its path is a dependency manifest/lockfile, a
-  top-level ``config/``/``.config/`` file, a CI workflow/action file, a
-  root-level build/config file, or any path the reviewed patch changes.
+  voids the carry unless its path is provably inert documentation. Any
+  code, config, script, workflow, dependency or otherwise unclassifiable
+  path voids — the classifier defaults closed, not open.
 - Conflict resolution: at a merge tip, every reviewed path's blob must be
-  byte-identical to one parent's blob; matching neither is a new change.
-  Conflict markers left in the patch also void.
+  byte-identical to one parent's blob and every blob must be readable;
+  matching neither, or any missing blob, is a new change. Conflict
+  markers left in the patch also void.
 - A later ``repair``/``reject`` verdict for the same PR vetoes the approval.
 - Producer/approver separation is not re-decided here: callers still run
   the exact-head contributor and cross-model gates, and CI still runs on
@@ -31,79 +33,33 @@ import os
 import re
 import subprocess
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
 import factory_outside_approval as outside
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
+import factory_semantic_carry_rules as _rules
+
+# The pure decision layer lives in factory_semantic_carry_rules (split out
+# so this module may only shrink); re-exported for existing callers/tests.
+CarryDecision = _rules.CarryDecision
+HEAD_RE = _rules.HEAD_RE
+MAX_RESOLUTION_PATHS = _rules.MAX_RESOLUTION_PATHS
+Resolution = _rules.Resolution
+VETO_VERDICTS = _rules.VETO_VERDICTS
+changed_paths = _rules.changed_paths
+decide = _rules.decide
+has_conflict_markers = _rules.has_conflict_markers
+is_execution_context_path = _rules.is_execution_context_path
+
 
 Fetch = Callable[[str], object]
 DiffFetch = Callable[[str], str | None]
-HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
-MAX_RESOLUTION_PATHS = 64
-STAGE_LABELS = frozenset(
-    {
-        "factory:building",
-        "factory:review",
-        "factory:changes-requested",
-        "factory:ci",
-        "factory:ready",
-        "factory:blocked",
-        "factory:parked",
-    }
-)
-# Dependency manifests and lockfiles, by lowercased basename at any depth.
-DEPENDENCY_BASENAMES = frozenset(
-    {
-        "package.json",
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        "yarn.lock",
-        "bun.lockb",
-        "requirements.txt",
-        "pyproject.toml",
-        "pipfile",
-        "pipfile.lock",
-        "poetry.lock",
-        "uv.lock",
-        "cargo.toml",
-        "cargo.lock",
-        "go.mod",
-        "go.sum",
-        "gemfile",
-        "gemfile.lock",
-        "composer.json",
-        "composer.lock",
-        "pom.xml",
-        "build.gradle",
-        "build.gradle.kts",
-        "settings.gradle",
-        "settings.gradle.kts",
-    }
-)
-DEPENDENCY_SUFFIXES = (".csproj", ".fsproj", ".vcxproj")
-# Root-level build/config basenames (matched against the lowercased basename).
-ROOT_CONTEXT_BASENAMES = frozenset({"makefile", "vercel.json", "tox.ini", "setup.cfg"})
-CONTEXT_TOP_DIRS = frozenset({"config", ".config"})
-CONFLICT_MARKERS = ("<<<<<<<", ">>>>>>>", "|||||||")
-VETO_VERDICTS = frozenset({"repair", "reject"})
-
-
-@dataclass(frozen=True)
-class Resolution:
-    path: str
-    result: str | None
-    parents: tuple[str | None, ...]
-
-
-@dataclass(frozen=True)
-class CarryDecision:
-    carried: bool
-    reason: str
-    patch_id: str = ""
+STAGE_LABELS = frozenset({
+    "factory:building", "factory:review", "factory:changes-requested", "factory:ci",
+    "factory:ready", "factory:blocked", "factory:parked",
+})
 
 
 def _obj(value: object) -> dict[str, Any]:
@@ -119,123 +75,6 @@ def _safe(call: Callable[[str], Any], path: str) -> Any:
         return call(path)
     except Exception:  # noqa: BLE001 - a failed read carries nothing
         return None
-
-
-def changed_paths(diff: str) -> tuple[str, ...] | None:
-    """Paths a unified diff changes, or ``None`` when they cannot be determined.
-
-    Only the ``---``/``+++`` headers of each file section count, so added
-    content that merely looks like a header cannot invent a path. Quoted
-    paths fail closed: the caller then carries nothing.
-    """
-    if not diff or not diff.strip():
-        return None
-    paths: list[str] = []
-    seen: set[str] = set()
-    sections = 0
-    in_header = False
-
-    def take(raw: str, prefix: str) -> bool:
-        target = raw.split("\t", 1)[0].strip()
-        if target == "/dev/null":
-            return True
-        if target.startswith('"') or not target.startswith(prefix):
-            return False
-        path = target[len(prefix) :]
-        if path and path not in seen:
-            seen.add(path)
-            paths.append(path)
-        return True
-
-    for line in diff.split("\n"):
-        if line.startswith("diff --git "):
-            sections += 1
-            in_header = True
-        elif in_header and line.startswith("--- "):
-            if not take(line[4:], "a/"):
-                return None
-        elif in_header and line.startswith("+++ "):
-            if not take(line[4:], "b/"):
-                return None
-        elif line.startswith("@@"):
-            in_header = False
-    return tuple(paths) if sections and paths else None
-
-
-def is_execution_context_path(path: str, reviewed_paths: frozenset[str]) -> bool:
-    """Whether a base-side changed path alters the reviewed code's execution context."""
-    normalized = path[2:] if path.startswith("./") else path
-    if normalized in reviewed_paths:
-        return True
-    parts = normalized.split("/")
-    base = parts[-1].lower()
-    if base in DEPENDENCY_BASENAMES or base.endswith(DEPENDENCY_SUFFIXES):
-        return True
-    if base.startswith("requirements-") and base.endswith((".txt", ".in")):
-        return True
-    if base == ".env" or base.startswith(".env."):
-        return True
-    if parts[0] in CONTEXT_TOP_DIRS:
-        return True
-    if parts[0] == ".github" and len(parts) > 1 and parts[1] in {"workflows", "actions"}:
-        return True
-    if len(parts) > 1:
-        return False
-    return (
-        base in ROOT_CONTEXT_BASENAMES
-        or base.startswith("dockerfile")
-        or base.startswith("docker-compose")
-        or (base.startswith("tsconfig") and base.endswith(".json"))
-        or base.endswith((".toml", ".ini", ".cfg"))
-    )
-
-
-def has_conflict_markers(diff: str) -> bool:
-    """Whether a changed line carries a merge-conflict marker."""
-    return any(
-        len(line) > 1 and line[0] in "+-" and line[1:].startswith(CONFLICT_MARKERS)
-        for line in diff.split("\n")
-    )
-
-
-def decide(
-    *,
-    approved_diff: str | None,
-    current_diff: str | None,
-    base_side_paths: Iterable[str] | None,
-    resolutions: Iterable[Resolution] | None,
-) -> CarryDecision:
-    """Whether an approval of ``approved_diff`` carries to ``current_diff``.
-
-    ``base_side_paths`` are the paths the base branch changed since the
-    approved head branched; ``resolutions`` are the merge-tip resolutions
-    (empty for a linear sync). ``None`` for any input fails closed.
-    """
-    approved = outside.patch_identity(approved_diff or "")
-    current = outside.patch_identity(current_diff or "")
-    if approved is None or current is None:
-        return CarryDecision(False, "patch identity could not be computed for both heads")
-    if approved != current:
-        return CarryDecision(False, "the patch changed since the approval")
-    reviewed = changed_paths(current_diff or "")
-    if reviewed is None:
-        return CarryDecision(False, "the current patch's paths could not be determined")
-    if has_conflict_markers(current_diff or ""):
-        return CarryDecision(False, "the current patch contains conflict markers")
-    if resolutions is None:
-        return CarryDecision(False, "merge resolution could not be determined")
-    for resolution in resolutions:
-        if resolution.result not in resolution.parents:
-            return CarryDecision(False, f"substantive conflict resolution in {resolution.path}")
-    if base_side_paths is None:
-        return CarryDecision(False, "base-side changes since the approval are unknown")
-    reviewed_set = frozenset(reviewed)
-    for path in base_side_paths:
-        if is_execution_context_path(path, reviewed_set):
-            return CarryDecision(False, f"execution-context path changed by the sync: {path}")
-    return CarryDecision(
-        True, f"carried across a pure sync: patch-id {current[0]} unchanged", current[0]
-    )
 
 
 def _parsed_markers(bodies: list[str]) -> list[tuple[int, dict[str, str]]]:
@@ -294,13 +133,31 @@ def _resolutions(
         return ()
     if len(parents) != 2:
         return None
-    return tuple(
-        Resolution(
-            path,
-            _blob_token(fetch, path, new_head),
-            (_blob_token(fetch, path, parents[0]), _blob_token(fetch, path, parents[1])),
-        )
-        for path in reviewed
+    resolved: list[Resolution] = []
+    for path in reviewed:
+        result = _blob_token(fetch, path, new_head)
+        parent_tokens = (_blob_token(fetch, path, parents[0]), _blob_token(fetch, path, parents[1]))
+        # Missing/deleted/unreadable on either side: unknown, never a match.
+        if result is None or any(token is None for token in parent_tokens):
+            return None
+        resolved.append(Resolution(path, result, parent_tokens))
+    return tuple(resolved)
+
+
+def _shares_history(fetch: Fetch, old_head: str, head: str) -> bool:
+    """Whether ``old_head`` is a real commit in this PR's history line.
+
+    Bound by compare: the old head must resolve and share a merge base with
+    the current head (``ahead`` for a merge sync, ``diverged`` for a rebase,
+    ``identical`` when equal). ``behind`` (the current head is an ancestor
+    of the old one), an unreadable compare, or no merge base — an unrelated
+    40-hex name — never binds, so its marker carries nothing.
+    """
+    payload = _obj(_safe(fetch, f"compare/{old_head}...{head}"))
+    merge_base = str(_obj(payload.get("merge_base_commit")).get("sha") or "")
+    return (
+        payload.get("status") in ("ahead", "identical", "diverged")
+        and HEAD_RE.fullmatch(merge_base) is not None
     )
 
 
@@ -315,8 +172,12 @@ def carried_approvers(
 ) -> set[str]:
     """Reviewers whose approval of an older head carries to ``head``.
 
-    ``comments`` are trusted bodies in posted order; a later repair/reject
-    verdict vetoes an earlier approval. Exact-head approvals are skipped.
+    ``comments`` must be trusted bodies in posted order (callers pass
+    ``policy.trusted_comment_bodies`` output, so a marker from any other
+    actor is already invisible here); a later repair/reject verdict vetoes
+    an earlier approval. Exact-head approvals are skipped. An older head
+    binds only when it shares history with ``head`` (``_shares_history``)
+    and its patch identity matches the current patch exactly.
     """
     if not HEAD_RE.fullmatch(head) or not base_branch:
         return set()
@@ -331,6 +192,7 @@ def carried_approvers(
         return set()
     current_identity = outside.patch_identity(current_diff)
     base_paths_cache: dict[str, tuple[str, ...] | None] = {}
+    history_cache: dict[str, bool] = {}
     carried: set[str] = set()
     for index, marker in reversed(parsed):
         if marker["verdict"] != "approve" or marker["head"] == head:
@@ -338,6 +200,10 @@ def carried_approvers(
         if marker["reviewer"] in carried or any(veto > index for veto in vetoes):
             continue
         old_head = marker["head"]
+        if old_head not in history_cache:
+            history_cache[old_head] = _shares_history(fetch, old_head, head)
+        if not history_cache[old_head]:
+            continue
         old_diff = _diff_for(diff_fetch, base_branch, old_head)
         if old_diff is None or outside.patch_identity(old_diff) != current_identity:
             continue
@@ -375,7 +241,10 @@ def _gh_diff_fetch(repo: str) -> DiffFetch:
 
 
 def approvers(comments: Iterable[str], *, pr: int, head: str, repo: str) -> set[str]:
-    """Exact-head semantic approvers, plus any carried across a pure sync head."""
+    """Exact-head semantic approvers, plus any carried across a pure sync head.
+
+    ``comments`` must be trusted bodies (see ``carried_approvers``).
+    """
     bodies = [str(body or "") for body in comments]
     exact = policy.current_head_approvers(bodies, pr=pr, head=head)
     if exact or not repo:
@@ -401,6 +270,20 @@ def approvers(comments: Iterable[str], *, pr: int, head: str, repo: str) -> set[
         fetch=fetch,
         diff_fetch=_gh_diff_fetch(repo),
     )
+
+
+def _history_complete(read: Fetch, pr: int, records: list[dict[str, Any]]) -> bool:
+    """Whether ``comment_records`` provably returned the whole comment history.
+
+    ``exclusion.comment_records`` stops after 30 full pages of 100. Exactly
+    that many rows means the next page was never read, so a veto beyond the
+    cap could be missed: probe page 31 and fail closed unless it is
+    provably empty. A short history (a page broke the loop) is complete.
+    """
+    if len(records) < 30 * 100:
+        return True
+    probe = _safe(read, f"issues/{pr}/comments?per_page=100&page=31")
+    return isinstance(probe, list) and not probe
 
 
 def _put_labels(repo: str, pr: int, labels: list[str]) -> None:
@@ -452,7 +335,14 @@ def reconcile(
     stages = labels & STAGE_LABELS
     if stages != {"factory:review"}:
         return {"pr": pr, "minted": False, "reason": f"stage is {sorted(stages) or 'unset'}"}
-    bodies = policy.trusted_comment_bodies(exclusion.comment_records(read, pr))
+    records = exclusion.comment_records(read, pr)
+    if not _history_complete(read, pr, records):
+        return {
+            "pr": pr,
+            "minted": False,
+            "reason": "comment history is incomplete; a later veto cannot be ruled out",
+        }
+    bodies = policy.trusted_comment_bodies(records)
     carried = carried_approvers(
         bodies,
         pr=pr,
