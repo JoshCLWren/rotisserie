@@ -388,8 +388,8 @@ def test_execute_reruns_then_rewrites_labels_and_arms_auto_merge(fake: FakeGitHu
     code, data = run("drain", "--execute")
     assert code == 0
     assert data["mode"] == "execute"
-    assert [call[:3] for call in fake.calls if call[:2] == ["run", "rerun"]] == [
-        ["run", "rerun", "77"]
+    assert [call for call in fake.calls if call[:2] == ["run", "rerun"]] == [
+        ["run", "rerun", "77", "--repo", REPO]
     ]
     put = next(call for call in fake.calls if call[:3] == ["api", "--method", "PUT"])
     labels = [item.split("=", 1)[1] for item in put if item.startswith("labels[]=")]
@@ -399,6 +399,24 @@ def test_execute_reruns_then_rewrites_labels_and_arms_auto_merge(fake: FakeGitHu
     assert merge[merge.index("--match-head-commit") + 1] == HEAD
     assert data["actions"][0]["ok"] is True
     assert data["actions"][0]["verified"] == "armed auto-merge (squash)"
+
+
+def test_execute_rerun_fallback_also_names_the_target_repo(fake: FakeGitHub) -> None:
+    fake.routes["graphql"] = graphql(node(41))
+    routes(
+        fake,
+        pr=pull(41, auto_merge={"merge_method": "squash"}),
+        runs=[],
+        comments=[approval()],
+    )
+    fake.routes[r"actions/runs\?head_sha"] = {
+        "workflow_runs": [{"id": 88, "name": "Lint", "conclusion": "cancelled"}]
+    }
+    code, _ = run("drain", "--execute")
+    assert code == 0
+    assert [call for call in fake.calls if call[:2] == ["run", "rerun"]] == [
+        ["run", "rerun", "88", "--repo", REPO]
+    ]
 
 
 def test_execute_rearms_a_plain_arm_without_a_rerun(fake: FakeGitHub) -> None:

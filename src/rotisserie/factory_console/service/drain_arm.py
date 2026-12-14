@@ -42,7 +42,7 @@ def _rerun(github: GitHub, candidate: Candidate) -> tuple[str, bool]:
     done: list[int] = []
     for run_id in ids:
         try:
-            github.gh("run", "rerun", str(run_id))
+            github.gh("run", "rerun", str(run_id), "--repo", github.repo)
         except GitHubError as exc:
             return f"re-run {run_id} failed: {exc}", False
         done.append(run_id)
