@@ -64,6 +64,14 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- The factory test suite no longer leaks a bound store across tests. An
+  autouse fixture unbinds the process-cached store (and restores the store
+  environment variables) around every test, so a later test that intends "no
+  store configured" cannot read a previous test's SQLite store and call
+  GitHub endpoints its stub never allowed — the intermittent
+  `issues?labels=factory%2Cumbrella` failures in the self-heal sweep tests.
+  A regression test binds a store deliberately without cleanup and asserts
+  the next test starts with no store bound (#545).
 - `baste` keeps working where GitHub GraphQL is refused but the REST API
   answers (fine-grained tokens, sandboxed agent sessions). `gh issue list`,
   `gh pr list` and `gh pr view` calls with fields REST can reproduce exactly

@@ -1,8 +1,10 @@
 import atexit
+import importlib
 import os
 import shutil
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 FACTORY_ROOT = Path(__file__).resolve().parent
@@ -45,6 +47,38 @@ os.environ["FACTORY_GH_BUDGET_GUARD"] = "0"
 os.environ["FACTORY_STATE_REQUIRED"] = "false"
 
 import pytest  # noqa: E402
+
+_STORE_ENV = (
+    "FACTORY_TURSO_URL",
+    "FACTORY_TURSO_TOKEN_FILE",
+    "FACTORY_STATE_SQLITE",
+    "FACTORY_STATE_REQUIRED",
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_store_connection() -> Iterator[None]:
+    """No test inherits another test's store connection or store environment.
+
+    ``factory_turso_core`` caches one connection per process, on purpose. A test
+    that binds a SQLite store with ``monkeypatch.setenv`` gets its environment
+    restored, but the cached connection outlives it, so a later test that means
+    "no store configured" silently reads the previous test's file store -- and
+    then calls GitHub endpoints its stub never allowed. Reset the process-global
+    cache around every test, and restore the store environment variables a test
+    may have set directly, so store configuration is per test. Store-dependent
+    tests still bind their own store explicitly inside the test.
+    """
+    core = importlib.import_module("factory_turso_core")
+    saved = {name: os.environ.get(name) for name in _STORE_ENV}
+    core.use_store(None)
+    yield
+    core.use_store(None)
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
 
 @pytest.fixture
