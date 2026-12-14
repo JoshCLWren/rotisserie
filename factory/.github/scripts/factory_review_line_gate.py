@@ -33,7 +33,8 @@ FAILURE_STATUSES = frozenset(
 THREADS = (
     "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
     "pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage endCursor} nodes{id "
-    "isResolved comments(first:1){nodes{body author{login __typename}}}}}}}}"
+    "isResolved comments(first:1){pageInfo{hasNextPage endCursor} "
+    "nodes{body author{login __typename}}}}}}}}"
 )
 RESOLVE = "mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id}}}"
 BLOCKED_MARKER = "FACTORY_GATE_BLOCKED"
@@ -156,6 +157,16 @@ def superseded(ctl: Any, *, pr: int, head: str, verdict: str) -> list[str]:
     )
     if has_next:
         raise RuntimeError("review threads were only partially read")
+    # Each thread's nested comments(first:1) connection is proven the same
+    # way, recursively: missing nodes/pageInfo, a non-boolean or
+    # cursor-less hasNextPage, or an oversized page raises instead of
+    # hiding a factory thread behind a defaulted empty read. hasNextPage
+    # true WITH a cursor is accepted here — the decision reads only the
+    # first comment, whose identity a later page cannot change.
+    for node in nodes:
+        exclusion.strict_graphql_connection(
+            node.get("comments"), "review thread comments", error=RuntimeError
+        )
     return findings.superseded_threads(nodes, pr=pr, head=head, verdict=verdict)
 
 

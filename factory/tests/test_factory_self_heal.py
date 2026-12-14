@@ -227,8 +227,11 @@ def pr_node(*threads: dict[str, Any], stage: str = "factory:review") -> dict[str
     return {
         "number": 44,
         "headRefOid": HEAD,
-        "labels": {"nodes": [{"name": stage}]},
-        "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": list(threads)},
+        "labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": stage}]},
+        "reviewThreads": {
+            "pageInfo": {"hasNextPage": False, "endCursor": None},
+            "nodes": list(threads),
+        },
     }
 
 

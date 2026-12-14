@@ -1427,10 +1427,14 @@ def interpret_review_threads(
         return gate_result("retry", "review thread pagination metadata was invalid")
     if not isinstance(nodes, list):
         return gate_result("retry", "review thread payload was unavailable")
+    if len(nodes) > _review_exclusion.PAGE_SIZE:
+        return gate_result("retry", "review thread pagination was incomplete")
     for node in nodes:
         if not isinstance(node, dict):
             return gate_result("retry", "review thread payload contained an invalid row")
-        if bool(node.get("isResolved")):
+        if not isinstance(node.get("isResolved"), bool):
+            return gate_result("retry", "review thread payload contained an invalid row")
+        if node["isResolved"]:
             continue
         comments = node.get("comments")
         if not isinstance(comments, dict):
@@ -1445,6 +1449,8 @@ def interpret_review_threads(
         comment_nodes = comments.get("nodes")
         if not isinstance(comment_nodes, list) or not comment_nodes:
             return gate_result("retry", "unresolved review thread lacked commit metadata")
+        if len(comment_nodes) > _review_exclusion.PAGE_SIZE:
+            return gate_result("retry", "review thread comments were only partially inspected")
         # Retired-reviewer and factory non-blocking finding threads never hold a head.
         if all(isinstance(c, dict) for c in comment_nodes) and advisory_review_thread(comment_nodes):
             continue
