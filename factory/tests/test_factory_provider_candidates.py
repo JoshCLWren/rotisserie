@@ -40,6 +40,9 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
         elif source == "cheapllm-free":
             model = "deepseek-v4.1-flash-1017"
             row["id"] = model
+        elif source == "meta":
+            model = "muse-ember-1.1"
+            row["id"] = model
         catalog = json.dumps({"data": [row]})
         result = CANDIDATES.discover(source, catalog)
         assert result.status == "available", source
@@ -110,6 +113,17 @@ def test_cheapllm_free_adapter_requires_free_model() -> None:
     ]})
     result = CANDIDATES.discover("cheapllm-free", catalog)
     assert [item.model for item in result.candidates] == ["deepseek-v4.1-flash-1017"]
+
+
+def test_meta_adapter_admits_only_the_pinned_ember_model() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "muse-spark-1.1"},
+        {"id": "muse-ember-1.1"},
+        {"id": "llama-4-maverick"},
+    ]})
+    result = CANDIDATES.discover("meta", catalog)
+    assert [item.model for item in result.candidates] == ["muse-ember-1.1"]
+    assert result.candidates[0].runtime_model == "meta/muse-ember-1.1"
 
 
 def test_tokenharbor_free_adapter_uses_published_free_metadata() -> None:

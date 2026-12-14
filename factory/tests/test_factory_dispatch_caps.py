@@ -85,6 +85,30 @@ def test_hard_daily_cap_wins_over_derived_store_limit() -> None:
     assert spent["cloudflare-workers-ai"] == 0
 
 
+def test_meta_checked_in_concurrency_default_is_eight() -> None:
+    """Meta budgets eight concurrent Ember workers until an operator row says otherwise."""
+    shares = CAPS.derived_remaining(None, {}, {})
+    assert shares["meta"] == 8
+
+    meta_workers = [slot.worker for slot in SLOTS.slots() if slot.source == "meta"]
+    kept, messages = CAPS.cap_workers(meta_workers, SLOTS.all_identities(), shares)
+    assert kept == meta_workers[:8]
+    assert len(messages) == len(meta_workers) - 8
+
+    # An operator concurrency_limit row is the tunable knob and overrides
+    # the checked-in default in both directions.
+    raised = CAPS.derived_remaining(
+        {"meta": {"concurrency_limit": 20, "active": 4, "daily_limit": None, "today": 0}},
+        {}, {},
+    )
+    assert raised["meta"] == 16
+    lowered = CAPS.derived_remaining(
+        {"meta": {"concurrency_limit": 3, "active": 1, "daily_limit": None, "today": 0}},
+        {}, {},
+    )
+    assert lowered["meta"] == 2
+
+
 def test_derived_share_is_the_minimum_of_available_signals() -> None:
     shares = CAPS.derived_remaining(
         {"nvidia": {"concurrency_limit": 8, "active": 1, "daily_limit": 3, "today": 2}},
@@ -137,3 +161,65 @@ def test_offer_phase_share_is_advisory_batch_revalidates(store_env) -> None:
     # The stale share is never trusted at admission: the batch re-validates.
     assert leases.acquire_lease(repo, second, [target + 1])
     assert leases.acquire_lease(repo, third, [target + 2]) is None
+
+
+def test_meta_checked_in_default_caps_claims_atomically_without_a_row(store_env) -> None:
+    """No operator row: the eighth Meta claim wins, the ninth is refused in-batch."""
+    db, repo, support = store_env
+    leases = importlib.import_module("factory_turso_leases")
+    workers = support.workers_by_source()["meta"][:9]
+    tokens = [
+        leases.acquire_lease(repo, worker, [8300 + index])
+        for index, worker in enumerate(workers)
+    ]
+    assert sum(bool(token) for token in tokens) == 8
+    assert tokens[-1] is None
+    active = db.read(
+        "SELECT count(*) AS n FROM factory_provider_reservation"
+        " WHERE repo = :r AND source = 'meta'",
+        {"r": repo},
+    )[0]["n"]
+    assert active == 8
+
+
+def test_meta_operator_row_overrides_the_atomic_default_upward(store_env) -> None:
+    """An operator concurrency_limit row replaces the checked-in 8 in the guard."""
+    db, repo, support = store_env
+    leases = importlib.import_module("factory_turso_leases")
+    db.batch(
+        [
+            (
+                "INSERT INTO factory_provider_budget (repo, source, concurrency_limit, updated_at)"
+                " VALUES (:r, 'meta', 10, unixepoch())",
+                {"r": repo},
+            )
+        ]
+    )
+    workers = support.workers_by_source()["meta"][:10]
+    tokens = [
+        leases.acquire_lease(repo, worker, [8400 + index])
+        for index, worker in enumerate(workers)
+    ]
+    assert all(tokens)
+
+
+def test_meta_operator_row_overrides_the_atomic_default_downward(store_env) -> None:
+    """The same operator row can also lower Meta below the checked-in 8."""
+    db, repo, support = store_env
+    leases = importlib.import_module("factory_turso_leases")
+    db.batch(
+        [
+            (
+                "INSERT INTO factory_provider_budget (repo, source, concurrency_limit, updated_at)"
+                " VALUES (:r, 'meta', 2, unixepoch())",
+                {"r": repo},
+            )
+        ]
+    )
+    workers = support.workers_by_source()["meta"][:3]
+    tokens = [
+        leases.acquire_lease(repo, worker, [8500 + index])
+        for index, worker in enumerate(workers)
+    ]
+    assert sum(bool(token) for token in tokens) == 2
+    assert tokens[-1] is None

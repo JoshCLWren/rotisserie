@@ -8,10 +8,8 @@ set -Eeuo pipefail
 : "${FACTORY_MODEL:?FACTORY_MODEL is required}"
 : "${FACTORY_RUNTIME_MODEL:?FACTORY_RUNTIME_MODEL is required}"
 
-# Factory selection and lease handoff must keep working even when GitHub's
-# GraphQL installation bucket is exhausted. Route the small set of gh list/view
-# reads used by the wrapper through REST while forwarding every other gh command
-# to the real CLI unchanged.
+# Keep selection/lease handoff working when GitHub's GraphQL bucket is
+# exhausted: route small gh list/view reads through REST, forward the rest.
 install_factory_rest_gh() {
   local real_gh shim_dir
   # Keep a real gh resolved by an outer step: PATH may already start with the
@@ -25,9 +23,7 @@ install_factory_rest_gh() {
 }
 install_factory_rest_gh
 
-# These four tiny bridges preserve the existing regression harness, which
-# extracts named helper functions directly from this file. In the real worker
-# they are immediately replaced when the tracked primitives are sourced below.
+# Tiny bridges for harnesses extracting helpers below; primitives replace them.
 stage_trusted_guard() {
   local primitives definition
   primitives="$(dirname "${WORKER:-${BASH_SOURCE[0]}}")/free-model-factory-worker-primitives.sh"
@@ -83,9 +79,8 @@ source .github/scripts/factory-kilo-stage.sh
 
 TERMINAL_OUTCOME_FILE="${RUNNER_TEMP:-/tmp}/factory-discovery-outcome"
 
-# Each GitHub runner may execute the same durable worker repeatedly. Clear the
-# worker-scoped logs before leasing work so a prior model/provider failure
-# cannot be misclassified as the outcome of this attempt.
+# A runner may repeat one durable worker: clear logs so a prior failure
+# cannot be misclassified as this attempt's outcome.
 worker_log="/tmp/opencode-factory-${WORKER}.log"
 : > "$worker_log"
 rm -f \
@@ -487,8 +482,7 @@ if [[ "${FACTORY_FORK_STATIC_REVIEW:-0}" != 1 ]]; then
 fi
 if factory_ci_repair_lane "$MODE" "$ASSIGNED_PR_STAGE" "${EXPECTED_HEAD:-}" "$JEV_ACTION" "$JEV_ACTION_HEAD"; then FACTORY_CI_REPAIR_MISSION="$(factory_ci_repair_mission "$NUMBER" "${EXPECTED_HEAD:-}")"; fi
 available="$(remaining)"
-# Reserve post-agent time for the pre-push fast checks (toolchain install,
-# lint/type, targeted tests) on top of the existing handoff reserve.
+# Reserve post-agent time for pre-push fast checks, atop the handoff reserve.
 FAST_CHECK_RESERVE_SECONDS="${FACTORY_FAST_CHECK_RESERVE_SECONDS:-240}"
 agent_timeout=$((available - 240 - FAST_CHECK_RESERVE_SECONDS))
 if (( agent_timeout < 300 )); then
@@ -506,10 +500,8 @@ ACCOUNT_REFUSAL_RE='out of credits|insufficient balance or no resource package|p
 account_wide_failure() {
   grep -Eqi "$ACCOUNT_REFUSAL_RE" <<< "$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/classify_fixed_model_patterns.py" "/tmp/opencode-factory-$WORKER.log")"
 }
-# OpenCode prints some provider account refusals (Pollinations "doesn't have
-# enough credits") and still exits 0. A fast, edit-free zero exit whose log
-# carries such a refusal never reached the model: treat it as the provider
-# failure it is so the lease fails over instead of burning a review attempt.
+# A fast, edit-free zero exit carrying a provider account refusal never
+# reached the model: treat it as a provider failure so the lease fails over.
 zero_exit_provider_refusal() {
   local elapsed="$1"
   (( elapsed < FAST_FAILOVER_SECONDS )) || return 1
@@ -564,6 +556,14 @@ select_next_eligible_model() {
     fi
     next_source="$(jq -er '.source' <<< "$next_json")" || return 1
     next_model="$(jq -er '.model' <<< "$next_json")" || return 1
+    # Owner pin: never cross Meta in either direction, never a non-Ember
+    # Meta model; returning 1 fails this lease closed for its lane.
+    if [[ "$ORIGINAL_SOURCE" == meta && "$next_source" != meta ]] \
+      || [[ "$ORIGINAL_SOURCE" != meta && "$next_source" == meta ]] \
+      || [[ "$next_source" == meta && "$next_model" != muse-ember-1.1 ]]; then
+      log "Meta lane is pinned to muse-ember-1.1; refusing cross-pin failover to $next_source/$next_model"
+      return 1
+    fi
     next_runtime="$(jq -er '.runtime_model' <<< "$next_json")" || return 1
     pair="$(jq -nc --arg source "$next_source" --arg model "$next_model" '[$source,$model]')"
     attempted_pairs+=("$pair")
@@ -617,9 +617,8 @@ select_next_eligible_model() {
   done
 }
 
-# A model that exits cleanly without touching the work gets replaced in this
-# run, so each next model costs no new dispatch or worker setup. A PR repair
-# that reports ready, any review, and any edit or commit keep the normal path.
+# A clean exit that touched no work is replaced in this run; a ready repair,
+# any review, and any edit or commit keep the normal path.
 no_change_failover_eligible() {
   [[ "$SOURCE" != omniroute-free && "${FACTORY_FORK_STATIC_REVIEW:-0}" != 1 && "${FACTORY_SPLIT:-0}" != 1 ]] || return 1
   [[ -z "${FACTORY_PUSH_BLOCKED_REASON:-}" ]] || return 1

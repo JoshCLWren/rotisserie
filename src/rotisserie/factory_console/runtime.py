@@ -222,7 +222,7 @@ def validate_model(provider: Provider, model: str) -> None:
 
 def qualify_model(provider: Provider, model: str) -> str:
     """Exact model ID for ``provider``: a bare or provider-local ID (nvidia's
-    ``meta/llama-9``) is scoped under the primary prefix, a full accepted
+    ``llama-org/llama-9``) is scoped under the primary prefix, a full accepted
     ``provider/model`` ID is kept, and ``auto`` passes through."""
     if model == "auto":
         return model

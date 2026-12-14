@@ -256,9 +256,9 @@ def export_dashboard_retry(repo: str) -> dict[str, Any]:
 
 
 def export_fleet_failover_sources(repo: str, worker: str) -> list[str]:
-    """Sources a leased worker may fail over to without bypassing a capped provider."""
+    """Failover sources for a leased worker; the Meta pin admits Meta only itself."""
     from factory_fleet_switch import filter_sources
-    from factory_provider_registry import PROVIDERS
+    from factory_provider_registry import META_SOURCE, PROVIDERS, restrict_failover_sources
     from factory_source_budget import load_budgets
 
     if not _need(True, "the factory store is required for fleet failover"):
@@ -276,10 +276,10 @@ def export_fleet_failover_sources(repo: str, worker: str) -> list[str]:
         for source, row in budget_usage(core.store(), repo).items()
         if row["concurrency_limit"] is not None or row["daily_limit"] is not None
     }
-    sources = set(PROVIDERS) | {"opencode-free", "openrouter-free", "kilo-auto"}
-    selected = {assigned} | {
-        s for s in sources - {assigned} if s not in caps and s not in cooling and s not in limited
-    }
+    all_sources = set(PROVIDERS) | {"opencode-free", "openrouter-free", "kilo-auto"}
+    blocked = set(caps) | set(cooling) | limited
+    open_sources = restrict_failover_sources(assigned, all_sources - blocked)
+    selected = {META_SOURCE} if assigned == META_SOURCE else open_sources | {assigned}
     return filter_sources(sorted(selected))
 
 

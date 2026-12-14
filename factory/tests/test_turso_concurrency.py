@@ -131,6 +131,29 @@ def test_two_workers_claim_the_same_target_exactly_one_wins(env) -> None:
     )
 
 
+def test_twelve_meta_workers_racing_admit_exactly_eight_claims(env) -> None:
+    """The checked-in Meta default (8) is enforced inside the claim batch.
+
+    No operator budget row exists, so overlapping dispatchers in separate
+    processes cannot admit a ninth Meta claim past BUDGET_GUARD.
+    """
+    environment, db, repo = env
+    workers = support.workers_by_source()["meta"][:12]
+    assert len(workers) == 12
+    calls = [(leases.acquire_lease, repo, w, [9100 + i]) for i, w in enumerate(workers)]
+    won = _race(environment, calls)
+    assert len([token for token in won if token]) == 8
+    assert (
+        support.count(
+            db,
+            "SELECT count(*) AS n FROM factory_provider_reservation"
+            " WHERE repo = :r AND source = 'meta'",
+            r=repo,
+        )
+        == 8
+    )
+
+
 def test_daily_capped_provider_admits_exactly_one_claim(env) -> None:
     environment, db, repo = env
     capped = support.workers_by_source()["aion-free"][:RACERS]

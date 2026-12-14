@@ -108,8 +108,9 @@ def test_qualify_model_scopes_bare_ids_under_the_primary_prefix() -> None:
 def test_qualify_model_scopes_provider_local_names_containing_slashes() -> None:
     # Recorded and listed nvidia models are provider-local names with a slash;
     # prefixing another provider's id (openrouter/... above) must still refuse.
+    # The vendor segment must not itself name a provider (meta/... is meta's).
     nvidia = runtime.resolve_provider("nvidia")
-    assert runtime.qualify_model(nvidia, "meta/llama-9") == "nvidia/meta/llama-9"
+    assert runtime.qualify_model(nvidia, "llama-org/llama-9") == "nvidia/llama-org/llama-9"
 
 
 def test_qualify_model_openrouter_bare_id_still_requires_free_lane() -> None:

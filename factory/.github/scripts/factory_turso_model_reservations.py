@@ -10,6 +10,7 @@ whole source and therefore also satisfies the pair invariant.
 concurrent claims when that model has spare capacity. Slot 0 keeps the legacy
 three-part key so reservations written before the change still exclude a pair;
 higher slots use a four-part key. A source-wide reservation always stays at one.
+The single Meta pair instead uses the Meta lane's effective concurrency.
 """
 
 from __future__ import annotations
@@ -30,6 +31,45 @@ def model_concurrency() -> int:
         return max(1, int(factory_settings.integer("FACTORY_MODEL_CONCURRENCY", 2)))
     except Exception:
         return 2
+
+
+def pair_capacity(repo: str, source: str, model: str) -> int:
+    """Concurrent claims one exact pair may serve.
+
+    The Meta lane has exactly one pair, so its pair capacity is the source's
+    effective concurrency (operator budget row, else the checked-in default),
+    never below the global per-pair setting. The claim batch's BUDGET_GUARD
+    remains the authoritative cap; this only stops preparation from
+    stranding Meta claims the guard already admitted.
+    """
+    if model == SOURCE_WIDE:
+        return 1
+    try:
+        from factory_provider_registry import META_SOURCE
+    except Exception:  # noqa: BLE001 - staged copies may carry only this module
+        return model_concurrency()
+    if source != META_SOURCE:
+        return model_concurrency()
+    effective = model_concurrency()
+    try:
+        from factory_source_budget import SOURCE_CONCURRENCY_DEFAULTS
+
+        effective = max(effective, int(SOURCE_CONCURRENCY_DEFAULTS.get(source, effective)))
+    except Exception:  # noqa: BLE001
+        pass
+    if core.enabled():
+        try:
+            rows = core.store().read(
+                "SELECT concurrency_limit FROM factory_provider_budget"
+                " WHERE repo = :repo AND source = :source",
+                {"repo": repo, "source": source},
+            )
+            limit = rows[0]["concurrency_limit"] if rows else None
+            if limit is not None:
+                effective = max(effective, int(limit))
+        except Exception:  # noqa: BLE001 - claim guard still caps; prep falls back
+            pass
+    return effective
 
 
 def reservation_key(repo: str, source: str, model: str, slot: int = 0) -> str:
@@ -101,7 +141,7 @@ def reserve_statement(
         "claim": claim_id,
         "worker": worker,
         "ttl": int(ttl),
-        "capacity": model_concurrency() if capacity is None else capacity,
+        "capacity": pair_capacity(repo, source, model) if capacity is None else capacity,
     }
 
 
@@ -117,7 +157,7 @@ def reserve(
     """Atomically reserve one pair slot for this claim; False when all slots are held."""
     if not core.enabled():
         raise RuntimeError("the factory store is required for model reservations")
-    slots = 1 if model == SOURCE_WIDE else model_concurrency()
+    slots = pair_capacity(repo, source, model)
     for slot in range(slots):
         rows = core.store().batch(
             [reserve_statement(

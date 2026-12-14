@@ -12,7 +12,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,30 @@ class ProviderSpec:
     # authoritative in candidate selection.
     review_preferred: bool = False
 
+
+
+# The Meta lane is pinned by owner rule: it runs only this model, and neither
+# direction of fleet failover may cross its boundary. A Meta-assigned worker
+# fails closed (no_capacity / provider unavailable) instead of rerouting to
+# another provider, and Meta is never a failover target for other providers'
+# work unless that work was explicitly pinned to Meta (its assigned source is
+# Meta). See restrict_failover_sources.
+META_SOURCE = "meta"
+META_MODEL = "muse-ember-1.1"
+
+
+def restrict_failover_sources(assigned_source: str, eligible: Iterable[str]) -> set[str]:
+    """Failover candidates for one assigned source, honoring the Meta pin.
+
+    Assigned Meta -> Meta only. Any other assigned source -> eligible minus
+    Meta. Callers pass the worker's assigned source (or the explicitly pinned
+    provider, which the workflow validates equals the assigned source), so an
+    explicitly pinned Meta request arrives here as assigned Meta.
+    """
+    allowed = {str(source) for source in eligible}
+    if assigned_source == META_SOURCE:
+        return allowed & {META_SOURCE}
+    return allowed - {META_SOURCE}
 
 
 # Provider IDs, credential names, and endpoints belong here, not in workflows.
@@ -54,6 +78,7 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "routeway-free": ProviderSpec("routeway", "ROUTEWAY_API_KEY", "https://api.routeway.ai/v1", "Routeway Free"),
     "requesty-free": ProviderSpec("requesty", "REQUESTY_API_KEY", "https://router.requesty.ai/v1", "Requesty Free"),
     "cheapllm-free": ProviderSpec("cheapllm", "CHEAPLLM_API_KEY", "https://cheapllm.shop/v1", "CheapLLM Free", headers=(("User-Agent", "rotisserie-factory/1.0"),)),
+    "meta": ProviderSpec("meta", "META_API_KEY", "https://api.meta.ai/v1", "Meta (Muse Ember)"),
 }
 
 MODEL_ID_RE = re.compile(r"^[^\s\x00-\x1f]+$")

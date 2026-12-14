@@ -197,6 +197,76 @@ def test_sequential_auto_reservation_can_share_the_only_pair(store, monkeypatch,
     assert len(reservations.active("acme/widgets")) == cap
 
 
+def test_meta_assignment_pre_reserves_only_the_meta_pair(
+    store: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner pin: count=2 for a Meta worker reserves no second provider pair."""
+    catalogs = {
+        "meta": _catalog("muse-ember-1.1"),
+        "nvidia": _catalog("sample/a", "sample/b"),
+    }
+    monkeypatch.setattr(selection, "discover_fleet_catalogs", lambda *a, **k: catalogs)
+    pairs = selection.reserve_pairs(
+        repo="acme/widgets", worker="1", claim_id="claim-a", source="meta",
+        fleet_sources=["meta", "nvidia"], exclusions={}, authors=[],
+        catalog_cache=Path("/tmp/x"), count=2,
+    )
+    assert [(row["source"], row["model"]) for row in pairs] == [("meta", "muse-ember-1.1")]
+
+
+def test_meta_failure_pre_reserves_nothing_elsewhere(
+    store: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cooling Meta reserves no other provider's pair (fail closed)."""
+    catalogs = {
+        "meta": _catalog("muse-ember-1.1"),
+        "nvidia": _catalog("sample/a"),
+    }
+    monkeypatch.setattr(selection, "discover_fleet_catalogs", lambda *a, **k: catalogs)
+    with pytest.raises(RuntimeError, match="no provider/model pair could be reserved"):
+        selection.reserve_pairs(
+            repo="acme/widgets", worker="1", claim_id="claim-a", source="meta",
+            fleet_sources=["meta", "nvidia"], exclusions={"meta": ["muse-ember-1.1"]},
+            authors=[], catalog_cache=Path("/tmp/x"), count=2, allow_source_wide=False,
+        )
+    assert reservations.active("acme/widgets") == []
+
+
+def test_non_meta_assignment_never_pre_reserves_meta(
+    store: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Converse pin: another provider's fallback list never includes Meta."""
+    catalogs = {
+        "meta": _catalog("muse-ember-1.1"),
+        "nvidia": _catalog("sample/a", "sample/b"),
+    }
+    monkeypatch.setattr(selection, "discover_fleet_catalogs", lambda *a, **k: catalogs)
+    pairs = selection.reserve_pairs(
+        repo="acme/widgets", worker="1", claim_id="claim-a", source="nvidia",
+        fleet_sources=["meta", "nvidia"], exclusions={}, authors=[],
+        catalog_cache=Path("/tmp/x"), count=2,
+    )
+    assert [row["source"] for row in pairs] == ["nvidia", "nvidia"]
+    with pytest.raises(RuntimeError, match="no provider/model pair could be reserved"):
+        selection.reserve_pairs(
+            repo="acme/widgets", worker="2", claim_id="claim-b", source="nvidia",
+            fleet_sources=["meta", "nvidia"],
+            exclusions={"nvidia": ["sample/a", "sample/b"]}, authors=[],
+            catalog_cache=Path("/tmp/x"), count=1, allow_source_wide=False,
+        )
+    assert ("meta", "muse-ember-1.1") not in reservations.active_pairs("acme/widgets")
+
+
+def test_meta_pair_serves_eight_claims_then_the_next_waits(store: None) -> None:
+    """The single Meta pair's capacity is the lane's eight, not the global two."""
+    repo, ttl = "acme/widgets", 600
+    for index in range(8):
+        assert reservations.reserve(
+            repo, str(index + 1), f"claim-{index}", "meta", "muse-ember-1.1", ttl
+        )
+    assert not reservations.reserve(repo, "9", "claim-9", "meta", "muse-ember-1.1", ttl)
+
+
 def test_lowered_cap_counts_claims_in_higher_slots(store, monkeypatch):
     repo = "acme/widgets"
     monkeypatch.setenv("FACTORY_MODEL_CONCURRENCY", "2")

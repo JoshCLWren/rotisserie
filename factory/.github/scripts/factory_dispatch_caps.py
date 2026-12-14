@@ -11,7 +11,11 @@ exist in the factory store and the checked-in source budgets:
   remaining concurrency (``concurrency_limit`` minus active reservations)
   and remaining daily dispatches (``daily_limit`` minus assigned today);
 - checked-in daily budgets (``factory_source_budget.load_budgets``, which
-  merges the hard code-level caps): cap minus used today.
+  merges the hard code-level caps): cap minus used today;
+- checked-in per-source concurrency defaults
+  (``factory_source_budget.SOURCE_CONCURRENCY_DEFAULTS``): default minus
+  active reservations, only when the store row carries no
+  ``concurrency_limit`` of its own (the operator row is the tunable knob).
 
 A source's share is the minimum of its available signals, floored at 0,
 so the hard daily caps (e.g. cloudflare-workers-ai = 1/day) win over any
@@ -70,6 +74,21 @@ def derived_remaining(
         hard_caps = HARD_FREE_SOURCE_DISPATCH_CAPS
     for source, cap in hard_caps.items():
         narrow(str(source), max(0, int(cap) - used.get(str(source), 0)))
+    # Checked-in concurrency defaults apply only when the operator store
+    # row has no concurrency_limit of its own; the row already narrowed
+    # above and wins, so lanes are tuned by editing that row.
+    try:
+        from factory_source_budget import SOURCE_CONCURRENCY_DEFAULTS
+    except Exception:  # noqa: BLE001 - staged copies may carry only this module
+        concurrency_defaults: Mapping[str, int] = {}
+    else:
+        concurrency_defaults = SOURCE_CONCURRENCY_DEFAULTS
+    for source, cap in concurrency_defaults.items():
+        row = (store_usage or {}).get(str(source))
+        if isinstance(row, Mapping) and row.get("concurrency_limit") is not None:
+            continue
+        active = int(str(row.get("active") or 0)) if isinstance(row, Mapping) else 0
+        narrow(str(source), max(0, int(cap) - active))
     return remaining
 
 
