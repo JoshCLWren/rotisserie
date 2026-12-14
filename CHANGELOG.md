@@ -27,6 +27,12 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- `baste doctor` no longer appears to hang on a large factory: each check runs
+  under a GitHub time budget and the whole scan has its own, so a slow read
+  reports `timed out; not checked` and later checks are listed as skipped
+  instead of holding the report for minutes. A hanging `gh` subprocess is now
+  killed at the check's remaining budget rather than only at the per-call
+  timeout, and a read cache lock wait is capped by the same budget.
 - Model trailer provenance is no longer fail-open (issue #544). Every factory
   wrapper that commits worker changes now ends the commit with a contiguous
   `Model: <runtime model id>` trailer block (`Model:` last), checkpoint

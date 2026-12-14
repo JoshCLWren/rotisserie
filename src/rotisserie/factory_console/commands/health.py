@@ -395,7 +395,12 @@ def cmd_doctor(context: Context, arguments: argparse.Namespace) -> Outcome:
             console.line(f"    {'👉 ' if item.check == turning.CHECK else ''}{item.hint}")
         if item.check == crashes.CHECK and item.status != "ok":
             since = context.clock.now() - timedelta(hours=1)
-            for group in crashes.within(crashes.published(context.github)["groups"], since)[:5]:
+            try:
+                with context.github.bounded(doctor.CHECK_TIMEOUT):
+                    groups = crashes.published(context.github)["groups"]
+            except GitHubError:
+                groups = []  # the row above already says the snapshot is the problem
+            for group in crashes.within(groups, since)[:5]:
                 console.line(f"    {crash_line(group)}")
     data: dict[str, object] = {"findings": [i.to_dict() for i in findings]}
     blocker = next((i for i in findings if i.check == "GitHub API"), None)
@@ -405,7 +410,8 @@ def cmd_doctor(context: Context, arguments: argparse.Namespace) -> Outcome:
             secondary=blocker.secondary_limit,
             retry_after_seconds=blocker.retry_after_seconds,
         )
-        data.update(_show_rate_limits(context, blocked=error))
+        with context.github.bounded(doctor.CHECK_TIMEOUT):
+            data.update(_show_rate_limits(context, blocked=error))
     fixable = [item for item in findings if item.fix and item.status != "ok"]
     if fixable and not arguments.fix and blocker is None:
         console.line()

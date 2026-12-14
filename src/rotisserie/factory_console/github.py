@@ -7,11 +7,13 @@ what went wrong instead of printing raw ``gh`` output.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
 import subprocess
-from collections.abc import Sequence
+import time
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from typing import cast
 
@@ -30,6 +32,10 @@ class GitHubError(RuntimeError):
     exit_code = 5
     # Which call failed, as method and route only (never field values).
     request: str = ""
+
+
+class GitHubTimeoutError(GitHubError):
+    """GitHub did not answer within the time a bounded operation allowed."""
 
 
 class GitHubAuthError(GitHubError):
@@ -146,6 +152,10 @@ class GitHub:
         self.repo = repo
         self.executable = executable
         self.timeout = timeout
+        # Wall-clock limit (monotonic) for the calls in one bounded block, or
+        # None. baste doctor bounds each check so one slow read cannot hold the
+        # whole report.
+        self.deadline: float | None = None
         self.calls = 0
         self.cache: ReadCache | None = None
         self.cached_reads = False
@@ -160,6 +170,31 @@ class GitHub:
         self.cache = cache
         self.cached_reads = reads
 
+    @contextlib.contextmanager
+    def bounded(self, seconds: float) -> Iterator[None]:
+        """Give the GitHub calls in this block at most ``seconds`` in total.
+
+        Nested blocks keep the tighter limit. A call that would start after the
+        limit raises :class:`GitHubTimeoutError` instead, and a running
+        subprocess is killed when its remaining share runs out.
+        """
+        limit = time.monotonic() + max(0.0, seconds)
+        previous = self.deadline
+        self.deadline = limit if previous is None else min(previous, limit)
+        try:
+            yield
+        finally:
+            self.deadline = previous
+
+    def _remaining(self) -> float | None:
+        """Seconds left in the enclosing bounded block, or None when unbounded."""
+        return None if self.deadline is None else self.deadline - time.monotonic()
+
+    def _check_deadline(self) -> None:
+        remaining = self._remaining()
+        if remaining is not None and remaining <= 0:
+            raise GitHubTimeoutError("GitHub did not answer in time. Check your connection.")
+
     def _call(
         self,
         args: Sequence[str],
@@ -168,6 +203,7 @@ class GitHub:
         allow_exit_one: bool = False,
         final: str = "",
     ) -> str:
+        self._check_deadline()
         cache = self.cache
         if cache is None:
             return self._raw(args, stdin, allow_exit_one)
@@ -182,7 +218,9 @@ class GitHub:
         if kind != "cache" or not self.cached_reads or stdin is not None or allow_exit_one:
             return self._raw(args, stdin, allow_exit_one)
         key = json.dumps([self.repo, final, *args])
-        return cache.read_through(key, lambda: self._run(args), final=bool(final))
+        return cache.read_through(
+            key, lambda: self._run(args), final=bool(final), wait=self._remaining()
+        )
 
     def _raw(self, args: Sequence[str], stdin: str | None, allow_exit_one: bool) -> str:
         if allow_exit_one:
@@ -196,18 +234,23 @@ class GitHub:
             raise GitHubAuthError(
                 "The GitHub CLI (gh) is not installed. See https://cli.github.com"
             )
+        self._check_deadline()
         self.calls += 1
+        remaining = self._remaining()
+        timeout = self.timeout if remaining is None else min(self.timeout, remaining)
         try:
             completed = subprocess.run(
                 [self.executable, *args],
                 input=stdin,
                 capture_output=True,
                 text=True,
-                timeout=self.timeout,
+                timeout=timeout,
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            raise GitHubError("GitHub did not answer in time. Check your connection.") from None
+            raise GitHubTimeoutError(
+                "GitHub did not answer in time. Check your connection."
+            ) from None
         except OSError as exc:
             raise GitHubError(f"Could not run the GitHub CLI: {exc}") from None
         if completed.returncode != 0 and not (allow_exit_one and completed.returncode == 1):
