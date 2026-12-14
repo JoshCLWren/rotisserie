@@ -132,11 +132,21 @@ jobs:
             echo "PR #${PR_NUMBER} is manual-only; no dispatch"
             exit 0
           fi
+          # One event burst for this PR (opened plus one labeled event per
+          # label, a synchronize racing a label) must not fan out to one
+          # dispatch per event: a dispatch for this PR that has not finished
+          # yet covers them all, because it re-reads fresh PR state when it
+          # runs. Duplicates would only queue behind the dispatcher's
+          # per-target lane and re-derive the same outcome.
+          source .github/scripts/factory-wake-dispatch.sh
+          if factory_wake_pending_for fixed-model-factory-dispatch.yml \
+            "Factory dispatch · pr:${PR_NUMBER}" "PR #${PR_NUMBER}"; then
+            exit 0
+          fi
           # The overlay installs the shared wake helper. A transient GitHub
           # outage is retried with bounded backoff; a permanent rejection is
           # reported once. Either way the bridge must not fail: a lost wake is
           # recovered by the next check completion or the hourly watchdog.
-          source .github/scripts/factory-wake-dispatch.sh
           dispatch_with_retry() { factory_wake_dispatch "$@"; }
           if ! dispatch_with_retry gh workflow run fixed-model-factory-dispatch.yml \
             --repo "$GITHUB_REPOSITORY" --ref main -f target="pr:$PR_NUMBER" -f action=advance; then

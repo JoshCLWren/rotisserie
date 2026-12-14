@@ -152,6 +152,83 @@ def test_staging_never_contacts_vercel_or_neon(monkeypatch: pytest.MonkeyPatch, 
         release_writer._request("POST", base + "/123/retract")
 
 
+def _second_payload() -> dict[str, object]:
+    payload = _payload()
+    payload["source_pr_number"] = 124
+    payload["source_merge_sha"] = "b" * 40
+    payload["title"] = "Internal change (PR 124)"
+    return payload
+
+
+def test_staging_a_batch_keeps_one_record_per_pr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One batched drain run stages every PR; absence reads as missing."""
+    candidate = tmp_path / "candidate.json"
+    monkeypatch.setenv("RELEASE_WRITER_STAGE_FILE", str(candidate))
+    base = release_writer._api_base()
+
+    def source_url(payload: dict[str, object]) -> str:
+        return (
+            base + "/source?source_repository=acme%2Fwidgets"
+            + f"&source_pr_number={payload['source_pr_number']}"
+            + f"&source_merge_sha={payload['source_merge_sha']}"
+        )
+
+    first, second = _payload(), _second_payload()
+    assert release_writer._request("PUT", base + "/", first)["id"] == 0
+    # A single record keeps the historical object shape.
+    assert json.loads(candidate.read_text()) == first
+    assert release_writer._request("PUT", base + "/", second)["id"] == 0
+    assert json.loads(candidate.read_text()) == [first, second]
+    # Identical re-staging is idempotent; each exact source reads back.
+    assert release_writer._request("PUT", base + "/", first)["id"] == 0
+    assert json.loads(candidate.read_text()) == [first, second]
+    assert release_writer._request("GET", source_url(first))["exists"] is True
+    assert release_writer._request("GET", source_url(second))["exists"] is True
+    unknown = _payload()
+    unknown["source_pr_number"] = 125
+    assert release_writer._request("GET", source_url(unknown)) == {
+        "exists": False,
+        "release": None,
+    }
+    # The same source identity with different content is a conflict.
+    clash = dict(first)
+    clash["summary"] = "A different candidate for the same source."
+    with pytest.raises(SystemExit):
+        release_writer._request("PUT", base + "/", clash)
+
+
+def test_publisher_selects_one_record_from_a_batched_candidate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``--pr`` keeps its single-record contract on a multi-record file."""
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(
+        json.dumps([_payload(), _second_payload()]), encoding="utf-8"
+    )
+    merged = {
+        123: ("2026-10-20T20:00:00Z", "a" * 40),
+        124: ("2026-10-20T20:00:00Z", "b" * 40),
+    }
+    monkeypatch.setattr(
+        release_reconcile,
+        "_fetch_one",
+        lambda _repo, pr: release_reconcile.Source(
+            number=pr,
+            merged_at=merged[pr][0],
+            merge_commit_sha=merged[pr][1],
+            title=f"PR {pr}",
+        ),
+    )
+
+    assert direct._load_validated(candidate, "acme/widgets", 124)["source_pr_number"] == 124
+    batched = direct._load_validated_all(candidate, "acme/widgets")
+    assert [payload["source_pr_number"] for payload in batched] == [123, 124]
+    with pytest.raises(direct.ReleaseIdentityConflictError):
+        direct._load_validated(candidate, "acme/widgets", 125)
+
+
 def test_publisher_validates_real_merge_before_database_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Reject a candidate whose merge SHA differs from verified GitHub data."""
     candidate = tmp_path / "candidate.json"
