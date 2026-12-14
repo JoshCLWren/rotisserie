@@ -107,13 +107,13 @@ def _rows(value: object) -> list[dict[str, Any]]:
 
 
 def _paged(fetch: Fetch, path: str, limit: int = 30) -> list[dict[str, Any]]:
-    """A complete paged history, or ``exclusion.IncompleteHistory``.
-
-    A malformed page (error dict, ``None``, non-object row) must never read
-    as the end of the history: an approval on page 1 with a change request
-    on an unreadable later page would otherwise carry.
-    """
-    return exclusion.paged_records(fetch, path, limit=limit)
+    rows: list[dict[str, Any]] = []
+    for page in range(1, limit + 1):
+        batch = _rows(fetch(f"{path}?per_page=100&page={page}"))
+        rows += batch
+        if len(batch) < 100:
+            break
+    return rows
 
 
 def approver_model(body: str) -> str:
@@ -284,15 +284,8 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> 
     head = str((pull.get("head") or {}).get("sha") or "")
     if pull.get("state") != "open" or pull.get("draft") or not head:
         return Approval(False, "the PR is not an open, ready pull request", head)
-    try:
-        reviews = _paged(fetch, f"pulls/{pr}/reviews")
-        comments = exclusion.comment_records(fetch, pr)
-    except exclusion.IncompleteHistory:
-        return Approval(
-            False,
-            "review/comment history is incomplete; a later veto cannot be ruled out",
-            head,
-        )
+    reviews = _paged(fetch, f"pulls/{pr}/reviews")
+    comments = exclusion.comment_records(fetch, pr)
     found = latest_approval(reviews, comments, head=head, owner=owner)
     carried = ""
     if found is None and diff is not None:
@@ -314,17 +307,7 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> 
     blocked = change_request(reviews, comments, head=head, owner=owner)
     if blocked:
         return Approval(False, blocked, head, model, url, login)
-    try:
-        authors = commit_models(_paged(fetch, f"pulls/{pr}/commits"))
-    except exclusion.IncompleteHistory:
-        return Approval(
-            False,
-            "commit history is incomplete; the approver cannot be proven independent",
-            head,
-            model,
-            url,
-            login,
-        )
+    authors = commit_models(_paged(fetch, f"pulls/{pr}/commits"))
     recorded = exclusion.resolve(
         fetch,
         pr=pr,

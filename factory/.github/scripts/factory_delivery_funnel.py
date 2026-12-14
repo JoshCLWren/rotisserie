@@ -75,10 +75,14 @@ def commit_credit(
 
 
 def paginated(fetch: Fetch, endpoint: str) -> list[dict[str, object]]:
-    """Read every API page through the one strict helper; errors propagate."""
-    from factory_review_exclusion import paged_records
-
-    return paged_records(fetch, endpoint, limit=100)
+    """Read every API page; errors propagate rather than imply a complete sample."""
+    rows: list[dict[str, object]] = []
+    for page in range(1, 101):
+        batch = records(fetch(f'{endpoint}?per_page=100&page={page}'))
+        rows.extend(batch)
+        if len(batch) < 100:
+            return rows
+    raise ValueError('funnel pagination budget exhausted')
 
 
 def collect_delivery_funnel(
@@ -100,18 +104,14 @@ def collect_delivery_funnel(
             cache = dict(merges)
     retained: dict[str, object] = {}
     cutoff = now - timedelta(days=30)
-    from factory_review_exclusion import PAGE_SIZE, paged_records_until
-
-    recent = paged_records_until(
-        fetch,
-        'pulls?state=all&sort=updated&direction=desc',
-        lambda batch: len(batch) < PAGE_SIZE
-        or any((timestamp(pr.get('updated_at')) or now) < cutoff for pr in batch),
-        limit=100,
-    )
-    prs: list[dict[str, object]] = [
-        pr for pr in recent if (timestamp(pr.get('updated_at')) or now) >= cutoff
-    ]
+    prs: list[dict[str, object]] = []
+    for page in range(1, 101):
+        batch = records(fetch(f'pulls?state=all&sort=updated&direction=desc&per_page=100&page={page}'))
+        prs.extend(pr for pr in batch if (timestamp(pr.get('updated_at')) or now) >= cutoff)
+        if len(batch) < 100 or any((timestamp(pr.get('updated_at')) or now) < cutoff for pr in batch):
+            break
+    else:
+        raise ValueError('recent PR pagination budget exhausted')
     totals: dict[tuple[str, str, int], dict[str, object]] = {}
 
     def add(group: str, name: str, days: int, field: str, value: float = 1) -> None:

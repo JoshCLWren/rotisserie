@@ -13,7 +13,6 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import factory_migration_families as migration_families
-import factory_review_exclusion as exclusion
 
 CONTENTS_LIMIT = 1000
 
@@ -87,20 +86,16 @@ def _listing(fetch: Fetch, repo: str, directory: str, ref: str) -> list[str] | N
         raise
     if not isinstance(rows, list) or len(rows) >= CONTENTS_LIMIT:
         return None
-    if any(not isinstance(row, dict) or not isinstance(row.get("name"), str) for row in rows):
-        return None
-    return [str(row["name"]) for row in rows]
+    return [str(row.get("name") or "") for row in rows if isinstance(row, dict)]
 
 
 def _rows(pages: object) -> list[dict[str, Any]]:
-    """PR file rows from ``gh --paginate --slurp`` pages, or ``RuntimeError``.
-
-    Delegates to the one strict slurp validator every veto/approval reader
-    shares: a malformed, oversized, or pageless page is an unreadable file
-    listing (the merge gate retries), never an empty one hiding a colliding
-    migration file on a later page.
-    """
-    return exclusion.records_from_slurp_pages(pages)
+    flat = (
+        [row for page in pages for row in (page if isinstance(page, list) else [page])]
+        if isinstance(pages, list)
+        else []
+    )
+    return [row for row in flat if isinstance(row, dict)]
 
 
 def gate(repo: str, pr_number: int, expected_head: str, fetch: Fetch) -> tuple[str, str]:

@@ -136,11 +136,10 @@ def test_provider_pinned_reviewer_repick_stays_on_that_provider() -> None:
         "- name: Select execution candidate at dispatch time", 1
     )[1].split("\n      - name:", 1)[0]
     guard_block = selector.split("factory_review_model_guard.py check", 1)[1].split("done", 1)[0]
-    # The fleet branch is the auto-provider / not-source-wide condition;
-    # later conditions (e.g. the Meta lane pin) may be appended before
-    # ``]]``, so match the condition prefix, not the whole ``if`` line.
     pinned = guard_block.split(
-        'if [[ "$REQUESTED_PROVIDER" == auto && "$source_wide" != true', 1
+        'if [[ "$REQUESTED_PROVIDER" == auto && "$source_wide" != true '
+        '&& "$SOURCE" != meta && "$selected_source" != meta ]]; then',
+        1,
     )[1]
     fleet, own = pinned.split("else", 1)
     assert "--eligible-sources-file" in fleet

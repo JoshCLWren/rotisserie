@@ -93,11 +93,18 @@ class GhCli:
         return json.loads(out or "null")
 
     def comments(self, number: int) -> list[dict[str, Any]]:
-        # One authority for paged history: a failed/empty/malformed page raises
-        # instead of reading as a short comment history.
-        import factory_review_exclusion as exclusion
-
-        return exclusion.comment_records(self.api, number)
+        out = self._run(
+            [
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{self.repo}/issues/{number}/comments?per_page=100",
+            ]
+        )
+        pages = json.loads(out or "[]")
+        return [
+            row for page in pages if isinstance(page, list) for row in page if isinstance(row, dict)
+        ]
 
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
         args = ["api", "graphql", "-f", f"query={query}"]
@@ -217,11 +224,10 @@ def report(
 
 
 def open_pulls(github: GitHub) -> list[dict[str, Any]]:
-    """Every open PR with a cap-proven history, filtered to factory-owned ones."""
-    import factory_review_exclusion as exclusion
-
-    rows = exclusion.paged_records(github.api, "pulls?state=open")
-    return [row for row in rows if "factory" in labels(row)]
+    rows = github.api("pulls?state=open&per_page=100", "--paginate", "--slurp")
+    pages = rows if isinstance(rows, list) else []
+    flat = [row for page in pages for row in (page if isinstance(page, list) else [page])]
+    return [row for row in flat if isinstance(row, dict) and "factory" in labels(row)]
 
 
 def sweep(

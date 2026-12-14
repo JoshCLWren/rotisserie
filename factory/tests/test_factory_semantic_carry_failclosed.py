@@ -1,4 +1,4 @@
-"""Fail-closed repair tests for the semantic carry (#550 review, findings 1-4)."""
+"""Fail-closed carry tests: the decision, the mint, and its strict history read (#520)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ base = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(base)
 
 carry = base.carry
-exclusion = carry.exclusion
 
 
 @pytest.mark.parametrize(
@@ -95,6 +94,12 @@ def test_an_unrelated_old_head_never_binds() -> None:
     assert api.carried([base.marker(base.OLD)]) == set()
 
 
+# --- The strict read at the carry boundary ---------------------------------
+#
+# The carry must never act on incomplete history: any page it cannot prove
+# well-formed, any truncation, and any history past the cap is no carry.
+
+
 def _paged_fetch(pages: dict[int, object]) -> Any:
     def fetch(path: str) -> object:
         page = int(path.rsplit("page=", 1)[1])
@@ -111,8 +116,8 @@ def _paged_fetch(pages: dict[int, object]) -> Any:
     [{"message": "oops"}, None, "", "oops", 42, ["not-an-object"], [{}] * 101],
 )
 def test_a_malformed_first_comment_page_is_incomplete_not_empty(payload: object) -> None:
-    with pytest.raises(exclusion.IncompleteHistory):
-        exclusion.comment_records(lambda _p: payload, base.PR)
+    with pytest.raises(carry.IncompleteHistory):
+        carry.strict_comment_records(lambda _p: payload, base.PR)
 
 
 @pytest.mark.parametrize(
@@ -121,22 +126,30 @@ def test_a_malformed_first_comment_page_is_incomplete_not_empty(payload: object)
 )
 def test_a_malformed_later_comment_page_is_incomplete(last_page: object) -> None:
     fetch = _paged_fetch({1: [{}] * 100, 2: last_page, 3: [{"body": "late veto"}]})
-    with pytest.raises(exclusion.IncompleteHistory):
-        exclusion.comment_records(fetch, base.PR)
+    with pytest.raises(carry.IncompleteHistory):
+        carry.strict_comment_records(fetch, base.PR)
+
+
+def test_a_failed_comment_page_fetch_is_incomplete() -> None:
+    with pytest.raises(carry.IncompleteHistory):
+        carry.strict_comment_records(_paged_fetch({1: RuntimeError("404")}), base.PR)
 
 
 def test_a_short_well_formed_page_proves_the_history_complete() -> None:
     rows = [{"body": "one"}, {"body": "two"}]
-    assert exclusion.comment_records(_paged_fetch({1: rows}), base.PR) == rows
-    assert exclusion.comment_records(_paged_fetch({1: []}), base.PR) == []
+    assert carry.strict_comment_records(_paged_fetch({1: rows}), base.PR) == rows
+    assert carry.strict_comment_records(_paged_fetch({1: []}), base.PR) == []
 
 
 def test_comment_history_at_the_cap_fails_closed() -> None:
     full = {page: [{}] * 100 for page in range(1, 31)}
-    assert len(exclusion.comment_records(_paged_fetch({**full, 31: []}), base.PR)) == 3000
+    assert len(carry.strict_comment_records(_paged_fetch({**full, 31: []}), base.PR)) == 3000
     for probe in ([{"body": "late veto"}], {"message": "oops"}, None, RuntimeError("404")):
-        with pytest.raises(exclusion.IncompleteHistory):
-            exclusion.comment_records(_paged_fetch({**full, 31: probe}), base.PR)
+        with pytest.raises(carry.IncompleteHistory):
+            carry.strict_comment_records(_paged_fetch({**full, 31: probe}), base.PR)
+
+
+# --- The mint never acts on a history it cannot prove -----------------------
 
 
 def _reconcile_with_comment(row: dict[str, Any]) -> tuple[dict[str, object], list[list[str]]]:
@@ -149,8 +162,7 @@ def _reconcile_with_comment(row: dict[str, Any]) -> tuple[dict[str, object], lis
                 "draft": False,
                 "body": "Closes #9",
                 "labels": [
-                    {"name": name}
-                    for name in ("factory", "factory:review", "factory:unowned")
+                    {"name": name} for name in ("factory", "factory:review", "factory:unowned")
                 ],
                 "head": {"sha": base.NEW, "ref": "factory/11-9-x"},
                 "base": {"ref": "main"},
@@ -186,8 +198,7 @@ def _reconcile_with_pages(
                 "draft": False,
                 "body": "Closes #9",
                 "labels": [
-                    {"name": name}
-                    for name in ("factory", "factory:review", "factory:unowned")
+                    {"name": name} for name in ("factory", "factory:review", "factory:unowned")
                 ],
                 "head": {"sha": base.NEW, "ref": "factory/11-9-x"},
                 "base": {"ref": "main"},
@@ -271,175 +282,8 @@ def test_a_marker_from_the_owner_still_mints() -> None:
     assert written and "factory:approved" in written[0]
 
 
-def test_controller_comment_pages_fail_closed_on_a_malformed_page(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    controller = base.load_controller()
-    row = {"body": "approval"}
-    for pages in (
-        [[row], None],
-        [[row], {"message": "oops"}],
-        [[row], "oops"],
-        [[row, "not-an-object"]],
-        [row],
-        [{"message": "oops"}],
-        {"message": "oops"},
-        None,
-        "oops",
-    ):
-        monkeypatch.setattr(controller, "gh_json", lambda *_a, _p=pages, **_k: _p)
-        with pytest.raises(RuntimeError):
-            controller._fetch_issue_comment_records(base.PR)
-
-
-def test_controller_comment_pages_accept_well_formed_slurp(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    controller = base.load_controller()
-    first, second = {"body": "one"}, {"body": "two"}
-    monkeypatch.setattr(controller, "gh_json", lambda *_a, **_k: [[first], [second]])
-    assert controller._fetch_issue_comment_records(base.PR) == [first, second]
-    monkeypatch.setattr(controller, "gh_json", lambda *_a, **_k: [[]])
-    assert controller._fetch_issue_comment_records(base.PR) == []
-
-
-def test_slurp_pages_reject_oversized_and_pageless_payloads() -> None:
-    for pages in ([[{}] * 101], [], [[{"body": "x"}], None], None, {"message": "oops"}):
-        with pytest.raises(RuntimeError):
-            exclusion.records_from_slurp_pages(pages)
-
-
-def test_search_slurp_pages_expand_only_valid_envelopes() -> None:
-    row = {"number": 7}
-    assert exclusion.search_records_from_slurp_pages([{"total_count": 1, "items": [row]}]) == [row]
-    assert exclusion.search_records_from_slurp_pages([{"total_count": 0, "items": []}]) == []
-    for pages in ([{"message": "oops"}], None, [], [[row]], [{"items": [{}] * 101}]):
-        with pytest.raises(RuntimeError):
-            exclusion.search_records_from_slurp_pages(pages)
-
-
-_CLEAN_REVIEW = {"state": "APPROVED", "commit_id": base.NEW, "user": {"login": "someone"}}
-_VETO_REVIEW = {
-    "state": "CHANGES_REQUESTED",
-    "commit_id": base.NEW,
-    "user": {"login": "someone"},
-}
-_OLD_COMMENT = {"commit_id": base.OLD, "user": {"login": "someone"}}
-
-
-def _gate_with_pages(monkeypatch: pytest.MonkeyPatch, reviews: object, comments: object) -> Any:
-    controller = base.load_controller()
-
-    def fake_gh(args: list[str], **_kwargs: object) -> object:
-        joined = " ".join(args)
-        if "reviews?per_page=100" in joined:
-            return reviews
-        if "comments?per_page=100" in joined:
-            return comments
-        if "graphql" in joined:
-            return {
-                "data": {
-                    "repository": {
-                        "pullRequest": {
-                            "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}}
-                        }
-                    }
-                }
-            }
-        raise AssertionError(f"unexpected gh call: {args}")
-
-    monkeypatch.setattr(controller, "gh_json", fake_gh)
-    return controller
-
-
-@pytest.mark.parametrize(
-    "reviews",
-    [
-        [[_CLEAN_REVIEW], None],
-        [[_CLEAN_REVIEW], {"message": "oops"}],
-        [{"message": "truncated"}],
-        None,
-        [[_CLEAN_REVIEW, "not-a-row"]],
-        [[_CLEAN_REVIEW] * 101],
-        [],
-    ],
-)
-def test_review_gate_retries_on_malformed_review_pages(
-    monkeypatch: pytest.MonkeyPatch, reviews: object
-) -> None:
-    controller = _gate_with_pages(monkeypatch, reviews, [[]])
-    assert controller.current_head_review_gate(base.PR, base.NEW)["decision"] == "retry"
-
-
-@pytest.mark.parametrize(
-    "comments",
-    [
-        [[_OLD_COMMENT], None],
-        [[_OLD_COMMENT], {"message": "oops"}],
-        [{"message": "truncated"}],
-        None,
-        [[_OLD_COMMENT, "not-a-row"]],
-        [[_OLD_COMMENT] * 101],
-        [],
-    ],
-)
-def test_review_gate_retries_on_malformed_inline_comment_pages(
-    monkeypatch: pytest.MonkeyPatch, comments: object
-) -> None:
-    controller = _gate_with_pages(monkeypatch, [[]], comments)
-    assert controller.current_head_review_gate(base.PR, base.NEW)["decision"] == "retry"
-
-
-@pytest.mark.parametrize(
-    "comments", [None, [[_OLD_COMMENT], None], [{"message": "oops"}], [[_OLD_COMMENT] * 101]]
-)
-def test_review_thread_query_required_never_passes_on_malformed_pages(
-    monkeypatch: pytest.MonkeyPatch, comments: object
-) -> None:
-    controller = _gate_with_pages(monkeypatch, [[]], [[]])
-    result = controller.review_thread_query_required(comments, head=base.NEW)
-    assert result is not None and result["decision"] == "retry"
-
-
-def test_review_gate_honors_a_complete_veto_and_clean_history(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    vetoed = _gate_with_pages(monkeypatch, [[_VETO_REVIEW]], [[]])
-    assert vetoed.current_head_review_gate(base.PR, base.NEW)["decision"] == "deny"
-    clean = _gate_with_pages(monkeypatch, [[_CLEAN_REVIEW]], [[_OLD_COMMENT]])
-    assert clean.current_head_review_gate(base.PR, base.NEW)["decision"] == "pass"
-
-
-def test_line_gate_head_files_fail_closed_on_a_malformed_page(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    controller = _gate_with_pages(monkeypatch, [[]], [[]])
-    monkeypatch.setattr(controller, "gh_json", lambda *_a, **_k: [[{"filename": "a.py"}], None])
-    with pytest.raises(RuntimeError):
-        controller.line_gate.head_files(controller, base.PR)
-
-
 def test_carry_modules_are_listed_for_the_overlay() -> None:
     overlay = Path(base.SCRIPTS).parents[1] / "install" / "overlay-paths.txt"
     listed = overlay.read_text(encoding="utf-8").split()
     assert ".github/scripts/factory_semantic_carry.py" in listed
     assert ".github/scripts/factory_semantic_carry_rules.py" in listed
-
-
-def test_paged_records_until_stops_only_on_a_proven_page() -> None:
-    pages = {
-        "items?per_page=100&page=1": [{"id": 1}] * 100,
-        "items?per_page=100&page=2": [{"id": 2}],
-    }
-    rows = exclusion.paged_records_until(
-        lambda path: pages[path], "items", lambda batch: len(batch) < 100
-    )
-    assert len(rows) == 101
-
-
-def test_paged_records_until_rejects_a_malformed_page() -> None:
-    def fetch(path: str) -> object:
-        return [{"id": 1}] * 100 if path.endswith("page=1") else {"message": "rate limited"}
-
-    with pytest.raises(exclusion.IncompleteHistory):
-        exclusion.paged_records_until(fetch, "items", lambda batch: len(batch) < 100)

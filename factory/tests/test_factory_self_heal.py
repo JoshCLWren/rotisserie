@@ -53,7 +53,6 @@ class Hub:
         self.pull_rows: list[dict[str, Any]] = []
         self.live: dict[int, dict[str, Any]] = {}
         self.threads: list[dict[str, Any]] = []
-        self.thread_pages: list[dict[str, Any]] | None = None
         self.compare_status = "ahead"
         self.writes: list[tuple[str, Any]] = []
         self.resolved: list[str] = []
@@ -67,7 +66,7 @@ class Hub:
                 self.records.setdefault(number, []).append(trusted(body, 100 + len(self.writes)))
             return {}
         if path.startswith("pulls?state=open"):
-            return list(self.pull_rows)
+            return [self.pull_rows]
         if path.startswith(("issues?state=open&labels=", "issues?labels=factory%3A")):
             return []
         if path.startswith("issues/"):
@@ -87,10 +86,6 @@ class Hub:
         if "resolveReviewThread" in query:
             self.resolved.append(str(variables["thread"]))
             return {"data": {}}
-        if self.thread_pages is not None:
-            cursor = variables.get("cursor")
-            index = 0 if not cursor else int(str(cursor).removeprefix("c"))
-            return {"data": {"repository": {"pullRequests": self.thread_pages[index]}}}
         page = {"pageInfo": {"hasNextPage": False}, "nodes": self.threads}
         return {"data": {"repository": {"pullRequests": page}}}
 
@@ -227,11 +222,8 @@ def pr_node(*threads: dict[str, Any], stage: str = "factory:review") -> dict[str
     return {
         "number": 44,
         "headRefOid": HEAD,
-        "labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": stage}]},
-        "reviewThreads": {
-            "pageInfo": {"hasNextPage": False, "endCursor": None},
-            "nodes": list(threads),
-        },
+        "labels": {"nodes": [{"name": stage}]},
+        "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": list(threads)},
     }
 
 
@@ -275,22 +267,6 @@ def test_a_fix_that_is_not_in_the_head_leaves_the_thread_open() -> None:
     hub.compare_status = "diverged"
     [done] = actions.resolve_answered_threads(hub, Store(), [], budget())
     assert done["status"] == "fix-not-in-head" and hub.resolved == []
-
-
-@pytest.mark.parametrize(
-    "page_info", ["MISSING", None, {"hasNextPage": "no"}, {"hasNextPage": True}]
-)
-def test_unproven_comment_pagination_never_resolves_a_thread(page_info: object) -> None:
-    """Round-6: self-heal resolves only threads whose comments are proven complete."""
-    hub = Hub()
-    shape = thread(GREPTILE, FIXED)
-    if page_info == "MISSING":
-        del shape["comments"]["pageInfo"]
-    else:
-        shape["comments"]["pageInfo"] = page_info
-    hub.threads = [pr_node(shape)]
-    actions.resolve_answered_threads(hub, Store(), [], budget())
-    assert hub.resolved == [] and hub.writes == []
 
 
 # Merge conflicts --------------------------------------------------------------

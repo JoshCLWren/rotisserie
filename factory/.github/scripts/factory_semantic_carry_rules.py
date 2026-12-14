@@ -19,14 +19,39 @@ HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 MAX_RESOLUTION_PATHS = 64
 
 # Dependency manifests and lockfiles, by lowercased basename at any depth.
-DEPENDENCY_BASENAMES = frozenset({
-    "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
-    "yarn.lock", "bun.lockb", "requirements.txt", "pyproject.toml", "pipfile",
-    "pipfile.lock", "poetry.lock", "uv.lock", "cargo.toml", "cargo.lock", "go.mod",
-    "go.sum", "go.work", "go.work.sum", "gemfile", "gemfile.lock", "composer.json",
-    "composer.lock", "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle",
-    "settings.gradle.kts", "setup.py", "build.py",
-})
+DEPENDENCY_BASENAMES = frozenset(
+    {
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "yarn.lock",
+        "bun.lockb",
+        "requirements.txt",
+        "pyproject.toml",
+        "pipfile",
+        "pipfile.lock",
+        "poetry.lock",
+        "uv.lock",
+        "cargo.toml",
+        "cargo.lock",
+        "go.mod",
+        "go.sum",
+        "go.work",
+        "go.work.sum",
+        "gemfile",
+        "gemfile.lock",
+        "composer.json",
+        "composer.lock",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
+        "setup.py",
+        "build.py",
+    }
+)
 DEPENDENCY_SUFFIXES = (".csproj", ".fsproj", ".vcxproj")
 # Root-level build/config basenames (matched against the lowercased basename).
 ROOT_CONTEXT_BASENAMES = frozenset({"makefile", "vercel.json", "tox.ini", "setup.cfg"})

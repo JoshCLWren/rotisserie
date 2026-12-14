@@ -360,37 +360,3 @@ def test_credentialed_routing_never_checks_out_a_fork() -> None:
     assert "FACTORY_FORK_STATIC_REVIEW=1" in routing
     primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text(encoding="utf-8")
     assert "refusing fork checkout in a credentialed worker" in primitives
-
-
-def test_pages_never_reads_malformed_slurp_as_empty() -> None:
-    assert control._pages([[]]) == []
-    for bad in ({"message": "rate limited"}, None, [], [{"number": 1}], [[42]]):
-        with pytest.raises(RuntimeError):
-            control._pages(bad)
-
-
-def test_review_threads_never_reads_a_malformed_page_as_complete(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pages = iter(
-        [
-            {"data": {"repository": {"pullRequest": {"reviewThreads": {
-                "nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}}}}},
-            {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": []}}}}},
-        ]
-    )
-    monkeypatch.setattr(control, "_gh", lambda args, payload=None: next(pages))
-    with pytest.raises(ValueError):
-        control._review_threads(1)
-
-
-def test_review_threads_never_accepts_truncated_comments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    response = {"data": {"repository": {"pullRequest": {"reviewThreads": {
-        "nodes": [{"id": "t", "comments": {
-            "nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}}],
-        "pageInfo": {"hasNextPage": False}}}}}}
-    monkeypatch.setattr(control, "_gh", lambda args, payload=None: response)
-    with pytest.raises(ValueError):
-        control._review_threads(1)

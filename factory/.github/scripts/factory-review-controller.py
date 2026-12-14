@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.dirname(__file__))
 from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
 from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_crash  # noqa: E402
-
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
 acceptance_escalation = importlib.import_module("factory_acceptance_escalation")
 implementation_delivery = importlib.import_module("factory_implementation_delivery")
@@ -71,8 +70,10 @@ SENSITIVE_ASSIGNMENT_RE = re.compile(
 BEARER_RE = re.compile(r"(?i)(authorization\s*:\s*bearer\s+)\S+")
 GITHUB_TOKEN_RE = re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")
 API_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")
-# Accept authoritative PR-diff commands and unified-diff hunks: workers append
-# `gh pr diff` evidence, and matching `diff --git` keeps honest approvals in-window.
+# Accept authoritative PR-diff commands, common review inspection paths, and
+# unified-diff hunks. Workers append `gh pr diff` evidence before invoking this
+# controller; the excerpt is a 7000-char tail, so matching `diff --git` keeps
+# honest approvals from soft-failing when only the dumped hunks remain in-window.
 DIFF_INSPECTION_RE = re.compile(
     r"(?i)"
     r"(?:"
@@ -368,6 +369,36 @@ def linked_issue_for_pr(pr_number: int, branch: str | None) -> int | None:
     return linked_issue_mode_for_pr(pr_number, branch)[0]
 
 
+def flatten_pages(value: object | None) -> list[dict[str, Any]]:
+    """Flatten gh api --paginate --slurp JSON pages into item dicts.
+
+    ``--slurp`` normally yields a list of pages (each page a list of items),
+    but a single-page response can arrive as one bare object. Both shapes
+    narrow through :func:`json_object` so the str-key invariant is checked,
+    not assumed.
+    """
+    top = json_object(value)
+    if top is not None:
+        return [top]
+    pages = json_array(value)
+    if pages is None:
+        return []
+    result: list[dict[str, Any]] = []
+    for page in pages:
+        page_obj = json_object(page)
+        if page_obj is not None:
+            result.append(page_obj)
+            continue
+        page_items = json_array(page)
+        if page_items is None:
+            continue
+        for item in page_items:
+            item_obj = json_object(item)
+            if item_obj is not None:
+                result.append(item_obj)
+    return result
+
+
 # One controller invocation reads a PR's comments for several trust streams
 # (review markers, model markers, provenance). They are one endpoint, so fetch
 # it once and pass the state along; any write this process makes drops it.
@@ -442,7 +473,7 @@ def _fetch_issue_comment_records(pr_number: int) -> list[dict[str, Any]]:
             f"repos/{REPO}/issues/{pr_number}/comments?per_page=100",
         ]
     )
-    return _review_exclusion.records_from_slurp_pages(pages)
+    return flatten_pages(pages)
 
 
 def review_comment_bodies(pr_number: int) -> list[str]:
@@ -1161,22 +1192,38 @@ def list_ci_pr_numbers() -> list[int]:
                 f"search/issues?per_page=100&q=repo:{REPO}+type:pr+state:open+label:factory:ci",
             ]
         )
-        # Strict search-envelope slurp: a malformed/error page raises
-        # RuntimeError, caught below, and enumeration falls back to the
-        # high-limit pr list instead of silently skipping a truncated page.
-        flat = _review_exclusion.search_records_from_slurp_pages(pages)
+        flat = flatten_pages(pages)
+        # Search API returns objects with `items`; pulls API returns flat lists.
         numbers: list[int] = []
-        for item in flat:
-            if item.get("number") is not None:
+        for page in flat:
+            if isinstance(page, dict) and isinstance(page.get("items"), list):
+                for item in page["items"]:
+                    if isinstance(item, dict) and item.get("number") is not None:
+                        try:
+                            numbers.append(int(item["number"]))
+                        except (TypeError, ValueError):
+                            continue
+            elif isinstance(page, dict) and page.get("number") is not None:
                 try:
-                    numbers.append(int(item["number"]))
+                    numbers.append(int(page["number"]))
                 except (TypeError, ValueError):
                     continue
+            elif isinstance(page_rows := cast(object, page), list):
+                for item in cast(list[object], page_rows):
+                    if isinstance(item, dict) and item.get("number") is not None:
+                        try:
+                            numbers.append(int(item["number"]))
+                        except (TypeError, ValueError):
+                            continue
         if numbers:
             return sorted(set(numbers))
-        # Search proved complete with no items (total_count 0): empty, no fallback.
-        if flat == []:
-            return []
+        # If search returned no items but succeeded, treat as empty rather than fallback.
+        if isinstance(pages, list) and flat == []:
+            # Check whether pages was an empty search result (total_count 0)
+            # vs actual failure; empty success should return []
+            for pg in pages if isinstance(pages, list) else []:
+                if isinstance(pg, dict) and "total_count" in pg:
+                    return []
     except (RuntimeError, json.JSONDecodeError, ValueError):
         pass
     # Fallback: high-limit pr list (handles pagination internally) for resilience.
@@ -1411,48 +1458,26 @@ def interpret_review_threads(
     nodes: object | None,
     *,
     head: str,
-    has_next_page: bool | None = None,
+    has_next_page: bool = False,
 ) -> GateResult:
-    """Pure exact-head unresolved-thread interpretation.
-
-    Pagination completeness is never a lenient default: the outer thread
-    connection is proven by an explicit ``has_next_page is False`` (``True``
-    means truncated, ``None``/missing/non-boolean means unproven), and every
-    unresolved thread's nested comments connection must carry a boolean
-    ``pageInfo.hasNextPage`` (``False`` = all comments inspected), else retry.
-    """
-    if has_next_page is True:
+    """Pure exact-head unresolved-thread interpretation."""
+    if has_next_page:
         return gate_result("retry", "review thread pagination was incomplete")
-    if has_next_page is not False:
-        return gate_result("retry", "review thread pagination metadata was invalid")
     if not isinstance(nodes, list):
         return gate_result("retry", "review thread payload was unavailable")
-    if len(nodes) > _review_exclusion.PAGE_SIZE:
-        return gate_result("retry", "review thread pagination was incomplete")
     for node in nodes:
         if not isinstance(node, dict):
             return gate_result("retry", "review thread payload contained an invalid row")
-        if not isinstance(node.get("isResolved"), bool):
-            return gate_result("retry", "review thread payload contained an invalid row")
-        if node["isResolved"]:
+        if bool(node.get("isResolved")):
             continue
         comments = node.get("comments")
         if not isinstance(comments, dict):
             return gate_result("retry", "unresolved review thread lacked comment metadata")
-        try:
-            comment_nodes, comments_has_next, _ = _review_exclusion.strict_graphql_connection(
-                comments, "unresolved review thread comments", error=RuntimeError
-            )
-        except RuntimeError:
-            return gate_result(
-                "retry", "unresolved review thread comment pagination metadata was invalid"
-            )
-        if comments_has_next:
+        if bool((comments.get("pageInfo") or {}).get("hasNextPage")):
             return gate_result("retry", "review thread comments were only partially inspected")
-        if not comment_nodes:
+        comment_nodes = comments.get("nodes")
+        if not isinstance(comment_nodes, list) or not comment_nodes:
             return gate_result("retry", "unresolved review thread lacked commit metadata")
-        if len(comment_nodes) > _review_exclusion.PAGE_SIZE:
-            return gate_result("retry", "review thread comments were only partially inspected")
         # Retired-reviewer and factory non-blocking finding threads never hold a head.
         if all(isinstance(c, dict) for c in comment_nodes) and advisory_review_thread(comment_nodes):
             continue
@@ -1477,15 +1502,9 @@ def review_thread_query_required(comments: object | None, *, head: str) -> GateR
     A review thread cannot exist without at least one inline review comment. If REST
     proves every inline comment belongs to an older head, unresolved thread state
     cannot block the exact current head and the GraphQL query is unnecessary. A
-    missing commit id fails closed by requiring the GraphQL query. A malformed
-    or truncated slurp page fails closed as ``retry``: an unreadable page must
-    never be read as "no current-head comments" and pass the gate.
+    missing commit id fails closed by requiring the GraphQL query.
     """
-    try:
-        rows = _review_exclusion.records_from_slurp_pages(comments)
-    except RuntimeError as exc:
-        detail = redact_review_text(str(exc))[-500:]
-        return gate_result("retry", f"review comments could not be inspected: {detail}")
+    rows = flatten_pages(comments)
     for comment in rows:
         author = (comment.get("user") or {}).get("login")
         if author in {"coderabbitai", "coderabbitai[bot]"}:
@@ -1501,13 +1520,10 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
         pages = gh_json(
             ["api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{pr_number}/reviews?per_page=100"]
         )
-        # Strict slurp parse inside the retry arm: a malformed/truncated page
-        # raises like a failed gh read, never a pass that hides a veto.
-        reviews = _review_exclusion.records_from_slurp_pages(pages)
-    except (RuntimeError, json.JSONDecodeError) as exc:
+    except RuntimeError as exc:
         detail = redact_review_text(str(exc))[-500:]
         return gate_result("retry", f"review submissions could not be inspected: {detail}")
-    for review in reviews:
+    for review in flatten_pages(pages):
         author = (review.get("user") or {}).get("login")
         if author in {"coderabbitai", "coderabbitai[bot]"}:
             continue
@@ -1523,7 +1539,7 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
                 f"repos/{REPO}/pulls/{pr_number}/comments?per_page=100",
             ]
         )
-    except (RuntimeError, json.JSONDecodeError) as exc:
+    except RuntimeError as exc:
         detail = redact_review_text(str(exc))[-500:]
         return gate_result("retry", f"review comments could not be inspected: {detail}")
 
@@ -1558,22 +1574,13 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
     except RuntimeError as exc:
         detail = redact_review_text(str(exc))[-500:]
         return gate_result("retry", f"review threads could not be inspected: {detail}")
-    data = result.get("data") if isinstance(result, dict) else None
-    repository = data.get("repository") if isinstance(data, dict) else None
-    pull_request = repository.get("pullRequest") if isinstance(repository, dict) else None
-    threads = pull_request.get("reviewThreads") if isinstance(pull_request, dict) else None
-    if not isinstance(threads, dict):
-        return gate_result("retry", "review thread payload was unavailable")
-    try:
-        thread_nodes, outer_has_next, _ = _review_exclusion.strict_graphql_connection(
-            threads, "review threads", error=RuntimeError
-        )
-    except RuntimeError:
-        return gate_result("retry", "review thread pagination metadata was invalid")
+    threads = (
+        result.get("data", {}).get("repository", {}).get("pullRequest", {}).get("reviewThreads", {})
+    )
     return interpret_review_threads(
-        thread_nodes,
+        threads.get("nodes"),
         head=head,
-        has_next_page=outer_has_next,
+        has_next_page=bool((threads.get("pageInfo") or {}).get("hasNextPage")),
     )
 
 

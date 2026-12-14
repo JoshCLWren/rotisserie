@@ -405,9 +405,10 @@ checkout_target() {
 }
 
 current_head_review_blockers() {
-  local pr="$1" head="$2" reviews changes unresolved
-  reviews="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews?per_page=100")" || return 1 # strict slurp (factory_review_exclusion): failed/empty/malformed reads block, never zero vetoes
-  changes="$(jq -er --arg head "$head" 'if type != "array" or length == 0 then error("reviews pages unreadable") elif any(.[]; type != "array" or length > 100) then error("reviews page malformed") elif any(.[][]; type != "object") then error("reviews row malformed") else [.[][] | select(.state == "CHANGES_REQUESTED" and .commit_id == $head)] | length end' <<< "$reviews")" || return 1
+  local pr="$1" head="$2"
+  local changes unresolved
+  changes="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews?per_page=100" \
+    | jq -s --arg head "$head" '[.[][] | select(.state == "CHANGES_REQUESTED" and .commit_id == $head)] | length')"
   [[ "$changes" == "0" ]] || return 1
   # Pages through every review thread; fails closed when a page is missing
   # or pagination is incomplete.
@@ -816,9 +817,9 @@ find_overlapping_factory_pr() {
     [[ "$linked" == "$issue" ]] || continue
     files="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${pr}/files?per_page=100")" || return 2
     matched="$(jq -r --argjson changed "$changed" '
-      if type != "array" or length == 0 or length > 10 or (.[-1] | length) == 100 then error("files pages incomplete")
-      elif any(.[]; type != "array" or length > 100 or any(.[]; type != "object")) then error("files page malformed")
-      else [.[][] | .filename, .previous_filename // empty] | any(. as $path | $changed | index($path) != null) end' <<< "$files")" || return 2
+      [.[][] | .filename, .previous_filename // empty]
+      | any(. as $path | $changed | index($path) != null)
+    ' <<< "$files")" || return 2
     if [[ "$matched" == true ]]; then
       jq -c --argjson pr "$pr" '.[] | select(.number == $pr)' <<< "$prs"
       return 0

@@ -103,10 +103,7 @@ def thread(
     comments += [
         {"author": {"login": who}, "body": text, "url": None} for who, text in replies or []
     ]
-    thread_comments: ThreadComments = {
-        "nodes": comments,
-        "pageInfo": {"hasNextPage": False, "endCursor": None},
-    }
+    thread_comments: ThreadComments = {"nodes": comments}
     if total_count is not None:
         thread_comments["totalCount"] = total_count
     return {

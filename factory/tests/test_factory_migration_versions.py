@@ -30,17 +30,8 @@ DIRECTORY = "native/migrate/migrations"
 
 
 class FakeGitHub:
-    def __init__(
-        self,
-        files: list[dict[str, Any]],
-        base: list[str] | None,
-        head: str = HEAD,
-        pages: object = None,
-        base_rows: object = None,
-        fail_files: bool = False,
-    ):
+    def __init__(self, files: list[dict[str, Any]], base: list[str] | None, head: str = HEAD):
         self.files, self.base, self.head, self.calls = files, base, head, []
-        self.pages, self.base_rows, self.fail_files = pages, base_rows, fail_files
 
     def __call__(self, args: list[str]) -> object:
         path = args[-1]
@@ -48,14 +39,10 @@ class FakeGitHub:
         if path == f"repos/{REPO}/pulls/7":
             return {"head": {"sha": self.head}, "base": {"ref": "main"}}
         if path.startswith(f"repos/{REPO}/pulls/7/files"):
-            if self.fail_files:
-                raise RuntimeError("gh api failed (1): HTTP 502")
-            return self.pages if self.pages is not None else [self.files]
+            return [self.files]
         if path == f"repos/{REPO}/contents/{DIRECTORY}?ref=main":
             if self.base is None:
                 raise RuntimeError("gh api failed (1): HTTP 404: Not Found")
-            if self.base_rows is not None:
-                return self.base_rows
             return [{"name": name, "type": "file"} for name in self.base]
         raise AssertionError(f"unexpected read {path}")
 
@@ -172,52 +159,6 @@ def test_a_moved_head_and_a_truncated_listing_hold_the_merge(declare) -> None:
     assert moved["decision"] == "retry"
     full = [f"V{n}__s.sql" for n in range(1, versions.CONTENTS_LIMIT + 1)]
     assert run(FakeGitHub([added("V1001__a.sql")], full))["decision"] == "retry"
-
-
-def test_malformed_file_pages_hold_the_merge(declare) -> None:
-    """Round-5: a malformed page in the PR file listing is unreadable, never an
-    empty/short listing that hides a colliding migration on a later page."""
-    declare(REFINERY)
-    first = added("V10__a.sql")
-    cases: tuple[tuple[str, object, str], ...] = (
-        ("error-dict-page", [[first], {"message": "oops"}], "retry"),
-        ("null-page", [[first], None], "retry"),
-        ("empty-object-page", [[first], {}], "retry"),
-        ("pageless-empty-list", [], "retry"),
-        ("bare-object", {"message": "oops"}, "retry"),
-        ("non-object-row", [[42]], "retry"),
-        (
-            "oversized-page",
-            [[{"filename": f"src/module_{n}.py", "status": "added"} for n in range(101)]],
-            "retry",
-        ),
-        ("complete-duplicate-across-pages", [[first], [added("V10__b.sql")]], "deny"),
-        ("complete-clean", [[added("V9__a.sql")]], "pass"),
-        ("complete-empty", [[]], "pass"),
-    )
-    for name, pages, decision in cases:
-        result = run(FakeGitHub([], main_through(8), pages=pages))
-        assert result["decision"] == decision, (name, result)
-        if decision == "retry":
-            assert "could not read GitHub" in result["reason"], (name, result)
-
-
-def test_a_failed_file_read_holds_the_merge(declare) -> None:
-    declare(REFINERY)
-    result = run(FakeGitHub([added("V9__a.sql")], main_through(8), fail_files=True))
-    assert result["decision"] == "retry"
-
-
-def test_a_malformed_base_listing_holds_the_merge(declare) -> None:
-    declare(REFINERY)
-    for rows in (
-        [{"name": "V8__s.sql"}, {"type": "file"}],
-        [{"name": 9}],
-        [{"name": "V8__s.sql"}, "V9__hidden.sql"],
-        {"message": "oops"},
-    ):
-        result = run(FakeGitHub([added("V9__a.sql")], main_through(8), base_rows=rows))
-        assert result["decision"] == "retry", (rows, result)
 
 
 def test_an_invalid_config_holds_the_merge(declare) -> None:

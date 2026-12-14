@@ -336,7 +336,6 @@ echo "SELECTED source=$SOURCE model=$MODEL runtime=$RUNTIME_MODEL"
 def test_worker_failover_is_attested_from_the_log_without_any_gh_call(tmp_path: Path) -> None:
     """Failover/transition evidence reaches Neon from the job log alone."""
     from factory_provider_candidates import ADAPTERS
-    from factory_provider_registry import META_SOURCE
     from factory_state_ledger import refine_trusted_failover_models
 
     # Sources whose executable catalog is not pre-checked cannot model a
@@ -346,13 +345,7 @@ def test_worker_failover_is_attested_from_the_log_without_any_gh_call(tmp_path: 
         r'if \[\[ "\$next_source" != (\S+) \]\]; then\n\s+candidate_status=0', selector,
     ))
     assert exempt
-    # The Meta lane is pinned by owner rule: the worker refuses cross-pin
-    # failover in either direction and any non-Ember Meta model, so a generic
-    # cross-source failover cannot sample it as origin or target (the pin
-    # itself is covered in test_factory_model_failover). Read the pinned
-    # source from the registry instead of naming it.
-    assert META_SOURCE in ADAPTERS
-    sources = sorted(set(ADAPTERS) - exempt - {META_SOURCE})
+    sources = sorted(set(ADAPTERS) - exempt)
     assert len(sources) >= 3
     origin, first, second = random.Random().sample(sources, 3)
     candidates = [

@@ -95,15 +95,15 @@ def human_actor(event: Mapping[str, Any]) -> str:
 
 def issue_events(fetch: Fetch, pr: int) -> list[dict[str, Any]] | None:
     """Every issue event on the PR in order, or ``None`` when any page is unreadable."""
-    # One authority for paged history: a malformed page raises instead of
-    # ending the read as if the event history were complete.
-    from factory_review_exclusion import paged_records
-
-    try:
-        rows = paged_records(fetch, f"issues/{pr}/events", limit=MAX_EVENT_PAGES)
-    except (RuntimeError, OSError, ValueError):
-        return None
-    return sorted(rows, key=lambda row: int(row.get("id") or 0))
+    rows: list[dict[str, Any]] = []
+    for page in range(1, MAX_EVENT_PAGES + 1):
+        batch = fetch(f"issues/{pr}/events?per_page=100&page={page}")
+        if not isinstance(batch, list):
+            return None
+        rows += [_obj(row) for row in batch]
+        if len(batch) < 100:
+            return sorted(rows, key=lambda row: int(row.get("id") or 0))
+    return None
 
 
 def markers(comments: Iterable[str], pr: int) -> list[dict[str, str]]:
@@ -248,15 +248,17 @@ def _fetch(repo: str) -> Fetch:
 
 
 def _controller_bodies(fetch: Fetch, pr: int) -> list[str]:
-    # One authority for paged history: a malformed page raises instead of
-    # ending the read as if the marker history were complete.
-    from factory_review_exclusion import comment_records
-
-    rows = comment_records(fetch, pr)
-    return [
-        str(_obj(row).get("body") or "") for row in rows
-        if _obj(_obj(row).get("user")).get("login") == "github-actions[bot]"
-    ]  # fmt: skip
+    bodies: list[str] = []
+    for page in range(1, 31):
+        batch = fetch(f"issues/{pr}/comments?per_page=100&page={page}")
+        rows = batch if isinstance(batch, list) else []
+        bodies += [
+            str(_obj(row).get("body") or "") for row in rows
+            if _obj(_obj(row).get("user")).get("login") == "github-actions[bot]"
+        ]  # fmt: skip
+        if len(rows) < 100:
+            break
+    return bodies
 
 
 def settle(

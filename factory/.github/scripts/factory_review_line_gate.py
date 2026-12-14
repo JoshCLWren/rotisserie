@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import factory_review_exclusion as exclusion  # noqa: E402
 import factory_review_findings as findings  # noqa: E402
 
 LINE_VERDICTS = frozenset({findings.APPROVE, findings.REPAIR, findings.REJECT})
@@ -32,9 +31,8 @@ FAILURE_STATUSES = frozenset(
 )
 THREADS = (
     "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
-    "pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage endCursor} nodes{id "
-    "isResolved comments(first:1){pageInfo{hasNextPage endCursor} "
-    "nodes{body author{login __typename}}}}}}}}"
+    "pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id "
+    "isResolved comments(first:1){nodes{body author{login __typename}}}}}}}}"
 )
 RESOLVE = "mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id}}}"
 BLOCKED_MARKER = "FACTORY_GATE_BLOCKED"
@@ -91,7 +89,7 @@ def head_files(ctl: Any, pr: int) -> list[dict[str, Any]]:
     pages = ctl.gh_json(
         ["api", "--paginate", "--slurp", f"repos/{ctl.REPO}/pulls/{pr}/files?per_page=100"]
     )
-    return exclusion.records_from_slurp_pages(pages)
+    return list(ctl.flatten_pages(pages))
 
 
 def post(
@@ -115,7 +113,7 @@ def post(
         return "GitHub did not return the posted review"
     if not payload["comments"]:
         return ""
-    rows = exclusion.records_from_slurp_pages(
+    rows = ctl.flatten_pages(
         ctl.gh_json(
             ["api", "--paginate", "--slurp", f"repos/{ctl.REPO}/pulls/{pr}/comments?per_page=100"]
         )
@@ -128,46 +126,33 @@ def post(
 def superseded(ctl: Any, *, pr: int, head: str, verdict: str) -> list[str]:
     """Read before posting, so an unreadable thread list never leaves a duplicate review."""
     owner, name = ctl.REPO.split("/", 1)
-    raw = ctl.json_object(
-        ctl.gh_json(
-            [
-                "api",
-                "graphql",
-                "-F",
-                f"owner={owner}",
-                "-F",
-                f"name={name}",
-                "-F",
-                f"number={pr}",
-                "-f",
-                f"query={THREADS}",
-            ]
+    data = (
+        ctl.json_object(
+            ctl.gh_json(
+                [
+                    "api",
+                    "graphql",
+                    "-F",
+                    f"owner={owner}",
+                    "-F",
+                    f"name={name}",
+                    "-F",
+                    f"number={pr}",
+                    "-f",
+                    f"query={THREADS}",
+                ]
+            )
         )
+        or {}
     )
-    outer = raw.get("data") if isinstance(raw, dict) else None
-    repository = outer.get("repository") if isinstance(outer, dict) else None
-    pull_request = repository.get("pullRequest") if isinstance(repository, dict) else None
-    threads = pull_request.get("reviewThreads") if isinstance(pull_request, dict) else None
-    # One strict paged-history helper: missing nodes/pageInfo, a
-    # non-boolean hasNextPage, or an oversized page raises RuntimeError
-    # (the caller fails the review run closed) instead of reading the
-    # thread list as empty and posting a duplicate review.
-    nodes, has_next, _cursor = exclusion.strict_graphql_connection(
-        threads, "review threads", error=RuntimeError
-    )
-    if has_next:
+    threads = (((data.get("data") or {}).get("repository") or {}).get("pullRequest") or {}).get(
+        "reviewThreads"
+    ) or {}
+    if (threads.get("pageInfo") or {}).get("hasNextPage"):
         raise RuntimeError("review threads were only partially read")
-    # Each thread's nested comments(first:1) connection is proven the same
-    # way, recursively: missing nodes/pageInfo, a non-boolean or
-    # cursor-less hasNextPage, or an oversized page raises instead of
-    # hiding a factory thread behind a defaulted empty read. hasNextPage
-    # true WITH a cursor is accepted here — the decision reads only the
-    # first comment, whose identity a later page cannot change.
-    for node in nodes:
-        exclusion.strict_graphql_connection(
-            node.get("comments"), "review thread comments", error=RuntimeError
-        )
-    return findings.superseded_threads(nodes, pr=pr, head=head, verdict=verdict)
+    return findings.superseded_threads(
+        threads.get("nodes") or [], pr=pr, head=head, verdict=verdict
+    )
 
 
 def run(

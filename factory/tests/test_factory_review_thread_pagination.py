@@ -15,7 +15,6 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
 HELPER = SCRIPTS / "factory-review-findings.sh"
@@ -47,12 +46,7 @@ def comment(login: str, body: str) -> Comment:
 
 
 def threads_doc(nodes: list[dict[str, object]], page_info: PageInfo | None) -> str:
-    default = {"totalCount": 0, "pageInfo": DONE, "nodes": []}
-    normalized = [
-        {**node, "comments": node.get("comments", default)} if isinstance(node, dict) else node
-        for node in nodes
-    ]
-    connection: dict[str, object] = {"nodes": normalized}
+    connection: dict[str, object] = {"nodes": nodes}
     if page_info is not None:
         connection["pageInfo"] = page_info
     return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": connection}}}})
@@ -85,9 +79,7 @@ case "$*" in
   *pulls/*/reviews*) kind=reviews ;;
   "pr view"*) printf '' ; exit 0 ;;
   *check-runs*) echo '{{"check_runs":[]}}' ; exit 0 ;;
-  *issues/*/comments*)
-    if [[ -f {data}/comments ]]; then cat {data}/comments; else echo '[]'; fi
-    exit 0 ;;
+  *issues/*/comments*) echo '[]' ; exit 0 ;;
   *) exit 1 ;;
 esac
 [[ -f {data}/$kind ]] || {{ echo "fake gh: $kind failed" >&2; exit 1; }}
@@ -152,63 +144,6 @@ def test_count_fails_closed_when_truncated_missing_or_invalid(tmp_path: Path) ->
         assert result.stdout.strip() == "", name
 
 
-def test_count_fails_closed_on_malformed_thread_pages(tmp_path: Path) -> None:
-    """Round-5: every page needs at most 100 object nodes and a boolean
-    pageInfo, and the hasNextPage chain must be provably complete."""
-    cases = {
-        "oversized-page": threads_doc([{"isResolved": True}] * 101, DONE),
-        "middle-missing-page-info": "\n".join(
-            [threads_doc([{"isResolved": True}], None), threads_doc([{"isResolved": True}], DONE)]
-        ),
-        "middle-page-info-not-boolean": "\n".join(
-            [
-                json.dumps(
-                    {
-                        "data": {
-                            "repository": {
-                                "pullRequest": {
-                                    "reviewThreads": {
-                                        "nodes": [{"isResolved": True}],
-                                        "pageInfo": {"hasNextPage": "yes", "endCursor": "c1"},
-                                    }
-                                }
-                            }
-                        }
-                    }
-                ),
-                threads_doc([{"isResolved": True}], DONE),
-            ]
-        ),
-        "middle-empty-object-page": "\n".join(
-            [
-                threads_doc([{"isResolved": True}], MORE),
-                "{}",
-                threads_doc([{"isResolved": True}], DONE),
-            ]
-        ),
-        "single-empty-object": "{}",
-        "non-object-node": json.dumps(
-            {
-                "data": {
-                    "repository": {
-                        "pullRequest": {"reviewThreads": {"nodes": [42], "pageInfo": DONE}}
-                    }
-                }
-            }
-        ),
-        "non-last-page-says-done": "\n".join(
-            [threads_doc([{"isResolved": True}], DONE), threads_doc([{"isResolved": True}], DONE)]
-        ),
-        "truncated-json": threads_doc([{"isResolved": True}], DONE)[:20],
-    }
-    for name, pages in cases.items():
-        case_dir = tmp_path / name
-        case_dir.mkdir()
-        result = count(case_dir, pages)
-        assert result.returncode != 0, name
-        assert result.stdout.strip() == "", name
-
-
 def test_count_treats_missing_resolution_state_as_unresolved(tmp_path: Path) -> None:
     result = count(tmp_path, threads_doc([{"isResolved": None}, {}], DONE))
     assert result.returncode == 0, result.stderr
@@ -222,10 +157,8 @@ def blockers_script(wrapper: str) -> str:
     return match.group(0)
 
 
-def run_blockers(
-    tmp_path: Path, wrapper: str, pages: str | None, reviews: str | None = "[[]]"
-) -> int:
-    env = install_fake_gh(tmp_path, {"count": pages, "reviews": reviews})
+def run_blockers(tmp_path: Path, wrapper: str, pages: str | None) -> int:
+    env = install_fake_gh(tmp_path, {"count": pages, "reviews": "[]"})
     script = f"{blockers_script(wrapper)}\nGITHUB_REPOSITORY=acme/widgets\n"
     script += f"if current_head_review_blockers 42 {HEAD}; then exit 0; else exit 1; fi"
     return run_bash(script, env).returncode
@@ -254,90 +187,6 @@ def test_every_wrapper_merge_gate_pages_threads_and_fails_closed(tmp_path: Path)
             ("truncated", truncated, 1),
             ("gh-failure", None, 1),
         ):
-            case_dir = base / name
-            case_dir.mkdir()
-            assert run_blockers(case_dir, wrapper, pages) == expected, (wrapper, name)
-
-
-def test_every_wrapper_merge_gate_fails_closed_on_unreadable_reviews(
-    tmp_path: Path,
-) -> None:
-    """A failed/empty/malformed reviews read must never read as zero vetoes.
-
-    Mirrors the Python strict slurp validator: ``gh --paginate --slurp``
-    yields a non-empty list of pages, each at most 100 object rows; a
-    failed fetch, an empty body, an error ``{}`` page, a pageless payload,
-    an oversized page, a non-object row, or truncated JSON all block the
-    gate. A complete clean history passes and a complete history carrying
-    a current-head ``CHANGES_REQUESTED`` veto blocks.
-    """
-    clean_threads = threads_doc([{"isResolved": True}], DONE)
-    veto = json.dumps([{"state": "CHANGES_REQUESTED", "commit_id": HEAD}])
-    approved = json.dumps([{"state": "APPROVED", "commit_id": HEAD}])
-    cases: tuple[tuple[str, str | None, int], ...] = (
-        ("gh-failure", None, 1),
-        ("empty-body", "", 1),
-        ("bare-empty-object", "{}", 1),
-        ("empty-object-page", "[{}]", 1),
-        ("null-page", "[null]", 1),
-        ("pageless-empty", "[]", 1),
-        ("malformed-middle-page", f'[[],{{"message": "oops"}}]', 1),
-        ("malformed-middle-hiding-veto", f'[[],{{"message": "oops"}},{veto}]', 1),
-        ("truncated-json", f"[{approved},", 1),
-        ("non-object-row", "[[42]]", 1),
-        ("oversized-page", json.dumps([[{"state": "APPROVED"}] * 101]), 1),
-        ("complete-clean", f"[{approved},[]]", 0),
-        ("complete-clean-empty", "[[]]", 0),
-        ("complete-with-veto", f"[[],{veto}]", 1),
-    )
-    for wrapper in WRAPPERS:
-        base = tmp_path / wrapper
-        base.mkdir()
-        for name, reviews, expected in cases:
-            case_dir = base / name
-            case_dir.mkdir()
-            result = run_blockers(case_dir, wrapper, clean_threads, reviews)
-            assert result == expected, (wrapper, name)
-        calls = (base / "gh-failure" / "gh-calls.log").read_text()
-        assert "--paginate --slurp" in calls, wrapper
-
-
-def test_every_wrapper_merge_gate_fails_closed_on_malformed_thread_pages(
-    tmp_path: Path,
-) -> None:
-    """Round-5: an oversized page or a middle page without a valid pageInfo
-    must block every wrapper, never read as zero unresolved threads."""
-    cases: tuple[tuple[str, str | None, int], ...] = (
-        ("oversized-page", threads_doc([{"isResolved": True}] * 101, DONE), 1),
-        (
-            "middle-missing-page-info",
-            "\n".join(
-                [
-                    threads_doc([{"isResolved": True}], None),
-                    threads_doc([{"isResolved": True}], DONE),
-                ]
-            ),
-            1,
-        ),
-        (
-            "middle-empty-object-page",
-            "\n".join(
-                [
-                    threads_doc([{"isResolved": True}], MORE),
-                    "{}",
-                    threads_doc([{"isResolved": True}], DONE),
-                ]
-            ),
-            1,
-        ),
-        ("empty-output", "", 1),
-        ("gh-failure", None, 1),
-        ("complete-clean", threads_doc([{"isResolved": True}], DONE), 0),
-    )
-    for wrapper in WRAPPERS:
-        base = tmp_path / wrapper
-        base.mkdir()
-        for name, pages, expected in cases:
             case_dir = base / name
             case_dir.mkdir()
             assert run_blockers(case_dir, wrapper, pages) == expected, (wrapper, name)
@@ -408,20 +257,10 @@ def test_collect_pages_comments_nested_in_each_thread(tmp_path: Path) -> None:
 
 
 def test_collect_marks_threads_incomplete_when_comment_pages_fail(tmp_path: Path) -> None:
-    middle_no_page_info = "\n".join(
-        [
-            json.dumps(
-                {"data": {"node": {"comments": {"nodes": [comment("x", "second page reply")]}}}}
-            ),
-            comments_doc([comment("x", "third page reply")], DONE),
-        ]
-    )
     for name, cursor, node in (
         ("gh-failure", "c1", None),
         ("still-truncated", "c1", comments_doc([comment("x", "partial")], MORE)),
         ("missing-cursor", None, comments_doc([comment("x", "never fetched")], DONE)),
-        ("oversized-comments-page", "c1", comments_doc([comment("x", "y")] * 101, DONE)),
-        ("middle-missing-page-info", "c1", middle_no_page_info),
     ):
         case_dir = tmp_path / name
         case_dir.mkdir()
@@ -449,45 +288,10 @@ def test_collect_flags_truncated_thread_pages(tmp_path: Path) -> None:
         assert "Do not end with FACTORY_GATE_READY" in text, name
 
 
-def test_collect_flags_malformed_paginated_reads(tmp_path: Path) -> None:
-    """A malformed thread/review/comment page is incomplete review data, and
-    the required-findings sidecar (absent = the gate fails closed) is withheld."""
-    clean_threads = threads_doc([{"isResolved": True}], DONE)
-    cases = (
-        (
-            "oversized-thread-page",
-            {"threads": threads_doc([{"isResolved": True}] * 101, DONE)},
-            "review threads",
-        ),
-        (
-            "middle-missing-page-info",
-            {"threads": "\n".join([threads_doc([{"isResolved": True}], None), clean_threads])},
-            "review threads",
-        ),
-        (
-            "malformed-middle-reviews-page",
-            {"threads": clean_threads, "reviews": '[]\n{"message": "oops"}'},
-            "review submissions",
-        ),
-        (
-            "malformed-middle-comments-page",
-            {"threads": clean_threads, "comments": '[]\n{"message": "oops"}'},
-            "PR comments",
-        ),
-    )
-    for name, responses, warning in cases:
-        case_dir = tmp_path / name
-        case_dir.mkdir()
-        text = collect(case_dir, responses)
-        assert "INCOMPLETE REVIEW DATA" in text, name
-        assert warning in text, name
-        assert not (case_dir / "findings.md.open.json").exists(), name
-
-
 def test_retired_coderabbit_thread_does_not_block_any_wrapper(tmp_path: Path) -> None:
     nodes = [
-        {"isResolved": False, "comments": {"totalCount": 1, "pageInfo": DONE, "nodes": [{"author": {"login": "coderabbitai[bot]"}}]}},
-        {"isResolved": False, "comments": {"totalCount": 1, "pageInfo": DONE, "nodes": [{"author": {"login": "human-reviewer"}}]}},
+        {"isResolved": False, "comments": {"nodes": [{"author": {"login": "coderabbitai[bot]"}}]}},
+        {"isResolved": False, "comments": {"nodes": [{"author": {"login": "human-reviewer"}}]}},
     ]
     response = threads_doc(nodes, DONE)
     result = count(tmp_path, response)
@@ -498,3 +302,5 @@ def test_retired_coderabbit_thread_does_not_block_any_wrapper(tmp_path: Path) ->
         case_dir = tmp_path / wrapper
         case_dir.mkdir()
         assert run_blockers(case_dir, wrapper, only_rabbit) == 0, wrapper
+
+

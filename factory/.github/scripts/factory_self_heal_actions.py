@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import factory_crash
-import factory_review_exclusion as exclusion
 import factory_review_findings as findings
 import factory_self_heal as heal
 import factory_self_heal_rules as rules
@@ -31,16 +30,13 @@ query($owner: String!, $name: String!, $cursor: String) {
       nodes {
         number
         headRefOid
-        labels(first: 100) {
-          pageInfo { hasNextPage endCursor }
-          nodes { name }
-        }
+        labels(first: 50) { nodes { name } }
         reviewThreads(first: 100) {
-          pageInfo { hasNextPage endCursor }
+          pageInfo { hasNextPage }
           nodes {
             id isResolved isOutdated path
             comments(first: 50) {
-              pageInfo { hasNextPage endCursor }
+              pageInfo { hasNextPage }
               nodes { url body author { login __typename } commit { oid } }
             }
           }
@@ -142,36 +138,20 @@ def heal_empty_verdicts(
 
 def _thread_pages(github: heal.GitHub) -> list[dict[str, Any]]:
     owner, name = github.repo.split("/", 1)
-
-    def page(cursor: str | None) -> object:
+    found: list[dict[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(10):
         variables: dict[str, object] = {"owner": owner, "name": name}
         if cursor:
             variables["cursor"] = cursor
         data = github.graphql(THREADS, **variables)
-        outer = data.get("data") if isinstance(data, Mapping) else None
-        repository = outer.get("repository") if isinstance(outer, Mapping) else None
-        return repository.get("pullRequests") if isinstance(repository, Mapping) else None
-
-    # One strict paged-history helper: a missing pageInfo/nodes page, a
-    # non-terminal page at the cap, or a failed read raises
-    # IncompleteHistory (the sweep records the step error and acts on
-    # nothing) instead of resolving threads from a partial listing.
-    return exclusion.paged_graphql_records(page, "self-heal pull request listing", limit=10)
-
-
-def _complete_connection(connection: object, label: str) -> list[dict[str, Any]]:
-    """One nested connection proven complete, or ``IncompleteHistory``.
-
-    The outer pullRequests listing is proven by ``paged_graphql_records``;
-    connections nested inside each PR node (labels, reviewThreads) must be
-    proven the same way, recursively — missing nodes/pageInfo, a
-    non-boolean or cursor-less ``hasNextPage``, an oversized page, or a
-    truncated (``hasNextPage`` true) listing is never read as empty.
-    """
-    nodes, has_next, _cursor = exclusion.strict_graphql_connection(connection, label)
-    if has_next:
-        raise exclusion.IncompleteHistory(f"history continues past the cap at {label}")
-    return nodes
+        page = (((data.get("data") or {}).get("repository") or {}).get("pullRequests")) or {}
+        found += [node for node in page.get("nodes") or [] if isinstance(node, dict)]
+        info = page.get("pageInfo") or {}
+        if not info.get("hasNextPage"):
+            break
+        cursor = str(info.get("endCursor") or "")
+    return found
 
 
 def _contains(github: heal.GitHub, fix: str, head: str) -> bool:
@@ -205,35 +185,21 @@ def resolve_answered_threads(
     """Resolve bot threads the factory answered "Fixed" with a commit now in the head."""
     del pulls
     done: list[dict[str, Any]] = []
-    # Prove every PR node's nested connections before resolving anything:
-    # a malformed or truncated labels/reviewThreads listing on any PR
-    # (in any position) raises instead of resolving from a partial listing.
-    validated: list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]] = []
     for node in _thread_pages(github):
-        which = f"self-heal threads #{_number(node)}"
-        label_nodes = _complete_connection(node.get("labels"), f"{which} labels")
-        thread_nodes = _complete_connection(
-            node.get("reviewThreads"), f"{which} reviewThreads"
-        )
-        validated.append((node, label_nodes, thread_nodes))
-    for node, label_nodes, thread_nodes in validated:
         with factory_crash.item_failure(f"self-heal threads #{_number(node)}"):
             number = _number(node)
             head = str(node.get("headRefOid") or "")
-            names = {str(label.get("name")) for label in label_nodes}
+            names = {
+                str(label.get("name"))
+                for label in ((node.get("labels") or {}).get("nodes") or [])
+                if isinstance(label, Mapping)
+            }
+            listing = node.get("reviewThreads") or {}
             if not number or not head or not names & THREAD_STAGES:
                 continue
-            for thread in thread_nodes:
-                # The comments connection nested inside each thread: proven
-                # complete per thread (strict shape, boolean pageInfo,
-                # terminal page, page cap) or that thread is never resolved.
-                try:
-                    _comments, has_next, _cursor = exclusion.strict_graphql_connection(
-                        thread.get("comments"), f"self-heal thread comments #{number}"
-                    )
-                except exclusion.IncompleteHistory:
-                    continue
-                if has_next:
+            for thread in listing.get("nodes") or []:
+                page = thread.get("comments") if isinstance(thread, Mapping) else None
+                if not isinstance(page, Mapping) or (page.get("pageInfo") or {}).get("hasNextPage"):
                     continue
                 fix = factory_thread_fix(github, thread, number, head)
                 if fix and thread.get("id"):
