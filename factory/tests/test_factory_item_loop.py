@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -129,6 +130,9 @@ class Hub:
 
     def comments(self, number: int) -> list[dict[str, Any]]:
         return []
+
+    def review_activity(self, number: int) -> list[dict[str, Any]]:
+        return self.comments(number)
 
 
 class Store:
@@ -284,7 +288,19 @@ class IssueHub(Hub):
 
 
 def test_a_loop_disposition_closes_and_requeues(monkeypatch: pytest.MonkeyPatch) -> None:
-    store = Store()
+    class Headed(Store):
+        """Every run names the current head, so the evidence is attributable."""
+
+        def loop_evidence(
+            self, seconds: int
+        ) -> tuple[dict[str, list[loop.Run]], dict[str, Any]]:
+            runs, parks = super().loop_evidence(seconds)
+            return {
+                target: [replace(run, head=HEAD) for run in rows]
+                for target, rows in runs.items()
+            }, parks
+
+    store = Headed()
     monkeypatch.setattr(
         loops.disposition,
         "choose",

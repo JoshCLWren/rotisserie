@@ -345,7 +345,9 @@ def test_worker_failover_is_attested_from_the_log_without_any_gh_call(tmp_path: 
         r'if \[\[ "\$next_source" != (\S+) \]\]; then\n\s+candidate_status=0', selector,
     ))
     assert exempt
-    sources = sorted(set(ADAPTERS) - exempt)
+    # The Meta lane is pinned in both directions by owner rule, so it cannot
+    # model a cross-source failover; its pin has its own tests.
+    sources = sorted(set(ADAPTERS) - exempt - {"meta"})
     assert len(sources) >= 3
     origin, first, second = random.Random().sample(sources, 3)
     candidates = [

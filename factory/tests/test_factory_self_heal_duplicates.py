@@ -72,6 +72,9 @@ class Hub:
     def comments(self, number: int) -> list[dict[str, Any]]:
         return list(self.posted.get(number, []))
 
+    def review_activity(self, number: int) -> list[dict[str, Any]]:
+        return self.comments(number)
+
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
         open_count = self.threads.get(int(variables["pr"]), 0)  # type: ignore[arg-type]
         nodes = [{"isResolved": False, "comments": {"nodes": [{"author": {"login": "r"}}]}}]

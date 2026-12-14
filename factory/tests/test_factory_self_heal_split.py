@@ -113,6 +113,9 @@ class Hub:
     def comments(self, number: int) -> list[dict[str, Any]]:
         return list(self.posted.get(number, []))
 
+    def review_activity(self, number: int) -> list[dict[str, Any]]:
+        return self.comments(number)
+
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
         rows = {
             f"c{n}": {"state": state, "stateReason": reason}

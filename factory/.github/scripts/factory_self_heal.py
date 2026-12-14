@@ -52,6 +52,8 @@ class GitHub(Protocol):
 
     def comments(self, number: int) -> list[dict[str, Any]]: ...
 
+    def review_activity(self, number: int) -> list[dict[str, Any]]: ...
+
     def graphql(self, query: str, **variables: object) -> dict[str, Any]: ...
 
 
@@ -92,18 +94,30 @@ class GhCli:
         out = self._run(["api", f"repos/{self.repo}/{path}", *args, *extra], payload)
         return json.loads(out or "null")
 
-    def comments(self, number: int) -> list[dict[str, Any]]:
-        out = self._run(
-            [
-                "api",
-                "--paginate",
-                "--slurp",
-                f"repos/{self.repo}/issues/{number}/comments?per_page=100",
-            ]
-        )
+    def _paged(self, path: str) -> list[dict[str, Any]]:
+        """Every page of one REST list, or an error: a short read is never silence."""
+        out = self._run(["api", "--paginate", "--slurp", f"repos/{self.repo}/{path}"])
         pages = json.loads(out or "[]")
+        if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+            raise ValueError(f"{path} did not return a list of pages")
+        if any(not isinstance(row, dict) for page in pages for row in page):
+            raise ValueError(f"{path} returned a malformed row")
+        return [row for page in pages for row in page]
+
+    def comments(self, number: int) -> list[dict[str, Any]]:
+        return self._paged(f"issues/{number}/comments?per_page=100")
+
+    def review_activity(self, number: int) -> list[dict[str, Any]]:
+        """Issue comments, review submissions and review comments in one read.
+
+        A closure yields to any review activity, so the reader must see all
+        three. Any endpoint that cannot be read raises instead of returning a
+        shorter list: an unproven history is not "no review".
+        """
         return [
-            row for page in pages if isinstance(page, list) for row in page if isinstance(row, dict)
+            *self._paged(f"issues/{number}/comments?per_page=100"),
+            *self._paged(f"pulls/{number}/reviews?per_page=100"),
+            *self._paged(f"pulls/{number}/comments?per_page=100"),
         ]
 
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:

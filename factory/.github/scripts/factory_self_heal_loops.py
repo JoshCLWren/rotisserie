@@ -85,7 +85,7 @@ def park_loops(
     # A park is evidence for the exact head it judged. Once the head moved, a
     # run that names no head may have run on either side of the push, so it is
     # not evidence about the new head: four failures at the old head must not
-    # close a head that never ran (comic-pile #6726).
+    # close a head that never ran (#6726).
     for target, park in parks.items():
         row = by_target.get(target)
         head = _head(row) if row is not None else ""
@@ -199,9 +199,31 @@ def park_loops(
                         }
                     )
                     continue
+                # A closure needs evidence judged at this exact head. A park
+                # holds the head it judged; without one, a run that names no
+                # head could belong to the head a push replaced. Absence of
+                # evidence is not evidence, so never close on it.
+                judged = bool(head) and bool(park) and head in parked_heads(park)
+                attributable = (
+                    bool(head) and bool(item.runs) and all(run.head == head for run in item.runs)
+                )
+                if not judged and not attributable:
+                    done.append(
+                        {
+                            "pr": item.number,
+                            "status": "preserve",
+                            "reason": "no park or exact-head run at the current head",
+                            "head": head,
+                        }
+                    )
+                    continue
                 if budget.dry_run or not budget.take():
                     done.append(
-                        {"pr": item.number, "status": "would-dispose", "action": decision.choice}
+                        {
+                            "pr": item.number,
+                            "status": "would-dispose",
+                            "action": decision.choice,
+                        }
                     )
                     continue
                 prefix = (
@@ -218,7 +240,13 @@ def park_loops(
                         stamp,
                         prefix + item.text(),
                         force_split=decision.choice == disposition.SPLIT,
-                        since=park["at"] if park else None,
+                        # The park is the boundary a reopen is measured from.
+                        # Without one, every counted run names this head, so
+                        # the oldest of them is the earliest moment the head
+                        # could have been judged.
+                        since=park["at"]
+                        if judged
+                        else min(run.at for run in item.runs),
                     )
                 )
                 continue

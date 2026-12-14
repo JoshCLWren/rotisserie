@@ -97,6 +97,9 @@ class Hub:
             }
         ]
 
+    def review_activity(self, number: int) -> list[dict[str, Any]]:
+        return self.comments(number)
+
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
         raise AssertionError(query)
 
@@ -149,8 +152,6 @@ def sweep(repo: str, hub: Hub | None = None, *labels: str) -> tuple[Hub, list[di
     hub = hub or Hub(repo)
     found = retry.resolve_long_parks(hub, heal.LedgerStore(repo), [pull(*labels)], heal_budget())
     return hub, found
-
-
 
 
 def written(hub: Hub, path: str) -> Any:
@@ -263,6 +264,63 @@ def test_a_repair_review_after_the_park_is_not_closed_as_a_failed_attempt(env) -
     hub, found = sweep(repo, Repaired(repo))
     assert found == [{"pr": PR, "status": "reviewed at the current head"}]
     assert f"pulls/{PR}" not in hub.paths()
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"state": "APPROVED", "body": ""},
+        {"state": "CHANGES_REQUESTED", "body": ""},
+        {"state": "COMMENTED", "body": "The null case is unhandled."},
+        {"body": "The null case is unhandled.", "path": "src/key.py", "diff_hunk": "@@ -1 +1 @@"},
+    ],
+    ids=["approved", "changes-requested", "comment-only", "inline-comment"],
+)
+def test_a_formal_review_at_the_parked_head_prevents_closure(env, record) -> None:
+    """A reviewer engaging through the reviews endpoint is still engagement.
+
+    Issue comments were the only source the guard read, so a changes-requested
+    review submitted as a formal review was invisible and the park still fired.
+    """
+    db, repo = env
+    park(db, repo, 3)
+
+    class Reviewed(Hub):
+        def review_activity(self, number: int) -> list[dict[str, Any]]:
+            rows = super().review_activity(number)
+            if number != PR:
+                return rows
+            fresh = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+            return [
+                *rows,
+                {
+                    "commit_id": HEAD,
+                    "submitted_at": fresh,
+                    "created_at": fresh,
+                    "user": {"login": "reviewer"},
+                    "author_association": "MEMBER",
+                    **record,
+                },
+            ]
+
+    hub, found = sweep(repo, Reviewed(repo))
+    assert found == [{"pr": PR, "status": "reviewed at the current head"}]
+    assert f"pulls/{PR}" not in hub.paths()
+
+
+def test_unreadable_review_activity_preserves_the_park(env) -> None:
+    db, repo = env
+    park(db, repo, 0)
+
+    class Unreadable(Hub):
+        def review_activity(self, number: int) -> list[dict[str, Any]]:
+            raise RuntimeError("reviews endpoint unavailable")
+
+    hub, found = sweep(repo, Unreadable(repo))
+    assert found == [
+        {"pr": PR, "status": "preserve", "reason": "review activity unreadable"}
+    ]
+    assert hub.writes == []
 
 
 def test_a_review_before_the_park_does_not_block_the_closure(env) -> None:

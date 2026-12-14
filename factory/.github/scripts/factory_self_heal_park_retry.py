@@ -234,27 +234,35 @@ def close(
     reason: str = "",
     *,
     force_split: bool = False,
-    since: datetime | None = None,
+    since: datetime,
 ) -> dict[str, Any]:
     """Comment, hand the issue back and close; the store event comes last.
 
     Each step before the close is safe to repeat, so a failed pass is finished by
     the next one. A head already approved no longer needs the park's verdict, and
-    neither does a head a reviewer engaged with after the park: any verdict, or a
-    substantive review, makes the park's "nothing changed" premise false.
+    neither does a head a reviewer engaged with after the park: any verdict, any
+    review submission, any review comment, or a substantive issue comment makes
+    the park's "nothing changed" premise false. Review activity is read from all
+    three endpoints at once; when that read is incomplete the PR is preserved,
+    because an unproven history is not "no review".
     """
     pr, head = _number(pull), _head(pull)
-    comments = github.comments(pr)
+    if not head:
+        return {"pr": pr, "status": "preserve", "reason": "current head unknown"}
+    try:
+        activity = github.review_activity(pr)
+    except Exception:  # noqa: BLE001 - an unreadable history must not close a head
+        return {"pr": pr, "status": "preserve", "reason": "review activity unreadable"}
+    import factory_review_engagement as engagement
     import factory_review_policy as policy
 
     if policy.current_head_approvers(
-        policy.controller_comment_bodies(comments), pr=pr, head=head
+        policy.controller_comment_bodies(activity), pr=pr, head=head
     ):
         return {"pr": pr, "status": "approved at the current head"}
-    if since is not None and policy.review_engagement(
-        comments, pr=pr, head=head, since=since
-    ):
+    if engagement.review_engagement(activity, pr=pr, head=head, since=since):
         return {"pr": pr, "status": "reviewed at the current head"}
+    comments = activity
     text = closing_text(pull, found["texts"].get(pr, ""), last_review(comments), reason)
     ref = f"closed-{park}"
     posted = any(

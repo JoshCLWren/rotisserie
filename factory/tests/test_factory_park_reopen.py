@@ -67,6 +67,9 @@ class Hub:
     def comments(self, number: int) -> list[dict[str, Any]]:
         return []
 
+    def review_activity(self, number: int) -> list[dict[str, Any]]:
+        return self.comments(number)
+
 
 def failed_reviews(repo: str, count: int, *, head: str | None = HEAD) -> None:
     """Worker review runs that changed nothing, recorded at one exact head.
@@ -175,6 +178,30 @@ def test_a_moved_head_with_no_runs_on_it_is_not_closed(env, monkeypatch) -> None
     moved = {**pull(), "head": {"sha": "b" * 40}}
     found = loops.park_loops(hub, heal.LedgerStore(repo), [moved], heal_budget())
     assert found == [] and hub.writes == []
+
+
+def test_a_missing_park_never_closes_a_moved_head(env, monkeypatch) -> None:
+    """No park record is not permission to close: absence of evidence is not evidence.
+
+    The runs name no head (the real shape of an ordinary run), so after a push
+    nothing proves they belong to the current head. Without a park holding it,
+    the sweep must preserve instead of closing.
+    """
+    _, repo = env
+    requeues(monkeypatch)
+    failed_reviews(repo, loop.RUNS, head=None)
+    hub = Hub(repo)
+    moved = {**pull(), "head": {"sha": "b" * 40}}
+    found = loops.park_loops(hub, heal.LedgerStore(repo), [moved], heal_budget())
+    assert found == [
+        {
+            "pr": PR,
+            "status": "preserve",
+            "reason": "no park or exact-head run at the current head",
+            "head": "b" * 40,
+        }
+    ]
+    assert hub.writes == []
 
 
 def test_an_unchanged_head_with_headless_failures_still_parks(env, monkeypatch) -> None:
