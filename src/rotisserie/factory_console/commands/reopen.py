@@ -156,6 +156,9 @@ def cmd_reopen(context: Context, arguments: argparse.Namespace) -> Outcome:
         except reopen.Refused as exc:
             refused.append({"pr": number, "reason": str(exc)})
             continue
+        except reopen.Failed as exc:
+            refused.append({"pr": number, "reason": str(exc), "failed": True})
+            continue
         plans.append(found)
         state = "closed" if found.state == "closed" else "open and parked"
         console.line(
@@ -168,17 +171,13 @@ def cmd_reopen(context: Context, arguments: argparse.Namespace) -> Outcome:
     _render(context, [], refused)
     if not plans:
         console.line("Nothing was reopened.")
-        return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
+        failed = any(row.get("failed") for row in refused)
+        result = Result.FAILED if failed else Result.NO_WORK
+        return Outcome(result, EXIT_CODES[result], data)
     stopped = _confirm(context, arguments, len(plans))
     if stopped is not None:
         stopped.data = data
         return stopped
-    if any(plan.parked for plan in plans) and not reopen.store_reachable():
-        console.fail(
-            "The factory store is not reachable from here, so the park cannot be released. "
-            "Re-run with --via github to use the adopter's trusted workflow."
-        )
-        return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
     done: list[dict[str, object]] = []
     for item in plans:
         try:
@@ -205,7 +204,12 @@ def cmd_parks(context: Context, arguments: argparse.Namespace) -> Outcome:
     now = context.clock.now()
     console.waiting("Reading the pull requests the factory parked")
     pulls = review.open_pulls(context.github)
-    found = loops.parked(context.github, now=now, pulls=pulls, limit=PARK_LIST_LIMIT)
+    try:
+        found = loops.parked(context.github, now=now, pulls=pulls, limit=PARK_LIST_LIMIT)
+    except loops.IncompleteHistory as exc:
+        console.finish()
+        console.fail(f"Could not prove the factory park list, so it is not shown: {exc}")
+        return Outcome(Result.FAILED, EXIT_CODES[Result.FAILED], {"parks": []})
     console.finish()
     console.heading(f"Self-heal parks ({len(found)})" if found else "Self-heal parks")
     if not found:

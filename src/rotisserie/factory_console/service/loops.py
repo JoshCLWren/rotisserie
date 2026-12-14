@@ -5,7 +5,8 @@ The rule is the factory's own (``factory_item_loop``), so ``baste turning``,
 Bounded reads: one worker-run list over the loop window (at most three pages),
 the persist job of at most ``LIMIT`` finished runs (a finished job's log is
 cached for good once read), and one open pull-request list. ``parked`` adds
-one search and at most three comment pages for each of ``PARKED_LIMIT`` PRs.
+one search and at most ``MAX_HISTORY_PAGES`` comment pages for each of
+``PARKED_LIMIT`` PRs, and an unreadable page is an error, never an empty park.
 """
 
 from __future__ import annotations
@@ -37,9 +38,15 @@ from rotisserie.factory_console.verdicts import Result, outcome_class, parse_out
 LIMIT = 60
 PARKED_LIMIT = 10
 PARK_LOOKBACK = timedelta(days=30)
+PAGE = 100
+MAX_HISTORY_PAGES = 30
 INCIDENT_NEXT = (
     "Incident work: the loop breaker does not hold it. `baste incident` lists incidents."
 )
+
+
+class IncompleteHistory(RuntimeError):
+    """The trusted park comment history could not be read completely."""
 
 
 def rule() -> ModuleType:
@@ -171,6 +178,53 @@ def live(
     return rows
 
 
+def _strict_page(github: GitHub, path: str, page: int) -> list[Obj]:
+    """One provably well-formed comment page, or :class:`IncompleteHistory`."""
+    where = f"{path} page {page}"
+    join = "&" if "?" in path else "?"
+    try:
+        payload = github.repo_api(f"{path}{join}per_page={PAGE}&page={page}")
+    except GitHubError as exc:
+        raise IncompleteHistory(f"could not read {where}: {exc}") from exc
+    if not isinstance(payload, list):
+        raise IncompleteHistory(f"malformed {where}: expected a list of comments")
+    if len(payload) > PAGE:
+        raise IncompleteHistory(f"malformed {where}: more than {PAGE} comments")
+    rows: list[Obj] = []
+    for row in payload:
+        if not isinstance(row, dict):
+            raise IncompleteHistory(f"malformed {where}: a comment was not an object")
+        rows.append(row)
+    return rows
+
+
+def comment_history(
+    github: GitHub, number: int, *, since: str = "", limit: int = MAX_HISTORY_PAGES
+) -> list[Obj]:
+    """Every comment page for a PR, or :class:`IncompleteHistory`.
+
+    Completeness is proven only by a short, well-formed page, or by a provably
+    empty probe after the last allowed full page. A failed fetch, an empty
+    body, a malformed page or a history past the cap raises instead of reading
+    as "no park": a partial history must never decide that a pull request is
+    unparked. This mirrors the strict paged-history authority in
+    ``factory_review_exclusion`` (on an unmerged branch when written) and
+    should converge on it once that lands.
+    """
+    path = f"issues/{number}/comments"
+    if since:
+        path += f"?since={since}"
+    rows: list[Obj] = []
+    for page in range(1, limit + 1):
+        batch = _strict_page(github, path, page)
+        rows += batch
+        if len(batch) < PAGE:
+            return rows
+    if _strict_page(github, path, limit + 1):
+        raise IncompleteHistory(f"history continues past the {limit}-page cap at {path}")
+    return rows
+
+
 def park_hold(records: Sequence[Obj], *, pr: int, head: str) -> dict[str, str] | None:
     """The park still on at ``head``, or None when a later release ended it.
 
@@ -190,10 +244,12 @@ def park_at(github: GitHub, *, pull: Obj, now: datetime) -> dict[str, str] | Non
     """The park on one PR at its current head, read from its trusted comments."""
     number = integer(pull, "number") or 0
     head = string(obj(pull.get("head")), "sha")
-    if not number or not head:
-        return None
+    if not number:
+        raise IncompleteHistory("the pull request number is unreadable")
+    if not head:
+        raise IncompleteHistory(f"PR #{number}: its head is unreadable, so its park is unknown")
     since = (now - PARK_LOOKBACK).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    records = review._pages(github, f"issues/{number}/comments?since={since}", limit=3)
+    records = comment_history(github, number, since=since)
     return park_hold(records, pr=number, head=head)
 
 
@@ -247,8 +303,10 @@ def parked(
         pr = by_number.get(number)
         if pr is None:
             continue
-        records = review._pages(github, f"issues/{number}/comments?since={since}", limit=3)
         head = string(obj(pr.get("head")), "sha")
+        if not head:
+            raise IncompleteHistory(f"PR #{number}: its head is unreadable, so its park is unknown")
+        records = comment_history(github, number, since=since)
         hold = park_hold(records, pr=number, head=head)
         if hold is not None:
             rows.append(

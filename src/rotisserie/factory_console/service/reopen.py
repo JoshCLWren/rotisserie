@@ -27,6 +27,7 @@ from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
     Obj,
+    integer,
     label_names,
     obj,
     string,
@@ -119,10 +120,12 @@ def _parked(github: GitHub, raw: Obj, labels: set[str], *, now: datetime) -> boo
         return True
     try:
         return loops.park_at(github, pull=raw, now=now) is not None
-    except GitHubError:
-        # An unreadable comment page cannot prove a park. Returning False keeps
-        # an open PR refused and still lets a closed one be reopened.
-        return False
+    except loops.IncompleteHistory as exc:
+        number = integer(raw, "number") or 0
+        raise Failed(
+            f"PR #{number}: the park comment history could not be read completely, so its "
+            f"park state is unknown and nothing was changed. {exc}"
+        ) from exc
 
 
 def plan(github: GitHub, number: int, *, now: datetime) -> Plan:
@@ -200,6 +203,12 @@ def via_github(
 def reopen(github: GitHub, number: int, *, now: datetime) -> Reopened:
     """Undo a factory closure in a safe order: release the park, fix the labels, reopen last."""
     current = plan(github, number, now=now)  # re-check after the operator's preview
+    if not store_reachable():
+        raise Failed(
+            f"PR #{number}: the factory store is not available on this machine, so its park "
+            "cannot be verified or released, and it was NOT reopened. Nothing was changed: "
+            "use --via github where the trusted workflow has the store."
+        )
     rules = runtime.module("factory_self_heal_rules")
     ref = f"reopen-{int(now.timestamp())}"
     release = loops.release_park(github, number, current.head, ref)

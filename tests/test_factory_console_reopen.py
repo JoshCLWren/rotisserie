@@ -231,6 +231,7 @@ def test_reopen_refuses_an_open_unparked_pull_request(fake: FakeGitHub) -> None:
     fake.routes[r"pulls/5766$"] = pull(
         state="open", labels=("factory", "factory:review", "factory:unowned")
     )
+    fake.routes[r"issues/5766/comments"] = []
     code, out = invoke(["reopen", "pr:5766", "--yes"])
     assert code == 3
     assert "already open and not parked" in out
@@ -246,15 +247,94 @@ def test_reopen_refuses_an_active_claim(fake: FakeGitHub) -> None:
     assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
 
 
-def test_direct_reopen_refuses_when_it_cannot_release_the_store_park(
+def test_direct_reopen_refuses_when_it_cannot_reach_the_store(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(reopen_service, "store_reachable", lambda: False)
     fake.routes[r"pulls/5766$"] = pull(labels=("factory:parked",))
     code, out = invoke(["reopen", "pr:5766", "--yes"])
-    assert code == 3
+    assert code == 4
+    assert "factory store is not available" in out
     assert "--via github" in out
     assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+    assert not any(call[:3] == ["api", "--method", "POST"] for call in fake.calls)
+
+
+def test_direct_reopen_refuses_when_the_store_is_unavailable_without_park_evidence(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unknown store state is not "unparked": a closed PR is left alone."""
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: False)
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory", "factory:review"))
+    fake.routes[r"issues/5766/comments"] = []
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "park cannot be verified or released" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+
+
+def test_reopen_refuses_a_malformed_park_history_page(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full page followed by an unreadable one is unknown, never "no park"."""
+    calls = {"pages": 0}
+
+    def pages() -> Any:
+        calls["pages"] += 1
+        if calls["pages"] == 1:
+            return [{"user": {"login": "someone"}, "body": "noise"}] * loops.PAGE
+        return {"message": "Bad credentials"}
+
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory", "factory:review"))
+    fake.routes[r"issues/5766/comments"] = pages
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "park comment history could not be read completely" in out
+    assert "malformed" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+    assert not any(call[:3] == ["api", "--method", "POST"] for call in fake.calls)
+
+
+def test_reopen_refuses_a_failed_park_history_fetch(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = {"pages": 0}
+
+    def pages() -> Any:
+        calls["pages"] += 1
+        if calls["pages"] == 1:
+            return [{"user": {"login": "someone"}, "body": "noise"}] * loops.PAGE
+        raise GitHubError("history read timed out")
+
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory", "factory:review"))
+    fake.routes[r"issues/5766/comments"] = pages
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "park comment history could not be read completely" in out
+    assert "history read timed out" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+
+
+def test_reopen_proceeds_when_the_store_proves_no_park(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(turso, "release", lambda *_args: False)
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory", "priority:P1"))
+    fake.routes[r"issues/5766/comments"] = []
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 0
+    assert "Reopened PR #5766" in out
+    assert ["pr", "reopen", "5766", "--repo", REPO] in fake.calls
+    assert label_puts(fake)
+    assert not any(call[:3] == ["api", "--method", "POST"] for call in fake.calls)
 
 
 def test_reopen_via_github_runs_the_trusted_workflow(fake: FakeGitHub) -> None:
@@ -307,3 +387,14 @@ def test_parks_lists_the_head_and_reason(fake: FakeGitHub) -> None:
     assert "#5766" in out
     assert HEAD[:12] in out
     assert "Parked it." in out
+
+
+def test_parks_refuses_an_unreadable_park_history(fake: FakeGitHub) -> None:
+    fake.routes[r"pulls\?state=open"] = [
+        pull(state="open", labels=("factory", "factory:review", "factory:parked"))
+    ]
+    fake.routes["search/issues"] = {"items": [{"number": 5766}]}
+    fake.routes[r"issues/5766/comments"] = {"message": "Bad credentials"}
+    code, out = invoke(["parks"])
+    assert code == 4
+    assert "Could not prove the factory park list" in out
