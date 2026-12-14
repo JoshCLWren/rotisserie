@@ -99,7 +99,7 @@ def test_store_proven_bad_overrides_a_snapshot_grant(store_env, monkeypatch) -> 
     # The published snapshot says the opposite: BAD looks proven, GOOD bad.
     monkeypatch.setenv(track.FILE_ENV, str(snapshot_file(tmp_path, {GOOD: (0, 14), BAD: (30, 10)})))
     assert track.proven_bad(SOURCE, [GOOD, BAD]) == {BAD}
-    picked = {track.pick(SOURCE, [GOOD, BAD], f"seed-{n}")[0] for n in range(60)}
+    picked = {track.pick(SOURCE, [GOOD, BAD], n)[0] for n in range(60)}
     assert picked == {GOOD}
 
 
@@ -109,9 +109,9 @@ def test_store_grant_overrides_a_snapshot_deny(store_env, monkeypatch) -> None:
     monkeypatch.setenv(
         track.FILE_ENV, str(snapshot_file(tmp_path, {GOOD: (30, 10), BAD: (0, 14)}, age_days=3))
     )
-    picked = {track.pick(SOURCE, [GOOD, BAD], f"seed-{n}")[0] for n in range(200)}
+    picked = {track.pick(SOURCE, [GOOD, BAD], n)[0] for n in range(200)}
     assert GOOD in picked and BAD not in picked
-    reason = track.pick(SOURCE, [GOOD, BAD], "seed-1")[1]
+    reason = track.pick(SOURCE, [GOOD, BAD], 1)[1]
     assert "snapshot age" not in reason
 
 
@@ -121,13 +121,13 @@ def test_a_store_change_after_an_early_read_denies_the_next_decision(store_env) 
     seed_events(db, repo, {flip: (3, 7)})
     # Prime an in-process read: 3 of 10 is not proven bad, so the pick grants it.
     assert track.proven_bad(SOURCE, [flip]) == set()
-    assert track.pick(SOURCE, [flip], "seed-1")[0] == flip
+    assert track.pick(SOURCE, [flip], 1)[0] == flip
     # The store moves in the same process: 3 of 70 is proven bad, so the
     # next decision must deny instead of reusing the earlier records.
     seed_events(db, repo, {flip: (0, 60)})
     assert track.proven_bad(SOURCE, [flip]) == {flip}
     with pytest.raises(track.NoUsableModelError):
-        track.pick(SOURCE, [flip], "seed-1")
+        track.pick(SOURCE, [flip], 1)
 
 
 def test_an_unreadable_consulted_store_fails_closed(store_env, monkeypatch) -> None:
@@ -142,7 +142,7 @@ def test_an_unreadable_consulted_store_fails_closed(store_env, monkeypatch) -> N
     with pytest.raises(TrackRecordUnavailable):
         track.records()
     with pytest.raises(TrackRecordUnavailable):
-        track.pick(SOURCE, [GOOD], "seed-1")
+        track.pick(SOURCE, [GOOD], 1)
     # Cooldown relief is a grant too: no relief when the store is unreadable.
     assert cooldown.heat(SOURCE, GOOD, "work_failure") is None
 
@@ -169,6 +169,6 @@ def test_fallback_pick_reason_names_the_snapshot_age(tmp_path, monkeypatch) -> N
     monkeypatch.setenv(track.KIND_ENV, "implement")
     path = snapshot_file(tmp_path, {GOOD: (30, 10)})
     monkeypatch.setenv(track.FILE_ENV, str(path))
-    _model, reason = track.pick(SOURCE, [GOOD], "seed-1")
+    _model, reason = track.pick(SOURCE, [GOOD], 1)
     assert "track record: 30 of 40" in reason
     assert "snapshot age" in reason

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from collections import Counter
@@ -165,14 +164,13 @@ def test_a_hot_model_takes_up_to_the_hot_share_cap() -> None:
     assert sum(shares.values()) == pytest.approx(1.0)
 
 
-def legacy(models: tuple[str, ...], rotation: int) -> str:
-    digest = hashlib.sha256(f"{SOURCE}:7:{rotation}".encode()).digest()
+def rotated(models: tuple[str, ...], rotation: int, worker: int = 7) -> str:
     ordered = sorted(models)
-    return ordered[int.from_bytes(digest[:8], "big") % len(ordered)]
+    return ordered[(rotation + worker) % len(ordered)]
 
 
 @pytest.mark.parametrize("setup", ["none", "empty", "stale", "few-trials"])
-def test_without_history_the_pick_is_todays_uniform_pick(history, setup: str) -> None:
+def test_without_history_the_pick_rotates_over_the_sorted_eligible_set(history, setup: str) -> None:
     if setup == "empty":
         history({})
     elif setup == "stale":
@@ -182,13 +180,15 @@ def test_without_history_the_pick_is_todays_uniform_pick(history, setup: str) ->
     models = (PROVEN, *WEAK, NEW)
     for rotation in range(300):
         chosen = select(SOURCE, "7", catalog(*models), rotation=rotation)
-        assert chosen["model"] == legacy(models, rotation)
+        assert chosen["model"] == rotated(models, rotation)
 
 
 def test_uniform_pick_says_why(history) -> None:
     history({PROVEN: window(1, 1)})
     reason = select(SOURCE, "7", catalog(PROVEN, NEW), rotation=0)["selection_reason"]
-    assert reason.startswith("uniform: no eligible nvidia model has 3+ trials in 7d")
+    assert reason.startswith(
+        "uniform: no eligible nvidia model has 3+ trials in 7d; rotation 2/2 at tick 0"
+    )
     # The snapshot fallback is visible: its age rides along in the reason.
     assert "; snapshot age " in reason
 

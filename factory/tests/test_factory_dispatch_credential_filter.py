@@ -46,6 +46,20 @@ def test_cloudflare_requires_token_and_account():
     assert gate.filter_workers(["11", "12"], source_map, env)[0] == ["11"]
 
 
+def test_meta_lane_needs_factory_has_meta_api_key():
+    from factory_worker_slots import slots
+
+    meta_workers = [slot.worker for slot in slots() if slot.source == "meta"]
+    assert meta_workers
+    assert gate.source_requirements("meta") == ("FACTORY_HAS_META_API_KEY",)
+    sources = gate.worker_sources()
+    kept, deferred = gate.filter_workers(meta_workers[:1], sources, {})
+    assert kept == [] and len(deferred) == 1
+    kept, deferred = gate.filter_workers(
+        meta_workers[:1], sources, {"FACTORY_HAS_META_API_KEY": "true"})
+    assert kept == meta_workers[:1] and deferred == []
+
+
 def test_workflow_filters_before_leasing():
     source = (ROOT.parent / ".github/workflows/fixed-model-factory-dispatch.yml").read_text()
     assert "FACTORY_HAS_AI_GATEWAY_API_KEY" in source

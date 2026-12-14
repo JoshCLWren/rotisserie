@@ -199,6 +199,7 @@ Reset policies per source (`RESET_POLICIES`):
 - `requesty-free`: daily, account. The free tier is 200 requests/day on
   zero-price models.
 - `cheapllm-free`: daily, account. The free beta publishes one model id.
+- `meta`: daily, account. Muse Ember promo lane pinned to `muse-ember-1.1`; one shared team rate/spend ceiling, enforced by the provider. Eight concurrent workers by checked-in default (`SOURCE_CONCURRENCY_DEFAULTS`), tunable via the operator `factory_provider_budget.concurrency_limit` row.
 - `mistral`, `ollama-cloud`, `cohere-eval`: monthly, account.
 - Every other source: no documented reset, so the conservative default is the
   next UTC midnight, account scope.

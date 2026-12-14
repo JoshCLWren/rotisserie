@@ -52,7 +52,7 @@ def choose(
         raise ValueError("Kilo CLI reported no eligible catalog candidates")
     from factory_model_track_record import pick
 
-    selected, why = pick("kilo-auto", candidates, f"{worker}:{rotation}")
+    selected, why = pick("kilo-auto", candidates, rotation, worker)
     return {"model": selected, "runtime_model": selectors[selected], "source": "kilo-auto",
             "reason": "selected-from-live-kilo-cli", "selection_reason": why}
 

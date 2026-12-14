@@ -4,7 +4,8 @@ Providers and models turned off with the fleet switch are never picked here,
 and neither is a model the worker's published exclusions list. When those
 exclusions cannot be read, the provider is pinned and the worker picks the
 exact model. Naming both a provider and a model is an explicit choice and is
-used as given.
+used as given. Meta is offered only when named: automatic choice never
+steers generic work onto the pinned Meta lane.
 """
 
 from __future__ import annotations
@@ -65,6 +66,12 @@ def choose_models(
     } | unverified
     if named:
         ready &= {named}
+    elif "meta" in ready:
+        # Owner pin: automatic choice (unstick / run without a named provider)
+        # never steers generic work onto the Meta lane. Naming provider
+        # "meta" explicitly is the only way automatic ranking offers it; the
+        # ordinary roster dispatcher still assigns Meta workers their lane.
+        ready.discard("meta")
     switched = fleet.state(variables)
     excluded = model_exclusions.read(stats, now)
     if excluded is None:

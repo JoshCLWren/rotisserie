@@ -11,11 +11,15 @@ closed with no snapshot fallback, and the cooldown heat reader grants
 no relief. Records are read from the store on every call: decisions
 never reuse an earlier in-process read, so a store change between two
 decisions in one process is honoured by the next one and no cache can
-grow without bound.
+grow without bound. This module also owns the source selection
+(``records_with_source``) and the snapshot fallback's age, so the pick
+module never decides which source a record came from.
 """
 
 from __future__ import annotations
 
+import functools
+import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +31,9 @@ if TYPE_CHECKING:
     from factory_model_track_record import Record
 
     Parse = Callable[[object, str, datetime], dict[tuple[str, str], Record]]
+
+FILE_ENV = "FACTORY_TRACK_RECORD_FILE"
+KIND_ENV = "FACTORY_ACTION_KIND"
 
 
 class TrackRecordUnavailable(ValueError):
@@ -64,3 +71,46 @@ def store_records(repo: str, kind: str, parse: Parse) -> dict[tuple[str, str], R
             f"factory store track record could not be read: {type(exc).__name__}"
         ) from exc
     return parse(stats, kind, datetime.now(UTC))
+
+
+@functools.lru_cache(maxsize=4)
+def load_snapshot(path: str, mtime: int, kind: str, parse: Parse) -> dict[tuple[str, str], Record]:
+    """Parsed published snapshot at ``path``; only the unconsulted fallback reads this."""
+    try:
+        stats = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    return parse(stats, kind, datetime.now(UTC))
+
+
+def records_with_source(
+    kind: str | None, repo: str | None, parse: Parse
+) -> tuple[dict[tuple[str, str], Record], str]:
+    """``(records, source)``; source is ``store``, ``snapshot`` or ``none``.
+
+    Store-first when this process can read the store and a repo is named;
+    the published snapshot is only the unconsulted fallback.
+    """
+    wanted = os.environ.get(KIND_ENV, "") if kind is None else kind
+    named = (
+        repo
+        or os.environ.get("FACTORY_TRACK_RECORD_REPO", "")
+        or os.environ.get("GITHUB_REPOSITORY", "")
+    )
+    if named and store_usable():
+        return store_records(named, wanted, parse), "store"
+    path = os.environ.get(FILE_ENV, "")
+    if not path:
+        return {}, "none"
+    try:
+        mtime = Path(path).stat().st_mtime_ns
+    except OSError:
+        return {}, "none"
+    return load_snapshot(path, mtime, wanted, parse), "snapshot"
+
+
+def snapshot_age_seconds(now: datetime | None = None) -> int:
+    """Age of the published snapshot this process falls back to, via ``age_seconds``."""
+    from factory_snapshot_age import age_of_file
+
+    return age_of_file(os.environ.get(FILE_ENV, ""), now)

@@ -18,8 +18,8 @@ Rule, per provider, over the models that are already eligible:
   other action. Each model is judged on its runs of the same action kind
   when it has ``MIN_TRIALS`` of them there, else on all its runs.
 * Models with fewer than ``MIN_TRIALS`` trials, or with no success yet, are
-  untried. ``EXPLORE_SHARE`` of picks go to them uniformly, so new catalog
-  models get tried.
+  untried. ``EXPLORE_SHARE`` of picks go to them by per-tick rotation over
+  the sorted untried set, so new catalog models get tried and none starves.
 * A model with ``PROVEN_BAD_TRIALS`` or more trials and a success rate under
   ``PROVEN_BAD_RATE`` is proven bad and is skipped for that action. The rule
   is absolute: a provider with few models does not lift a bad one. So is a
@@ -33,21 +33,29 @@ Rule, per provider, over the models that are already eligible:
 * The other picks are Thompson sampling over the tried models: Beta posteriors
   around the fleet-wide success rate (every provider, same action), with
   evidence capped at ``EVIDENCE_CAP`` trials. The win probabilities are capped
-  at ``MAX_SHARE`` so concurrent workers spread; each worker samples with its
-  own hash. A hot model (``hot``) may take up to ``HOT_MAX_SHARE``: about
-  68% of all picks while untried models exist (0.8 x 0.85), 85% when none do,
-  and the other tried models keep at least 15%.
+  at ``MAX_SHARE`` so concurrent workers spread; the pick's cycle position
+  rotates per dispatch tick and phase-shifts per worker (see ``pick``), so
+  concurrent workers spread instead of stacking. Shares are floored and
+  quantized to integer cycle slots (at least one per tried model when they
+  fit), so a fixed worker waits at most ``ceil(len(tried) / weighted_positions)
+  * ROTATION_CYCLE`` ticks for each tried model; a hot model (``hot``) may take
+  up to ``HOT_MAX_SHARE``: about 68% of all picks while untried models exist
+  (0.8 x 0.85), 85% when none do, and the other tried models keep at least 15%.
 * Hot: ``HOT_MIN_TRIALS`` or more trials, and the Wilson lower bound of the
   success rate (90% one sided) at least ``HOT_LIFT`` times the fleet rate and
   at least ``HOT_FLOOR``. The cooldown policy (factory_track_record_cooldown)
   uses the same test. Each value reads ``FACTORY_HOT_*`` from the environment.
-* With no tried model, the pick is the previous uniform hash pick exactly.
+* With no tried model, the pick rotates uniformly over the sorted eligible
+  set: index ``(tick + worker) % count``. The rotation position is named in
+  the reason, so tick fairness is observable in the selection log, not
+  implicit hash luck. The hash seed in :func:`shares` only stabilizes the
+  Thompson share estimate (the same for every worker); it never orders a
+  pick.
 """
 
 from __future__ import annotations
 
 import argparse
-import functools
 import hashlib
 import json
 import math
@@ -61,7 +69,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from factory_track_record_store import TrackRecordUnavailable  # noqa: F401  (pick-path callers)
+from factory_track_record_store import (  # noqa: F401  (re-exported for callers/tests)
+    FILE_ENV,
+    KIND_ENV,
+    TrackRecordUnavailable,
+    records_with_source,
+    snapshot_age_seconds,
+)
 
 WINDOW = "7d"
 MIN_TRIALS = 3
@@ -83,13 +97,19 @@ PROVEN_BAD_TRIALS_BY_BASIS = {"ci-repair": 3, "merge-conflict": 3}
 NEVER_RAN_TRIALS = 4
 NEVER_RAN_FAILURES = frozenset({"unknown_failure", "model_unavailable"})
 DRAWS = 400
+# Per-tick rotation cycle for explore/weighted picks. One cycle position per
+# (tick, worker): consecutive ticks step one position; consecutive workers
+# phase-shift by WORKER_PHASE_STRIDE, coprime to the cycle, so they spread
+# across it instead of clumping in one segment.
+ROTATION_CYCLE = 1000
+WORKER_PHASE_STRIDE = 37
+# Smallest tried share: one weighted-segment cycle position.
+MIN_TRIED_SHARE = 1.0 / ((1.0 - EXPLORE_SHARE) * ROTATION_CYCLE)
 MAX_AGE_SECONDS = 2 * 24 * 3600
 NON_MODEL_FAILURES = frozenset(
     {"control_plane_failure", "no_capacity", "environment_failure", "worker_environment_failure"}
 )
 DELIVERY_KINDS = frozenset({"implement"})
-FILE_ENV = "FACTORY_TRACK_RECORD_FILE"
-KIND_ENV = "FACTORY_ACTION_KIND"
 PINNED_ENV = "REQUESTED_PROVIDER"
 MERGE_CONFLICT = "factory:merge-conflict"
 KIND_RE = re.compile(r"[a-z-]{0,40}")
@@ -233,55 +253,10 @@ def parse(stats: object, kind: str, now: datetime) -> dict[tuple[str, str], Reco
     return found
 
 
-@functools.lru_cache(maxsize=4)
-def _load(path: str, mtime: int, kind: str) -> dict[tuple[str, str], Record]:
-    try:
-        stats = json.loads(Path(path).read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return {}
-    return parse(stats, kind, datetime.now(UTC))
-
-
-def _records(
-    kind: str | None = None, repo: str | None = None
-) -> tuple[dict[tuple[str, str], Record], str]:
-    """``(records, source)``; source is ``store``, ``snapshot`` or ``none``."""
-    wanted = os.environ.get(KIND_ENV, "") if kind is None else kind
-    named = (
-        repo
-        or os.environ.get("FACTORY_TRACK_RECORD_REPO", "")
-        or os.environ.get("GITHUB_REPOSITORY", "")
-    )
-    if named:
-        from factory_track_record_store import store_records, store_usable
-
-        if store_usable():
-            return store_records(named, wanted, parse), "store"
-    path = os.environ.get(FILE_ENV, "")
-    if not path:
-        return {}, "none"
-    try:
-        mtime = Path(path).stat().st_mtime_ns
-    except OSError:
-        return {}, "none"
-    return _load(path, mtime, wanted), "snapshot"
-
-
 def records(kind: str | None = None, *, repo: str | None = None) -> dict[tuple[str, str], Record]:
-    """Records for ``kind``; by default the action kind this job runs.
-
-    Store-first when the store is usable in this process and a repo is
-    named; the published snapshot is only the unconsulted fallback.
-    """
-    found, _source = _records(kind, repo)
+    """Records for ``kind`` (default: this job's action kind), store-first."""
+    found, _source = records_with_source(kind, repo, parse)
     return found
-
-
-def snapshot_age_seconds(now: datetime | None = None) -> int:
-    """Age of the published snapshot this process falls back to, via ``age_seconds``."""
-    from factory_snapshot_age import age_of_file
-
-    return age_of_file(os.environ.get(FILE_ENV, ""), now)
 
 
 def has_history(source: str, models: Sequence[str]) -> bool:
@@ -323,7 +298,7 @@ def best(kind: str, skip: Collection[str] = ()) -> tuple[str, str, str] | None:
     ``MIN_TRIALS`` trials, a success, and no proven-bad record, outside the
     ``skip`` sources. None without one.
     """
-    found, origin = _records(kind, None)
+    found, origin = records_with_source(kind, None, parse)
     ranked = sorted(
         (
             (-wilson_floor(record), -record.successes, source, model, record)
@@ -343,10 +318,6 @@ def best(kind: str, skip: Collection[str] = ()) -> tuple[str, str, str] | None:
     )
 
 
-def _unit(raw: bytes) -> float:
-    return int.from_bytes(raw, "big") / 2**64
-
-
 def _score(record: Record, prior: float) -> tuple[float, float]:
     scale = min(1.0, EVIDENCE_CAP / record.trials)
     alpha = prior * PRIOR_TRIALS + record.successes * scale
@@ -355,11 +326,13 @@ def _score(record: Record, prior: float) -> tuple[float, float]:
 
 
 def shares(source: str, tried: dict[str, Record], prior: float | None = None) -> dict[str, float]:
-    """Thompson win probabilities, capped per model; the same for every worker."""
+    """Thompson win probabilities, capped and floored per model; same for every worker."""
     names = sorted(tried)
     if prior is None:
         prior = fleet_prior({(source, name): record for name, record in tried.items()})
     params = [_score(tried[name], prior) for name in names]
+    # Estimation only: a stable seed makes the share estimate reproducible.
+    # It never orders a pick; pick() rotates over these shares by tick.
     seed = hashlib.sha256(f"{source}:{','.join(names)}".encode()).digest()
     rng = random.Random(int.from_bytes(seed[:8], "big"))
     wins = dict.fromkeys(names, 0)
@@ -371,60 +344,73 @@ def shares(source: str, tried: dict[str, Record], prior: float | None = None) ->
         return result
     top = setting("HOT_MAX_SHARE", HOT_MAX_SHARE)
     cap = {n: max(MAX_SHARE, min(top, 1.0)) if hot(tried[n], prior) else MAX_SHARE for n in names}
-    capped: set[str] = set()
-    while True:
-        over = [n for n in names if n not in capped and result[n] > cap[n] + 1e-12]
-        if not over:
-            return result
-        for name in over:
-            capped.add(name)
-            excess = result[name] - cap[name]
-            result[name] = cap[name]
-            rest = [n for n in names if n not in capped]
-            if not rest:
-                return result
-            total = sum(result[n] for n in rest)
-            for other in rest:
-                result[other] += excess * (result[other] / total if total else 1 / len(rest))
+    from factory_weighted_rotation import capped_shares
+    return capped_shares(result, cap, MIN_TRIED_SHARE)
 
 
-def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
-    """One model from ``models`` and why; ``seed`` is the selector's own legacy hash input."""
+def pick(
+    source: str, models: Sequence[str], rotation: int = 0, worker: str = ""
+) -> tuple[str, str]:
+    """One model from ``models`` and why, rotated by dispatch tick.
+
+    ``rotation`` is the existing dispatch/run sequence (the caller's
+    ``GITHUB_RUN_ID``); ``worker`` spreads concurrent slots in the same
+    tick. The eligible set is ordered by sorted model id, and every branch
+    rotates over it deterministically: uniform and explore picks visit
+    every member before any repeats; weighted picks give every tried model
+    a cycle slot (rotating when tried outnumber weighted positions), so a
+    fixed worker waits at most ``max_gap_bound(len(tried), weighted_positions,
+    ROTATION_CYCLE)`` ticks (first pick and max gap; weighted positions are
+    ``ROTATION_CYCLE`` minus explore positions spent). Same tick, worker
+    and set always make the same pick. No hash decides it.
+    """
     if not models:
         raise ValueError("no eligible models")
-    digest = hashlib.sha256(seed.encode()).digest()
-    found, origin = _records(None, None)
+    ordered = sorted(set(models))
+    found, origin = records_with_source(None, None, parse)
     age_note = f"; snapshot age {snapshot_age_seconds()}s" if origin == "snapshot" else ""
-    bad = [m for m in models if (r := found.get((source, m))) is not None and r.proven_bad]
+    bad = [m for m in ordered if (r := found.get((source, m))) is not None and r.proven_bad]
     if bad and os.environ.get(PINNED_ENV, "auto") == source:
         bad = []
+    eligible = ordered
     if bad:
-        models = [m for m in models if m not in bad]
-        if not models:
+        eligible = [m for m in ordered if m not in bad]
+        if not eligible:
             raise NoUsableModelError(
                 f"every eligible {source} model is proven bad: {PROVEN_BAD_TRIALS}+ trials and "
                 f"under {PROVEN_BAD_RATE:.0%} success in {WINDOW}"
             )
     skipped = f"skipped {len(bad)} proven-bad; " if bad else ""
-    legacy = models[int.from_bytes(digest[:8], "big") % len(models)]
+    tick = int(rotation)
+    worker_text = str(worker)
+    if worker_text and not worker_text.isdecimal():
+        raise ValueError(f"invalid worker {worker!r}: expected empty or a numeric slot ID")
+    worker_value = int(worker_text) if worker_text.isdecimal() else 0
+    position = (tick + WORKER_PHASE_STRIDE * worker_value) % ROTATION_CYCLE
     sampled = {
-        m: r for m in models if (r := found.get((source, m))) is not None and r.trials >= MIN_TRIALS
+        m: r
+        for m in eligible
+        if (r := found.get((source, m))) is not None and r.trials >= MIN_TRIALS
     }
     tried = {m: r for m, r in sampled.items() if r.successes > 0}
     if not tried:
+        index = (tick + worker_value) % len(eligible)
         need = "a success" if sampled else f"{MIN_TRIALS}+ trials"
-        return legacy, (
-            f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}{age_note}"
+        return eligible[index], (
+            f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}; "
+            f"rotation {index + 1}/{len(eligible)} at tick {tick}{age_note}"
         )
-    untried = [m for m in models if m not in tried]
+    untried = [m for m in eligible if m not in tried]
     # MAX_SHARE caps one model's pick share so concurrent workers spread.
     # Apply it even when only one model has a track record; otherwise a single
     # proven model takes every slot and rate-limits itself.
     explore = EXPLORE_SHARE
     if untried and len(tried) == 1:
         explore = min(1.0, max(EXPLORE_SHARE, 1.0 - setting("MAX_SHARE", MAX_SHARE)))
-    if untried and _unit(digest[8:16]) < explore:
-        model = untried[int.from_bytes(digest[24:32], "big") % len(untried)]
+    spent_positions = int(round(explore * ROTATION_CYCLE)) if untried else 0
+    if untried and position < spent_positions:
+        index = (tick + worker_value) % len(untried)
+        model = untried[index]
         record = found.get((source, model))
         history = (
             f"{record.trials} trials and no success"
@@ -433,22 +419,34 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
         )
         return model, (
             f"{skipped}explore: {history} in {WINDOW}; "
-            f"{explore:.0%} of picks try models with little history{age_note}"
+            f"{explore:.0%} of picks try models with little history; "
+            f"rotation {index + 1}/{len(untried)} at tick {tick}{age_note}"
         )
     prior = fleet_prior(found)
     weights = shares(source, tried, prior)
-    point = _unit(digest[16:24])
+    # Partition the cycle into integer positions: the explore segment
+    # [0, spent_positions) is spent above, and each tried model owns its
+    # share of the remaining positions in sorted order, at least one
+    # position, so no tried model falls between integer positions.
+    from factory_weighted_rotation import cycle_slots
+
+    weighted_positions = ROTATION_CYCLE - spent_positions
+    cycle_index = (tick + WORKER_PHASE_STRIDE * worker_value) // ROTATION_CYCLE
+    slots = cycle_slots(weights, weighted_positions, cycle_index)
+    remaining = position - spent_positions
     chosen = sorted(tried)[-1]
     for name in sorted(tried):
-        point -= weights[name]
-        if point < 0:
+        remaining -= slots[name]
+        if remaining < 0:
             chosen = name
             break
     record = tried[chosen]
     return chosen, (
         f"{skipped}track record: {record.successes} of {record.trials} {record.basis} runs "
         f"succeeded in {WINDOW}; score {record.successes / record.trials:.2f}; "
-        f"pick share {weights[chosen]:.2f}{'; hot' if hot(record, prior) else ''}{age_note}"
+        f"pick share {weights[chosen]:.4g}{'; hot' if hot(record, prior) else ''}; "
+        f"cycle slots {slots[chosen]}/{weighted_positions}; "
+        f"rotation tick {tick}, cycle position {position}/{ROTATION_CYCLE}{age_note}"
     )
 
 

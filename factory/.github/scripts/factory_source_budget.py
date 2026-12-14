@@ -28,6 +28,14 @@ PROTECTED_WORKERS: frozenset[int] = frozenset()
 # Cloudflare Workers Free hard-stops daily neuron usage. Enforce a conservative
 # source cap here so this factory-only guard remains on the fast-merge allowlist.
 HARD_FREE_SOURCE_DISPATCH_CAPS = {"cloudflare-workers-ai": 1}
+# Checked-in per-source concurrency defaults for filter-then-cap dispatch
+# (factory_dispatch_caps). Meta shares one team ceiling (150 req/min) with
+# the owner's local Ember workers, so its lane budgets eight concurrent
+# workers. An operator factory_provider_budget.concurrency_limit row for
+# the source overrides this default (see factory_dispatch_caps) and is
+# enforced atomically at claim time; raise or lower lanes by editing that
+# row, not this constant.
+SOURCE_CONCURRENCY_DEFAULTS = {"meta": 8}
 
 
 def load_budgets(path: Path | str = BUDGETS_PATH) -> dict[str, int]:

@@ -87,6 +87,8 @@
 .github/scripts/factory_local_review.py
 .github/scripts/factory_main_health.py
 .github/scripts/factory_memory.py
+.github/scripts/factory_merge_batch.py
+.github/scripts/factory_merge_probe.py
 .github/scripts/factory_migration_families.py
 .github/scripts/factory_migration_versions.py
 .github/scripts/factory_migration_lane.py
@@ -104,6 +106,7 @@
 .github/scripts/factory_model_reservation.py
 .github/scripts/factory_model_track_record.py
 .github/scripts/factory_track_record_store.py
+.github/scripts/factory_weighted_rotation.py
 .github/scripts/factory_ready.py
 .github/scripts/factory_outside_approval.py
 .github/scripts/factory_outside_verdict.py

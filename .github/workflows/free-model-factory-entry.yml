@@ -41,6 +41,8 @@ on:
         required: false
       GROQ_API_KEY:
         required: false
+      META_API_KEY:
+        required: false
       MISTRAL_API_KEY:
         required: false
       FACTORY_TURSO_URL:

@@ -172,8 +172,10 @@ def test_drain_reconciles_auto_merge_and_reports_a_refusal_as_non_success() -> N
     """The drain reconciles before merging and fails instead of ending green."""
     drain = adopter_view("factory-ready-merge-drain.yml")
     reconcile = drain.index('factory_reconcile_auto_merge "$pr" "$expected_head"')
-    merge = drain.index('if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY"')
-    assert reconcile < merge
+    attempt_call = drain.index('attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"')
+    merge = drain.index('gh pr merge "$pr"')
+    assert reconcile < attempt_call
+    assert merge < attempt_call  # attempt helper is defined before its call sites
     assert "record_auto_merge_blocker" in drain
     assert "auto-merge-blocked-v1" in drain
     assert "exit 1" in drain[drain.index("GitHub refused the merge of #${pr}"):]
