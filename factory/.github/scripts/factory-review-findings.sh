@@ -180,19 +180,17 @@ FACTORY_REVIEW_THREADS_QUERY='query($owner:String!,$name:String!,$number:Int!,$e
 FACTORY_THREAD_COMMENTS_QUERY='query($id:ID!,$endCursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{databaseId author{__typename login} authorAssociation body url createdAt}}}}}'
 FACTORY_UNRESOLVED_THREADS_QUERY='query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}'
 
-# Print the number of unresolved review threads across every page. Fails
-# closed (non-zero, no output) when any page cannot be fetched or parsed, or
-# when the last page still reports hasNextPage. Resolution is per thread, so
-# nested comments are not needed for this count.
+# Print the unresolved-thread count, failing closed when any page cannot be
+# fetched/parsed or pagination is not provably complete. Per-thread resolution.
 factory_count_unresolved_review_threads() {
   local pr="$1" repo="${2:-${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}}" pages
   pages="$(gh api graphql --paginate -F owner="${repo%%/*}" -F name="${repo##*/}" -F number="$pr" \
     -f query="$FACTORY_UNRESOLVED_THREADS_QUERY" 2>/dev/null)" || return 1
   jq -sr '
-    def conn: .data.repository.pullRequest.reviewThreads;
+    def conn: (try .data.repository.pullRequest.reviewThreads catch null); def valid_page: (type == "object") and (conn | type == "object") and (conn.nodes | type == "array" and length <= 100 and all(.[]; type == "object")) and (conn.pageInfo | type == "object" and (.hasNextPage | type == "boolean"));
     if length == 0 then error("no review-thread pages")
-    elif any(.[]; (conn.nodes | type) != "array") then error("invalid review-thread page")
-    elif (last | conn.pageInfo.hasNextPage) != false then error("review-thread pagination incomplete")
+    elif any(.[]; valid_page | not) then error("invalid review-thread page")
+    elif any(.[0:-1][]?; conn.pageInfo.hasNextPage != true) or (last | conn.pageInfo.hasNextPage) != false then error("review-thread pagination incomplete")
     else [.[] | conn.nodes[]
       | select(.isResolved != true)
       | select((.comments.nodes[0].author.login // "") as $login
@@ -211,8 +209,8 @@ factory_fetch_review_threads() {
   if ! gh api graphql --paginate -F owner="${repo%%/*}" -F name="${repo##*/}" -F number="$pr" \
       -f query="$FACTORY_REVIEW_THREADS_QUERY" > "$dir/pages.json" 2>/dev/null \
     || ! jq -se '
-        def conn: .data.repository.pullRequest.reviewThreads;
-        length > 0 and all(.[]; (conn.nodes | type) == "array")
+        def conn: (try .data.repository.pullRequest.reviewThreads catch null); def valid_page: (type == "object") and (conn | type == "object") and (conn.nodes | type == "array" and length <= 100 and all(.[]; type == "object")) and (conn.pageInfo | type == "object" and (.hasNextPage | type == "boolean"));
+        length > 0 and all(.[]; valid_page) and (any(.[0:-1][]?; conn.pageInfo.hasNextPage != true) | not)
       ' "$dir/pages.json" >/dev/null 2>&1; then
     rm -rf "$dir"
     return 1
@@ -230,9 +228,8 @@ factory_fetch_review_threads() {
       && gh api graphql --paginate -F id="$id" -F endCursor="$cursor" \
           -f query="$FACTORY_THREAD_COMMENTS_QUERY" > "$dir/more.json" 2>/dev/null \
       && jq -se '
-          length > 0
-          and all(.[]; (.data.node.comments.nodes | type) == "array")
-          and ((last | .data.node.comments.pageInfo.hasNextPage) == false)
+          def conn: (try .data.node.comments catch null); def valid_page: (type == "object") and (conn | type == "object") and (conn.nodes | type == "array" and length <= 100 and all(.[]; type == "object")) and (conn.pageInfo | type == "object" and (.hasNextPage | type == "boolean"));
+          length > 0 and all(.[]; valid_page) and (any(.[0:-1][]?; conn.pageInfo.hasNextPage != true) | not) and ((last | conn.pageInfo.hasNextPage) == false)
         ' "$dir/more.json" >/dev/null 2>&1; then
       jq --arg id "$id" --slurpfile more "$dir/more.json" '
         .data.repository.pullRequest.reviewThreads.nodes |= map(
@@ -275,8 +272,8 @@ factory_collect_review_findings() {
       "$dir/threads.json" >/dev/null 2>&1; then
     warnings+=('thread comments')
   fi
-  if ! gh api --paginate "repos/${repo}/pulls/${pr}/reviews?per_page=100" 2>"$dir/err" \
-      | jq -s 'add // []' > "$dir/reviews.json" 2>/dev/null; then
+  if ! gh api --paginate "repos/${repo}/pulls/${pr}/reviews?per_page=100" > "$dir/reviews.pages" 2>"$dir/err" \
+      || ! jq -s 'if length == 0 or any(.[]; type != "array" or length > 100 or any(.[]; type != "object")) then error("malformed reviews pages") else add // [] end' "$dir/reviews.pages" > "$dir/reviews.json" 2>/dev/null; then
     warnings+=('review submissions')
     printf '[]\n' > "$dir/reviews.json"
   fi
@@ -289,8 +286,8 @@ factory_collect_review_findings() {
     warnings+=('check runs')
     printf '{"check_runs":[]}\n' > "$dir/checks.json"
   fi
-  if ! gh api --paginate "repos/${repo}/issues/${pr}/comments?per_page=100" 2>"$dir/err" \
-      | jq -s 'add // []' > "$dir/comments.json" 2>/dev/null; then
+  if ! gh api --paginate "repos/${repo}/issues/${pr}/comments?per_page=100" > "$dir/comments.pages" 2>"$dir/err" \
+      || ! jq -s 'if length == 0 or any(.[]; type != "array" or length > 100 or any(.[]; type != "object")) then error("malformed comments pages") else add // [] end' "$dir/comments.pages" > "$dir/comments.json" 2>/dev/null; then
     warnings+=('PR comments')
     printf '[]\n' > "$dir/comments.json"
   fi
