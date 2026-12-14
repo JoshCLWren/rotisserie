@@ -192,7 +192,11 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def test_timed_answer_keeps_the_stored_capacity_end(store) -> None:
     db, repo = store
-    until = OBSERVED + timedelta(seconds=84692)
+    # The export publishes only cooldowns that are still active, so the answer
+    # must be observed now: a fixed date silently expires the fixture.
+    observed = datetime.now(UTC).replace(microsecond=0)
+    until = observed + timedelta(seconds=84692)
+    assert until > datetime.now(UTC)
     found = backoff.record_availability(
         repo,
         [
@@ -205,7 +209,7 @@ def test_timed_answer_keeps_the_stored_capacity_end(store) -> None:
                 "kind": "daily",
             }
         ],
-        OBSERVED,
+        observed,
     )
     assert found == {"timed": 1, "available": 0, "unknown": 0, "rows": 1}
     (health,) = db.read(
