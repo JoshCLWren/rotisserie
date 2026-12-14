@@ -83,9 +83,7 @@ def auto_merge_disarm_reason(
 
 
 def _gh(args: Sequence[str]) -> str:
-    proc = subprocess.run(
-        ["gh", *args], text=True, capture_output=True, check=False
-    )
+    proc = subprocess.run(["gh", *args], text=True, capture_output=True, check=False)
     if proc.returncode:
         raise RuntimeError(proc.stderr.strip() or f"gh {' '.join(args[:2])} failed")
     return proc.stdout
@@ -172,6 +170,20 @@ def disarm(repo: str, gh=_gh) -> dict[str, object]:
     return {"disarmed": disarmed, "errors": errors}
 
 
+def hold_state(repo: str, pr: int, gh=_gh) -> dict[str, object]:
+    """The live hold labels of one PR, read at merge time.
+
+    A candidate list and a merge-preview probe can be many minutes old, so a
+    hold applied meanwhile is visible only by re-reading the labels right
+    before the merge. Callers must treat a failed read as "do not merge".
+    """
+    out = gh(["api", f"repos/{repo}/pulls/{pr}", "--jq", "[.labels[].name]"])
+    payload = json.loads(out) if out.strip() else None
+    if not isinstance(payload, list):
+        raise ValueError("pull request labels must be a list")
+    return {"held": hold_labels(str(label) for label in payload)}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -181,6 +193,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     contains.add_argument("--repo", required=True)
     contains.add_argument("--main", required=True)
     contains.add_argument("--head", required=True)
+    holds = sub.add_parser("holds")
+    holds.add_argument("--repo", required=True)
+    holds.add_argument("--pr", required=True, type=int)
     args = parser.parse_args(argv)
     if args.command == "disarm":
         result = disarm(args.repo)
@@ -192,6 +207,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             code = 0
         except (RuntimeError, ValueError) as exc:
             result = {"contains": False, "error": str(exc)}
+            code = 1
+    elif args.command == "holds":
+        try:
+            result = hold_state(args.repo, args.pr)
+            code = 0
+        except (RuntimeError, ValueError) as exc:
+            result = {"held": [], "error": str(exc)}
             code = 1
     else:  # pragma: no cover - argparse rejects unknown commands
         parser.error(f"unsupported command: {args.command}")

@@ -458,6 +458,23 @@ jobs:
             esac
           }
 
+          # A hold label is authoritative at fire time: the candidate list and
+          # a long merge-preview probe can be minutes old, so both landing
+          # paths re-read the live labels immediately before merging through
+          # this one check. A failed read is also a refusal (fail closed).
+          recheck_holds_before_merge() {
+            local pr="$1" holds held
+            if ! holds="$(python3 .github/scripts/factory_merge_guard.py holds --repo "$GITHUB_REPOSITORY" --pr "$pr")"; then
+              echo "Unable to re-read labels for PR #${pr}; not merging" >&2
+              return 1
+            fi
+            held="$(jq -r '(.held // []) | join(", ")' <<< "$holds")"
+            if [[ -n "$held" ]]; then
+              echo "PR #${pr} is held by ${held}; not merging"
+              return 1
+            fi
+          }
+
           # The guarded merge itself, at the exact head: gh first, then the
           # REST merge (which answers why), then the workflow-capable token.
           # A refusal is recorded once per head and returned; the caller owns
@@ -627,6 +644,10 @@ jobs:
               fi
               echo "PR #${pr} merge preview onto main ${main_before:0:12} passed"
             fi
+            if ! recheck_holds_before_merge "$pr"; then
+              python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+              exit 0
+            fi
             if attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
               finish_merge "$pr" "$main_before"
               exit 0
@@ -715,6 +736,11 @@ jobs:
             fi
             if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
               echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
+            fi
+            if ! recheck_holds_before_merge "$pr"; then
+              stopped_at_pr="$pr"
+              stop_reason='hold labels appeared at landing time'
+              break
             fi
             FACTORY_MERGE_CONTEXT="onto main ${expected_main} (batch lane)"
             if ! attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
