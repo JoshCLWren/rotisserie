@@ -87,6 +87,8 @@
 .github/scripts/factory_local_review.py
 .github/scripts/factory_main_health.py
 .github/scripts/factory_memory.py
+.github/scripts/factory_merge_batch.py
+.github/scripts/factory_merge_probe.py
 .github/scripts/factory_migration_families.py
 .github/scripts/factory_migration_versions.py
 .github/scripts/factory_migration_lane.py
