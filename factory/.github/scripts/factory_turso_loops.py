@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -113,13 +114,92 @@ def park_ref(stage: str, head: str, park: Mapping[str, Any] | None) -> str:
     return f"{ref}-r{int(released.timestamp())}" if released else ref
 
 
-def release(repo: str, number: int, head: str, run: str) -> bool:
-    """Record that an owner-directed run ended this PR's park; True when a park was on."""
+class StoreParkUnknown(RuntimeError):
+    """The store could not say which head (if any) a pull request is parked at."""
+
+
+@dataclass(frozen=True)
+class ParkRecord:
+    """One store answer about a PR's park.
+
+    ``heads`` is empty for both "never parked" and "park released", so
+    ``recorded`` says whether the store knew the PR at all and ``released``
+    says whether its newest park/release sequence ended in a release. Only
+    ``explicit_no_park`` is a positive statement that no park is live.
+    """
+
+    heads: frozenset[str]
+    recorded: bool
+    released: bool
+
+    @property
+    def explicit_no_park(self) -> bool:
+        return self.recorded and not self.heads and self.released
+
+
+def park_record(repo: str, number: int) -> ParkRecord:
+    """The store's park for one PR, or :class:`StoreParkUnknown`.
+
+    A store that cannot be read, a malformed row, or a park row with no head
+    raises: none of them may read as "not parked". An empty head set is a real
+    answer only together with ``recorded``/``released``.
+    """
     import factory_turso_core as core
 
     if not core.enabled():
-        return False
-    parked = parks(core.store().reads([parks_statement(repo)])[0]).get(f"pr:{number}")
+        raise StoreParkUnknown("the factory store is not enabled on this machine")
+    try:
+        rows = core.store().reads([parks_statement(repo)])[0]
+    except Exception as exc:  # noqa: BLE001 - any store failure is unknown, never no park
+        raise StoreParkUnknown(f"the factory store park read failed: {exc}") from exc
+    if not isinstance(rows, list):
+        raise StoreParkUnknown("the factory store returned a malformed park read")
+    target = f"pr:{number}"
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise StoreParkUnknown("the factory store returned a malformed park row")
+        try:
+            row_pr = int(str(row["pr"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise StoreParkUnknown(
+                "a store park row has an unreadable pull request number"
+            ) from exc
+        if f"pr:{row_pr}" != target:
+            continue
+        kind = row.get("kind")
+        if kind not in (loop.PARK_KIND, loop.RELEASE_KIND):
+            raise StoreParkUnknown(
+                f"PR #{number}: a store park row has an unknown kind {kind!r}"
+            )
+        if row.get("created_at") is None:
+            raise StoreParkUnknown(f"PR #{number}: a store park row has no time")
+        if kind == loop.PARK_KIND and not str(row.get("head") or ""):
+            raise StoreParkUnknown(f"PR #{number}: a store park record has no head")
+    try:
+        park = parks(rows).get(target)
+    except Exception as exc:  # noqa: BLE001 - a row that will not parse is unknown
+        raise StoreParkUnknown(
+            f"PR #{number}: the store park rows could not be read: {exc}"
+        ) from exc
+    if park is None:
+        return ParkRecord(frozenset(), False, False)
+    return ParkRecord(frozenset(parked_heads(park)), True, park["released"] is not None)
+
+
+def release(repo: str, number: int, head: str, run: str) -> bool:
+    """Record that an owner-directed run ended this PR's park; True when a park was on.
+
+    An unreadable store or an unrecorded release raises: only a genuine "no
+    park at this head" answer is False.
+    """
+    import factory_turso_core as core
+
+    if not core.enabled():
+        raise StoreParkUnknown("the factory store is not enabled on this machine")
+    try:
+        parked = parks(core.store().reads([parks_statement(repo)])[0]).get(f"pr:{number}")
+    except Exception as exc:  # noqa: BLE001 - any store failure is unknown, never no park
+        raise StoreParkUnknown(f"the factory store park read failed: {exc}") from exc
     if not parked or not parked["at_heads"]:
         return False
     import factory_self_heal as heal
@@ -127,7 +207,10 @@ def release(repo: str, number: int, head: str, run: str) -> bool:
     entry = heal.event(
         kind=loop.RELEASE_KIND, pr=number, head=head, ref=f"run-{run}", text="forced run"
     )
-    return bool(heal.LedgerStore(repo).record([entry]))
+    recorded = heal.LedgerStore(repo).record([entry])
+    if not isinstance(recorded, int) or recorded < 1:
+        raise StoreParkUnknown(f"the factory store did not record the release ({recorded!r})")
+    return True
 
 
 def held(

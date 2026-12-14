@@ -21,6 +21,7 @@ from rotisserie.factory_console.service import reopen as reopen_service
 __all__ = ["fake"]
 
 HEAD = "d" * 40
+OTHER = "e" * 40
 TITLE = "Normalize the API key at one credential boundary"
 
 
@@ -46,6 +47,17 @@ def pull(
         "head": {"sha": head, "ref": "factory/work"},
         "labels": [{"name": name} for name in labels],
     }
+
+
+@pytest.fixture(autouse=True)
+def store(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Never touch a real store: default to "no record" and "no park to release"."""
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset(), False, False)
+    )
+    monkeypatch.setattr(turso, "release", lambda *_args: False)
+    return turso
 
 
 def release_called(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
@@ -87,6 +99,10 @@ def test_reopen_releases_the_park_and_reages_the_item(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = release_called(monkeypatch)
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset({HEAD}), True, False)
+    )
     monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
     fake.routes[r"pulls/5766$"] = pull()
     code, out = invoke(["reopen", "pr:5766", "--yes"])
@@ -140,6 +156,9 @@ def test_reopen_does_not_reopen_when_the_store_release_fails(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset({HEAD}), True, False)
+    )
 
     def release(repo: str, number: int, head: str, ref: str) -> bool:
         raise RuntimeError("Turso token expired")
@@ -161,6 +180,10 @@ def test_reopen_does_not_reopen_when_the_label_replacement_fails(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release_called(monkeypatch)
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset({HEAD}), True, False)
+    )
     monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
     fake.routes[r"pulls/5766$"] = pull()
 
@@ -225,7 +248,10 @@ def test_reopen_resets_the_attempts_that_would_park_again() -> None:
     )
 
 
-def test_reopen_refuses_an_open_unparked_pull_request(fake: FakeGitHub) -> None:
+def test_reopen_refuses_an_open_unparked_pull_request(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
     fake.routes[r"pulls/5766$"] = pull(
         state="open", labels=("factory", "factory:review", "factory:unowned")
     )
@@ -323,6 +349,9 @@ def test_reopen_proceeds_when_the_store_proves_no_park(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset(), True, True)
+    )
     monkeypatch.setattr(turso, "release", lambda *_args: False)
     monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
     fake.routes[r"pulls/5766$"] = pull(labels=("factory", "priority:P1"))
@@ -333,6 +362,99 @@ def test_reopen_proceeds_when_the_store_proves_no_park(
     assert ["pr", "reopen", "5766", "--repo", REPO] in fake.calls
     assert label_puts(fake)
     assert not any(call[:3] == ["api", "--method", "POST"] for call in fake.calls)
+
+
+def test_reopen_refuses_a_label_park_without_a_head(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A label records no head, so an unreadable head is unknown, never permission."""
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull(head="")
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "head is unreadable" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+
+
+def test_reopen_refuses_a_label_park_the_store_cannot_validate(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No store record of a park or a release: the label's head stays unknown."""
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull()
+    fake.routes[r"issues/5766/comments"] = []
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "absence of head information is not permission" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+
+
+def test_reopen_refuses_a_label_park_recorded_for_another_head(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset({OTHER}), True, False)
+    )
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull()
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "another head" in out
+    assert "cannot be validated" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+
+
+def test_reopen_proceeds_when_the_store_explicitly_released_a_label_park(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one override of a headless label park is a store record that says it ended."""
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset(), True, True)
+    )
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull()
+    fake.routes[r"issues/5766/comments"] = []
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 0
+    assert "Reopened PR #5766" in out
+    assert ["pr", "reopen", "5766", "--repo", REPO] in fake.calls
+
+
+def test_reopen_refuses_a_store_park_record_that_is_not_a_record(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(turso, "park_record", lambda *_args: None)
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull(labels=("factory", "factory:review"))
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "instead of a park record" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
+
+
+def test_reopen_refuses_a_non_boolean_store_release(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset({HEAD}), True, False)
+    )
+    monkeypatch.setattr(turso, "release", lambda *_args: None)
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull()
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "not a boolean" in out
+    assert "NOT reopened" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not label_puts(fake)
 
 
 def test_reopen_via_github_runs_the_trusted_workflow(fake: FakeGitHub) -> None:
@@ -358,8 +480,13 @@ def test_reopen_via_github_runs_the_trusted_workflow(fake: FakeGitHub) -> None:
 
 
 def test_reopen_without_yes_changes_nothing_outside_a_terminal(
-    fake: FakeGitHub,
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    turso = runtime.module("factory_turso_loops")
+    monkeypatch.setattr(
+        turso, "park_record", lambda *_args: turso.ParkRecord(frozenset({HEAD}), True, False)
+    )
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
     fake.routes[r"pulls/5766$"] = pull(labels=("factory:parked",))
     code, out = invoke(["reopen", "pr:5766"])
     assert code == 3

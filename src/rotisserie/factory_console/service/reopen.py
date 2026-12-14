@@ -21,6 +21,8 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from enum import Enum
+from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
@@ -115,17 +117,85 @@ def desired_labels(labels: set[str]) -> tuple[str, ...]:
     return tuple(sorted((labels - stale) | set(SANE)))
 
 
-def _parked(github: GitHub, raw: Obj, labels: set[str], *, now: datetime) -> bool:
-    if PARKED in labels:
-        return True
+class Park(Enum):
+    """One answer to "is this item parked, and for which head?"."""
+
+    THIS_HEAD = "parked-for-this-head"
+    OTHER_HEAD = "parked-for-another-head"
+    NOT_PARKED = "not-parked"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class ParkState:
+    verdict: Park
+    reason: str
+
+    @property
+    def parked(self) -> bool:
+        """Whether the park holds this head; a park at another head does not."""
+        return self.verdict is Park.THIS_HEAD
+
+
+def _store_park(github: GitHub, number: int) -> Any:
+    """The store's park record, type-checked: a coerced or defaulted answer is unknown."""
+    turso = runtime.module("factory_turso_loops")
+    record = turso.park_record(github.repo, number)
+    if not isinstance(record, turso.ParkRecord):
+        raise TypeError(f"the factory store returned {record!r} instead of a park record")
+    return record
+
+
+def park_state(github: GitHub, raw: Obj, labels: set[str], *, now: datetime) -> ParkState:
+    """Is this PR parked, and for which head? The one answer plan and reopen trust.
+
+    Both park sources are checked against the current head. A ``factory:parked``
+    label carries no head, so on its own it is never proof that the park is for
+    this head: it is parked-or-unknown unless the store explicitly records the
+    park released. An unreadable head, store or comment history is ``UNKNOWN``,
+    never "not parked"; the reopen command refuses on unknown.
+    """
+    number = integer(raw, "number") or 0
+    head = string(obj(raw.get("head")), "sha")
+    if not number:
+        return ParkState(Park.UNKNOWN, "the pull request number is unreadable")
+    if not head:
+        return ParkState(
+            Park.UNKNOWN, f"PR #{number}: its head is unreadable, so its park is unknown"
+        )
     try:
-        return loops.park_at(github, pull=raw, now=now) is not None
+        record = _store_park(github, number)
+    except Exception as exc:  # noqa: BLE001 - any store failure is unknown, never no park
+        return ParkState(
+            Park.UNKNOWN, f"PR #{number}: the factory store park could not be read: {exc}"
+        )
+    heads = frozenset(record.heads)
+    labelled = PARKED in labels
+    if head in heads:
+        return ParkState(Park.THIS_HEAD, f"parked at {head[:12]}")
+    if heads:
+        where = ", ".join(sorted(item[:12] for item in heads))
+        return ParkState(Park.OTHER_HEAD, f"parked at another head ({where}), not {head[:12]}")
+    if labelled and not record.explicit_no_park:
+        return ParkState(
+            Park.UNKNOWN,
+            f"PR #{number} carries {PARKED}, which records no head, and the store has no "
+            "explicit record that the park ended; absence of head information is not permission "
+            "to reopen",
+        )
+    try:
+        hold = loops.park_at(github, pull=raw, now=now)
     except loops.IncompleteHistory as exc:
-        number = integer(raw, "number") or 0
-        raise Failed(
+        return ParkState(
+            Park.UNKNOWN,
             f"PR #{number}: the park comment history could not be read completely, so its "
-            f"park state is unknown and nothing was changed. {exc}"
-        ) from exc
+            f"park state is unknown. {exc}",
+        )
+    if hold is not None:
+        return ParkState(Park.THIS_HEAD, f"parked at {head[:12]} by a trusted park comment")
+    if labelled:
+        return ParkState(Park.NOT_PARKED, f"{PARKED} is stale: the store records the park released")
+    return ParkState(Park.NOT_PARKED, "no park is recorded")
 
 
 def plan(github: GitHub, number: int, *, now: datetime) -> Plan:
@@ -142,15 +212,28 @@ def plan(github: GitHub, number: int, *, now: datetime) -> Plan:
         raise Refused(
             f"PR #{number} is held by {claim}; finish or revoke that claim before reopening it."
         )
-    parked = _parked(github, raw, labels, now=now)
-    if state == "open" and not parked:
+    if not store_reachable():
+        raise Failed(
+            f"PR #{number}: the factory store is not available on this machine, so its park "
+            "cannot be verified or released, and it was NOT reopened. Nothing was changed: "
+            "use --via github where the trusted workflow has the store."
+        )
+    park = park_state(github, raw, labels, now=now)
+    if park.verdict is Park.UNKNOWN:
+        raise Failed(f"PR #{number}: {park.reason}. Nothing was changed.")
+    if park.verdict is Park.OTHER_HEAD and PARKED in labels:
+        raise Failed(
+            f"PR #{number}: {park.reason}; the {PARKED} label cannot be validated against this "
+            "head. Nothing was changed."
+        )
+    if state == "open" and not park.parked:
         raise Refused(f"PR #{number} is already open and not parked; there is nothing to reopen.")
     return Plan(
         pr=number,
         title=string(raw, "title"),
         head=head,
         state=state,
-        parked=parked,
+        parked=park.parked,
         claim=claim,
         labels=tuple(sorted(labels)),
         desired=desired_labels(labels),
@@ -203,12 +286,6 @@ def via_github(
 def reopen(github: GitHub, number: int, *, now: datetime) -> Reopened:
     """Undo a factory closure in a safe order: release the park, fix the labels, reopen last."""
     current = plan(github, number, now=now)  # re-check after the operator's preview
-    if not store_reachable():
-        raise Failed(
-            f"PR #{number}: the factory store is not available on this machine, so its park "
-            "cannot be verified or released, and it was NOT reopened. Nothing was changed: "
-            "use --via github where the trusted workflow has the store."
-        )
     rules = runtime.module("factory_self_heal_rules")
     ref = f"reopen-{int(now.timestamp())}"
     release = loops.release_park(github, number, current.head, ref)

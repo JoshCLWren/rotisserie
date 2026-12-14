@@ -279,10 +279,18 @@ def release_park(github: GitHub, number: int, head: str, ref: str) -> ParkReleas
     """
     try:
         turso = runtime.module("factory_turso_loops")
-        released = bool(turso.release(github.repo, number, head, ref))
+        released = turso.release(github.repo, number, head, ref)
     except Exception as exc:  # noqa: BLE001 - report a store failure, never swallow it
         return ParkRelease(False, f"the factory store release failed: {exc}")
-    return ParkRelease(released)
+    if released is True:
+        return ParkRelease(True)
+    if released is False:
+        return ParkRelease(False)
+    return ParkRelease(
+        False,
+        f"the factory store release returned {released!r}, not a boolean: whether the park "
+        "was released is unknown",
+    )
 
 
 def parked(
