@@ -33,7 +33,10 @@ such change must be called out here and in its release notes.
   the current head means a person reopened the PR and the sweep leaves it for
   review; an approval at the current head also supersedes the park. Worker
   runs that name another head no longer count toward the breaker, so a moved
-  head starts its own count. ComicPile #6726 was closed as a failed attempt
+  head starts its own count. Review evidence whose metadata is incomplete --
+  no author, no state, no head where a head is required, or an unreadable
+  timestamp -- is unknown rather than silent, and unknown also preserves the
+  PR. ComicPile #6726 was closed as a failed attempt
   at 02:41 on head `6496c92f8509`, reopened by its owner at 02:56 on that
   same never-reviewed head, and closed again at 03:06 with the identical
   reason.
