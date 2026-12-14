@@ -93,6 +93,11 @@ CLI_ONLY: dict[str, str] = {
         "clone and --execute pushes to those branches with the operator's own git "
         "credentials, which the hosted control room does not have or may not do"
     ),
+    "drain": (
+        "batch arming over every open PR: it rewrites labels and attaches auto-merge "
+        "across the whole backlog from one decision, while the control room acts on "
+        "one selected PR at a time"
+    ),
     "wait-for-work": _AGENT,
     "reserve-next": _AGENT,
     "renew": _AGENT,

@@ -28,6 +28,7 @@ from rotisserie.factory_console.commands.claims import (
 )
 from rotisserie.factory_console.commands.crashes import cmd_crashes
 from rotisserie.factory_console.commands.db_usage import cmd_db_usage
+from rotisserie.factory_console.commands.drain import cmd_drain
 from rotisserie.factory_console.commands.estimate import cmd_estimate, cmd_estimate_history
 from rotisserie.factory_console.commands.failures import cmd_failures
 from rotisserie.factory_console.commands.fleet import cmd_models, cmd_providers
@@ -192,6 +193,7 @@ def _help_text() -> str:
             "  baste why [issue:N] why work is or is not being picked up",
             "  baste ready         claimable work in the order the dispatcher takes it",
             "  baste refill        keep local lanes hot: claims, claimable queue, next dispatch",
+            "  baste drain         arm every approved PR for auto-merge (dry run by default)",
             "  baste next         ranked read-only work offers for agents",
             "  baste wait-for-work [--can ACTION]  wait until an agent can take work",
             "  baste reserve-next --client AGENT [--can ACTION] [--target pr:N]",
@@ -290,6 +292,7 @@ HANDLERS = {
     "prs": cmd_prs,
     "refill": cmd_refill,
     "refresh": cmd_refresh,
+    "drain": cmd_drain,
     "sync": cmd_sync,
     "leases": cmd_leases,
     "doctor": cmd_doctor,

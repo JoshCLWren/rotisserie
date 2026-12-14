@@ -15,6 +15,7 @@ import _rotisserie_native
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
+    Obj,
     integer,
     items,
     obj,
@@ -22,6 +23,23 @@ from rotisserie.factory_console.github import (
 )
 
 FAILED = ("failure", "timed_out", "startup_failure", "action_required")
+
+
+def latest_runs(github: GitHub, head: str) -> list[Obj]:
+    """The newest check run per name on ``head`` (a re-run supersedes the old attempt)."""
+    newest: dict[str, Obj] = {}
+    page = 1
+    while True:
+        rows = items(
+            github.repo_api(f"commits/{head}/check-runs?per_page=100&page={page}"), "check_runs"
+        )
+        for run in rows:
+            name = string(run, "name")
+            if name not in newest or (integer(run, "id") or 0) > (integer(newest[name], "id") or 0):
+                newest[name] = run
+        if len(rows) < 100:
+            return list(newest.values())
+        page += 1
 
 
 @dataclass(frozen=True)

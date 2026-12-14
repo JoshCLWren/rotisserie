@@ -181,6 +181,7 @@ baste stats       # which providers and models actually deliver
 baste settings    # limits, worker counts and priority order
 baste why issue:N # why an issue is or is not being picked up
 baste refill      # keep local worker lanes hot: claims, queue, next dispatch
+baste drain       # arm every approved PR for auto-merge (dry run by default)
 baste unstick     # start the workers that clear the bottleneck
 baste outcomes    # did the requested work actually happen
 baste scorecard   # collisions and stalls as leading indicators, not delivery volume
@@ -428,6 +429,35 @@ bounded read that answers:
 Every GitHub read is bounded and a read that fails prints `unknown` for that
 field instead of hanging the command. `--json` prints one document.
 Read-only: it claims and dispatches nothing.
+
+### Arming approved pieces: `baste drain`
+
+The ready-merge drain normally takes one pull request at a time: move it to
+`factory:ready`, wait for checks, merge. When a batch of PRs is already
+approved, `baste drain` makes that decision for the whole open backlog in one
+bounded pass, oldest first, and can arm them all:
+
+- **exact-head approval**: the merge gate's own verdict at the current head --
+  a comment or review naming that head, a `Model:` line, a final
+  `Verdict: approve`, a model distinct from the head's authors, and no
+  standing repair or change-request verdict at the same head. An approval
+  carried from an earlier head by patch identity does not count here.
+- **checks**: green or still running becomes `ARM` (auto-merge waits);
+  cancelled or no check run becomes `RERUN+ARM`; a failed check becomes
+  `SKIP-checks-failed` with the check names.
+- **skips**: numeric `factory:<digits>` owners (the cloud factory owns those;
+  `--include-owned` overrides), `factory:local`, hold labels such as
+  `factory:blocked` and `factory:migration-wait`, drafts, and a PR GitHub does
+  not call mergeable.
+
+Dry run is the default: it prints PR, title, age, verdict, check buckets and
+head, and changes nothing. `--execute` replaces the labels atomically with
+`factory`, `factory:ready` and `factory:unowned` (every other label is kept),
+then runs `gh pr merge --squash --match-head-commit HEAD --auto` -- never
+`--admin`, never a direct merge. A cancelled check is re-run first. Each PR is
+bounded, so one slow or failing PR is reported and the rest continue. After
+arming each PR it reads the PR once to verify the auto-merge request.
+`--json` prints one document.
 
 ### Memories of closed issues
 
