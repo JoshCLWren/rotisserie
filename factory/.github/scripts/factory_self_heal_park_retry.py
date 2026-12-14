@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
 """A parked PR is a failed attempt: the sweep closes it and requeues its issue.
 
-A PR the loop breaker parked, still at a parked head, is closed in the same
-sweep. The closing comment gives the park's findings and the last review, the
-branch stays, and the linked issue goes back to the queue with a link to the
-closed PR. The second closed attempt on one issue labels it ``umbrella``, so the
-split sweep (``factory_self_heal_split``) breaks it into smaller issues instead
-of sending a third worker at the same task. An issue that cannot be split (a
-split child, an epic or PRD, an acceptance parent) is requeued as before.
+The closing comment gives the park's findings and the last review, the branch
+stays, and the linked issue goes back to the queue with a link to the closed PR.
+The second closed attempt on one issue labels it ``umbrella``, so the split
+sweep breaks it into smaller issues instead of sending a third worker at the
+same task; an issue that cannot be split is requeued as before.
 
 A push ends the park by itself, because a park holds only its parked heads.
 The exemptions of the park itself apply: owner override or claim, an outside
-agent, an active incident, a live lease. A closure belongs to the exact head it
-judged, and a closure the store already holds at the current head means a person
-reopened the PR: the factory never closes one head twice. An approval recorded
-at the current head also supersedes the park.
+agent, an active incident, a live lease.
+
+This is the only path that closes a self-heal PR, and ``close`` is the only
+place that decides. ``factory_review_engagement.may_close_without_human`` must
+prove every fact first, and any unknown preserves the PR.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import factory_item_loop as loop
+import factory_review_engagement as engagement
 import factory_self_heal as heal
 import factory_self_heal_rules as rules
 import factory_turso_loops as turso_loops
@@ -37,9 +37,7 @@ SPLIT_AFTER = 2
 SPLIT_LABEL = "umbrella"
 NOTE_MARKER = "factory-park-closed-v1"
 NOTE_RE = re.compile(rf"{NOTE_MARKER}:issue-(?P<issue>\d+):pr-(?P<pr>\d+):park-")
-# A park is evidence, not a code verdict. A small real diff (not lockfiles or
-# generated artifacts) can be released for one targeted repair; only a closed
-# issue or a large/stale diff is closed and requeued.
+# A park is evidence, not a code verdict: a small real diff gets one repair.
 REAL_FILE_LIMIT = 4
 REAL_LINE_LIMIT = 200
 GENERATED = re.compile(
@@ -50,16 +48,15 @@ GENERATED = re.compile(
 
 
 def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
+    """Park texts and salvage retries inside the lookback."""
     return (
         "SELECT created_at, detail ->> 'pr' AS pr, detail ->> 'kind' AS kind,"
-        " detail ->> 'head' AS head, detail ->> 'park' AS park,"
         " detail ->> 'text' AS text FROM factory_state_events"
         " WHERE repo = :repo AND event_type = 'factory_self_heal'"
-        " AND detail ->> 'kind' IN (:closed, :parked, :retry)"
+        " AND detail ->> 'kind' IN (:parked, :retry)"
         " AND created_at > unixepoch() - :lookback",
         {
             "repo": repo,
-            "closed": rules.PARK_CLOSED,
             "parked": rules.LOOP_PARKED,
             "retry": rules.PARK_RETRY,
             "lookback": turso_loops.PARK_LOOKBACK_SECONDS,
@@ -67,12 +64,31 @@ def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
     )
 
 
+def closed_statement(repo: str) -> tuple[str, dict[str, Any]]:
+    """Every head the factory ever closed, with no lookback.
+
+    An older closure still means a person reopened the PR when the same head is
+    current again, so this read is unbounded; both closing kinds count.
+    """
+    return (
+        "SELECT detail ->> 'pr' AS pr, detail ->> 'head' AS head FROM factory_state_events"
+        " WHERE repo = :repo AND event_type = 'factory_self_heal'"
+        " AND detail ->> 'kind' IN (:closed, :duplicate)",
+        {"repo": repo, "closed": rules.PARK_CLOSED, "duplicate": rules.DUPLICATE_CLOSED},
+    )
+
+
 def evidence(repo: str) -> dict[str, Any]:
-    """Parks, the heads already closed, park texts and prior salvage retries."""
+    """Parks, runs, every closed head, park texts and prior salvage retries."""
     import factory_turso_core as core
 
-    park_rows, rows = core.store().reads(
-        [turso_loops.parks_statement(repo), closures_statement(repo)]
+    park_rows, rows, closures, run_rows = core.store().reads(
+        [
+            turso_loops.parks_statement(repo),
+            closures_statement(repo),
+            closed_statement(repo),
+            turso_loops.runs_statement(repo, loop.evidence_seconds(loop.limits()[1])),
+        ]
     )
     closed_heads: set[tuple[int, str]] = set()
     texts: dict[int, str] = {}
@@ -83,29 +99,18 @@ def evidence(repo: str) -> dict[str, Any]:
         pr = int(row["pr"])
         if row["kind"] == rules.LOOP_PARKED:
             texts[pr] = str(row["text"] or "")
-        elif row["kind"] == rules.PARK_RETRY:
-            retries[pr] = retries.get(pr, 0) + 1
         else:
-            closed_heads.add((pr, str(row["head"] or "")))
+            retries[pr] = retries.get(pr, 0) + 1
+    for row in closures:
+        if str(row["pr"] or "").isdecimal():
+            closed_heads.add((int(row["pr"]), str(row["head"] or "")))
     return {
         "parks": turso_loops.parks(park_rows),
+        "runs": turso_loops.runs_by_item(run_rows),
         "closed_heads": closed_heads,
         "texts": texts,
         "retries": retries,
     }
-
-
-def settled(found: Mapping[str, Any], pr: int, head: str) -> str:
-    """Why this head is already judged, or "" while a park may still act on it.
-
-    A closure records the head it judged, not the moment it decided. One at the
-    current head, with the PR open again, can only mean a person reopened it: the
-    factory never reopens its own closure, and the old park-id key missed it
-    whenever the next sweep minted a new park or closed without one.
-    """
-    if head and (pr, head) in found.get("closed_heads", ()):
-        return "reopened after closure"
-    return ""
 
 
 def runtime_model(source: str, model: str) -> str:
@@ -229,42 +234,46 @@ def close(
     github: heal.GitHub,
     store: heal.Store,
     pull: Mapping[str, Any],
-    found: Mapping[str, Any],
-    park: int,
-    reason: str = "",
     *,
+    park: Mapping[str, Any],
+    runs: Sequence[loop.Run],
+    needed_runs: int,
+    closed_heads: Sequence[tuple[int, str]],
+    park_text: str = "",
+    reason: str = "",
     force_split: bool = False,
-    since: datetime,
 ) -> dict[str, Any]:
     """Comment, hand the issue back and close; the store event comes last.
 
-    Each step before the close is safe to repeat, so a failed pass is finished by
-    the next one. A head already approved no longer needs the park's verdict, and
-    neither does a head a reviewer engaged with after the park: any verdict, any
-    review submission, any review comment, or a substantive issue comment makes
-    the park's "nothing changed" premise false. Review activity is read from all
-    three endpoints at once; when that read is incomplete the PR is preserved,
-    because an unproven history is not "no review".
+    The one place a self-heal closure is decided: it reads all three review
+    endpoints, builds the ticket and asks ``may_close_without_human``. Unless
+    that returns true the PR is preserved. Each step before the close is safe to
+    repeat, so a failed pass is finished by the next one.
     """
     pr, head = _number(pull), _head(pull)
-    if not head:
-        return {"pr": pr, "status": "preserve", "reason": "current head unknown"}
+    at = park.get("at") if isinstance(park, Mapping) else None
+    if not isinstance(at, datetime):
+        return {"pr": pr, "status": "preserve", "reason": "park time unknown"}
     try:
-        activity = github.review_activity(pr)
+        activity: tuple[Mapping[str, object], ...] | None = tuple(github.review_activity(pr))
     except Exception:  # noqa: BLE001 - an unreadable history must not close a head
-        return {"pr": pr, "status": "preserve", "reason": "review activity unreadable"}
-    import factory_review_engagement as engagement
-    import factory_review_policy as policy
-
-    if policy.current_head_approvers(
-        policy.controller_comment_bodies(activity), pr=pr, head=head
-    ):
-        return {"pr": pr, "status": "approved at the current head"}
-    if engagement.review_engagement(activity, pr=pr, head=head, since=since):
-        return {"pr": pr, "status": "reviewed at the current head"}
-    comments = activity
-    text = closing_text(pull, found["texts"].get(pr, ""), last_review(comments), reason)
-    ref = f"closed-{park}"
+        activity = None
+    ticket = engagement.Ticket(
+        pr=pr,
+        head=head,
+        park_at=at,
+        park_heads=frozenset(turso_loops.parked_heads(park)),
+        runs=tuple(runs),
+        needed_runs=needed_runs,
+        closed_heads=frozenset(closed_heads),
+        activity=activity,
+    )
+    if not engagement.may_close_without_human(ticket):
+        return {"pr": pr, "status": "preserve", "reason": "closure not proven safe"}
+    comments = activity or ()
+    text = closing_text(pull, park_text, last_review(comments), reason)
+    stamp = int(at.timestamp())
+    ref = f"closed-{stamp}"
     posted = any(
         heal_row["kind"] == rules.PARK_CLOSED and heal_row["ref"] == ref
         for heal_row in rules.heals(comments, pr=pr)
@@ -275,13 +284,13 @@ def close(
     shape = {"headRefName": _branch(pull), "body": pull.get("body"), "title": pull.get("title")}
     issue = linked_issue_from_pr(shape) or sliced_issue(shape)
     handoff = (
-        requeue(github, issue, pull, park, force_split=force_split)
+        requeue(github, issue, pull, stamp, force_split=force_split)
         if issue
         else "no linked issue"
     )
     github.api(f"pulls/{pr}", "--method", "PATCH", payload={"state": "closed"})
     store.record(
-        [heal.event(kind=rules.PARK_CLOSED, pr=pr, head=head, ref=ref, text=text, park=park)]
+        [heal.event(kind=rules.PARK_CLOSED, pr=pr, head=head, ref=ref, text=text, park=stamp)]
     )
     return {
         "kind": rules.PARK_CLOSED,
@@ -362,10 +371,8 @@ def classify(
 ) -> dict[str, str]:
     """Decide a parked PR from evidence, never from age alone.
 
-    A closed linked issue makes the PR superseded. An open issue with a small
-    real diff gets one targeted repair. A large diff, or a second park after
-    that repair, closes as a failed attempt and requeues the issue. Missing
-    evidence preserves the PR for the next sweep.
+    A closed issue is superseded, a small real diff gets one repair, and
+    anything else is a failed attempt; missing evidence preserves the PR.
     """
     pr = _number(pull)
     issue = linked_issue(pull)
@@ -382,9 +389,10 @@ def classify(
     if changes is None:
         return {"kind": "preserve", "reason": "changed files unreadable"}
     files, lines = changes
+    reason = f"the real diff is {files} file(s) and {lines} line(s)"
     if 0 < files <= REAL_FILE_LIMIT and lines <= REAL_LINE_LIMIT:
-        return {"kind": "salvage", "reason": f"the real diff is {files} file(s) and {lines} line(s)"}
-    return {"kind": "failed", "reason": f"the real diff is {files} file(s) and {lines} line(s)"}
+        return {"kind": "salvage", "reason": reason}
+    return {"kind": "failed", "reason": reason}
 
 
 def salvage(
@@ -443,11 +451,12 @@ def resolve_long_parks(
     if not store.enabled():
         return []
     found = evidence(github.repo)
+    needed, _window = loop.limits()
     due = []
     for pull in pulls:
         park = found["parks"].get(f"pr:{_number(pull)}")
         if park and _head(pull) in turso_loops.parked_heads(park):
-            due.append((pull, int(park["at"].timestamp())))
+            due.append((pull, park))
     if not due:
         return []
     from factory_self_heal_loops import incident_pulls
@@ -461,9 +470,6 @@ def resolve_long_parks(
         if why:
             done.append({"pr": pr, "status": why})
             continue
-        if reason := settled(found, pr, _head(pull)):
-            done.append({"pr": pr, "status": reason})
-            continue
         disposition = classify(github, pull, found["retries"])
         if disposition["kind"] == "preserve":
             done.append({"pr": pr, "status": "preserve", "reason": disposition["reason"]})
@@ -473,7 +479,9 @@ def resolve_long_parks(
             continue
         taken += 1
         if disposition["kind"] == "salvage":
-            done.append(salvage(github, store, pull, park, disposition["reason"]))
+            done.append(
+                salvage(github, store, pull, int(park["at"].timestamp()), disposition["reason"])
+            )
             continue
         prefix = "superseded: " if disposition["kind"] == "superseded" else "a failed attempt: "
         done.append(
@@ -481,10 +489,12 @@ def resolve_long_parks(
                 github,
                 store,
                 pull,
-                found,
-                park,
-                prefix + disposition["reason"],
-                since=datetime.fromtimestamp(park, UTC),
+                park=park,
+                runs=found["runs"].get(f"pr:{pr}", ()),
+                needed_runs=needed,
+                closed_heads=found["closed_heads"],
+                park_text=found["texts"].get(pr, ""),
+                reason=prefix + disposition["reason"],
             )
         )
     return done

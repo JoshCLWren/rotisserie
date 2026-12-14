@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import factory_item_loop as loop
 import factory_review_policy as policy
 import factory_self_heal as heal
 import factory_self_heal_loops as loops
 import factory_self_heal_park_retry as retry
 import factory_self_heal_rules as rules
 import factory_split_plan as plans
-from factory_adopter import MARKER_PREFIX
 import pytest
+from factory_adopter import MARKER_PREFIX
 from tests.test_factory_item_loop import HEAD, heal_budget
 
 from tests import turso_support as support
+
+events = importlib.import_module("factory_turso_events")
 
 PR, ISSUE = 12, 40
 BRANCH = f"factory/7-{ISSUE}-normalize"
@@ -120,7 +124,31 @@ def pull(*labels: str, merge_state: str = "MERGEABLE") -> dict[str, Any]:
     }
 
 
-def park(db: Any, repo: str, hours: float) -> None:
+def failed_runs(repo: str, pr: int = PR, count: int = loop.RUNS, head: str = HEAD) -> None:
+    """Counted no-change worker runs that name one exact head."""
+    worker = support.uncapped_workers(1)[0]
+    events.record_events(
+        repo,
+        [
+            {
+                "event_type": "worker_failed",
+                "event_id": f"runtime:{pr}-{n}",
+                "worker": worker,
+                "run_id": f"{pr}-{n}",
+                "source": "nvidia",
+                "model": "moonshotai/kimi-k3.1-pro",
+                "outcome_class": "work_failure",
+                "selected_kind": "pr",
+                "selected_number": str(pr),
+                "action_kind": "review",
+                "review_head": head,
+            }
+            for n in range(count)
+        ],
+    )
+
+
+def park(db: Any, repo: str, hours: float, *, runs: int = loop.RUNS) -> None:
     heal.LedgerStore(repo).record(
         [
             heal.event(
@@ -134,6 +162,8 @@ def park(db: Any, repo: str, hours: float) -> None:
         ]
     )
     age(db, repo, rules.LOOP_PARKED, hours)
+    if runs:
+        failed_runs(repo, count=runs)
 
 
 def age(db: Any, repo: str, kind: str, hours: float) -> None:
@@ -179,52 +209,6 @@ def test_a_fresh_park_closes_the_pr_and_requeues_the_issue(env) -> None:
     assert "factory:review" not in labels and retry.SPLIT_LABEL not in labels
 
 
-def closed(db: Any, repo: str, *, head: str = HEAD, park: int = 1, hours: float = 1) -> None:
-    """A closure the factory recorded at one head, older than the park's retry."""
-    heal.LedgerStore(repo).record(
-        [
-            heal.event(
-                kind=rules.PARK_CLOSED,
-                pr=PR,
-                head=head,
-                ref=f"closed-{park}",
-                text="Closed as a failed attempt.",
-                park=park,
-            )
-        ]
-    )
-    age(db, repo, rules.PARK_CLOSED, hours)
-
-
-def test_a_reopened_pr_is_not_closed_again(env) -> None:
-    db, repo = env
-    park(db, repo, 0)
-    sweep(repo)
-    reopened, found = sweep(repo)
-    assert f"pulls/{PR}" not in reopened.paths()
-    assert found == [{"pr": PR, "status": "reopened after closure"}]
-
-
-def test_a_closure_at_the_current_head_is_never_repeated(env) -> None:
-    """comic-pile #6726: the owner reopened the same unreviewed head at 02:56 and
-    the sweep closed it again at 03:06 because the park id, not the head, changed."""
-    db, repo = env
-    park(db, repo, 3)
-    closed(db, repo, park=1797216100, hours=1)
-    hub, found = sweep(repo)
-    assert found == [{"pr": PR, "status": "reopened after closure"}]
-    assert f"pulls/{PR}" not in hub.paths()
-
-
-def test_a_closure_at_an_older_head_does_not_block_the_current_one(env) -> None:
-    db, repo = env
-    park(db, repo, 3)
-    closed(db, repo, head="e" * 40, hours=1)
-    hub, found = sweep(repo)
-    assert found[0]["kind"] == rules.PARK_CLOSED
-    assert f"pulls/{PR}" in hub.paths()
-
-
 def test_an_approved_head_is_not_closed_as_a_failed_attempt(env) -> None:
     db, repo = env
     park(db, repo, 0)
@@ -244,7 +228,7 @@ def test_an_approved_head_is_not_closed_as_a_failed_attempt(env) -> None:
             return [*rows, approved]
 
     hub, found = sweep(repo, Approved(repo))
-    assert found == [{"pr": PR, "status": "approved at the current head"}]
+    assert found == [{"pr": PR, "status": "preserve", "reason": "closure not proven safe"}]
     assert f"pulls/{PR}" not in hub.paths()
 
 
@@ -262,7 +246,7 @@ def test_a_repair_review_after_the_park_is_not_closed_as_a_failed_attempt(env) -
             return [{**row, "created_at": fresh} for row in rows]
 
     hub, found = sweep(repo, Repaired(repo))
-    assert found == [{"pr": PR, "status": "reviewed at the current head"}]
+    assert found == [{"pr": PR, "status": "preserve", "reason": "closure not proven safe"}]
     assert f"pulls/{PR}" not in hub.paths()
 
 
@@ -304,7 +288,7 @@ def test_a_formal_review_at_the_parked_head_prevents_closure(env, record) -> Non
             ]
 
     hub, found = sweep(repo, Reviewed(repo))
-    assert found == [{"pr": PR, "status": "reviewed at the current head"}]
+    assert found == [{"pr": PR, "status": "preserve", "reason": "closure not proven safe"}]
     assert f"pulls/{PR}" not in hub.paths()
 
 
@@ -317,9 +301,7 @@ def test_unreadable_review_activity_preserves_the_park(env) -> None:
             raise RuntimeError("reviews endpoint unavailable")
 
     hub, found = sweep(repo, Unreadable(repo))
-    assert found == [
-        {"pr": PR, "status": "preserve", "reason": "review activity unreadable"}
-    ]
+    assert found == [{"pr": PR, "status": "preserve", "reason": "closure not proven safe"}]
     assert hub.writes == []
 
 
@@ -396,10 +378,16 @@ def test_one_sweep_closes_at_most_three_parks(env) -> None:
             for n in numbers
         ]
     )
+    for n in numbers:
+        failed_runs(repo, n)
     hub = Hub(repo)
     pulls = [{**pull(), "number": n} for n in numbers]
     found = retry.resolve_long_parks(hub, heal.LedgerStore(repo), pulls, heal_budget())
-    assert [p for p in hub.paths() if p.startswith("pulls/")] == ["pulls/12", "pulls/13", "pulls/14"]
+    assert [p for p in hub.paths() if p.startswith("pulls/")] == [
+        "pulls/12",
+        "pulls/13",
+        "pulls/14",
+    ]
     assert {"pr": 15, "status": "would-failed"} in found
 
 

@@ -1157,7 +1157,8 @@ targeted or forced run on a parked PR ends the park, even if it pushes nothing:
 the dispatcher records a `loop-released` store event and removes the label.
 Only runs after the release count toward a new park.
 
-A park is a failed attempt. The same sweep that parks a PR closes it:
+A park is a failed attempt. A later sweep resolves the park and may close the
+PR:
 
 - The closing comment gives the park's findings and the last review. The
   branch stays.
@@ -1170,16 +1171,24 @@ A park is a failed attempt. The same sweep that parks a PR closes it:
   the label.
 - One sweep closes at most three parks. The rest close on the next sweep.
 
+Closing is one decision in one place and it needs every fact proven:
+
+- the park names the exact current head;
+- that head has the configured number of consecutive counted runs that changed
+  nothing, and each of those runs names that head;
+- no review activity of any kind exists at or after the park: a formal review
+  in any state, a review comment, or an issue comment, apart from the park's
+  own bookkeeping;
+- no closure is already recorded at this head, which would mean a person
+  reopened the PR.
+
+Anything missing or unreadable preserves the PR: no park, an unparseable
+record, an incomplete page, an unreadable store. Absence of evidence is never
+permission. Parking itself never closes a PR: only this resolution sweep does,
+and a loop disposition that wants a closure just parks.
+
 An owner override, a claim, an outside agent, incident work or a live lease
-exempts the PR, as for the park itself. Reopening the closed PR undoes the
-closure: the closure record names the head it judged, so a closure the store
-already holds at the current head leaves the PR open for review instead of
-closing it again. The factory does not close one head twice, whatever park
-counter the next sweep would use. Any review recorded at the current head after
-the park also supersedes it: an approval, a repair or reject verdict, or a
-substantive review. The park judged one exact head, and once the head moves a
-run that names no head is not evidence about the new head, so a push starts its
-own count instead of inheriting the failures of the head it replaced.
+exempts the PR, as for the park itself.
 
 Every terminal worker run records the head it observed, so a run that names a
 head other than the one the PR currently has is not evidence about this head.

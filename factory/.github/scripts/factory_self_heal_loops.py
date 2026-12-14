@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Dispose of looping PRs: the self-heal sweep's circuit breaker (``factory_item_loop``).
 
-A loop is no longer parked by default. The sweep gathers the linked issue state,
-the real diff size, prior repairs and whether the issue can be split, then asks
-Jev for one bounded action: repair with a different action/model, close as
-superseded, close and requeue/split, or split. The chosen action runs
-immediately, so the item does not wait for the owner.
+The sweep gathers the linked issue state, the real diff size, prior repairs and
+whether the issue can be split, then asks Jev for one bounded action. A repair
+runs immediately. Any action that wants a closure only parks the item: the next
+sweep's ``resolve_long_parks`` is the single place that closes, after proving
+every fact again. This pass never closes a PR.
 
-A park is the last resort, used only when Jev and the evidence cannot choose a
-safe action. It is still a ``loop-parked`` store event naming the head and stage,
+A park is the hold that precedes any closure: this pass records it and the next
+sweep decides. It is a ``loop-parked`` store event naming the head and stage,
 then one trusted comment. The dispatcher sends no worker while that head is
 unchanged, whatever the stage; an owner's targeted run, ``factory:override`` or
 claim still reaches it, and a new head releases the hold. An active incident's
@@ -128,7 +128,7 @@ def park_loops(
         return done
     try:
         findings: Mapping[str, Any] | None = retry.evidence(github.repo)
-    except Exception:  # noqa: BLE001 - an unreadable store must not close a reopened PR
+    except Exception:  # noqa: BLE001 - an unreadable store only loses retry history
         findings = None
     retries = (findings or {}).get("retries", {})
     evidences: dict[int, disposition.Evidence] = {}
@@ -181,75 +181,9 @@ def park_loops(
                     )
                 )
                 continue
-            if decision.choice in (
-                disposition.SUPERSEDED,
-                disposition.REQUEUE,
-                disposition.SPLIT,
-            ):
-                # A closure belongs to the head it judged: without that record a
-                # person's reopen is invisible and the next sweep closes again.
-                settled = retry.settled(findings or {}, item.number, head)
-                if findings is None or settled:
-                    done.append(
-                        {
-                            "pr": item.number,
-                            "status": settled or "preserve",
-                            "reason": settled or "closure evidence unreadable",
-                            "head": head,
-                        }
-                    )
-                    continue
-                # A closure needs evidence judged at this exact head. A park
-                # holds the head it judged; without one, a run that names no
-                # head could belong to the head a push replaced. Absence of
-                # evidence is not evidence, so never close on it.
-                judged = bool(head) and bool(park) and head in parked_heads(park)
-                attributable = (
-                    bool(head) and bool(item.runs) and all(run.head == head for run in item.runs)
-                )
-                if not judged and not attributable:
-                    done.append(
-                        {
-                            "pr": item.number,
-                            "status": "preserve",
-                            "reason": "no park or exact-head run at the current head",
-                            "head": head,
-                        }
-                    )
-                    continue
-                if budget.dry_run or not budget.take():
-                    done.append(
-                        {
-                            "pr": item.number,
-                            "status": "would-dispose",
-                            "action": decision.choice,
-                        }
-                    )
-                    continue
-                prefix = (
-                    "superseded: "
-                    if decision.choice == disposition.SUPERSEDED
-                    else "a failed attempt: "
-                )
-                done.append(
-                    retry.close(
-                        github,
-                        store,
-                        pull,
-                        {"texts": {item.number: item.text()}},
-                        stamp,
-                        prefix + item.text(),
-                        force_split=decision.choice == disposition.SPLIT,
-                        # The park is the boundary a reopen is measured from.
-                        # Without one, every counted run names this head, so
-                        # the oldest of them is the earliest moment the head
-                        # could have been judged.
-                        since=park["at"]
-                        if judged
-                        else min(run.at for run in item.runs),
-                    )
-                )
-                continue
+            # A disposition that wants a closure only parks here: the next
+            # sweep's ``resolve_long_parks`` is the single place that closes,
+            # and it closes only after proving every fact again.
             text = park_text(item, str(pull.get("title") or ""))
             if budget.dry_run or not budget.take():
                 done.append({"pr": item.number, "status": "would-park", "text": text})

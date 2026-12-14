@@ -71,7 +71,7 @@ def test_an_incomplete_review_record_never_closes_the_park(env, incomplete) -> N
             return [*rows, incomplete] if number == PR else rows
 
     hub, found = sweep(repo, Incomplete(repo))
-    assert found == [{"pr": PR, "status": "reviewed at the current head"}]
+    assert found == [{"pr": PR, "status": "preserve", "reason": "closure not proven safe"}]
     assert f"pulls/{PR}" not in hub.paths()
 
 

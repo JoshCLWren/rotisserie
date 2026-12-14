@@ -133,25 +133,21 @@ def requeues(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_a_reopened_pr_is_not_closed_again_by_the_next_disposition(env, monkeypatch) -> None:
-    """PR #6726: closed at 02:41, reopened by its owner at 02:56 on the same
-    never-reviewed head, and closed again at 03:06 with the identical reason."""
+def test_a_disposition_parks_and_never_closes_directly(env, monkeypatch) -> None:
+    """PR #6726's shape: a requeue disposition must not be a closure decision.
+
+    ``park_loops`` records the park; only ``resolve_long_parks`` may close, and
+    it proves the exact head, the runs, the review history and the reopen again.
+    """
     _, repo = env
     requeues(monkeypatch)
     failed_reviews(repo, loop.RUNS)
     hub = Hub(repo)
     first = loops.park_loops(hub, heal.LedgerStore(repo), [pull()], heal_budget())
-    assert first[0]["kind"] == rules.PARK_CLOSED
+    assert first[0]["kind"] == rules.LOOP_PARKED
     again = loops.park_loops(hub, heal.LedgerStore(repo), [pull()], heal_budget())
-    assert again == [
-        {
-            "pr": PR,
-            "status": "reopened after closure",
-            "reason": "reopened after closure",
-            "head": HEAD,
-        }
-    ]
-    assert [path for path, _payload in hub.writes].count(f"pulls/{PR}") == 1
+    assert again == []
+    assert f"pulls/{PR}" not in [path for path, _payload in hub.writes]
 
 
 def test_a_moved_head_is_not_closed_on_the_old_heads_evidence(env, monkeypatch) -> None:
@@ -185,7 +181,7 @@ def test_a_missing_park_never_closes_a_moved_head(env, monkeypatch) -> None:
 
     The runs name no head (the real shape of an ordinary run), so after a push
     nothing proves they belong to the current head. Without a park holding it,
-    the sweep must preserve instead of closing.
+    the sweep parks instead of closing.
     """
     _, repo = env
     requeues(monkeypatch)
@@ -193,15 +189,8 @@ def test_a_missing_park_never_closes_a_moved_head(env, monkeypatch) -> None:
     hub = Hub(repo)
     moved = {**pull(), "head": {"sha": "b" * 40}}
     found = loops.park_loops(hub, heal.LedgerStore(repo), [moved], heal_budget())
-    assert found == [
-        {
-            "pr": PR,
-            "status": "preserve",
-            "reason": "no park or exact-head run at the current head",
-            "head": "b" * 40,
-        }
-    ]
-    assert hub.writes == []
+    assert found[0]["kind"] == rules.LOOP_PARKED and found[0]["head"] == "b" * 40
+    assert f"pulls/{PR}" not in [path for path, _payload in hub.writes]
 
 
 def test_an_unchanged_head_with_headless_failures_still_parks(env, monkeypatch) -> None:

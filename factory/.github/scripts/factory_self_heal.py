@@ -108,16 +108,17 @@ class GhCli:
         return self._paged(f"issues/{number}/comments?per_page=100")
 
     def review_activity(self, number: int) -> list[dict[str, Any]]:
-        """Issue comments, review submissions and review comments in one read.
+        """Issue comments, reviews, review comments and timeline events in one read.
 
-        A closure yields to any review activity, so the reader must see all
-        three. Any endpoint that cannot be read raises instead of returning a
-        shorter list: an unproven history is not "no review".
+        A closure yields to any review activity or reopen, so the reader must
+        see all of them. Any endpoint that cannot be read raises instead of
+        returning a shorter list: an unproven history is not "no review".
         """
         return [
             *self._paged(f"issues/{number}/comments?per_page=100"),
             *self._paged(f"pulls/{number}/reviews?per_page=100"),
             *self._paged(f"pulls/{number}/comments?per_page=100"),
+            *self._paged(f"issues/{number}/events?per_page=100"),
         ]
 
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
