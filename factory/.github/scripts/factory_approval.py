@@ -28,7 +28,10 @@ from collections.abc import Sequence
 _TRUSTED_ASSOC = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 _MODEL_LINE = re.compile(r"(?mi)^[ \t]*Model:[ \t]*(.+?)[ \t]*$")
 _VIA_MODEL = re.compile(r"(?mi)^[ \t]*via:[ \t]*local/(\S+)")
-_VERDICT = re.compile(r"(?mi)^[^\n]*?\bVerdict:[ \t]*(approve|repair|changes[- ]requested)\b")
+_VERDICT = re.compile(
+    r"(?mi)^[ \t]*Verdict:[ \t]*(approve|repair|changes[- ]requested)[ \t]*\.?[ \t]*$"
+)
+_READ_ERRORS = (RuntimeError, ValueError)
 _HEX_TOKEN = re.compile(r"\b[0-9a-f]{12,40}\b")
 
 
@@ -79,24 +82,32 @@ def _model_key(value: str) -> str:
     return value.split("(", 1)[0].strip().lower().rsplit("/", 1)[-1].strip()
 
 
-def _producer_models(repo: str, head: str, gh) -> set[str]:
-    """Model keys named by the head commit's trailers (empty when unreadable)."""
+def _producer_models(repo: str, head: str, gh) -> set[str] | None:
+    """Model keys from the head commit's trailers; None when the read failed.
+
+    A successfully read commit with no trailer yields an empty set (nothing
+    to be distinct from); a failed read is None, which callers treat as
+    fail-closed rather than as 'no producer known'.
+    """
     try:
         out = gh(["api", f"repos/{repo}/commits/{head}", "--jq", "{message: .commit.message}"])
         message = str(json.loads(out).get("message") or "")
-    except RuntimeError, ValueError:
-        return set()
+    except _READ_ERRORS:
+        return None
     keys = {_model_key(match) for match in _MODEL_LINE.findall(message)}
     keys |= {_model_key(match) for match in _VIA_MODEL.findall(message)}
     return {key for key in keys if key}
 
 
 def _names_head(body: str, head: str) -> bool:
-    lowered = body.lower()
-    if "head" not in lowered:
-        return False
+    """True when one line both says 'head' and carries this head's SHA token."""
     target = head.lower()
-    return any(token == target or target.startswith(token) for token in _HEX_TOKEN.findall(lowered))
+    for line in body.lower().splitlines():
+        if "head" not in line:
+            continue
+        if any(token == target or target.startswith(token) for token in _HEX_TOKEN.findall(line)):
+            return True
+    return False
 
 
 def _final_verdict(body: str) -> str | None:
@@ -108,9 +119,11 @@ def _semantic_approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
     """A trusted semantic approval comment at this head, not later repaired."""
     try:
         comments = _comments(repo, pr, gh)
-    except RuntimeError, ValueError:
+    except _READ_ERRORS:
         return False
     producers = _producer_models(repo, head, gh)
+    if producers is None:
+        return False
     approved = False
     for comment in comments:
         if not _trusted(comment):

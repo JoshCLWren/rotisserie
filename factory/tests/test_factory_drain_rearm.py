@@ -84,6 +84,8 @@ def _semantic_fake(
                 for body in bodies
             )
         if "/commits/" in joined:
+            if producer == "FAIL":
+                raise RuntimeError("boom")
             return json.dumps({"message": f"piece\n\nModel: {producer}"})
         raise AssertionError(args)
 
@@ -107,6 +109,14 @@ def test_semantic_approval_is_recognized_at_the_current_head() -> None:
     assert MODULE._exact_head_approved("owner/repo", 7, head, gh=stale) is False
     no_model = _semantic_fake([_semantic_body(head, model="")])
     assert MODULE._exact_head_approved("owner/repo", 7, head, gh=no_model) is False
+    trailing = _semantic_fake([_semantic_body(head) + "; repair needed"])
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=trailing) is False
+    split_lines = _semantic_fake(
+        [f"Head notes.\n`{head}` mentioned later.\n\nModel: gpt-6-luna\nVerdict: approve"]
+    )
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=split_lines) is False
+    producer_down = _semantic_fake([_semantic_body(head)], producer="FAIL")
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=producer_down) is False
 
 
 def test_semantic_approval_needs_a_distinct_model_and_no_later_repair() -> None:
