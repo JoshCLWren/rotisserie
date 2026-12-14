@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict
 
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
 HELPER = SCRIPTS / "factory-review-findings.sh"
@@ -46,7 +47,12 @@ def comment(login: str, body: str) -> Comment:
 
 
 def threads_doc(nodes: list[dict[str, object]], page_info: PageInfo | None) -> str:
-    connection: dict[str, object] = {"nodes": nodes}
+    default = {"totalCount": 0, "pageInfo": DONE, "nodes": []}
+    normalized = [
+        {**node, "comments": node.get("comments", default)} if isinstance(node, dict) else node
+        for node in nodes
+    ]
+    connection: dict[str, object] = {"nodes": normalized}
     if page_info is not None:
         connection["pageInfo"] = page_info
     return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": connection}}}})
@@ -480,8 +486,8 @@ def test_collect_flags_malformed_paginated_reads(tmp_path: Path) -> None:
 
 def test_retired_coderabbit_thread_does_not_block_any_wrapper(tmp_path: Path) -> None:
     nodes = [
-        {"isResolved": False, "comments": {"nodes": [{"author": {"login": "coderabbitai[bot]"}}]}},
-        {"isResolved": False, "comments": {"nodes": [{"author": {"login": "human-reviewer"}}]}},
+        {"isResolved": False, "comments": {"totalCount": 1, "pageInfo": DONE, "nodes": [{"author": {"login": "coderabbitai[bot]"}}]}},
+        {"isResolved": False, "comments": {"totalCount": 1, "pageInfo": DONE, "nodes": [{"author": {"login": "human-reviewer"}}]}},
     ]
     response = threads_doc(nodes, DONE)
     result = count(tmp_path, response)

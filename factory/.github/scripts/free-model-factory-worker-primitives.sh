@@ -816,9 +816,9 @@ find_overlapping_factory_pr() {
     [[ "$linked" == "$issue" ]] || continue
     files="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${pr}/files?per_page=100")" || return 2
     matched="$(jq -r --argjson changed "$changed" '
-      [.[][] | .filename, .previous_filename // empty]
-      | any(. as $path | $changed | index($path) != null)
-    ' <<< "$files")" || return 2
+      if type != "array" or length == 0 or length > 10 or (.[-1] | length) == 100 then error("files pages incomplete")
+      elif any(.[]; type != "array" or length > 100 or any(.[]; type != "object")) then error("files page malformed")
+      else [.[][] | .filename, .previous_filename // empty] | any(. as $path | $changed | index($path) != null) end' <<< "$files")" || return 2
     if [[ "$matched" == true ]]; then
       jq -c --argjson pr "$pr" '.[] | select(.number == $pr)' <<< "$prs"
       return 0

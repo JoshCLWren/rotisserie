@@ -178,23 +178,29 @@ factory_format_review_findings() {
 # be the thread connection's pageInfo, not a nested comments pageInfo.
 FACTORY_REVIEW_THREADS_QUERY='query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line originalLine comments(first:100){totalCount pageInfo{hasNextPage endCursor} nodes{databaseId author{__typename login} authorAssociation body url createdAt}}}}}}}'
 FACTORY_THREAD_COMMENTS_QUERY='query($id:ID!,$endCursor:String){node(id:$id){... on PullRequestReviewThread{comments(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{databaseId author{__typename login} authorAssociation body url createdAt}}}}}'
-FACTORY_UNRESOLVED_THREADS_QUERY='query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}'
-
+FACTORY_UNRESOLVED_THREADS_QUERY='query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:1){totalCount pageInfo{hasNextPage endCursor} nodes{author{login}}}}}}}}'
 # Print the unresolved-thread count, failing closed when any page cannot be
-# fetched/parsed or pagination is not provably complete. Per-thread resolution.
+# fetched/parsed or pagination is not provably complete. A first comment by the
+# bot with later comments still counts as unresolved.
 factory_count_unresolved_review_threads() {
   local pr="$1" repo="${2:-${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}}" pages
   pages="$(gh api graphql --paginate -F owner="${repo%%/*}" -F name="${repo##*/}" -F number="$pr" \
     -f query="$FACTORY_UNRESOLVED_THREADS_QUERY" 2>/dev/null)" || return 1
   jq -sr '
-    def conn: (try .data.repository.pullRequest.reviewThreads catch null); def valid_page: (type == "object") and (conn | type == "object") and (conn.nodes | type == "array" and length <= 100 and all(.[]; type == "object")) and (conn.pageInfo | type == "object" and (.hasNextPage | type == "boolean") and (.hasNextPage != true or (.endCursor | type == "string" and length > 0)));
+    def conn: (try .data.repository.pullRequest.reviewThreads catch null);
+    def valid_comments: try ((.comments | type == "object")
+      and (.comments.nodes | type == "array" and length <= 100 and all(.[]; type == "object"))
+      and (.comments.pageInfo | type == "object" and (.hasNextPage | type == "boolean") and (.hasNextPage != true or (.endCursor | type == "string" and length > 0)))
+      and (.comments.totalCount == null or (.comments.totalCount | type == "number"))) catch false;
+    def valid_thread: (type == "object") and (.isResolved == null or (.isResolved | type == "boolean")) and valid_comments;
+    def valid_page: (type == "object") and (conn | type == "object") and (conn.nodes | type == "array" and length <= 100 and all(.[]; valid_thread)) and (conn.pageInfo | type == "object" and (.hasNextPage | type == "boolean") and (.hasNextPage != true or (.endCursor | type == "string" and length > 0)));
     if length == 0 then error("no review-thread pages")
     elif any(.[]; valid_page | not) then error("invalid review-thread page")
     elif any(.[0:-1][]?; conn.pageInfo.hasNextPage != true) or (last | conn.pageInfo.hasNextPage) != false then error("review-thread pagination incomplete")
-    else [.[] | conn.nodes[]
-      | select(.isResolved != true)
-      | select((.comments.nodes[0].author.login // "") as $login
-        | ($login != "coderabbitai" and $login != "coderabbitai[bot]"))]
+    else [.[] | conn.nodes[] | select(.isResolved != true)
+      | select(.comments as $c | (($c.nodes | length) != 1) or ($c.pageInfo.hasNextPage != false)
+          or ($c.totalCount != null and $c.totalCount > 1)
+          or ((($c.nodes[0].author.login // "") | IN("coderabbitai", "coderabbitai[bot]")) | not))]
       | length end
   ' <<< "$pages" 2>/dev/null || return 1
 }

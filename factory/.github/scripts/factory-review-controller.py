@@ -1439,15 +1439,17 @@ def interpret_review_threads(
         comments = node.get("comments")
         if not isinstance(comments, dict):
             return gate_result("retry", "unresolved review thread lacked comment metadata")
-        page_info = comments.get("pageInfo")
-        if not isinstance(page_info, dict) or not isinstance(page_info.get("hasNextPage"), bool):
+        try:
+            comment_nodes, comments_has_next, _ = _review_exclusion.strict_graphql_connection(
+                comments, "unresolved review thread comments", error=RuntimeError
+            )
+        except RuntimeError:
             return gate_result(
                 "retry", "unresolved review thread comment pagination metadata was invalid"
             )
-        if page_info["hasNextPage"]:
+        if comments_has_next:
             return gate_result("retry", "review thread comments were only partially inspected")
-        comment_nodes = comments.get("nodes")
-        if not isinstance(comment_nodes, list) or not comment_nodes:
+        if not comment_nodes:
             return gate_result("retry", "unresolved review thread lacked commit metadata")
         if len(comment_nodes) > _review_exclusion.PAGE_SIZE:
             return gate_result("retry", "review thread comments were only partially inspected")
@@ -1562,10 +1564,14 @@ def current_head_review_gate(pr_number: int, head: str) -> GateResult:
     threads = pull_request.get("reviewThreads") if isinstance(pull_request, dict) else None
     if not isinstance(threads, dict):
         return gate_result("retry", "review thread payload was unavailable")
-    page_info = threads.get("pageInfo")
-    outer_has_next = page_info.get("hasNextPage") if isinstance(page_info, dict) else None
+    try:
+        thread_nodes, outer_has_next, _ = _review_exclusion.strict_graphql_connection(
+            threads, "review threads", error=RuntimeError
+        )
+    except RuntimeError:
+        return gate_result("retry", "review thread pagination metadata was invalid")
     return interpret_review_threads(
-        threads.get("nodes"),
+        thread_nodes,
         head=head,
         has_next_page=outer_has_next,
     )

@@ -81,10 +81,14 @@ def checkpoint_refs(repo: str, run_id: str | None = None) -> list[dict]:
     """
     result: list[dict] = []
     seen_refs: set[str] = set()
-    seen_cursors: set[str] = set()
-    cursor: str | None = None
-    for _ in range(100):
-        payload = api("graphql", "POST", query=query, variables={"owner": owner, "name": name, "after": cursor, "run": run_id})
+
+    def fetch_page(cursor: str | None) -> object:
+        payload = api(
+            "graphql",
+            "POST",
+            query=query,
+            variables={"owner": owner, "name": name, "after": cursor, "run": run_id},
+        )
         if not isinstance(payload, dict) or payload.get("errors"):
             raise RuntimeError("Checkpoint GraphQL ref query failed; retaining work")
         repository = (payload.get("data") or {}).get("repository")
@@ -94,40 +98,29 @@ def checkpoint_refs(repo: str, run_id: str | None = None) -> list[dict]:
         if connection is None:
             if cursor is not None:
                 raise RuntimeError("Missing checkpoint connection mid-pagination; retaining work")
-            return result
-        if not isinstance(connection, dict):
-            raise RuntimeError("Malformed checkpoint refs response")
-        nodes = connection.get("nodes")
-        page_info = connection.get("pageInfo")
-        if not isinstance(nodes, list) or not isinstance(page_info, dict):
-            raise RuntimeError("Incomplete checkpoint refs response")
-        for node in nodes:
-            if not isinstance(node, dict):
-                raise RuntimeError("Malformed checkpoint ref node")
-            # GitHub returns Ref.name relative to refPrefix, e.g. "44242119390".
-            relative = node.get("name")
-            target = node.get("target")
-            if (not isinstance(relative, str) or not relative or relative.startswith("/") or ".." in relative.split("/")
-                    or not isinstance(target, dict) or not SHA.fullmatch(str(target.get("oid", "")))):
-                raise RuntimeError("Invalid checkpoint ref; retaining work")
-            branch = PREFIX + relative
-            full_ref = "refs/heads/" + branch
-            if full_ref in seen_refs:
-                raise RuntimeError("Repeated checkpoint ref across pages; retaining work")
-            seen_refs.add(full_ref)
-            if run_id is None or branch == PREFIX + run_id or branch.endswith("/" + run_id):
-                result.append({"ref": full_ref, "object": {"sha": target["oid"]}})
-        has_next = page_info.get("hasNextPage")
-        next_cursor = page_info.get("endCursor")
-        if not isinstance(has_next, bool):
-            raise RuntimeError("Missing checkpoint pagination state")
-        if not has_next:
-            return result
-        if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
-            raise RuntimeError("Checkpoint cursor did not advance; retaining work")
-        seen_cursors.add(next_cursor)
-        cursor = next_cursor
-    raise RuntimeError("Checkpoint cursor pagination exceeded bound; retaining work")
+            return {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        return connection
+
+    from factory_review_exclusion import paged_graphql_records
+
+    rows = paged_graphql_records(
+        fetch_page, "checkpoint refs", limit=100, error=RuntimeError
+    )
+    for node in rows:
+        # GitHub returns Ref.name relative to refPrefix, e.g. "44242119390".
+        relative = node.get("name")
+        target = node.get("target")
+        if (not isinstance(relative, str) or not relative or relative.startswith("/") or ".." in relative.split("/")
+                or not isinstance(target, dict) or not SHA.fullmatch(str(target.get("oid", "")))):
+            raise RuntimeError("Invalid checkpoint ref; retaining work")
+        branch = PREFIX + relative
+        full_ref = "refs/heads/" + branch
+        if full_ref in seen_refs:
+            raise RuntimeError("Repeated checkpoint ref across pages; retaining work")
+        seen_refs.add(full_ref)
+        if run_id is None or branch == PREFIX + run_id or branch.endswith("/" + run_id):
+            result.append({"ref": full_ref, "object": {"sha": target["oid"]}})
+    return result
 
 
 def verified_run(repo: str, run_id: str) -> dict:

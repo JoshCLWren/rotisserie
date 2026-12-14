@@ -67,7 +67,7 @@ class Hub:
                 self.records.setdefault(number, []).append(trusted(body, 100 + len(self.writes)))
             return {}
         if path.startswith("pulls?state=open"):
-            return [self.pull_rows]
+            return list(self.pull_rows)
         if path.startswith(("issues?state=open&labels=", "issues?labels=factory%3A")):
             return []
         if path.startswith("issues/"):

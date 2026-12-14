@@ -308,7 +308,7 @@ def test_the_sweep_runs_the_park_step(monkeypatch: pytest.MonkeyPatch) -> None:
     class Lister(Hub):
         def api(self, path: str, *args: str, payload: object | None = None) -> Any:
             if path.startswith("pulls?state=open"):
-                return [[pull(5766)]]
+                return [pull(5766)]
             return super().api(path, *args, payload=payload)
 
         def comments(self, number: int) -> list[dict[str, Any]]:

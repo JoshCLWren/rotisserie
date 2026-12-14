@@ -248,17 +248,15 @@ def _fetch(repo: str) -> Fetch:
 
 
 def _controller_bodies(fetch: Fetch, pr: int) -> list[str]:
-    bodies: list[str] = []
-    for page in range(1, 31):
-        batch = fetch(f"issues/{pr}/comments?per_page=100&page={page}")
-        rows = batch if isinstance(batch, list) else []
-        bodies += [
-            str(_obj(row).get("body") or "") for row in rows
-            if _obj(_obj(row).get("user")).get("login") == "github-actions[bot]"
-        ]  # fmt: skip
-        if len(rows) < 100:
-            break
-    return bodies
+    # One authority for paged history: a malformed page raises instead of
+    # ending the read as if the marker history were complete.
+    from factory_review_exclusion import comment_records
+
+    rows = comment_records(fetch, pr)
+    return [
+        str(_obj(row).get("body") or "") for row in rows
+        if _obj(_obj(row).get("user")).get("login") == "github-actions[bot]"
+    ]  # fmt: skip
 
 
 def settle(

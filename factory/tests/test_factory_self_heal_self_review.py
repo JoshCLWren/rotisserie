@@ -204,3 +204,21 @@ def test_a_quoted_marker_never_grants() -> None:
     assert not allowance.check(lambda _p: None, PR, pull=pull(), head=HEAD,
                                comments=[quoted]).allowed
     assert allowance.auto_granted([f"{marker}\n\ntext"], PR, HEAD)
+
+
+def test_controller_bodies_never_read_a_malformed_page_as_complete() -> None:
+    with pytest.raises(ValueError):
+        allowance._controller_bodies(lambda path: {"message": "rate limited"}, PR)
+
+
+def test_controller_bodies_never_read_a_malformed_middle_page_as_complete() -> None:
+    full = [
+        {"user": {"login": "github-actions[bot]"}, "body": f"marker {number}"}
+        for number in range(100)
+    ]
+
+    def fetch(path: str) -> object:
+        return full if path.endswith("page=1") else {"message": "rate limited"}
+
+    with pytest.raises(ValueError):
+        allowance._controller_bodies(fetch, PR)

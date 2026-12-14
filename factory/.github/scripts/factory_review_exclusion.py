@@ -349,6 +349,12 @@ def _strict_page(fetch: Fetch, path: str) -> list[dict[str, Any]]:
     return _strict_rows(payload, f"history page {path}", IncompleteHistory)
 
 
+def _page_path(path: str, page: int) -> str:
+    """A paged list URL, keeping any query the caller already put on ``path``."""
+    joiner = "&" if "?" in path else "?"
+    return f"{path}{joiner}per_page={PAGE_SIZE}&page={page}"
+
+
 def paged_records(fetch: Fetch, path: str, *, limit: int = 30) -> list[dict[str, Any]]:
     """Every row of a 100-per-page list endpoint, or :class:`IncompleteHistory`.
 
@@ -359,12 +365,11 @@ def paged_records(fetch: Fetch, path: str, *, limit: int = 30) -> list[dict[str,
     """
     rows: list[dict[str, Any]] = []
     for page in range(1, limit + 1):
-        batch = _strict_page(fetch, f"{path}?per_page={PAGE_SIZE}&page={page}")
+        batch = _strict_page(fetch, _page_path(path, page))
         rows += batch
         if len(batch) < PAGE_SIZE:
             return rows
-    probe_path = f"{path}?per_page={PAGE_SIZE}&page={limit + 1}"
-    if _strict_page(fetch, probe_path):
+    if _strict_page(fetch, _page_path(path, limit + 1)):
         raise IncompleteHistory(f"history continues past the {limit}-page cap at {path}")
     return rows
 
@@ -374,7 +379,9 @@ def comment_records(fetch: Fetch, pr: int, *, limit: int = 30) -> list[dict[str,
     return paged_records(fetch, f"issues/{pr}/comments", limit=limit)
 
 
-def records_from_slurp_pages(pages: object) -> list[dict[str, Any]]:
+def records_from_slurp_pages(
+    pages: object, *, max_pages: int = 30
+) -> list[dict[str, Any]]:
     """List-endpoint records from ``gh --paginate --slurp`` output.
 
     Every veto/approval history reader in the carry path reads through
@@ -383,20 +390,25 @@ def records_from_slurp_pages(pages: object) -> list[dict[str, Any]]:
     review or veto on an unreadable later page would otherwise pass.
     Production slurp yields a non-empty list of list pages, each at most
     ``PAGE_SIZE`` objects; a bare object, ``None``, an empty page list, a
-    flat/mixed list, a non-list or oversized page, or a non-object row is
-    unreadable and raises ``RuntimeError``, exactly like a failed ``gh``
-    read. Completeness is gh's pagination over well-formed pages: an empty
-    history is ``[[]]``, never a missing/``None`` page.
+    flat/mixed list, a non-list or oversized page, a non-object row, or more
+    than ``max_pages`` pages is unreadable and raises ``RuntimeError``,
+    exactly like a failed ``gh`` read. Completeness is gh's pagination over
+    well-formed pages: an empty history is ``[[]]``, never a missing/``None``
+    page.
     """
     if not isinstance(pages, list) or not pages:
         raise RuntimeError("slurp pages are unreadable: not a page list")
+    if len(pages) > max_pages:
+        raise RuntimeError(f"slurp pages exceed the {max_pages}-page cap")
     records: list[dict[str, Any]] = []
     for index, page in enumerate(pages):
         records += _strict_rows(page, f"slurp page {index + 1}", RuntimeError)
     return records
 
 
-def search_records_from_slurp_pages(pages: object) -> list[dict[str, Any]]:
+def search_records_from_slurp_pages(
+    pages: object, *, max_pages: int = 30
+) -> list[dict[str, Any]]:
     """Search rows from ``gh --paginate --slurp`` search output.
 
     Search pages are envelope objects (``{total_count, items}``), not list
@@ -408,6 +420,8 @@ def search_records_from_slurp_pages(pages: object) -> list[dict[str, Any]]:
     """
     if not isinstance(pages, list) or not pages:
         raise RuntimeError("search pages are unreadable: not a page list")
+    if len(pages) > max_pages:
+        raise RuntimeError(f"search pages exceed the {max_pages}-page cap")
     records: list[dict[str, Any]] = []
     for index, page in enumerate(pages):
         if not isinstance(page, dict) or "items" not in page:

@@ -64,6 +64,7 @@
 .github/scripts/factory_fleet_style.py
 .github/scripts/factory_fleet_switch.py
 .github/scripts/factory_fork_control.py
+.github/scripts/factory_fork_review.py
 .github/scripts/factory_full_completion_controller.py
 .github/scripts/factory_gh_usage.py
 .github/scripts/factory_head_memo.py
@@ -146,6 +147,7 @@
 .github/scripts/factory_review_policy.py
 .github/scripts/factory_model_trailer.py
 .github/scripts/check-model-trailer.py
+.github/scripts/check_paginated_readers.py
 .github/scripts/factory_rotisserie_adopter.py
 .github/scripts/factory_rotisserie_capture.py
 .github/scripts/factory_rotisserie_control.py
