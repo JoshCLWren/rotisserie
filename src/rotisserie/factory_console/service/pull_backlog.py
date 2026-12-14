@@ -109,6 +109,8 @@ class Pull:
     mergeable: str
     checks: str
     labels: tuple[str, ...]
+    head: str = ""  # current head SHA; "" when GitHub did not return one
+    draft: bool = False
     gate_reason: str = ""
     gate_rejections: int = 0
 
@@ -306,6 +308,8 @@ def classify_rows(
                 mergeable=mergeable,
                 checks=checks,
                 labels=labels,
+                head=_head(row),
+                draft=row.get("isDraft") is True,
                 gate_reason=reason,
                 gate_rejections=rejections,
             )
