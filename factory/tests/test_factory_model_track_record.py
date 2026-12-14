@@ -186,9 +186,11 @@ def test_without_history_the_pick_rotates_over_the_sorted_eligible_set(history, 
 def test_uniform_pick_says_why(history) -> None:
     history({PROVEN: window(1, 1)})
     reason = select(SOURCE, "7", catalog(PROVEN, NEW), rotation=0)["selection_reason"]
-    assert reason == (
+    assert reason.startswith(
         "uniform: no eligible nvidia model has 3+ trials in 7d; rotation 2/2 at tick 0"
     )
+    # The snapshot fallback is visible: its age rides along in the reason.
+    assert "; snapshot age " in reason
 
 
 def test_same_action_kind_outweighs_overall_rate(history) -> None:

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Weight an `auto` pick inside the eligible live-catalog set by track record.
 
-Data: the published ``factory-stats.json`` (trusted worker outcomes over seven
-days, refreshed hourly by the status job). The run job reads it once from the
-``factory-status-live`` branch and names the file in
-``FACTORY_TRACK_RECORD_FILE``, so a pick costs no factory store reads.
+Data: trusted worker outcomes over seven days. When this process can
+read the factory store (lease-first: a SQLite env or a live Turso token
+file), records come from the store at decision time and the published
+snapshot never decides; an unreadable consulted store fails closed
+(``TrackRecordUnavailable``). Only a process that cannot read the store
+(the run job's advisory pick, whose token file is already removed)
+falls back to the published ``factory-stats.json`` named by
+``FACTORY_TRACK_RECORD_FILE``, and pick reasons then name its age.
 
 Rule, per provider, over the models that are already eligible:
 
@@ -52,7 +56,6 @@ Rule, per provider, over the models that are already eligible:
 from __future__ import annotations
 
 import argparse
-import functools
 import hashlib
 import json
 import math
@@ -65,6 +68,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from factory_track_record_store import (  # noqa: F401  (re-exported for callers/tests)
+    FILE_ENV,
+    KIND_ENV,
+    TrackRecordUnavailable,
+    records_with_source,
+    snapshot_age_seconds,
+)
 
 WINDOW = "7d"
 MIN_TRIALS = 3
@@ -99,8 +110,6 @@ NON_MODEL_FAILURES = frozenset(
     {"control_plane_failure", "no_capacity", "environment_failure", "worker_environment_failure"}
 )
 DELIVERY_KINDS = frozenset({"implement"})
-FILE_ENV = "FACTORY_TRACK_RECORD_FILE"
-KIND_ENV = "FACTORY_ACTION_KIND"
 PINNED_ENV = "REQUESTED_PROVIDER"
 MERGE_CONFLICT = "factory:merge-conflict"
 KIND_RE = re.compile(r"[a-z-]{0,40}")
@@ -244,25 +253,10 @@ def parse(stats: object, kind: str, now: datetime) -> dict[tuple[str, str], Reco
     return found
 
 
-@functools.lru_cache(maxsize=4)
-def _load(path: str, mtime: int, kind: str) -> dict[tuple[str, str], Record]:
-    try:
-        stats = json.loads(Path(path).read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return {}
-    return parse(stats, kind, datetime.now(UTC))
-
-
-def records(kind: str | None = None) -> dict[tuple[str, str], Record]:
-    """Records for ``kind``; by default the action kind this job runs."""
-    path = os.environ.get(FILE_ENV, "")
-    if not path:
-        return {}
-    try:
-        mtime = Path(path).stat().st_mtime_ns
-    except OSError:
-        return {}
-    return _load(path, mtime, os.environ.get(KIND_ENV, "") if kind is None else kind)
+def records(kind: str | None = None, *, repo: str | None = None) -> dict[tuple[str, str], Record]:
+    """Records for ``kind`` (default: this job's action kind), store-first."""
+    found, _source = records_with_source(kind, repo, parse)
+    return found
 
 
 def has_history(source: str, models: Sequence[str]) -> bool:
@@ -304,10 +298,11 @@ def best(kind: str, skip: Collection[str] = ()) -> tuple[str, str, str] | None:
     ``MIN_TRIALS`` trials, a success, and no proven-bad record, outside the
     ``skip`` sources. None without one.
     """
+    found, origin = records_with_source(kind, None, parse)
     ranked = sorted(
         (
             (-wilson_floor(record), -record.successes, source, model, record)
-            for (source, model), record in records(kind).items()
+            for (source, model), record in found.items()
             if record.trials >= MIN_TRIALS and record.successes > 0 and not record.proven_bad
             and source not in skip
         ),
@@ -316,9 +311,10 @@ def best(kind: str, skip: Collection[str] = ()) -> tuple[str, str, str] | None:
     if not ranked:
         return None
     floor, _, source, model, record = ranked[0]
+    age = f"; snapshot age {snapshot_age_seconds()}s" if origin == "snapshot" else ""
     return source, model, (
         f"track record: {record.successes} of {record.trials} {record.basis} runs succeeded"
-        f" in {WINDOW}; success floor {-floor:.2f}"
+        f" in {WINDOW}; success floor {-floor:.2f}{age}"
     )
 
 
@@ -371,7 +367,8 @@ def pick(
     if not models:
         raise ValueError("no eligible models")
     ordered = sorted(set(models))
-    found = records()
+    found, origin = records_with_source(None, None, parse)
+    age_note = f"; snapshot age {snapshot_age_seconds()}s" if origin == "snapshot" else ""
     bad = [m for m in ordered if (r := found.get((source, m))) is not None and r.proven_bad]
     if bad and os.environ.get(PINNED_ENV, "auto") == source:
         bad = []
@@ -401,7 +398,7 @@ def pick(
         need = "a success" if sampled else f"{MIN_TRIALS}+ trials"
         return eligible[index], (
             f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}; "
-            f"rotation {index + 1}/{len(eligible)} at tick {tick}"
+            f"rotation {index + 1}/{len(eligible)} at tick {tick}{age_note}"
         )
     untried = [m for m in eligible if m not in tried]
     # MAX_SHARE caps one model's pick share so concurrent workers spread.
@@ -423,7 +420,7 @@ def pick(
         return model, (
             f"{skipped}explore: {history} in {WINDOW}; "
             f"{explore:.0%} of picks try models with little history; "
-            f"rotation {index + 1}/{len(untried)} at tick {tick}"
+            f"rotation {index + 1}/{len(untried)} at tick {tick}{age_note}"
         )
     prior = fleet_prior(found)
     weights = shares(source, tried, prior)
@@ -449,7 +446,7 @@ def pick(
         f"succeeded in {WINDOW}; score {record.successes / record.trials:.2f}; "
         f"pick share {weights[chosen]:.4g}{'; hot' if hot(record, prior) else ''}; "
         f"cycle slots {slots[chosen]}/{weighted_positions}; "
-        f"rotation tick {tick}, cycle position {position}/{ROTATION_CYCLE}"
+        f"rotation tick {tick}, cycle position {position}/{ROTATION_CYCLE}{age_note}"
     )
 
 

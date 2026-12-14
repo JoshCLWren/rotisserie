@@ -73,6 +73,8 @@ on:
         required: false
       FACTORY_TURSO_TOKEN:
         required: false
+      FACTORY_TURSO_API_TOKEN:
+        required: false
       # Kept until every adopter re-runs the installer: a caller that still
       # passes it keeps the store required, so the job fails closed.
       NEON_API_KEY:
@@ -170,6 +172,9 @@ jobs:
     env:
       FACTORY_DISCOVERY_TARGET: ${{ inputs.target }}
       FACTORY_READER_APP_ID: ${{ secrets.FACTORY_READER_APP_ID }}
+      # Trusted-controller only: claims_paused reads Turso usage live from
+      # the Platform API at claim time. The usage module never prints it.
+      FACTORY_TURSO_API_TOKEN: ${{ secrets.FACTORY_TURSO_API_TOKEN }}
     outputs:
       rescue_delay: ${{ steps.chain.outputs.rescue_delay }}
     # Lease safety lives in the store: every claim is one guarded batch that
@@ -406,8 +411,10 @@ jobs:
           url: ${{ secrets.FACTORY_TURSO_URL }}
           token: ${{ secrets.FACTORY_TURSO_TOKEN }}
 
-      # New factory claims pause while the published store usage is critical.
-      # A missing report never pauses; an exhausted store refuses on its own.
+      # Display only: new claims read Turso usage live from the Platform
+      # API at claim time (factory_turso_core.claims_paused) and fail
+      # closed when it cannot be read; the published snapshot never
+      # decides. Its status is shown here with its age.
       - name: Read the published factory store usage
         if: steps.api_budget.outputs.allow == 'true'
         continue-on-error: true
@@ -427,11 +434,13 @@ jobs:
             rm -f "$stats"
           fi
           if [[ -s "$stats" ]] && jq -e '.db_usage | objects' "$stats" > "$usage"; then
-            echo "FACTORY_DB_USAGE_FILE=$usage" >> "$GITHUB_ENV"
-            jq -r '"Factory store usage: \(.status)"' "$usage"
+            generated="$(jq -r '.generated_at // empty' "$stats" 2>/dev/null || true)"
+            age="$(python3 .github/scripts/factory_snapshot_age.py "$generated")"
+            jq -r '"Factory store usage (published snapshot, display only): \(.status)"' "$usage"
+            echo "factory-stats.json age: ${age}s"
           else
             rm -f "$usage"
-            echo "No published factory store usage; claims are not paused by usage"
+            echo "No published factory store usage snapshot; claims still read usage live from the Platform API"
           fi
 
       - name: Initialize the factory store
@@ -627,9 +636,8 @@ jobs:
           set -Eeuo pipefail
           syncs=3
           [[ "$MAIN_STATE" != red ]] || syncs=0
-          if [[ -s "${FACTORY_STATS_FILE:-}" ]] && jq -e '.models | type == "array"' "$FACTORY_STATS_FILE" >/dev/null 2>&1; then
-            export FACTORY_TRACK_RECORD_FILE="$FACTORY_STATS_FILE"
-          fi
+          # Track-record decisions read the store directly in this job
+          # (store token present); the published snapshot is display-only here.
           python3 .github/scripts/factory_self_heal.py sweep --max-syncs "$syncs" --max-actions 10 \
             | tee "$RUNNER_TEMP/self-heal-sweep.json"
           used="$(jq -r '.syncs_used // 0' "$RUNNER_TEMP/self-heal-sweep.json" 2>/dev/null || echo 0)"
@@ -1093,9 +1101,8 @@ jobs:
           # 44031401652, 44032359658) left no store outcome. One dispatcher job
           # per 15 minutes backfills a bounded number of them with the same
           # classifier; every Entry run used to list the last 100 Entry runs.
-          if [[ -s "${FACTORY_STATS_FILE:-}" ]] && jq -e '.models | type == "array"' "$FACTORY_STATS_FILE" >/dev/null 2>&1; then
-            export FACTORY_TRACK_RECORD_FILE="$FACTORY_STATS_FILE"
-          fi
+          # Track-record decisions read the store directly in this job
+          # (store token present); the published snapshot is display-only here.
           python3 .github/scripts/factory_outcome_reconcile.py \
             --repo "$GITHUB_REPOSITORY" --hours 12 --limit 5 --min-interval 900
 

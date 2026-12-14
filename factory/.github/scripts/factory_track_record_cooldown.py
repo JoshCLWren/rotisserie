@@ -23,7 +23,8 @@ first strike and at most 15 minutes after.
 Readers clamp stored rows to these caps (``outcome_cap``), so rows written
 under the old 24-hour curve end promptly. Capacity signals (quota, credit
 pool, throttle, account limits) are not handled here and do not change.
-Without fresh stats (``FACTORY_TRACK_RECORD_FILE``) no model is proven.
+Without a consulted-store record (or an unconsulted snapshot fallback)
+no model is proven; an unreadable consulted store grants no relief.
 
 Each value reads ``FACTORY_<NAME>`` from the environment.
 """
@@ -134,7 +135,7 @@ def heat(source: str, model: str, outcome: str) -> Heat | None:
     if outcome in LONG_OUTCOMES or not source or not model:
         return None
     try:
-        from factory_model_track_record import fleet_prior, hot, records
+        from factory_model_track_record import TrackRecordUnavailable, fleet_prior, hot, records
 
         found = records(ALL_ACTIONS)
         record = found.get((source, model))
@@ -145,7 +146,9 @@ def heat(source: str, model: str, outcome: str) -> Heat | None:
                 return None
         elif not hot(record, fleet_prior(found)):
             return None
-    except ImportError:
+    except ImportError, TrackRecordUnavailable:
+        # No module, or the consulted store could not be read: fail
+        # closed for relief -- the model keeps its full cooldown curve.
         return None
     return Heat(record.successes, record.trials)
 

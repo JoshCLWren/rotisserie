@@ -128,10 +128,17 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield db, repo, tmp_path
 
 
-def _report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, report: dict) -> None:
-    path = tmp_path / "db-usage.json"
-    path.write_text(json.dumps(report), encoding="utf-8")
-    monkeypatch.setenv("FACTORY_DB_USAGE_FILE", str(path))
+def _live(monkeypatch: pytest.MonkeyPatch, report: dict) -> None:
+    """Inject the live Platform-API report ``claims_paused`` must read.
+
+    A Turso URL env marks the configured-Turso-store case; the injected
+    ``from_env`` replaces the network read (each call gets a fresh
+    callable, so the per-process usage cache never serves a stale fake).
+    """
+    usage = importlib.import_module("factory_turso_usage")
+    monkeypatch.setattr(usage, "from_env", lambda env: dict(report))
+    monkeypatch.setenv("FACTORY_TURSO_URL", "https://factory-acme.turso.io")
+    monkeypatch.setenv("FACTORY_TURSO_API_TOKEN", "test-token")
 
 
 def _rows(db, repo: str) -> int:
@@ -142,32 +149,74 @@ def _rows(db, repo: str) -> int:
 
 
 def test_critical_usage_pauses_factory_picks_but_not_an_explicit_target(env, monkeypatch) -> None:
-    db, repo, tmp_path = env
+    db, repo, _tmp_path = env
     first, second = support.uncapped_workers(2)
-    _report(monkeypatch, tmp_path, CRITICAL)
+    _live(monkeypatch, CRITICAL)
     with pytest.raises(ledger.ClaimsPaused, match="critical"):
         ledger.acquire_lease(repo, first, [7])
     assert _rows(db, repo) == 0
     assert ledger.acquire_lease(repo, first, [7], explicit=True)
-    _report(monkeypatch, tmp_path, {"status": "ok", "reasons": []})
+    _live(monkeypatch, {"status": "ok", "reasons": []})
     assert ledger.acquire_lease(repo, second, [8])
 
 
 def test_critical_usage_pauses_slot_acquisition(env, monkeypatch) -> None:
-    db, repo, tmp_path = env
+    db, repo, _tmp_path = env
     worker = support.workers_by_source()["nvidia"][0]
-    _report(monkeypatch, tmp_path, CRITICAL)
+    _live(monkeypatch, CRITICAL)
     with pytest.raises(ledger.ClaimsPaused):
         ledger.acquire_slot(repo, worker, 7, ["attempt-1"])
     assert _rows(db, repo) == 0
-    _report(monkeypatch, tmp_path, {"status": "warning", "reasons": ["rows read at 80%"]})
+    _live(monkeypatch, {"status": "warning", "reasons": ["rows read at 80%"]})
     assert ledger.acquire_slot(repo, worker, 7, ["attempt-1"])["status"] == "reserved"
 
 
-def test_an_unreadable_usage_report_never_pauses(env, monkeypatch) -> None:
-    _, repo, tmp_path = env
-    monkeypatch.setenv("FACTORY_DB_USAGE_FILE", str(tmp_path / "missing.json"))
+def test_an_unreadable_live_usage_report_pauses_new_claims_fail_closed(env, monkeypatch) -> None:
+    db, repo, _tmp_path = env
+    first = support.uncapped_workers(1)[0]
+    _live(monkeypatch, {"status": "error", "reasons": ["Turso usage could not be read"]})
+    with pytest.raises(ledger.ClaimsPaused, match="could not be read"):
+        ledger.acquire_lease(repo, first, [7])
+    assert _rows(db, repo) == 0
+    # An operator's explicit target is still never paused by usage.
+    assert ledger.acquire_lease(repo, first, [7], explicit=True)
+
+
+def test_a_turso_store_without_a_platform_token_pauses_fail_closed(env, monkeypatch) -> None:
+    db, repo, _tmp_path = env
+    first = support.uncapped_workers(1)[0]
+    monkeypatch.setenv("FACTORY_TURSO_URL", "https://factory-acme.turso.io")
+    monkeypatch.delenv("FACTORY_TURSO_API_TOKEN", raising=False)
+    with pytest.raises(ledger.ClaimsPaused, match="cannot be read"):
+        ledger.acquire_lease(repo, first, [7])
+    assert _rows(db, repo) == 0
+    assert ledger.acquire_lease(repo, first, [7], explicit=True)
+
+
+def test_a_sqlite_store_without_turso_never_pauses_on_usage(env, monkeypatch) -> None:
+    _, repo, _tmp_path = env
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    monkeypatch.delenv("FACTORY_TURSO_API_TOKEN", raising=False)
     assert ledger.acquire_lease(repo, support.uncapped_workers(1)[0], [7])
+
+
+def test_the_published_snapshot_never_overrides_live_usage(env, monkeypatch, tmp_path) -> None:
+    _db, repo, _tmp = env
+    first, second = support.uncapped_workers(2)
+    # A stale snapshot file left in the environment is display-only now:
+    # critical in the file must not pause when live usage is healthy...
+    stale = tmp_path / "db-usage.json"
+    stale.write_text(json.dumps(CRITICAL), encoding="utf-8")
+    monkeypatch.setenv("FACTORY_DB_USAGE_FILE", str(stale))
+    _live(monkeypatch, {"status": "ok", "reasons": []})
+    assert ledger.acquire_lease(repo, first, [7])
+    landed = _rows(env[0], repo)
+    # ...and a healthy file must not grant when live usage is critical.
+    stale.write_text(json.dumps({"status": "ok", "reasons": []}), encoding="utf-8")
+    _live(monkeypatch, CRITICAL)
+    with pytest.raises(ledger.ClaimsPaused, match="critical"):
+        ledger.acquire_lease(repo, second, [8])
+    assert _rows(env[0], repo) == landed
 
 
 class BlockedStore(libsql.FileStore):
