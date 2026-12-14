@@ -60,6 +60,7 @@ from rotisserie.factory_console.commands.prs import (
 from rotisserie.factory_console.commands.ready import cmd_ready
 from rotisserie.factory_console.commands.recap import cmd_recap
 from rotisserie.factory_console.commands.refill import cmd_refill
+from rotisserie.factory_console.commands.refresh import cmd_refresh
 from rotisserie.factory_console.commands.reopen import cmd_parks, cmd_reopen
 from rotisserie.factory_console.commands.report import cmd_report, cmd_stats
 from rotisserie.factory_console.commands.run import cmd_run
@@ -290,6 +291,7 @@ HANDLERS = {
     "conflicts": cmd_conflicts,
     "prs": cmd_prs,
     "refill": cmd_refill,
+    "refresh": cmd_refresh,
     "drain": cmd_drain,
     "sync": cmd_sync,
     "leases": cmd_leases,

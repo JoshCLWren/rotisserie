@@ -88,6 +88,11 @@ CLI_ONLY: dict[str, str] = {
         "coordinator loop view: composes the PR backlog, local claims and main "
         "verification into a dispatch plan; each read it shows has its own control"
     ),
+    "refresh": (
+        "local maintenance: trial-merges main into approved branches in a temporary "
+        "clone and --execute pushes to those branches with the operator's own git "
+        "credentials, which the hosted control room does not have or may not do"
+    ),
     "drain": (
         "batch arming over every open PR: it rewrites labels and attaches auto-merge "
         "across the whole backlog from one decision, while the control room acts on "
