@@ -791,7 +791,7 @@ def test_worker_stages_trusted_controller_and_submits_exact_reviewed_head() -> N
     source = (SCRIPTS / "free-model-factory-worker.sh").read_text(encoding="utf-8")
     assert "stage_trusted_review_controller" in source
     assert 'cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"' in source
-    assert 'cp .github/scripts/factory_review_policy.py "$trusted_dir/factory_review_policy.py"' in source
+    assert 'cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"' in source
     assert 'python3 "$TRUSTED_REVIEW_CONTROLLER" review' in source
     assert '--reviewed-head "$EXPECTED_HEAD"' in source
     assert '--verdict "$verdict"' in source
@@ -2898,8 +2898,7 @@ def test_reconcile_provenance_fails_closed_without_mutation(
 ) -> None:
     """Mismatched authors, moved heads, and foreign commits never get attested.
 
-    An unattestable head is still released to review (missing attribution is
-    not a blocker); nothing is invented for it.
+    An unattestable head is released to review with nothing invented, and the gate fails closed on it as unattributable (issue #544) until trusted evidence attests its author.
     """
     module = load_review_controller()
     sent, transitions = reconcile_harness(
@@ -2913,7 +2912,7 @@ def test_reconcile_provenance_fails_closed_without_mutation(
         },
     )
     result = module.reconcile_provenance(3747, REVIEWED_HEAD)
-    assert result["status"] == "released-unattested"
+    assert result["status"] == "released-unattested" and "unattributable" in result["reason"]
     assert sent == []
     assert transitions == [(3747, "factory:unowned", "factory:review")]
 

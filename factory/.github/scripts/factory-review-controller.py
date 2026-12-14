@@ -826,7 +826,7 @@ def reconcile_provenance(
         return {"pr": pr_number, "status": "already-attested", "head": head}
     identity = attest_exact_head_author(pr_number=pr_number, head=head, pr=pr)
     if identity is None:
-        # Missing attribution is a diagnostic, not a blocker, and nothing is invented.
+        # Nothing is invented; the gate fails closed on unattributable heads until attested.
         replace_factory_labels(pr_number, "factory:unowned", "factory:review")
         return {
             "pr": pr_number,
@@ -835,8 +835,8 @@ def reconcile_provenance(
             "reason": (
                 "no trusted exact-head author identity (the pull-request author, "
                 "the head commit identity, or the Model trailer is untrusted); "
-                "released to review anyway: with no head author recorded, "
-                "no model is excluded for authorship"
+                "released to review unattributable: the gate will not count any approval "
+                "until the author is attested or redelivered with a 'Model:' trailer"
             ),
         }
     model, agent = identity
@@ -930,8 +930,8 @@ def review_eligibility(
         repo_fetch, pr=pr_number, head=head, base_branch=base, comments=comments, pull=pull
     )
     verdict = evaluate_review_eligibility(
-        comments, pr=pr_number, head=head, approvers=approvers, excluded=found.excluded
-    )
+        comments, pr=pr_number, head=head, approvers=approvers, excluded=found.excluded,
+        author_unresolved=found.source == "unattributable" and not found.allowed_by)
     return _review_exclusion.allowance.noted(verdict, found.allowed_by)
 
 
@@ -2308,8 +2308,8 @@ def handle_review(
         )
 
     # A semantic approval alone cannot make this head mergeable: the model that
-    # authored the current head must not approve it. That is the only model rule.
-    # Missing attribution does not block, and a wrong reviewer never strands
+    # authored the current head must not approve it, and a head whose author
+    # cannot be resolved at all fails closed. A wrong reviewer never strands
     # the PR: it returns to review so a different model is selected.
     review_gate = review_eligibility(
         pr_number,

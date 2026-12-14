@@ -9,6 +9,23 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Model trailer provenance is no longer fail-open (issue #544). Every factory
+  wrapper that commits worker changes now ends the commit with a contiguous
+  `Model: <runtime model id>` trailer block (`Model:` last), checkpoint
+  commits put `Model:` last in their trailer block, and the new
+  `check-model-trailer.py` validator fails a new commit whose trailer is
+  missing, ambiguous, or separated from the end of the message by a blank
+  line; it runs from the `commit-msg` hook and in CI on pull-request commits.
+  The shared reader in `factory_review_policy` still finds legacy
+  split-paragraph trailers in merged history. A head with no author evidence
+  at all resolves as *unattributable*: every recorded author is excluded and
+  the review gate counts no approval until the author is attested, instead
+  of excluding nobody. Candidate-health and delivery-funnel parsing now use
+  the same canonical trailer regex, and the console reads its fail-closed
+  source texts from the one exclusion resolver.
+
 ### Added
 
 - `baste --version` prints the source revision the console was built from, its

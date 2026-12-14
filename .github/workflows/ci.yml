@@ -87,3 +87,19 @@ jobs:
         run: |
           find .github/scripts scripts -type f -name '*.sh' -print0 | xargs -0 -r -n 1 bash -n
           find .github/scripts scripts -type f -name '*.sh' -print0 | xargs -0 -r shellcheck --severity=error
+
+  model-trailer:
+    name: Model trailer provenance
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Validate Model trailer on pull request commits
+        run: |
+          python3 factory/.github/scripts/check-model-trailer.py \
+            --range "${{ github.event.pull_request.base.sha }}..HEAD"

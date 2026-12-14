@@ -27,6 +27,7 @@ def _run(*, stage: str, mode: str, budget: int) -> subprocess.CompletedProcess[s
 set -Eeuo pipefail
 EXPECTED_HEAD=base
 WORKER=933
+RUNTIME_MODEL=provider/runtime-model
 OWNER=factory:933
 FACTORY_PUSH_BLOCKED_REASON=''
 GITHUB_REPOSITORY=acme/widgets

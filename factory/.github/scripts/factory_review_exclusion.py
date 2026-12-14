@@ -40,6 +40,10 @@ FAIL_CLOSED = {
     "unrecorded-worker": "A factory worker pushed the head without a model record",
     "unprovable-merge": "A merge under the head could not be proven to be a clean sync",
     "sync-chain-too-long": f"The head sits on more than {MAX_BASE_MERGE_CHAIN} syncs",
+    "unattributable": (
+        "The head's author cannot be resolved (no controller author record "
+        "and no 'Model:' trailer on the head commit)"
+    ),
 }
 
 
@@ -145,13 +149,22 @@ class Exclusion:
                 f"{allowance.grant_text(self.allowed_by)}; the head's author"
                 f" ({', '.join(self.lifted) or 'none recorded'}) may review this head."
             )
+        if self.source in FAIL_CLOSED:
+            if self.excluded:
+                return (
+                    f"{FAIL_CLOSED[self.source]}; every recorded author "
+                    f"({', '.join(self.excluded)}) is excluded."
+                )
+            return (
+                f"{FAIL_CLOSED[self.source]}; no model is recorded for any "
+                "head of this PR, so no reviewer can be proven independent "
+                "of its author."
+            )
         if not self.author_commit:
             return "The current head has no author record (a human or outside push); none excluded."
         if not self.excluded:
-            return "The current head's author is a human or no model is recorded; none excluded."
+            return "The current head's author is a human; no model is excluded."
         names = ", ".join(self.excluded)
-        if self.source in FAIL_CLOSED:
-            return f"{FAIL_CLOSED[self.source]}; every recorded author ({names}) is excluded."
         if self.via_sync:
             return (
                 f"The current head is a sync on {self.author_commit[:10]}, which {names} authored;"
@@ -199,8 +212,12 @@ def _resolve(
     A commit whose record names a model decides. A clean sync passes to its
     PR-side parent, even over a ``human`` record (the merge itself adds no code).
     A merge that cannot be proven either way, or more than ``MAX_BASE_MERGE_CHAIN``
-    syncs, excludes every recorded author (fail closed). Anything else (a human
-    or unrecorded push, a conflict-resolving merge) excludes no model.
+    syncs, excludes every recorded author (fail closed). A head resolved to a
+    human (a ``human`` marker or trailer) excludes no model. A head with no
+    evidence at all -- no marker, no contributor record, no ``Model:``
+    trailer -- is ``unattributable``: it excludes every recorded author and
+    callers must fail its review gate closed instead of treating the unknown
+    author as nobody.
     """
     rows = [str(body or "") for body in comments]
     earlier = tuple(policy.known_author_models(rows, pr=pr))
@@ -220,6 +237,8 @@ def _resolve(
         if status == UNKNOWN:
             return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "unprovable-merge")
         if status == NOT_SYNC:
+            if not decided:
+                return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "unattributable")
             return Exclusion(pr, head, decided, models, tuple(walked), earlier, source)
         walked.append(sha)
         sha = parent

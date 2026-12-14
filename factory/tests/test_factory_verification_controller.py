@@ -49,7 +49,18 @@ class GitHub:
         stamp = "2026-01-01T00:00:00Z"
         self.review = {"user": {"login": "github-actions[bot]"}, "created_at": stamp, "updated_at": stamp,
                        "body": policy.review_marker(pr=PR, head=pr_head, reviewer="31", producer="17", verdict="approve")}
-        self.pr_comments = [self.review]
+        # The prior head's author is resolved (marker + trailer on the topic
+        # commit) and reviewer 31's executed model is recorded as a
+        # different model, so the cross-model gate can pass (issue #544).
+        self.pr_comments = [
+            self.review,
+            {"user": {"login": "github-actions[bot]"}, "created_at": stamp, "updated_at": stamp,
+             "body": policy.agent_model_author_marker(
+                 pr=PR, head=pr_head, model="provider-author-model", agent="17")},
+            {"user": {"login": "github-actions[bot]"}, "created_at": stamp, "updated_at": stamp,
+             "body": policy.reviewer_model_marker(
+                 pr=PR, head=pr_head, reviewer_model="provider-alt-model", reviewer_agent="31")},
+        ]
         self.row = {"number": ISSUE, "state": "open", "body": body(),
                     "labels": [{"name": n} for n in ("factory", f"factory:{worker}", "factory:building")]}
         self.comments: list[dict] = []
@@ -131,7 +142,7 @@ def env(request, tmp_path: Path, monkeypatch):
         source.parent.mkdir(parents=True)
         source.write_text('path = "/v2/bugReports"\n')
         git("add", ".")
-        git("commit", "-qm", "Previously merged caller migration")
+        git("commit", "-qm", "Previously merged caller migration\n\nModel: provider-author-model")
         pr_head = git("rev-parse", "HEAD")
         git("checkout", "-q", "main")
         git("merge", "--squash", "topic")

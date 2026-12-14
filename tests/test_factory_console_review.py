@@ -80,9 +80,13 @@ def test_sync_head_blocked_by_the_old_gate_is_requeued_without_inventing_authors
                ["factory", "factory:unowned", "factory:blocked"])
     )  # fmt: skip
     report = review.inspect(github, 7)
-    assert report.status == "no-approval"
+    # The sync head itself carries no author evidence, so it is
+    # unattributable (issue #544) and the recorded earlier author is
+    # excluded fail-closed; requeue still invents no authorship.
+    assert report.status == "author-unattributable"
     assert report.author_models == ("opencode-go+hy4-flash-free",)
-    assert not report.head_attributed and report.head_authors == ()
+    assert not report.head_attributed
+    assert report.head_authors == ("opencode-go+hy4-flash-free",)
     assert report.blocked_by_review_gate and report.block_head == OLD
     assert [path for _m, path in github.requests] == [
         "pulls/7",
@@ -98,12 +102,16 @@ def test_sync_head_blocked_by_the_old_gate_is_requeued_without_inventing_authors
     assert all("comments" not in path for _m, path in writes)  # no markers written
 
 
-def test_unknown_author_any_reviewer_counts() -> None:
+def test_unknown_author_fails_closed() -> None:
+    """An approval on a head with no author evidence must not count (#544)."""
     github = FakeGitHub(
         routes(pull(["factory", "factory:unowned", "factory:review"]), [approval()])
     )
     report = review.inspect(github, 7)
-    assert report.eligible and report.author_models == ()
+    assert not report.eligible and report.status == "author-unattributable"
+    assert report.author_models == () and report.head_authors == ()
+    assert report.head_author_source == "unattributable"
+    assert "cannot be resolved" in report.reason
 
 
 def test_known_author_reviewing_itself_is_self_review() -> None:
@@ -139,6 +147,24 @@ def test_earlier_head_author_may_review_and_the_head_author_is_shown() -> None:
         "Excluded from reviewing this head: zai+glm-4.6",
         "Earlier-head authors, now eligible to review: opencode-go+hy4-flash-free",
     ]
+
+
+def test_legacy_split_trailer_head_is_attributed_by_the_shared_reader() -> None:
+    """A blank-line-split Model trailer still attributes the head (#544)."""
+    table = routes(pull(["factory", "factory:unowned", "factory:review"]), [approval()])
+    table[f"commits/{HEAD}"] = {
+        "sha": HEAD,
+        "parents": [{"sha": OLD}],
+        "commit": {
+            "message": "Fix\n\nModel: opencode-go/deepseek-v4.1-flash\n\nAuthoring session: s"
+        },
+    }
+    report = review.inspect(FakeGitHub(table), 7)
+    assert report.head_author_source == "trailer"
+    assert report.head_authors == ("opencode-go/deepseek-v4.1-flash",)
+    assert review.authorship_lines(report)[0] == (
+        "Head author: opencode-go/deepseek-v4.1-flash (its Model: trailer)"
+    )
 
 
 def test_requeue_refuses_other_blocks_held_prs_and_moved_heads() -> None:

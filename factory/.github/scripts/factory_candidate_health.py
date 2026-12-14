@@ -18,11 +18,11 @@ from factory_completion_controller import (
     RATE_LIMIT_COOLDOWN_SECONDS,
     parse_time,
 )
+from factory_review_policy import MODEL_TRAILER_RE
 from factory_work_policy import comment_is_trusted
 
 
 PROVIDER_RE = re.compile(r"(?m)^Source:\s*(?P<provider>\S+)\s*$")
-MODEL_RE = re.compile(r"(?m)^Model:\s*(?P<model>\S+)\s*$")
 RETIREMENT_MARKER = "<!-- factory-model-retired-410:v1 -->"
 OUTCOME_RE = re.compile(
     r"(?m)^Attempt outcome:\s*(?P<outcome>[a-z][a-z0-9_]+)\s*$"
@@ -162,17 +162,17 @@ def latest_attempt_evidence(
             continue
         body = str(comment.get("body") or "")
         provider_match = PROVIDER_RE.search(body)
-        model_match = MODEL_RE.search(body)
+        model_value = next(iter(MODEL_TRAILER_RE.findall(body)), None)
         if RETIREMENT_MARKER in body:
             updated_match = UPDATED_RE.search(body)
-            if provider_match is None or model_match is None or updated_match is None:
+            if provider_match is None or model_value is None or updated_match is None:
                 continue
             updated = parse_time(updated_match.group("updated"))
             if updated is None:
                 continue
             evidence = AttemptEvidence(
                 provider=provider_match.group("provider"),
-                model=model_match.group("model"),
+                model=model_value,
                 outcome="model_retired_410",
                 updated=updated,
             )
@@ -185,7 +185,7 @@ def latest_attempt_evidence(
         updated_match = UPDATED_RE.search(body)
         if (
             provider_match is None
-            or model_match is None
+            or model_value is None
             or outcome_match is None
             or updated_match is None
         ):
@@ -198,7 +198,7 @@ def latest_attempt_evidence(
             continue
         evidence = AttemptEvidence(
             provider=provider_match.group("provider"),
-            model=model_match.group("model"),
+            model=model_value,
             outcome=outcome,
             updated=updated,
         )

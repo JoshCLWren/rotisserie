@@ -35,7 +35,7 @@
   "factory/tests/test_factory_greptile_outcomes.py": 637,
   "factory/tests/test_factory_implementation_delivery.py": 1567,
   "factory/tests/test_factory_pre_session_release.py": 506,
-  "factory/tests/test_factory_review_gate.py": 3848,
+  "factory/tests/test_factory_review_gate.py": 3847,
   "factory/tests/test_factory_work_controller.py": 2298,
   "factory/tests/test_factory_work_controller_runtime.py": 1361,
   "factory/tests/test_factory_work_policy.py": 1303,

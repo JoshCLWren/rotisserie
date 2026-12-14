@@ -340,7 +340,7 @@ stage_trusted_review_controller() {
     trusted_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/factory-review-controller.XXXXXX")"
     cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"
     cp .github/scripts/factory_adopter.py "$trusted_dir/factory_adopter.py"
-    cp .github/scripts/factory_review_policy.py "$trusted_dir/factory_review_policy.py"
+    cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"
   cp .github/scripts/factory_issue_acceptance.py .github/scripts/factory_acceptance_criteria.py .github/scripts/factory_acceptance_escalation.py .github/scripts/factory_crash.py "$trusted_dir/"
   cp .github/scripts/factory_implementation_delivery.py "$trusted_dir/factory_implementation_delivery.py"
     cp .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_blockers.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_review_lease.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_gh_budget.py .github/scripts/factory_outside_approval.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py scripts/_rotisserie_native.abi3.so "$trusted_dir/"
@@ -919,7 +919,7 @@ _persist_issue_pr_untraced() {
       --run-id "$GITHUB_RUN_ID" --check-write --mode issue --number "$number" \
       --worker "$WORKER" --work-branch "$branch" || return 1
   fi
-  git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" >&2
+  git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2
   # The agent may be running on a local worktree branch whose name differs from
   # the target branch. Push the exact commit we just created, then verify that
   # GitHub's branch ref is actually at that commit before reporting success.
@@ -1016,7 +1016,7 @@ _persist_pr_changes_untraced() {
       --run-id "$GITHUB_RUN_ID" --check-write --mode pr --number "$pr" \
       --worker "$WORKER" --work-branch "$branch" || return 1
   fi
-  git commit --allow-empty -m "factory: advance PR #${pr} with $(factory_advance_display)"
+  git commit --allow-empty -m "factory: advance PR #${pr} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}"
   local pushed_head remote_head push_credential
   pushed_head="$(git rev-parse HEAD)"
   if [[ -n "$FACTORY_PUSH_REPOSITORY" ]]; then

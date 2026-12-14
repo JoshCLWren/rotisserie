@@ -696,9 +696,16 @@ excluded every model that authored any head.
 - Models are compared by canonical identity: provider, route and pricing-tier
   spellings of the same weights (`opencode-go/hy4-flash-free`, `zen/hy4-flash`)
   are one model; `glm-4.6` and `glm-4.5` are different models.
-- No recorded head author (a human, an external tool such as ChatGPT or Claude
-  Code, an unattributed head): any model may review. Missing metadata is
-  reported, never a blocker.
+- A head resolved to a human author (a `human` controller record or trailer,
+  attested from trusted GitHub identities): any model may review. A head with
+  no author evidence at all is *unattributable* and fails closed: every
+  recorded author is excluded and no approval counts until the author is
+  attested, because independence from an unknown author cannot be proven.
+  The shared reader still finds a `Model:` line in legacy split-paragraph
+  shapes in merged history; new commits must carry one contiguous final
+  trailer block (`Model:` last), enforced by
+  `factory/.github/scripts/check-model-trailer.py` in the `commit-msg`
+  hook and in CI on pull-request commits.
 - A known self-review, or an approval whose model was not recorded while the
   head has an author, sends the PR back to `factory:review` for a different
   model. The dispatcher also refuses to start a review on the head author: it

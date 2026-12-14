@@ -30,7 +30,7 @@ def test_persist_issue_pr_stdout_is_reserved_for_pr_number() -> None:
     assert '_persist_issue_pr_untraced "$@"' in _function_body('persist_issue_pr')
     body = _function_body('_persist_issue_pr_untraced')
 
-    assert 'git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" >&2' in body
+    assert 'git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2' in body
     assert '--set-upstream origin "HEAD:$branch" >&2' in body
     assert re.search(r'(?m)^  echo "\$pr"$', body)
 

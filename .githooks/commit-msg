@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# commit-msg — fail closed when a commit carries no usable Model: trailer.
+#
+# Runs the factory validator (the same one CI runs on a pull request's
+# commits) against the message git is about to record. Merge commits are
+# exempt here because git gives this hook no source argument; the review
+# resolver follows a clean sync to the commit it carries and fails closed
+# on any other unattributable merge head. Install with:
+#   git config core.hooksPath .githooks
+
+set -euo pipefail
+
+MSG_FILE="${1:-}"
+[[ -n "$MSG_FILE" && -f "$MSG_FILE" ]] || exit 0
+
+if head -n 1 "$MSG_FILE" | grep -Eq '^Merge '; then
+  exit 0
+fi
+
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(dirname "$HOOK_DIR")"
+if [[ ! -f "$ROOT/factory/.github/scripts/check-model-trailer.py" ]]; then
+  ROOT="$(git rev-parse --show-toplevel)"
+fi
+exec python3 "$ROOT/factory/.github/scripts/check-model-trailer.py" --message-file "$MSG_FILE"

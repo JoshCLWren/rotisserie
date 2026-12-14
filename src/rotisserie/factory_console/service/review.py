@@ -33,11 +33,8 @@ REVIEW_GATE_BLOCK_NOTES = (
     "same model family as the head's author",
 )
 HEADER = "### Factory semantic review"
-FAIL_CLOSED = {
-    "unrecorded-worker": "a factory worker pushed it without a model record",
-    "unprovable-merge": "a merge under it could not be proven to be a clean sync",
-    "sync-chain-too-long": "it sits on more than five syncs",
-}
+# Fail-closed source texts live in factory_review_exclusion.FAIL_CLOSED, the
+# one resolver this service already consults; do not copy them here.
 
 
 @dataclass(frozen=True)
@@ -50,10 +47,11 @@ class ReviewReport:
     head_attributed: bool  # the current head has its own author record
     head_authors: tuple[str, ...]  # excluded from reviewing the current head
     head_author_commit: str  # commit whose record decided ("" when none)
-    head_author_source: str  # marker | trailer | unrecorded-worker | ""
+    head_author_source: str  # marker | trailer | a FAIL_CLOSED key | ""
     approvers: tuple[str, ...]  # trusted approval markers on the current head
     reviewer_models: tuple[str, ...]  # executed models recorded for those approvals
-    status: str  # eligible | self-review | reviewer-model-unrecorded | no-approval
+    # eligible | self-review | reviewer-model-unrecorded | author-unattributable | no-approval
+    status: str
     eligible: bool
     reason: str
     blocked_by_review_gate: bool
@@ -181,7 +179,12 @@ def inspect(
     )
     verdict = _exclusion().allowance.noted(
         policy.evaluate_review_eligibility(
-            model_bodies, pr=number, head=head, approvers=approvers, excluded=exclusion.excluded
+            model_bodies,
+            pr=number,
+            head=head,
+            approvers=approvers,
+            excluded=exclusion.excluded,
+            author_unresolved=(exclusion.source == "unattributable" and not exclusion.allowed_by),
         ),
         exclusion.allowed_by,
     )
@@ -225,12 +228,13 @@ def authorship_lines(report: ReviewReport) -> list[str]:
     """Who authored the current head, which models that excludes, and who may review."""
     names = ", ".join(report.head_authors)
     commit = report.head_author_commit[:10]
-    if not report.head_author_commit:
+    fail_closed = _exclusion().FAIL_CLOSED
+    if report.head_author_source in fail_closed:
+        lines = [f"Head author: unknown ({fail_closed[report.head_author_source]})."]
+    elif not report.head_author_commit:
         lines = ["Head author: none recorded (a human or outside push); no model is excluded."]
     elif not report.head_authors:
-        lines = ["Head author: a human, or no model is recorded; no model is excluded."]
-    elif report.head_author_source in FAIL_CLOSED:
-        lines = [f"Head author: unknown ({FAIL_CLOSED[report.head_author_source]})."]
+        lines = ["Head author: a human; no model is excluded."]
     elif report.head_author_commit != report.head:
         lines = [f"Head author: {names} (a sync carries {commit}, which {names} authored)"]
     else:
