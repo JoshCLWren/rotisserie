@@ -49,6 +49,19 @@ such change must be called out here and in its release notes.
   PR-WIP, review-backlog and entry limits next to their defaults, so a limit set
   far above the backlog is visible instead of silently disabling backpressure.
 
+### Changed
+
+- CI-repair concurrency is now work-conserving: the effective repair limit is
+  derived each dispatch pass from red-queue depth and idle PR-WIP capacity
+  instead of a static cap of two, so a standing red queue no longer starves
+  while review capacity idles. Derivation order is explicit -- main-breakage
+  repairs first, then review, findings and implementation guarantees from
+  their existing caps, then normal repairs from the remainder -- so elastic
+  repair capacity cannot starve other delivery work. `FACTORY_WIP_REPAIR`
+  (default raised to 8) is now the operator ceiling on that derivation,
+  further bounded by the review WIP limit; loop-breaker holds, no-diff retry
+  limits, and per-model and per-source budgets are unchanged.
+
 ### Fixed
 
 - `baste` keeps working where GitHub GraphQL is refused but the REST API

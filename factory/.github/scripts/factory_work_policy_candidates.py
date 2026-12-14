@@ -253,7 +253,7 @@ def build_candidates(
     # fleet completes at 35-96%, so saturating them is a real reason to stop
     # opening work. A saturated repair lane is not: it must not hold back
     # implementation while red PRs wait for the few models that can repair them.
-    wip = budgets(issues, prs, wip_limits)
+    wip = budgets(issues, prs, wip_limits, pr_wip_limit=pr_wip_limit, external_wip=external_wip)
     intake_full = pr_wip_full or intake_saturated(wip)
     slices = intake_guard.open_slice_issues(prs) if intake_holds else set()
     limit = intake_guard.body_limit()
@@ -449,7 +449,7 @@ def explain_issue_report(
         if linked_issue_from_pr(pr) == number and pr_suppresses_issue_candidate(pr, issue_map)
     )
     review_backlog = intake_backlog_count(prs, review_backlog_limit)
-    wip = budgets(issues, prs, wip_limits)
+    wip = budgets(issues, prs, wip_limits, pr_wip_limit=pr_wip_limit)
     in_incident = number in incident_issues
     reserved = reserved_urgent_issue(issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit)
     gates: dict[str, Any] = {

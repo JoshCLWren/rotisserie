@@ -124,6 +124,18 @@ def test_every_reader_accepts_the_exact_workflow_payload_when_nothing_is_set(mon
     assert policy.env_positive_int('FACTORY_UNREGISTERED_EXAMPLE', 8) == 8
 
 
+def test_ci_repair_setting_is_a_ceiling_defaulting_to_the_review_cap(monkeypatch):
+    """FACTORY_WIP_REPAIR caps the derived limit; it no longer fixes it at two."""
+    monkeypatch.delenv('FACTORY_WIP_REPAIR', raising=False)
+    monkeypatch.delenv(settings.REPO_VARS_ENV, raising=False)
+    assert settings.resolve('FACTORY_WIP_REPAIR') == (8, 'default')
+    assert settings.resolve('FACTORY_WIP_REPAIR')[0] == settings.BY_NAME['FACTORY_WIP_REVIEW'].default
+    description = settings.BY_NAME['FACTORY_WIP_REPAIR'].description.lower()
+    assert 'ceiling' in description and 'derived' in description
+    monkeypatch.setenv('FACTORY_WIP_REPAIR', '2')
+    assert settings.resolve('FACTORY_WIP_REPAIR') == (2, 'environment')
+
+
 def test_workflow_payload_escapes_a_json_boost_value():
     """The boost is JSON; toJSON must escape it so FACTORY_REPO_VARS stays valid."""
     value = '[{"source":"opencode-free","model":"subq-savant-1.4-free"}]'
