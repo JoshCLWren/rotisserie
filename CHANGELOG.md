@@ -27,17 +27,18 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
-- Self-heal closes a pull request through one decision only. The
-  park-resolution sweep closes only when it can prove the park names the exact
-  current head, that head has the configured consecutive no-change runs (each
-  naming it), no review or comment of any kind exists since the park, and the
-  factory never closed this head before (a closure at the current head means a
-  person reopened the PR). Every missing or unreadable fact preserves the PR,
-  and a loop disposition that wants a closure now only parks. Worker runs that
-  name another head no longer count toward the breaker, so a moved head starts
-  its own count. ComicPile #6726 was closed as a failed attempt at 02:41 on
-  head `6496c92f8509`, reopened by its owner at 02:56 on that same
-  never-reviewed head, and closed again at 03:06 with the identical reason.
+- Self-heal no longer closes a pull request. A parked PR is only salvaged (one
+  targeted repair when the real diff is small) or left parked with an
+  operator note naming the head it judged; the `factory:parked` label and the
+  park record stay until a person acts or a new head releases them. The
+  closure gate, its review-engagement reader and the tests that asserted
+  closure are deleted, and duplicate PRs are parked with repair context and
+  `factory:duplicate` instead of closed. `baste reopen` un-parks and re-ages an
+  item; `baste close` is the deliberate way to close one. ComicPile #6726 was
+  closed as a failed attempt at 02:41 on head `6496c92f8509`, reopened by its
+  owner at 02:56 because that head had never been reviewed, and closed again
+  at 03:06 by the same heuristic. Some stale PRs now linger until a person
+  looks; that is the accepted trade.
 
 - Model trailer provenance is no longer fail-open (issue #544). Every factory
   wrapper that commits worker changes now ends the commit with a contiguous

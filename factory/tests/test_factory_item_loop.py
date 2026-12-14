@@ -130,9 +130,6 @@ class Hub:
     def comments(self, number: int) -> list[dict[str, Any]]:
         return []
 
-    def review_activity(self, number: int) -> list[dict[str, Any]]:
-        return self.comments(number)
-
 
 class Store:
     def __init__(self, parks: dict[str, dict[str, Any]] | None = None) -> None:

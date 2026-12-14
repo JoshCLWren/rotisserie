@@ -1,7 +1,8 @@
 """Failed attempts: the PRs the factory closed as failed, and what each issue did next.
 
-The self-heal sweep closes a parked PR as a failed attempt and requeues its
-issue (``factory_self_heal_park_retry``). This view reads GitHub only: one
+The self-heal sweep used to close a parked PR as a failed attempt and requeue
+its issue (``factory_self_heal_park_retry``). Closing is now a human decision,
+but the historical closures stay readable. This view reads GitHub only: one
 listing of recently updated closed PRs, one of open PRs, the comments of each
 closed factory PR in the window, and each linked issue that has no merge yet.
 """

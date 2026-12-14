@@ -1068,21 +1068,22 @@ item). The hosted control room runs both as live reads after sign-in.
 ### Duplicate PRs
 
 Two or more open PRs that deliver the same issue (the `factory:duplicate`
-rule) resolve themselves in the self-heal sweep
+rule) are handled in the self-heal sweep
 (`factory_self_heal_duplicates.py`). The sweep keeps the PR with green CI at
 its head. Among several green PRs, or none, it keeps the one with the fewest
 unresolved review threads, then the older one. For each other PR it posts a
 trusted comment that links the kept PR and lists the files that PR changed and
-the kept PR does not, leaves the same list on the kept PR, and closes the
-duplicate. The closed branch stays. The kept PR's next repair run reads that
-list as context (`factory_duplicate_context.py`, staged from trusted main) and
-ports what applies. Only PRs that claim the whole issue are closed: a
-`Part of #N.` slice or a `factory/work-checkpoints/` branch never is. The store
-event is written after the close, so a failed pass is finished by the next one
-without a second comment, and a PR the factory closed once and someone
-reopened is not closed again. While any PR of the group has a worker owner label
-(`factory:N`, `factory:local`) or an `agent:*` label, the whole group waits.
-One sweep resolves at most two groups.
+the kept PR does not, leaves the same list on the kept PR, labels the duplicate
+`factory:duplicate`, and records the judged head in the store. It does not
+close the duplicate: the branch stays and a person decides. The kept PR's next
+repair run reads the file list as context
+(`factory_duplicate_context.py`, staged from trusted main) and ports what
+applies. Only PRs that claim the whole issue are handled: a `Part of #N.` slice
+or a `factory/work-checkpoints/` branch never is. The store event is written
+after the comments, so a failed pass is finished by the next one without a
+second comment, and a PR handled once is not handled again. While any PR of the
+group has a worker owner label (`factory:N`, `factory:local`) or an `agent:*`
+label, the whole group waits. One sweep handles at most two groups.
 
 ### Issue intake holds
 
@@ -1123,8 +1124,9 @@ The dispatcher's pool pass sends no implement run to an issue in two cases
     sibling blocker to the dependency store (`factory_deps`).
   - The parent gets the `tracking` label and one comment with the checklist
     and a split-done marker. A parent is never split twice and a child is never
-    split. The sweep closes the parent once every child is closed as completed.
-    To undo a split, close the children (as not planned): the parent stays open.
+    split. The sweep leaves the parent open once every child is closed as
+    completed, with a comment for a person. To undo a split, close the children
+    (as not planned): the parent stays open.
 
 A targeted run, `factory:override` and `factory:claimed` are never held.
 
@@ -1157,35 +1159,20 @@ targeted or forced run on a parked PR ends the park, even if it pushes nothing:
 the dispatcher records a `loop-released` store event and removes the label.
 Only runs after the release count toward a new park.
 
-A park is a failed attempt. A later sweep resolves the park and may close the
-PR:
+A park is never a closure. A later sweep re-reads the evidence and either
+releases the park for one targeted repair (a small real diff) or leaves it
+parked and prints an operator note:
 
-- The closing comment gives the park's findings and the last review. The
-  branch stays.
-- The linked issue gets a comment with a link to the closed PR and goes back
-  to the queue (an oversized or umbrella issue then waits for a split, see
-  "Issue intake holds").
-- The second closed attempt on one issue also labels the issue `umbrella`, so
-  the split sweep breaks it into smaller issues. An issue that cannot be split
-  (a split child, an epic or PRD, an acceptance parent) is requeued without
-  the label.
-- One sweep closes at most three parks. The rest close on the next sweep.
-
-Closing is one decision in one place and it needs every fact proven:
-
-- the park names the exact current head;
-- that head has the configured number of consecutive counted runs that changed
-  nothing, and each of those runs names that head;
-- no review activity of any kind exists at or after the park: a formal review
-  in any state, a review comment, or an issue comment, apart from the park's
-  own bookkeeping;
-- no closure is already recorded at this head, which would mean a person
-  reopened the PR.
-
-Anything missing or unreadable preserves the PR: no park, an unparseable
-record, an incomplete page, an unreadable store. Absence of evidence is never
-permission. Parking itself never closes a PR: only this resolution sweep does,
-and a loop disposition that wants a closure just parks.
+- The note names the head it judged and what the sweep observed, and says what
+  a person might do: close the PR, push a fix, or re-age the park with
+  `baste reopen pr:N --yes`.
+- `baste reopen` releases the park, re-ages the attempt window and puts the PR
+  back in the queue. `baste close pr:N --reason TEXT` closes work that should
+  not be done.
+- The factory never closes a pull request by itself. ComicPile #6726 was closed
+  as a failed attempt at 02:41, reopened by its owner at 02:56 with the same
+  never-reviewed head, and closed again at 03:06 by the same heuristic. A
+  heuristic is not trusted with an operator's work.
 
 An owner override, a claim, an outside agent, incident work or a live lease
 exempts the PR, as for the park itself.
@@ -1193,6 +1180,9 @@ exempts the PR, as for the park itself.
 Every terminal worker run records the head it observed, so a run that names a
 head other than the one the PR currently has is not evidence about this head.
 A run with no head at all counts only while no park holds a different head.
+
+`FACTORY_LOOP_RUNS` and `FACTORY_LOOP_WINDOW_SECONDS` still control when a PR
+is parked; nothing else consumes them.
 
 A run that delivered work (pushed repairs or opened its PR) counts as progress
 even when its agent then hit the deadline. Runs that failed for a provider or

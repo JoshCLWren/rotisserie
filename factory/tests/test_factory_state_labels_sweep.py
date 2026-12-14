@@ -43,9 +43,6 @@ class Comments(Hub):
     def comments(self, number: int) -> list[dict[str, Any]]:
         return self.records.get(number, [])
 
-    def review_activity(self, number: int) -> list[dict[str, Any]]:
-        return self.comments(number)
-
 
 class NoStore(Store):
     def enabled(self) -> bool:

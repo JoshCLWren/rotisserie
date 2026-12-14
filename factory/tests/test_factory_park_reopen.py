@@ -1,10 +1,11 @@
-"""A reopen or a push ends the evidence a self-heal park would close a PR on.
+"""A reopen or a push ends the evidence a self-heal park holds.
 
 comic-pile #6726 is the incident: the sweep closed it as a failed attempt at
 02:41:41 on head ``6496c92f8509``. Its owner reopened that same, never-reviewed
 head at 02:56:54 and said so. The sweep closed it again at 03:06:39 with the
 identical reason, because the closure was keyed to the moment of the decision
-rather than the head it judged.
+rather than the head it judged. The factory no longer closes a PR at all; these
+tests keep the park evidence bound to its head.
 """
 
 from __future__ import annotations
@@ -66,9 +67,6 @@ class Hub:
 
     def comments(self, number: int) -> list[dict[str, Any]]:
         return []
-
-    def review_activity(self, number: int) -> list[dict[str, Any]]:
-        return self.comments(number)
 
 
 def failed_reviews(repo: str, count: int, *, head: str | None = HEAD) -> None:
@@ -136,8 +134,8 @@ def requeues(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_disposition_parks_and_never_closes_directly(env, monkeypatch) -> None:
     """PR #6726's shape: a requeue disposition must not be a closure decision.
 
-    ``park_loops`` records the park; only ``resolve_long_parks`` may close, and
-    it proves the exact head, the runs, the review history and the reopen again.
+    ``park_loops`` records the park and never closes; the resolution sweep also
+    never closes now, it only salvages or notes.
     """
     _, repo = env
     requeues(monkeypatch)

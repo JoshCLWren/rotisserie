@@ -13,12 +13,12 @@ Run by the trusted dispatcher once per tick (``sweep``):
   finding thread once a later commit changed the lines it cites;
 * parks a PR that loops (``factory_item_loop``): no more workers go to it at
   its current head, in any stage;
-* closes a parked PR as a failed attempt and requeues its issue, and splits an
-  issue on its second failed attempt (``factory_self_heal_park_retry``);
+* resolves a parked PR (``factory_self_heal_park_retry``): one targeted repair
+  for a small real diff, otherwise an operator note. It never closes the PR;
 * splits an issue held for its size into child issues (``factory_self_heal_split``);
 * allows self-review on a head that waited 6 hours with no eligible reviewer
   (``factory_self_heal_self_review``);
-* keeps one open PR per issue and closes the duplicates
+* parks duplicate PRs for one issue with repair context; a person closes them
   (``factory_self_heal_duplicates``).
 
 Every action leaves a trusted comment (see ``factory_self_heal_rules``), which
@@ -51,8 +51,6 @@ class GitHub(Protocol):
     def api(self, path: str, *args: str, payload: object | None = None) -> Any: ...
 
     def comments(self, number: int) -> list[dict[str, Any]]: ...
-
-    def review_activity(self, number: int) -> list[dict[str, Any]]: ...
 
     def graphql(self, query: str, **variables: object) -> dict[str, Any]: ...
 
@@ -106,20 +104,6 @@ class GhCli:
 
     def comments(self, number: int) -> list[dict[str, Any]]:
         return self._paged(f"issues/{number}/comments?per_page=100")
-
-    def review_activity(self, number: int) -> list[dict[str, Any]]:
-        """Issue comments, reviews, review comments and timeline events in one read.
-
-        A closure yields to any review activity or reopen, so the reader must
-        see all of them. Any endpoint that cannot be read raises instead of
-        returning a shorter list: an unproven history is not "no review".
-        """
-        return [
-            *self._paged(f"issues/{number}/comments?per_page=100"),
-            *self._paged(f"pulls/{number}/reviews?per_page=100"),
-            *self._paged(f"pulls/{number}/comments?per_page=100"),
-            *self._paged(f"issues/{number}/events?per_page=100"),
-        ]
 
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
         args = ["api", "graphql", "-f", f"query={query}"]
@@ -273,7 +257,7 @@ def sweep(
         "threads": [],
         "conflicts": [],
         "loops": [],
-        "park_closures": [],
+        "park_notes": [],
         "splits": [],
         "self_reviews": [],
         "duplicates": [],
@@ -285,7 +269,7 @@ def sweep(
     }
     for name, step in (
         ("loops", park_loops),
-        ("park_closures", resolve_long_parks),
+        ("park_notes", resolve_long_parks),
         ("splits", advance_splits),
         ("self_reviews", allow_long_waits),
         ("duplicates", resolve_duplicates),
@@ -301,7 +285,6 @@ def sweep(
             out[name] = step(github, store, pulls, budget)
         except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
             out[name] = [{"error": f"{type(exc).__name__}: {exc}"}]
-        pulls = still_open(pulls, out[name])
     try:
         out["conflicts"] = actions.sync_conflicts(github, store, pulls, budget, sync=sync)
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
@@ -310,17 +293,6 @@ def sweep(
     # the one per-tick bound shared with the queued branch-sync pass.
     out["syncs_used"] = max_syncs - budget.syncs
     return out
-
-
-CLOSING_KINDS = frozenset({rules.PARK_CLOSED, rules.DUPLICATE_CLOSED})
-
-
-def still_open(
-    pulls: list[dict[str, Any]], rows: Sequence[Mapping[str, Any]]
-) -> list[dict[str, Any]]:
-    """Drop the PRs a step closed, so later steps never act on them."""
-    closed = {row.get("pr") for row in rows if row.get("kind") in CLOSING_KINDS}
-    return [pull for pull in pulls if pull.get("number") not in closed] if closed else pulls
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -351,7 +323,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     for name in (
         "loops",
-        "park_closures",
+        "park_notes",
         "splits",
         "self_reviews",
         "duplicates",

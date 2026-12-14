@@ -3,12 +3,13 @@
 
 The sweep gathers the linked issue state, the real diff size, prior repairs and
 whether the issue can be split, then asks Jev for one bounded action. A repair
-runs immediately. Any action that wants a closure only parks the item: the next
-sweep's ``resolve_long_parks`` is the single place that closes, after proving
-every fact again. This pass never closes a PR.
+runs immediately. Any other action only keeps the park: the next sweep's
+``resolve_long_parks`` re-reads the evidence and either releases it for a
+targeted repair or prints an operator note. This pass never closes a PR, and
+neither does that one.
 
-A park is the hold that precedes any closure: this pass records it and the next
-sweep decides. It is a ``loop-parked`` store event naming the head and stage,
+A park is a hold, not a closure: this pass records it and a later sweep may
+resolve it. It is a ``loop-parked`` store event naming the head and stage,
 then one trusted comment. The dispatcher sends no worker while that head is
 unchanged, whatever the stage; an owner's targeted run, ``factory:override`` or
 claim still reaches it, and a new head releases the hold. An active incident's
@@ -85,7 +86,7 @@ def park_loops(
     # A park is evidence for the exact head it judged. Once the head moved, a
     # run that names no head may have run on either side of the push, so it is
     # not evidence about the new head: four failures at the old head must not
-    # close a head that never ran (#6726).
+    # hold a head that never ran (#6726).
     for target, park in parks.items():
         row = by_target.get(target)
         head = _head(row) if row is not None else ""
@@ -181,9 +182,8 @@ def park_loops(
                     )
                 )
                 continue
-            # A disposition that wants a closure only parks here: the next
-            # sweep's ``resolve_long_parks`` is the single place that closes,
-            # and it closes only after proving every fact again.
+            # A disposition that is not a repair keeps the park. This pass
+            # writes no closure: a person decides whether the PR is closed.
             text = park_text(item, str(pull.get("title") or ""))
             if budget.dry_run or not budget.take():
                 done.append({"pr": item.number, "status": "would-park", "text": text})

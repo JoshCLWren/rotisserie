@@ -80,9 +80,6 @@ class Hub:
     def comments(self, number: int) -> list[dict[str, Any]]:
         return list(self.records)
 
-    def review_activity(self, number: int) -> list[dict[str, Any]]:
-        return self.comments(number)
-
 
 def pull(head: str = HEAD, *labels: str) -> dict[str, Any]:
     names = ["factory", "factory:unowned", "factory:review", *labels]

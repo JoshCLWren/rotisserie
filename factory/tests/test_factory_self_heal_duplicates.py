@@ -1,4 +1,4 @@
-"""Duplicate PRs for one issue resolve themselves: keep one, close the rest with context."""
+"""Duplicate PRs are parked with context; the factory never closes them."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ import factory_self_heal_duplicates as dups
 import factory_self_heal_rules as rules
 import factory_state_labels as state
 import pytest
+from tests.test_factory_item_loop import heal_budget
 
 from tests import turso_support as support
-from tests.test_factory_item_loop import heal_budget
 
 ISSUE = 5695
 OLD, NEW = 5768, 5775
@@ -47,7 +47,6 @@ class Hub:
         self.green = green
         self.threads = threads or {}
         self.writes: list[tuple[str, Any]] = []
-        self.fail_close = False
         self.posted: dict[int, list[dict[str, Any]]] = {}
         self.files = {OLD: [f"app/f{i}.py" for i in range(17)],
                       NEW: [f"app/f{i}.py" for i in range(10)]}
@@ -60,9 +59,6 @@ class Hub:
             return {"check_runs": [{"status": "completed", "conclusion": conclusion}]}
         if path.endswith("/files?per_page=100"):
             return [{"filename": name} for name in self.files.get(int(path.split("/")[1]), [])]
-        if path.startswith("pulls/") and self.fail_close:
-            self.fail_close = False
-            raise RuntimeError("HTTP 502")
         self.writes.append((path, payload))
         if path.endswith("/comments") and isinstance(payload, dict):
             row = {"body": payload["body"], "user": {"login": policy.TRUSTED_COMMENT_LOGIN}}
@@ -72,23 +68,24 @@ class Hub:
     def comments(self, number: int) -> list[dict[str, Any]]:
         return list(self.posted.get(number, []))
 
-    def review_activity(self, number: int) -> list[dict[str, Any]]:
-        return self.comments(number)
-
     def graphql(self, query: str, **variables: object) -> dict[str, Any]:
         open_count = self.threads.get(int(variables["pr"]), 0)  # type: ignore[arg-type]
         nodes = [{"isResolved": False, "comments": {"nodes": [{"author": {"login": "r"}}]}}]
-        return {"data": {"repository": {"pullRequest": {"reviewThreads": {
-            "nodes": nodes * open_count}}}}}
+        threads = {"nodes": nodes * open_count}
+        return {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}
 
 
 def sweep(repo: str, hub: Hub, *rows: dict[str, Any]) -> list[dict[str, Any]]:
     return dups.resolve_duplicates(hub, heal.LedgerStore(repo), list(rows), heal_budget())
 
 
-def closed(hub: Hub) -> list[int]:
-    return [int(path.split("/")[1]) for path, p in hub.writes
-            if path.startswith("pulls/") and p == {"state": "closed"}]
+def parked(found: list[dict[str, Any]]) -> list[int]:
+    return [row["pr"] for row in found if row.get("kind") == rules.DUPLICATE_PARKED]
+
+
+def pull_writes(hub: Hub) -> list[str]:
+    """Any write to a pull request; the duplicate pass must make none."""
+    return [path for path, _payload in hub.writes if path.startswith("pulls/")]
 
 
 def test_the_groups_name_every_open_pr_per_issue() -> None:
@@ -103,35 +100,38 @@ def test_the_most_recently_updated_pr_wins(env) -> None:
     _, repo = env
     hub = Hub(repo, green={OLD})
     found = sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
-    assert closed(hub) == [OLD]
+    assert parked(found) == [OLD]
     assert found[0]["kept"] == NEW and len(found[0]["files"]) == 7
+    assert pull_writes(hub) == []
 
 
 def test_an_actively_leased_pr_wins_over_a_newer_one(env) -> None:
-    """The worker already advancing the old PR keeps it; the fresh duplicate goes."""
+    """The worker already advancing the old PR keeps it; the fresh duplicate is parked."""
     _, repo = env
     hub = Hub(repo)
-    sweep(repo, hub, pull(OLD, "2026-11-20", "factory:7"), pull(NEW, "2026-11-21"))
-    assert closed(hub) == [NEW]
+    found = sweep(repo, hub, pull(OLD, "2026-11-20", "factory:7"), pull(NEW, "2026-11-21"))
+    assert parked(found) == [NEW]
+    assert pull_writes(hub) == []
 
 
 def test_on_a_tie_the_higher_pr_number_wins(env) -> None:
     _, repo = env
     tie = Hub(repo)
-    sweep(repo, tie, pull(OLD, "2026-11-21"), pull(NEW, "2026-11-21"))
-    assert closed(tie) == [OLD]
+    found = sweep(repo, tie, pull(OLD, "2026-11-21"), pull(NEW, "2026-11-21"))
+    assert parked(found) == [OLD]
+    assert pull_writes(tie) == []
 
 
-def test_the_closing_comment_and_the_kept_pr_name_the_extra_files(env) -> None:
+def test_the_comment_and_the_kept_pr_name_the_extra_files(env) -> None:
     _, repo = env
     hub = Hub(repo, green={NEW})
     sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
     bodies = {path: str(p["body"]) for path, p in hub.writes if path.endswith("/comments")}
-    closing = bodies[f"issues/{OLD}/comments"]
-    assert rules.parse_marker(closing)["kind"] == rules.DUPLICATE_CLOSED  # type: ignore[index]
-    assert f"#{NEW} is the live attempt for issue #{ISSUE}" in closing
-    assert "superseded duplicate" in closing and "`app/f16.py`" in closing
-    assert "`app/f3.py`" not in closing
+    parked_comment = bodies[f"issues/{OLD}/comments"]
+    assert rules.parse_marker(parked_comment)["kind"] == rules.DUPLICATE_PARKED  # type: ignore[index]
+    assert f"#{NEW} is the live attempt for issue #{ISSUE}" in parked_comment
+    assert "superseded duplicate" in parked_comment and "`app/f16.py`" in parked_comment
+    assert "not closed" in parked_comment and "`app/f3.py`" not in parked_comment
     issue_note = bodies[f"issues/{ISSUE}/comments"]
     assert duplicate_context.issue_marker(ISSUE, NEW, OLD) in issue_note
     assert "superseded duplicate" in issue_note
@@ -139,34 +139,36 @@ def test_the_closing_comment_and_the_kept_pr_name_the_extra_files(env) -> None:
     line = duplicate_context.context(
         [{"body": kept, "user": {"login": policy.TRUSTED_COMMENT_LOGIN}}], NEW
     )
-    assert line.startswith("Context: #5768 was closed as a superseded duplicate")
+    assert line.startswith("Context: #5768 was parked as a superseded duplicate")
     assert duplicate_context.context([{"body": kept, "user": {"login": "someone"}}], NEW) == ""
     assert not any("git/refs" in path for path, _ in hub.writes)
+    assert pull_writes(hub) == []
     writes = [path for path, _ in hub.writes]
-    assert writes.index(f"issues/{OLD}/comments") < writes.index(f"pulls/{OLD}")
+    assert writes.index(f"issues/{OLD}/comments") < writes.index(f"issues/{OLD}/labels")
 
 
-def test_a_reopened_duplicate_is_not_closed_again(env) -> None:
+def test_a_handled_duplicate_is_not_parked_again(env) -> None:
     _, repo = env
     sweep(repo, Hub(repo, green={NEW}), pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
     again = Hub(repo, green={NEW})
     found = sweep(repo, again, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
-    assert closed(again) == [] and found == []
+    assert parked(found) == [] and pull_writes(again) == []
 
 
-def test_a_leased_pr_keeps_the_group_and_only_the_unheld_duplicate_closes(env) -> None:
+def test_a_leased_pr_keeps_the_group_and_only_the_unheld_duplicate_is_parked(env) -> None:
     _, repo = env
     hub = Hub(repo)
-    sweep(repo, hub, pull(OLD, "2026-11-20", "factory:7"), pull(NEW, "2026-11-21"))
-    assert closed(hub) == [NEW]
+    found = sweep(repo, hub, pull(OLD, "2026-11-20", "factory:7"), pull(NEW, "2026-11-21"))
+    assert parked(found) == [NEW]
+    assert pull_writes(hub) == []
 
 
 @pytest.mark.parametrize("label", ["agent:codex", "factory:7", "factory:local"])
-def test_a_held_pr_is_never_closed(env, label: str) -> None:
+def test_a_held_pr_is_never_parked(env, label: str) -> None:
     _, repo = env
     hub = Hub(repo)
     found = sweep(repo, hub, pull(OLD, "2026-11-20", label), pull(NEW, "2026-11-21"))
-    assert OLD not in closed(hub)
+    assert OLD not in parked(found)
     if label.startswith("agent:"):
         assert found[0]["status"] == "waiting for release"
 
@@ -179,18 +181,7 @@ def test_the_repair_mission_reads_the_duplicate_context() -> None:
     assert ".github/scripts/factory_duplicate_context.py " in staging
 
 
-def test_a_failed_close_is_finished_by_the_next_pass_without_a_second_comment(env) -> None:
-    _, repo = env
-    hub = Hub(repo, green={NEW})
-    hub.fail_close = True
-    with pytest.raises(RuntimeError):
-        sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
-    sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
-    assert closed(hub) == [OLD]
-    assert len(hub.posted[OLD]) == 1 and len(hub.posted[NEW]) == 1
-
-
-def test_a_part_of_slice_or_checkpoint_pr_is_never_closed(env) -> None:
+def test_a_part_of_slice_or_checkpoint_pr_is_never_parked(env) -> None:
     _, repo = env
     slice_pr = {**pull(NEW, "2026-11-21"), "body": f"Part of #{ISSUE}.", "title": "Slice"}
     checkpoint = {**pull(NEW, "2026-11-21"),
@@ -198,7 +189,7 @@ def test_a_part_of_slice_or_checkpoint_pr_is_never_closed(env) -> None:
     for other in (slice_pr, checkpoint):
         hub = Hub(repo, green={OLD})
         assert sweep(repo, hub, pull(OLD, "2026-11-20"), other) == []
-        assert closed(hub) == []
+        assert pull_writes(hub) == []
 
 
 def test_held_groups_never_starve_a_later_group(env) -> None:
@@ -213,4 +204,5 @@ def test_held_groups_never_starve_a_later_group(env) -> None:
     hub = Hub(repo)
     found = dups.resolve_duplicates(hub, heal.LedgerStore(repo), rows, heal_budget())
     assert [row.get("status") for row in found[:2]] == ["waiting for release"] * 2
-    assert closed(hub) == [1031]
+    assert parked(found) == [1031]
+    assert pull_writes(hub) == []

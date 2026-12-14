@@ -69,7 +69,6 @@ RUNTIME_DEPENDENCIES = (
     "factory_memory",
     "factory_model_attempt_events",
     "factory_model_trailer",
-    "factory_review_engagement",
     "factory_review_infra",
     "factory_model_reservation",
     "factory_model_failover",

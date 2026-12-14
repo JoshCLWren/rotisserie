@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The repair-run context a duplicate closure left on the kept PR.
+"""The repair-run context a duplicate park left on the kept PR.
 
-``factory_self_heal_duplicates`` closes a duplicate PR and leaves a trusted
-comment on the kept PR naming the files only the closed PR changed. The repair
-worker stages this module from trusted main and adds one line per closure to
-its mission. Only ``github-actions[bot]`` comments count.
+``factory_self_heal_duplicates`` parks a duplicate PR and leaves a trusted
+comment on the kept PR naming the files only the parked PR changed. The repair
+worker stages this module from trusted main and adds one line per park to its
+mission. Only ``github-actions[bot]`` comments count.
 """
 
 from __future__ import annotations
@@ -19,9 +19,14 @@ from typing import Any
 
 from factory_adopter import MARKER_PREFIX
 
-MARKER = "factory-duplicate-closed-v1"
+MARKER = "factory-duplicate-parked-v1"
+# Comments written while the sweep still closed duplicates stay readable.
+LEGACY_MARKER = "factory-duplicate-closed-v1"
 ISSUE_MARKER = "factory-duplicate-issue-v1"
-CONTEXT_RE = re.compile(rf"<!-- {MARKER_PREFIX}-{MARKER}:kept-(?P<kept>\d+):closed-(?P<closed>\d+) -->")
+CONTEXT_RE = re.compile(
+    rf"<!-- {MARKER_PREFIX}-(?:{MARKER}|{LEGACY_MARKER}):"
+    rf"kept-(?P<kept>\d+):closed-(?P<closed>\d+) -->"
+)
 HEADLINE = "**Factory duplicate:**"
 
 
@@ -30,7 +35,7 @@ def marker(kept: int, closed: int) -> str:
 
 
 def issue_marker(issue: int, kept: int, closed: int) -> str:
-    """The dedupe marker for the one closure comment left on the issue."""
+    """The dedupe marker for the one duplicate comment left on the issue."""
     return (
         f"<!-- {MARKER_PREFIX}-{ISSUE_MARKER}:issue-{issue}:kept-{kept}:"
         f"closed-{closed} -->"
@@ -38,7 +43,7 @@ def issue_marker(issue: int, kept: int, closed: int) -> str:
 
 
 def context(records: Sequence[Mapping[str, Any]], pr: int) -> str:
-    """One prompt line per duplicate closed in favor of ``pr``, from trusted comments."""
+    """One prompt line per duplicate handled in favor of ``pr``, from trusted comments."""
     import factory_review_policy as policy
 
     lines = []
@@ -63,7 +68,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         pages = json.loads(proc.stdout or "[]") if not proc.returncode else []
     except ValueError:
         pages = []
-    rows = [row for page in pages if isinstance(page, list) for row in page if isinstance(row, dict)]
+    rows = [
+        row for page in pages if isinstance(page, list) for row in page if isinstance(row, dict)
+    ]
     text = context(rows, args.pr)
     if text:
         sys.stdout.write(f" {text}")
