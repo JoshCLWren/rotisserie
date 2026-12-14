@@ -149,7 +149,15 @@ def _write_exe(path: Path, body: str) -> None:
 
 
 def _run_drain(
-    tmp_path: Path, workflow_rel: str, *, gate: str = "pass", prs: int = 2, merge_exit: int = 0
+    tmp_path: Path,
+    workflow_rel: str,
+    *,
+    gate: str = "pass",
+    prs: int = 2,
+    merge_exit: int = 0,
+    landed_len: int | None = None,
+    step_refuse_pr: int = 0,
+    head_mismatch_pr: int = 0,
 ) -> list[str]:
     work = tmp_path / "work"
     (work / ".github/scripts").mkdir(parents=True)
@@ -159,6 +167,11 @@ def _run_drain(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
+    # Fake GitHub main: starts at the gate's SHA and advances on each merge,
+    # so the fake CAS step can enforce the expected-main chain for real.
+    main_file = tmp_path / "main.sha"
+    main_file.write_text("0" * 40 + "\n", encoding="utf-8")
+    landed = prs if landed_len is None else landed_len
     rows = "".join(f"{100 + i}\\tsha{100 + i}\\tfactory,factory:ready\\n" for i in range(prs))
     _write_exe(
         bin_dir / "gh",
@@ -166,7 +179,8 @@ def _run_drain(
 case "$1 $2" in
   "api --paginate"|"pr list") printf '{rows}' ;;
   "api repos/acme/widgets/pulls/"*) pr="${{2##*/}}"; printf '{{"head":{{"sha":"sha%s"}},"title":"Fix Roll behavior","body":"Closes #123."}}\\n' "$pr" ;;
-  "pr merge") exit {merge_exit} ;;
+  "api repos/acme/widgets/commits/main") cat {main_file} ;;
+  "pr merge") echo "main-after-$3" > {main_file}; exit {merge_exit} ;;
   "pr view") echo MERGED ;;
   "workflow run") exit 0 ;;
 esac
@@ -175,14 +189,14 @@ esac
     _write_exe(
         bin_dir / "python3",
         f"""case "$2" in
-  authorized) pr="$4"; echo "{{\\"authorized\\":true,\\"head\\":\\"sha$pr\\"}}" ;;
+  authorized) pr="$4"; cnt={tmp_path}/auth-$pr.count; n=$(( $(cat "$cnt" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$cnt"; head="sha$pr"; if [[ "$pr" == "{head_mismatch_pr}" && "$n" -ge 2 ]]; then head="stale-$pr"; fi; echo "{{\\"authorized\\":true,\\"head\\":\\"$head\\"}}" ;;
   gates) echo '{{"decision":"{gate}","reason":"test"}}' ;;
   gate) echo '{{"allow":true,"lane":"normal","reason":"green","main":{{"sha":"{"0" * 40}","state":"green"}}}}' ;;
   after-merge) echo '{{"main":{{"explanation":"main verified pending"}}}}' ;;
   plan) echo "python3 plan $*" >> {log}; printf '{{"batch":['; for ((i=0;i<{prs};i++)); do n=$((100+i)); if (( i > 0 )); then printf ','; fi; printf '{{"pr":%s,"head":"sha%s","labels":["factory:ready"]}}' "$n" "$n"; done; printf '],"reason":"fake batch"}}' ;;
-  next) echo "python3 next $*" >> {log}; if grep -q '"state":"green"' "${{6:-}}" 2>/dev/null; then echo '{{"action":"land","landed_prefix_len":{prs},"stopped_at_pr":null,"reason":"fake combined green"}}'; else echo '{{"action":"probe","prefix_len":{prs},"landed_prefix_len":0,"stopped_at_pr":null,"reason":""}}'; fi ;;
+  next) echo "python3 next $*" >> {log}; if grep -q '"state":"green"' "${{6:-}}" 2>/dev/null; then echo '{{"action":"land","landed_prefix_len":{landed},"stopped_at_pr":null,"reason":"fake combined green"}}'; else echo '{{"action":"probe","prefix_len":{prs},"landed_prefix_len":0,"stopped_at_pr":null,"reason":""}}'; fi ;;
   probe) echo "python3 probe $*" >> {log}; out=''; k=''; for ((i=1;i<=$#;i++)); do if [[ "${{!i}}" == "--results" ]]; then j=$((i+1)); out="${{!j}}"; fi; if [[ "${{!i}}" == "--prefix-len" ]]; then j=$((i+1)); k="${{!j}}"; fi; done; printf '[{{"prefix_len":%s,"state":"green","sha":""}}]' "$k" > "$out"; echo '{{"prefix_len":0,"state":"green","sha":""}}' ;;
-  step) echo "python3 step $*" >> {log}; echo '{{"allow":true,"reason":"fake step","main_sha":"x"}}' ;;
+  step) echo "python3 step $*" >> {log}; spr=''; sexp=''; for ((i=1;i<=$#;i++)); do if [[ "${{!i}}" == "--expected-main" ]]; then j=$((i+1)); sexp="${{!j}}"; fi; if [[ "${{!i}}" == "--pr" ]]; then j=$((i+1)); spr="${{!j}}"; fi; done; if [[ "$spr" == "{step_refuse_pr}" ]]; then echo '{{"allow":false,"reason":"fake step refusal","main_sha":"x"}}'; elif [[ "$sexp" != "$(cat {main_file})" ]]; then echo '{{"allow":false,"reason":"main moved","main_sha":"x"}}'; else echo '{{"allow":true,"reason":"fake step","main_sha":"x"}}'; fi ;;
   *) exit 0 ;;
 esac
 """,
@@ -246,6 +260,57 @@ def test_drains_without_a_merge_do_not_dispatch(tmp_path: Path) -> None:
         assert not [call for call in calls if call.startswith("gh workflow run")], (rel, calls)
         empty = _run_drain(tmp_path / f"empty{index}", rel, prs=0)
         assert not [call for call in empty if call.startswith("gh workflow run")], (rel, empty)
+
+
+# --- batch landing loop: sequential CAS, stop-on-first-failure -----------------
+# These run the real drain step with fake gh/python3 boundaries. The fake
+# CAS step enforces the expected-main chain against a simulated main that
+# advances on each merge, so landing past a failure (or with a stale
+# expected-main) fails these tests.
+
+
+def _merge_prs(calls: list[str]) -> list[str]:
+    return [c.split()[3] for c in calls if c.startswith("gh pr merge")]
+
+
+def _step_chain(calls: list[str]) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for call in calls:
+        if call.startswith("python3 step"):
+            match = re.search(r"--expected-main (\S+) --pr (\d+)", call)
+            assert match, call
+            found.append((match.group(2), match.group(1)))
+    return found
+
+
+def test_batch_landing_lands_all_in_order_under_sequential_cas(tmp_path: Path) -> None:
+    calls = _run_drain(tmp_path / "cas", DRAINS[0], prs=3)
+    assert _merge_prs(calls) == ["100", "101", "102"]
+    assert _step_chain(calls) == [
+        ("100", "0" * 40),
+        ("101", "main-after-100"),
+        ("102", "main-after-101"),
+    ]
+
+
+def test_batch_landing_stops_on_exact_head_mismatch_mid_batch(tmp_path: Path) -> None:
+    # PR #101's head moves after eligibility: landing recheck must stop the
+    # batch there -- #101 does not land, and nothing past it lands either.
+    calls = _run_drain(tmp_path / "mismatch", DRAINS[0], prs=3, head_mismatch_pr=101)
+    assert _merge_prs(calls) == ["100"]
+
+
+def test_batch_landing_stops_on_cas_refusal_and_lands_nothing_past_it(tmp_path: Path) -> None:
+    calls = _run_drain(tmp_path / "refused", DRAINS[0], prs=3, step_refuse_pr=101)
+    assert _merge_prs(calls) == ["100"]
+
+
+def test_batch_landing_honors_planner_prefix_after_first_red(tmp_path: Path) -> None:
+    # Planner proved only the first candidate (first red at #101): the loop
+    # must land exactly that prefix, never the candidates past the red.
+    calls = _run_drain(tmp_path / "prefix", DRAINS[0], prs=3, landed_len=1)
+    assert _merge_prs(calls) == ["100"]
+    assert [pr for pr, _ in _step_chain(calls)] == ["100"]
 
 
 # --- helper and deploy workflow -------------------------------------------------

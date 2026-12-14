@@ -261,6 +261,54 @@ def test_synthetic_tree_reports_exact_conflicting_candidate(
     assert built.sha == ""
 
 
+def _divergent(work: Path, base: str, files: dict[str, str], message: str) -> str:
+    _git(work, "checkout", "-q", base)
+    sha = _commit(work, files, message)
+    _git(work, "checkout", "-q", "main")
+    _git(work, "reset", "-q", "--hard", base)
+    return sha
+
+
+def test_stale_synthetic_refs_from_prior_batch_do_not_block_new_batch(
+    git_repo: tuple[Path, str],
+) -> None:
+    work, base = git_repo
+    divergent = _divergent(work, base, {"z.txt": "z\n"}, "divergent")
+    # Leftovers of a crashed/abandoned prior batch, incl. a PR not in this one.
+    _git(work, "update-ref", "refs/drain-batch/1", divergent)
+    _git(work, "update-ref", "refs/drain-batch/99", divergent)
+    built = MODULE.build_synthetic(work, base, [cand(1), cand(2)], "stale-run")
+    assert built.conflict_at is None
+    assert _git(work, "show", f"{built.sha}:a.txt") == "a"
+    # Self-healed and left clean: no drain-batch refs survive the build.
+    assert _git(work, "for-each-ref", "--format=%(refname)", "refs/drain-batch/") == ""
+
+
+def test_reprobe_after_non_fast_forward_head_change_in_same_repo(
+    git_repo: tuple[Path, str],
+) -> None:
+    work, base = git_repo
+    first = MODULE.build_synthetic(work, base, [cand(1), cand(2)], "reprobe")
+    assert _git(work, "show", f"{first.sha}:a.txt") == "a"
+    # PR #1's head is rewritten (non-fast-forward) in the same checkout, a
+    # stale same-name synthetic remote branch exists, and a stale local ref
+    # still points at a divergent commit: the re-probe must still succeed.
+    divergent = _divergent(work, base, {"z.txt": "z\n"}, "divergent")
+    _git(work, "checkout", "-q", base)
+    _commit(work, {"c.txt": "c2\n", "shared.txt": "pr1v2\n"}, "pr1v2")
+    _git(work, "push", "-q", "-f", "origin", "HEAD:refs/pull/1/head")
+    _git(work, "checkout", "-q", "main")
+    _git(work, "reset", "-q", "--hard", base)
+    _git(work, "update-ref", "refs/drain-batch/1", divergent)
+    stale_branch = f"factory-drain-batch/reprobe-{base[:12]}-p2"
+    _git(work, "push", "-q", "-f", "origin", f"{divergent}:refs/heads/{stale_branch}")
+    built = MODULE.build_synthetic(work, base, [cand(1), cand(2)], "reprobe")
+    assert built.conflict_at is None
+    assert _git(work, "show", f"{built.sha}:c.txt") == "c2"
+    assert _git(work, "show", f"{built.sha}:shared.txt") == "pr1v2"
+    assert _git(work, "show", f"{built.sha}:b.txt") == "b"
+
+
 # --- probe polling -------------------------------------------------------------
 
 
@@ -349,6 +397,53 @@ def test_probe_claim_loss_is_error_not_green(tmp_path: Path) -> None:
         delete_fn=lambda *a: None,
     )
     assert result.state == "error"
+
+
+def test_delete_branch_surfaces_real_failures_but_not_already_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = sys.modules["factory_merge_probe"]
+
+    def fake_git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        if args[:1] == ("push",):
+            return subprocess.CompletedProcess(
+                list(args), 1, "", "remote: permission denied\nerror: failed to delete"
+            )
+        return subprocess.CompletedProcess(list(args), 1, "", "error: branch 'x' not found")
+
+    monkeypatch.setattr(probe, "_git", fake_git)
+    failures = MODULE.delete_branch(tmp_path, "factory-drain-batch/x")
+    assert (
+        failures and "factory-drain-batch/x" in failures[0] and "permission denied" in failures[-1]
+    )
+
+    def absent_git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        text = "remote ref does not exist" if args[:1] == ("push",) else "branch not found"
+        return subprocess.CompletedProcess(list(args), 1, "", text)
+
+    monkeypatch.setattr(probe, "_git", absent_git)
+    assert MODULE.delete_branch(tmp_path, "factory-drain-batch/x") == []
+
+
+def test_probe_surfaces_synthetic_branch_cleanup_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = MODULE.probe_prefix(
+        tmp_path,
+        "o/r",
+        SHA,
+        batch(1, 2),
+        "run",
+        timeout=60,
+        interval=0,
+        build_fn=lambda *a: _built(),
+        dispatch_fn=lambda *a: [],
+        evaluate_fn=lambda repo, sha: {"state": "green"},
+        delete_fn=lambda *a: ["could not delete synthetic branch: denied"],
+        sleep_fn=lambda s: None,
+    )
+    assert result.state == "green"  # verdict stands; cleanup failure is surfaced, not hidden
+    assert "denied" in capsys.readouterr().err
 
 
 # --- CLI round trip ------------------------------------------------------------
