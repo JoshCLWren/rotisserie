@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
 from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_crash  # noqa: E402
+import factory_merge_guard  # noqa: E402
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
 acceptance_escalation = importlib.import_module("factory_acceptance_escalation")
 implementation_delivery = importlib.import_module("factory_implementation_delivery")
@@ -87,12 +88,8 @@ DIFF_INSPECTION_RE = re.compile(
     r")"
 )
 STAGE_LABELS = {
-    "factory:building",
-    "factory:review",
-    "factory:changes-requested",
-    "factory:ci",
-    "factory:ready",
-    "factory:blocked",
+    "factory:building", "factory:review", "factory:changes-requested",
+    "factory:ci", "factory:ready", "factory:blocked",
 }
 GH_TIMEOUT_SECONDS = 120
 # A worker records the commit its own push just created, so the authoritative PR
@@ -104,21 +101,11 @@ MERGEABLE_POLL_ATTEMPTS = 10
 MERGEABLE_POLL_INTERVAL_SECONDS = 2.0
 PASSING_CHECK_STATES = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 RETRY_CHECK_STATES = {
-    "ACTION_REQUIRED",
-    "EXPECTED",
-    "IN_PROGRESS",
-    "PENDING",
-    "QUEUED",
-    "REQUESTED",
-    "WAITING",
+    "ACTION_REQUIRED", "EXPECTED", "IN_PROGRESS", "PENDING",
+    "QUEUED", "REQUESTED", "WAITING",
 }
 FAILING_CHECK_STATES = {
-    "CANCELLED",
-    "ERROR",
-    "FAILURE",
-    "STALE",
-    "STARTUP_FAILURE",
-    "TIMED_OUT",
+    "CANCELLED", "ERROR", "FAILURE", "STALE", "STARTUP_FAILURE", "TIMED_OUT",
 }
 NO_REQUIRED_CHECKS_RE = re.compile(r"no checks reported|no required checks", re.IGNORECASE)
 NO_REQUIRED_CHECKS_REASON = (
@@ -1823,6 +1810,12 @@ def declared_dependency_gate(pr_number: int) -> GateResult:
 
 def mechanical_merge_gate(pr_number: int, expected_head: str) -> GateResult:
     """Single authoritative exact-head mechanical gate for controller and workflows."""
+    # A hold label is authoritative at fire time: ready+blocked can coexist
+    # during a multi-controller label race, and GitHub auto-merge never sees
+    # labels at all. Nothing lands while one is present.
+    held = factory_merge_guard.hold_labels(labels_of(pr_json(pr_number)))
+    if held:
+        return gate_result("deny", f"hold labels present: {', '.join(held)}")
     mergeable = poll_mergeable_gate(pr_number, expected_head)
     if mergeable["decision"] != "pass":
         return mergeable
@@ -2555,10 +2548,14 @@ def authorize_ready(pr_number: int) -> dict[str, Any]:
     pr = pr_json(pr_number)
     branch = str(pr.get("headRefName") or "")
     head = str(pr.get("headRefOid") or "")
-    held = outside_claim(pr_number, pr)
-    if held is not None:
+    # Hold labels outrank a ready label left behind by a label race. Refuse
+    # the merge without rewriting the hold (a hold is not a stage to clobber).
+    if held := factory_merge_guard.hold_labels(labels_of(pr)):
+        return {"authorized": False, "head": head, "reason": f"hold labels present: {', '.join(held)}"}
+    outside = outside_claim(pr_number, pr)
+    if outside is not None:
         # Not a demotion: the PR stays ready and merges after the claim ends.
-        return {"authorized": False, "head": head, "reason": held, "outside_claim": True}
+        return {"authorized": False, "head": head, "reason": outside, "outside_claim": True}
     producer = producer_worker_from_pr(branch=branch, body=str(pr.get("body") or ""))
     comments = review_comment_bodies(pr_number)
     model_comments = model_comment_bodies(pr_number)

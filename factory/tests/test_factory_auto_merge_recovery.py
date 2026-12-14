@@ -50,6 +50,10 @@ else:
 
 GH_BODY = """#!/usr/bin/env bash
 printf 'gh %s\\n' "$*" >> "${CALL_LOG:?}"
+if [[ "$*" == *"api repos/owner/repo/compare/"* ]]; then
+  printf '{"status":"%s"}\\n' "${FAKE_COMPARE_STATUS:-ahead}"
+  exit 0
+fi
 if [[ "${1:-} ${2:-}" == "api graphql" ]]; then
   [[ "${FAKE_DISABLE_FAIL:-0}" == "1" ]] && exit 1
   : > "${CALL_LOG}.auto-disabled"
