@@ -2,8 +2,10 @@
 
 An auto-merge request armed while a PR was ``factory:ready`` keeps firing after
 the PR is moved to blocked/migration-wait/changes-requested: GitHub never reads
-factory labels. The factory never arms auto-merge, so every attached request on
-a factory PR is stale and must be disarmed before the drain decides anything.
+factory labels. The drain therefore reconciles every attached request before
+deciding anything: held/failed/stale pieces are disarmed, eligible pending
+pieces are (re)armed so auto-merge waits for their checks, and checks-green
+pieces are left for the drain to land under its full gates.
 """
 
 from __future__ import annotations
@@ -67,11 +69,13 @@ def test_hold_labels_ignore_unrelated_labels() -> None:
     assert MODULE.hold_labels(["factory:ready", "bug", "main-breakage"]) == []
 
 
-def test_ready_factory_pr_with_auto_merge_is_disarmed() -> None:
+def test_ready_factory_pr_with_auto_merge_is_not_disarmed_by_labels_alone() -> None:
+    # Labels alone no longer blanket-disarm a ready piece: the reconcile
+    # decision reads its approval, checks, and base state first.
     reason = MODULE.auto_merge_disarm_reason(
         ["factory", "factory:ready"], {"merge_method": "squash"}
     )
-    assert reason is not None and "factory lands immediately" in reason
+    assert reason is None
 
 
 def test_held_or_non_ready_factory_pr_auto_merge_is_disarmed() -> None:
@@ -140,12 +144,14 @@ def test_disarm_disables_only_stale_factory_auto_merges_and_reports_errors() -> 
         raise AssertionError(args)
 
     result = MODULE.disarm("owner/repo", gh=gh)
-    assert [row["pr"] for row in result["disarmed"]] == [1]
+    # PR 1 is ready and unheld: labels alone no longer disarm it. PR 3 is
+    # held, so its disable is attempted and its failure reported.
+    assert result["disarmed"] == []
     assert result["errors"] == [{"pr": 3, "error": "could not disable"}]
     disabled = [" ".join(call) for call in calls if call[:2] == ["api", "graphql"]]
-    assert len(disabled) == 2
-    assert any("PR_1" in call for call in disabled)
-    assert not any("PR_2" in call or "PR_4" in call for call in disabled)
+    assert len(disabled) == 1
+    assert any("PR_3" in call for call in disabled)
+    assert not any("PR_1" in call or "PR_2" in call or "PR_4" in call for call in disabled)
 
 
 @pytest.mark.parametrize(
@@ -175,13 +181,15 @@ def test_head_contains_main_reads_the_exact_compare() -> None:
     assert calls == [["api", f"repos/owner/repo/compare/{main}...{head}"]]
 
 
-def test_drain_disarms_auto_merge_before_deciding_anything() -> None:
-    """GitHub --auto ignores factory labels, so it is never left armed."""
+def test_drain_reconciles_auto_merge_before_deciding_anything() -> None:
+    """GitHub --auto ignores factory labels, so it is reconciled, not trusted."""
     drain = adopter_view("factory-ready-merge-drain.yml")
-    guard = drain.index("Disarm stale factory auto-merge requests")
+    guard = drain.index("Reconcile factory auto-merge requests")
     assert guard < drain.index("Check main health before merging")
     assert guard < drain.index("Drain exact-head ready factory PRs")
-    assert "factory_merge_guard.py disarm --repo" in drain
+    assert "factory_merge_guard.py reconcile" in drain
+    assert "--merge-method" in drain
+    assert "factory_merge_guard.py disarm --repo" not in drain
 
 
 def test_single_candidate_at_an_old_base_gets_a_merge_preview() -> None:

@@ -1,0 +1,212 @@
+"""Drain auto-merge re-arm: eligible pieces are armed, held ones disarmed."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from tests.test_factory_merge_guard import MODULE
+
+
+def test_arm_decision_covers_pending_success_failed_and_stale_base() -> None:
+    base = ["factory", "factory:ready", "factory:unowned"]
+    eligible = dict(mergeable="MERGEABLE", approved_at_head=True, base_contains=True)
+    arm = MODULE.auto_merge_arm_decision(base, None, checks="pending", **eligible)
+    assert arm["action"] == "arm"
+    drain = MODULE.auto_merge_arm_decision(base, None, checks="success", **eligible)
+    assert drain["action"] == "drain"  # checks-green pieces land via the drain gates
+    failed = MODULE.auto_merge_arm_decision(base, True, checks="failed", **eligible)
+    assert failed == {"action": "disarm", "reason": "checks failed at this head"}
+    stale = MODULE.auto_merge_arm_decision(
+        base, True, checks="pending", **{**eligible, "base_contains": False}
+    )
+    assert stale["action"] == "disarm" and "drain merge preview" in stale["reason"]
+    unapproved = MODULE.auto_merge_arm_decision(
+        base, True, checks="pending", **{**eligible, "approved_at_head": False}
+    )
+    assert unapproved["action"] == "disarm"
+    owned = MODULE.auto_merge_arm_decision(
+        [*base, "factory:57"], True, checks="pending", **eligible
+    )
+    assert owned["action"] == "disarm" and "factory:57" in owned["reason"]
+    cancelled = MODULE.auto_merge_arm_decision(base, None, checks="cancelled", **eligible)
+    assert cancelled["action"] == "rerun_and_arm"
+
+
+def test_interpret_check_runs_folds_conclusions() -> None:
+    assert MODULE.interpret_check_runs([]) == "unknown"
+    assert MODULE.interpret_check_runs([("completed", "success")]) == "success"
+    assert MODULE.interpret_check_runs([("in_progress", "")]) == "pending"
+    assert MODULE.interpret_check_runs([("completed", "failure")]) == "failed"
+    assert MODULE.interpret_check_runs([("completed", "cancelled")]) == "cancelled"
+    assert MODULE.latest_cancelled_run_id([(99, "CI", "completed", "cancelled")]) == 99
+    assert MODULE.latest_cancelled_run_id([(99, "CI", "completed", "success")]) is None
+
+
+def test_exact_head_approval_accepts_a_trusted_marker_and_refuses_an_untrusted_one() -> None:
+    head = "a" * 40
+    prefix = "<!-- x-factory-semantic-review-v1:pr-7:"
+    marker = f"{prefix}head-{head}:reviewer-9:producer-1:verdict-approve -->"
+
+    def fake(login: str, assoc: str, app: str) -> object:
+        def gh(args: list[str]) -> str:
+            if "/reviews" in " ".join(args):
+                return ""  # no GitHub APPROVED review: factory approval is the marker
+            row = {"login": login, "assoc": assoc, "app": app, "body": marker}
+            return json.dumps(row)
+
+        return gh
+
+    trusted = fake("github-actions[bot]", "NONE", "")
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=trusted) is True
+    untrusted_app = fake("github-actions[bot]", "NONE", "some-worker-app")
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=untrusted_app) is False
+    stranger = fake("random-user", "NONE", "")
+    assert MODULE._exact_head_approved("owner/repo", 7, head, gh=stranger) is False
+
+
+def _reconcile_fake() -> tuple[object, list[str]]:
+    """Fake ``gh`` for reconcile: pending=1, failed=2, blocked=3, cancelled=4,
+    success=5, numerically owned=6."""
+    import re
+
+    heads = {n: str(n) * 40 for n in range(1, 7)}
+    labels = {
+        1: ["factory", "factory:ready"],
+        2: ["factory", "factory:ready"],
+        3: ["factory", "factory:blocked", "factory:migration-wait"],
+        4: ["factory", "factory:ready"],
+        5: ["factory", "factory:ready"],
+        6: ["factory", "factory:ready", "factory:57"],
+    }
+    attached = {2, 3, 5, 6}
+    checks = {
+        1: [("in_progress", "")],
+        2: [("completed", "failure")],
+        4: [("completed", "cancelled")],
+        5: [("completed", "success")],
+        6: [("in_progress", "")],
+    }
+    mutations: list[str] = []
+
+    def gh(args: list[str]) -> str:
+        joined = " ".join(args)
+        if "pulls?state=open" in joined:
+            return "\n".join(
+                json.dumps(
+                    {
+                        "number": n,
+                        "node_id": f"PR_{n}",
+                        "head_ref": f"factory/{n}-x",
+                        "head_sha": heads[n],
+                        "labels": labels[n],
+                        "mergeable": "MERGEABLE",
+                        "auto_merge": n in attached,
+                    }
+                )
+                for n in range(1, 7)
+            )
+        if "/reviews" in joined:
+            pr = int(re.search(r"pulls/(\d+)/reviews", joined).group(1))
+            return heads[pr] if pr in {1, 2, 4, 5} else ""
+        if "/check-runs" in joined:
+            head = re.search(r"commits/([0-9a-f]+)/check-runs", joined).group(1)
+            pr = next(n for n, h in heads.items() if h == head)
+            return "\n".join(f"{s}\t{c}" for s, c in checks.get(pr, []))
+        if "actions/runs?head_sha=" in joined:
+            return "99\tCI\tcompleted\tcancelled"
+        if "commits/main" in joined:
+            return "a" * 40
+        if "/compare/" in joined:
+            return '{"status": "ahead"}'
+        if args[:2] == ["run", "list"]:
+            return "0"  # no manual Deploy Production run already queued
+        if args[:2] in (["api", "graphql"], ["run", "rerun"], ["workflow", "run"]):
+            mutations.append(joined)
+            return "{}"
+        raise AssertionError(args)
+
+    return gh, mutations
+
+
+def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Path) -> None:
+    gh, mutations = _reconcile_fake()
+    summary = tmp_path / "summary.md"
+    result = MODULE.reconcile("owner/repo", "squash", summary_path=str(summary), gh=gh)
+    assert [row["pr"] for row in result["armed"]] == [1]
+    assert [(row["pr"], row["run_id"]) for row in result["rerun_armed"]] == [(4, 99)]
+    assert {row["pr"] for row in result["disarmed"]} == {2, 3, 6}
+    assert [row["pr"] for row in result["drain_land"]] == [5]
+    assert result["errors"] == []
+    assert any("run rerun 99 --repo owner/repo" in call for call in mutations)
+    assert any("enablePullRequestAutoMerge" in call and "PR_1" in call for call in mutations)
+    assert any("enablePullRequestAutoMerge" in call and "PR_4" in call for call in mutations)
+    # Arming dispatches Deploy Production once, after the last enable: a
+    # token auto-merge landing fires no push event to trigger it.
+    dispatches = [i for i, call in enumerate(mutations) if call.startswith("workflow run")]
+    enables = [i for i, call in enumerate(mutations) if "enablePullRequestAutoMerge" in call]
+    assert len(dispatches) == 1 and dispatches[0] > enables[-1]
+    assert "deploy-production.yml --repo owner/repo --ref main" in mutations[dispatches[0]]
+    assert "source=factory-merge" in mutations[dispatches[0]]
+    assert "reason=Factory auto-merge armed PR(s): #1, #4" in mutations[dispatches[0]]
+    reasons = {row["pr"]: row["reason"] for row in result["disarmed"]}
+    assert reasons[2] == "checks failed at this head"
+    assert "hold labels present" in reasons[3]
+    text = summary.read_text(encoding="utf-8")
+    assert "#2" in text and "checks failed" in text  # failed pieces reach the drain summary
+
+
+def test_reconcile_dry_run_reports_the_plan_without_mutating() -> None:
+    gh, mutations = _reconcile_fake()
+    result = MODULE.reconcile("owner/repo", "squash", dry_run=True, gh=gh)
+    assert [row["pr"] for row in result["armed"]] == [1]
+    assert [row["pr"] for row in result["rerun_armed"]] == [4]
+    assert mutations == []
+
+
+def test_deploy_dispatch_helper_retries_and_stays_nonfatal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FACTORY_DEPLOY_DISPATCH_RETRY_SLEEP", "0")
+    calls: list[str] = []
+
+    def flaky(args: list[str]) -> str:
+        calls.append(" ".join(args))
+        if args[:2] == ["run", "list"]:
+            return "0"
+        if sum(c.startswith("workflow run") for c in calls) < 3:
+            raise RuntimeError("boom")
+        return ""
+
+    assert MODULE.factory_dispatch_production_deploy("owner/repo", "r", gh=flaky) is True
+    assert sum(c.startswith("workflow run") for c in calls) == 3
+
+    def always_fails(args: list[str]) -> str:
+        if args[:2] == ["run", "list"]:
+            return "0"
+        raise RuntimeError("boom")
+
+    assert MODULE.factory_dispatch_production_deploy("o/r", "r", gh=always_fails) is False
+
+
+def test_deploy_dispatch_helper_skips_when_off_or_manual_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FACTORY_DEPLOY_DISPATCH", "off")
+    seen: list[str] = []
+    assert (
+        MODULE.factory_dispatch_production_deploy(
+            "o/r", "r", gh=lambda args: seen.append("x") or ""
+        )
+        is False
+    )
+    assert seen == []
+    monkeypatch.setenv("FACTORY_DEPLOY_DISPATCH", "on")
+
+    def manual_queued(args: list[str]) -> str:
+        seen.append(" ".join(args))
+        return "1" if args[:2] == ["run", "list"] else ""
+
+    assert MODULE.factory_dispatch_production_deploy("o/r", "r", gh=manual_queued) is False
+    assert seen and all(c.startswith("run list") for c in seen)

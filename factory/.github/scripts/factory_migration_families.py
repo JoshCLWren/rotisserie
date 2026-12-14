@@ -143,3 +143,17 @@ def changes(row: Mapping[str, Any], declared: Iterable[Family]) -> list[Change]:
             ambiguous = version is None or status != "added"
             found.append(Change(family.name, path, status, version, ambiguous))
     return found
+
+
+def has_earlier_version(
+    other: Iterable[tuple[str, int]], candidate: Iterable[tuple[str, int]]
+) -> bool:
+    """Whether ``other`` carries a strictly earlier version of a shared family.
+
+    Versions are ``(family, version)`` pairs. An earlier version in the same
+    family must land first: landing the later one first forces the earlier
+    piece to renumber (``factory_migration_versions`` refuses it on the new
+    base), which is churn, not safety. A later version never blocks.
+    """
+    mine = dict(candidate)
+    return any(version < mine[family] for family, version in other if family in mine)

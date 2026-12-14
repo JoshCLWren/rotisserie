@@ -74,10 +74,11 @@ def lane_with(monkeypatch: MonkeyPatch, declared: tuple[families.Family, ...]) -
 
 
 def pr(lane: Any, number: int, stage: str, fams: set[str], *, waiting: bool = False,
-       created: str = "2026-11-27T10:00:00Z") -> Any:
+       created: str = "2026-11-27T10:00:00Z",
+       versions: tuple[tuple[str, int], ...] = ()) -> Any:
     labels = {"factory", "factory:unowned", stage} | ({lane.WAIT_LABEL} if waiting else set())
     return lane.MigrationPr(number, created, frozenset(labels), f"factory/1-{number}-x",
-                            frozenset(fams))
+                            frozenset(fams), versions=versions)
 
 
 def test_two_concurrent_refinery_v9_prs_serialize(monkeypatch: MonkeyPatch) -> None:
@@ -94,6 +95,38 @@ def test_separate_families_do_not_serialize_each_other(monkeypatch: MonkeyPatch)
     python = pr(lane, 11, "factory:review", {"alembic"})
     holders, park, _release, _stale = lane.plan_lanes([rust, python])
     assert holders == {"alembic": 11, "refinery": 10} and park == ()
+
+
+def test_blocked_waiters_do_not_block_a_ready_holder(monkeypatch: MonkeyPatch) -> None:
+    """Audit shape: ready holder v300, blocked waiters v100 (earlier) and v400.
+
+    The blocked earlier waiter is ignored -- the holder proceeds and the
+    waiter renumbers on repair -- while the later waiter is not a blocker
+    at all. The report names only the ignored piece.
+    """
+    lane = lane_with(monkeypatch, BOTH)
+    holder = pr(lane, 6932, "factory:ready", {"refinery"}, versions=(("refinery", 300),))
+    finish = pr(lane, 6971, "factory:blocked", {"refinery"}, waiting=True,
+                versions=(("refinery", 100),))
+    cbl = pr(lane, 7008, "factory:blocked", {"refinery"}, waiting=True,
+             versions=(("refinery", 400),))
+    holders, park, release, _stale = lane.plan_lanes([holder, finish, cbl])
+    assert holders == {"refinery": 6932} and park == () and release == ()
+    report = lane.holder_blocker_report([holder, finish, cbl], 6932)
+    assert report == {"must_land_first": [], "ignored_blocked": [6971]}
+
+
+def test_an_active_earlier_version_must_land_first(monkeypatch: MonkeyPatch) -> None:
+    """Two active finalizers: the earlier epoch version holds the lane."""
+    lane = lane_with(monkeypatch, BOTH)
+    ready_later = pr(lane, 10, "factory:ready", {"refinery"}, versions=(("refinery", 300),))
+    review_earlier = pr(lane, 11, "factory:review", {"refinery"}, versions=(("refinery", 100),))
+    holders, park, _release, _stale = lane.plan_lanes([ready_later, review_earlier])
+    assert holders == {"refinery": 11} and park == (10,)
+    report = lane.holder_blocker_report([ready_later, review_earlier], 11)
+    assert report == {"must_land_first": [], "ignored_blocked": []}
+    held_back = lane.holder_blocker_report([ready_later, review_earlier], 10)
+    assert held_back["must_land_first"] == [11]
 
 
 def test_a_waiter_is_released_only_when_every_family_it_touches_is_free(
