@@ -33,6 +33,19 @@ such change must be called out here and in its release notes.
   instead of holding the report for minutes. A hanging `gh` subprocess is now
   killed at the check's remaining budget rather than only at the per-call
   timeout, and a read cache lock wait is capped by the same budget.
+- Self-heal no longer closes a pull request. A parked PR is only salvaged (one
+  targeted repair when the real diff is small) or left parked with an
+  operator note naming the head it judged; the `factory:parked` label and the
+  park record stay until a person acts or a new head releases them. The
+  closure gate, its review-engagement reader and the tests that asserted
+  closure are deleted, and duplicate PRs are parked with repair context and
+  `factory:duplicate` instead of closed. `baste reopen` un-parks and re-ages an
+  item; `baste close` is the deliberate way to close one. ComicPile #6726 was
+  closed as a failed attempt at 02:41 on head `6496c92f8509`, reopened by its
+  owner at 02:56 because that head had never been reviewed, and closed again
+  at 03:06 by the same heuristic. Some stale PRs now linger until a person
+  looks; that is the accepted trade.
+
 - Model trailer provenance is no longer fail-open (issue #544). Every factory
   wrapper that commits worker changes now ends the commit with a contiguous
   `Model: <runtime model id>` trailer block (`Model:` last), checkpoint

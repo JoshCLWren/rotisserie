@@ -30,11 +30,14 @@ THREAD_RESOLVED = "thread-resolved"
 LOOP_PARKED = "loop-parked"
 LOOP_RELEASED = "loop-released"
 PARK_RETRY = "park-retry"
+# Historical: the sweep no longer closes a PR. Kept so old comments and store
+# events still parse, and the console can still describe them.
 PARK_CLOSED = "park-closed"
 DUPLICATE_CLOSED = "duplicate-closed"
+DUPLICATE_PARKED = "duplicate-parked"
 KINDS = (
     EMPTY_VERDICT, CONFLICT_SYNC, THREAD_RESOLVED, LOOP_PARKED, LOOP_RELEASED, PARK_RETRY,
-    PARK_CLOSED, DUPLICATE_CLOSED,
+    PARK_CLOSED, DUPLICATE_CLOSED, DUPLICATE_PARKED,
 )
 CHANGES_REQUESTED = "factory:changes-requested"
 VERDICT_HEADER = "### Factory semantic review"
@@ -252,5 +255,8 @@ def answered_thread(thread: Mapping[str, Any], head: str) -> AnsweredThread | No
         people=people,
         fix=reply.group("sha"),
         url=str(rows[-1].get("url") or ""),
-        marked=f"<!-- {OUTCOME_MARKER}:{thread.get('id')}:fixed:" in str(rows[-1].get("body") or ""),
+        marked=(
+            f"<!-- {OUTCOME_MARKER}:{thread.get('id')}:fixed:"
+            in str(rows[-1].get("body") or "")
+        ),
     )

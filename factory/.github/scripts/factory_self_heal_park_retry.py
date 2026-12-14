@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""A parked PR is a failed attempt: the sweep closes it and requeues its issue.
+"""Resolve a parked PR without ever closing it.
 
-A PR the loop breaker parked, still at a parked head, is closed in the same
-sweep. The closing comment gives the park's findings and the last review, the
-branch stays, and the linked issue goes back to the queue with a link to the
-closed PR. The second closed attempt on one issue labels it ``umbrella``, so the
-split sweep (``factory_self_heal_split``) breaks it into smaller issues instead
-of sending a third worker at the same task. An issue that cannot be split (a
-split child, an epic or PRD, an acceptance parent) is requeued as before.
+A park says the last worker runs at one head changed nothing. This sweep reads
+that evidence again and does one of two things: releases the park for a
+targeted repair when the diff is small and real, or leaves it parked and prints
+an operator-facing note naming the head it judged and what a person might do.
+
+Closing a pull request is a human decision. The factory used to close a parked
+PR as a "failed attempt" and requeue its issue. One adopter PR was closed that
+way, reopened by its owner because the head had never been reviewed, and closed
+again ten minutes later on the same head. No heuristic is trusted with that:
+``baste reopen`` un-parks and re-ages an item, and ``baste close`` is the
+deliberate way to close one.
 
 A push ends the park by itself, because a park holds only its parked heads.
 The exemptions of the park itself apply: owner override or claim, an outside
-agent, an active incident, a live lease. Reopening a closed PR undoes the
-closure; the factory never closes the same park twice.
+agent, an active incident, a live lease.
 """
 
 from __future__ import annotations
@@ -30,14 +33,7 @@ from factory_issue_intake_guard import sliced_issue
 from factory_work_policy import OWNER_RE, STAGE_LABELS
 from factory_work_policy_base import linked_issue_from_pr
 
-MAX_PER_SWEEP = 3
-SPLIT_AFTER = 2
-SPLIT_LABEL = "umbrella"
-NOTE_MARKER = "factory-park-closed-v1"
-NOTE_RE = re.compile(rf"{NOTE_MARKER}:issue-(?P<issue>\d+):pr-(?P<pr>\d+):park-")
-# A park is evidence, not a code verdict. A small real diff (not lockfiles or
-# generated artifacts) can be released for one targeted repair; only a closed
-# issue or a large/stale diff is closed and requeued.
+# A park is evidence, not a code verdict: a small real diff gets one repair.
 REAL_FILE_LIMIT = 4
 REAL_LINE_LIMIT = 200
 GENERATED = re.compile(
@@ -47,16 +43,16 @@ GENERATED = re.compile(
 )
 
 
-def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
+def history_statement(repo: str) -> tuple[str, dict[str, Any]]:
+    """Park texts and salvage retries inside the lookback."""
     return (
         "SELECT created_at, detail ->> 'pr' AS pr, detail ->> 'kind' AS kind,"
-        " detail ->> 'park' AS park, detail ->> 'text' AS text FROM factory_state_events"
+        " detail ->> 'text' AS text FROM factory_state_events"
         " WHERE repo = :repo AND event_type = 'factory_self_heal'"
-        " AND detail ->> 'kind' IN (:closed, :parked, :retry)"
+        " AND detail ->> 'kind' IN (:parked, :retry)"
         " AND created_at > unixepoch() - :lookback",
         {
             "repo": repo,
-            "closed": rules.PARK_CLOSED,
             "parked": rules.LOOP_PARKED,
             "retry": rules.PARK_RETRY,
             "lookback": turso_loops.PARK_LOOKBACK_SECONDS,
@@ -65,13 +61,16 @@ def closures_statement(repo: str) -> tuple[str, dict[str, Any]]:
 
 
 def evidence(repo: str) -> dict[str, Any]:
-    """Parks, closures, park texts and how often each PR was already salvaged."""
+    """Parks, park texts and prior salvage retries.
+
+    Nothing here reads closure history: this sweep never closes, so a previous
+    closure is not evidence it needs.
+    """
     import factory_turso_core as core
 
     park_rows, rows = core.store().reads(
-        [turso_loops.parks_statement(repo), closures_statement(repo)]
+        [turso_loops.parks_statement(repo), history_statement(repo)]
     )
-    closed: set[tuple[int, int]] = set()
     texts: dict[int, str] = {}
     retries: dict[int, int] = {}
     for row in sorted(rows, key=lambda row: int(row["created_at"])):
@@ -80,29 +79,13 @@ def evidence(repo: str) -> dict[str, Any]:
         pr = int(row["pr"])
         if row["kind"] == rules.LOOP_PARKED:
             texts[pr] = str(row["text"] or "")
-        elif row["kind"] == rules.PARK_RETRY:
-            retries[pr] = retries.get(pr, 0) + 1
         else:
-            closed.add((pr, int(row["park"] or 0)))
+            retries[pr] = retries.get(pr, 0) + 1
     return {
         "parks": turso_loops.parks(park_rows),
-        "closed": closed,
         "texts": texts,
         "retries": retries,
     }
-
-
-def runtime_model(source: str, model: str) -> str:
-    """The dispatcher's provider/model identifier, or "" when this source has none."""
-    from factory_manual_model import ManualModelUnavailable, runtime_prefix, validate_model_syntax
-
-    try:
-        prefix = runtime_prefix(source)
-        name = model if model.startswith(prefix) else f"{prefix}{model}"
-        validate_model_syntax(source, name)
-    except ManualModelUnavailable:
-        return ""
-    return name
 
 
 def _number(row: Mapping[str, Any]) -> int:
@@ -120,139 +103,17 @@ def _branch(row: Mapping[str, Any]) -> str:
     return str(head.get("ref") or "") if isinstance(head, Mapping) else ""
 
 
-def last_review(comments: Sequence[Mapping[str, Any]]) -> str:
-    """The newest trusted semantic review on the PR, trimmed, or a note that none exists."""
-    import factory_review_policy as policy
+def runtime_model(source: str, model: str) -> str:
+    """The dispatcher's provider/model identifier, or "" when this source has none."""
+    from factory_manual_model import ManualModelUnavailable, runtime_prefix, validate_model_syntax
 
-    for body in reversed(policy.controller_comment_bodies(comments)):
-        first = body.splitlines()[0] if body else ""
-        found = policy.parse_review_marker(first)
-        if found:
-            excerpt = " ".join(body.split("\n", 1)[-1].split())[:1200]
-            return f"{found['verdict']} at `{found['head'][:12]}`: {excerpt}"
-    return "none recorded"
-
-
-def closing_text(
-    pull: Mapping[str, Any], park: str, review: str, reason: str = ""
-) -> str:
-    pr = _number(pull)
-    lead = reason or "a failed attempt"
-    note = f" Park: {park}." if park else ""
-    return (
-        f"Closed #{pr} as {lead}.{note} Last review: {review}. The branch"
-        f" `{_branch(pull)}` stays at `{_head(pull)[:12]}`; the linked issue is"
-        " back in the queue with this PR as context. Reopen this PR to undo."
-    )
-
-
-def earlier_attempts(comments: Sequence[Mapping[str, Any]], issue: int, pr: int) -> set[int]:
-    """Other PRs the factory already closed as failed attempts on this issue."""
-    found = set()
-    for comment in comments:
-        for match in NOTE_RE.finditer(str(comment.get("body") or "")):
-            if int(match["issue"]) == issue and int(match["pr"]) != pr:
-                found.add(int(match["pr"]))
-    return found
-
-
-def split_labels(row: Mapping[str, Any], labels: set[str]) -> set[str] | None:
-    """The requeued labels plus ``umbrella`` when the split sweep would take the issue."""
-    from factory_self_heal_split import splittable
-
-    wanted = labels | {SPLIT_LABEL}
-    candidate = {**row, "labels": [{"name": name} for name in wanted]}
-    return wanted if splittable(candidate) else None
-
-
-def requeue(
-    github: heal.GitHub,
-    issue: int,
-    pull: Mapping[str, Any],
-    park: int,
-    *,
-    force_split: bool = False,
-) -> str:
-    from factory_adopter import MARKER_PREFIX
-    from factory_no_progress_retirement import requeued_labels
-
-    row = github.api(f"issues/{issue}")
-    if not isinstance(row, Mapping) or row.get("state") != "open":
-        return "closed"
-    pr = _number(pull)
-    comments = github.comments(issue)
-    tries = len(earlier_attempts(comments, issue, pr)) + 1
-    labels = requeued_labels(heal.labels(row))
-    split = (
-        split_labels(row, labels)
-        if labels is not None and (force_split or tries >= SPLIT_AFTER)
-        else None
-    )
-    marker = f"<!-- {MARKER_PREFIX}-{NOTE_MARKER}:issue-{issue}:pr-{pr}:park-{park} -->"
-    if not any(marker in str(c.get("body") or "") for c in comments):
-        note = (
-            f"{marker}\n\n**Factory:** PR #{pr} ({pull.get('html_url') or ''}) was closed as a"
-            " failed attempt. Read that PR and its last review before you start, and reuse"
-            f" what applies: branch `{_branch(pull)}`, head `{_head(pull)}`."
-        )
-        if split is not None:
-            note += (
-                f" This issue now has {tries} failed attempts, so the factory labels it"
-                f" `{SPLIT_LABEL}` and splits it into smaller issues."
-            )
-        github.api(f"issues/{issue}/comments", "--method", "POST", payload={"body": note})
-    if labels is None:
-        return "owned"
-    github.api(
-        f"issues/{issue}/labels", "--method", "PUT", payload={"labels": sorted(split or labels)}
-    )
-    return "split" if split is not None else "requeued"
-
-
-def close(
-    github: heal.GitHub,
-    store: heal.Store,
-    pull: Mapping[str, Any],
-    found: Mapping[str, Any],
-    park: int,
-    reason: str = "",
-    *,
-    force_split: bool = False,
-) -> dict[str, Any]:
-    """Comment, hand the issue back and close; the store event comes last.
-
-    Each step before the close is safe to repeat, so a failed pass is finished by
-    the next one. A closure already in the store means an owner reopened the PR.
-    """
-    pr, head = _number(pull), _head(pull)
-    comments = github.comments(pr)
-    text = closing_text(pull, found["texts"].get(pr, ""), last_review(comments), reason)
-    ref = f"closed-{park}"
-    posted = any(
-        heal_row["kind"] == rules.PARK_CLOSED and heal_row["ref"] == ref
-        for heal_row in rules.heals(comments, pr=pr)
-    )
-    if not posted:
-        body = rules.comment_body(kind=rules.PARK_CLOSED, pr=pr, head=head, ref=ref, text=text)
-        github.api(f"issues/{pr}/comments", "--method", "POST", payload={"body": body})
-    shape = {"headRefName": _branch(pull), "body": pull.get("body"), "title": pull.get("title")}
-    issue = linked_issue_from_pr(shape) or sliced_issue(shape)
-    handoff = (
-        requeue(github, issue, pull, park, force_split=force_split)
-        if issue
-        else "no linked issue"
-    )
-    github.api(f"pulls/{pr}", "--method", "PATCH", payload={"state": "closed"})
-    store.record(
-        [heal.event(kind=rules.PARK_CLOSED, pr=pr, head=head, ref=ref, text=text, park=park)]
-    )
-    return {
-        "kind": rules.PARK_CLOSED,
-        "pr": pr,
-        "issue": issue,
-        "issue_status": handoff,
-        "text": text,
-    }
+    try:
+        prefix = runtime_prefix(source)
+        name = model if model.startswith(prefix) else f"{prefix}{model}"
+        validate_model_syntax(source, name)
+    except ManualModelUnavailable:
+        return ""
+    return name
 
 
 def exempt(
@@ -279,7 +140,7 @@ def linked_issue(pull: Mapping[str, Any]) -> int | None:
 
 
 def issue_row(github: heal.GitHub, issue: int) -> Mapping[str, Any] | None:
-    """The linked issue, or None when it cannot be read (fail closed)."""
+    """The linked issue, or None when it cannot be read."""
     try:
         row = github.api(f"issues/{issue}")
     except Exception:  # noqa: BLE001 - an unreadable issue preserves the park
@@ -288,7 +149,7 @@ def issue_row(github: heal.GitHub, issue: int) -> Mapping[str, Any] | None:
 
 
 def issue_state(github: heal.GitHub, issue: int) -> str | None:
-    """The linked issue's state, or None when it cannot be read (fail closed)."""
+    """The linked issue's state, or None when it cannot be read."""
     row = issue_row(github, issue)
     if row is None:
         return None
@@ -323,12 +184,10 @@ def real_diff(github: heal.GitHub, pr: int) -> tuple[int, int] | None:
 def classify(
     github: heal.GitHub, pull: Mapping[str, Any], retries: Mapping[int, int]
 ) -> dict[str, str]:
-    """Decide a parked PR from evidence, never from age alone.
+    """Describe a parked PR from evidence, never from age alone.
 
-    A closed linked issue makes the PR superseded. An open issue with a small
-    real diff gets one targeted repair. A large diff, or a second park after
-    that repair, closes as a failed attempt and requeues the issue. Missing
-    evidence preserves the PR for the next sweep.
+    A closed issue is superseded, a small real diff gets one repair, and
+    anything else is a failed attempt; missing evidence preserves the PR.
     """
     pr = _number(pull)
     issue = linked_issue(pull)
@@ -345,9 +204,10 @@ def classify(
     if changes is None:
         return {"kind": "preserve", "reason": "changed files unreadable"}
     files, lines = changes
+    reason = f"the real diff is {files} file(s) and {lines} line(s)"
     if 0 < files <= REAL_FILE_LIMIT and lines <= REAL_LINE_LIMIT:
-        return {"kind": "salvage", "reason": f"the real diff is {files} file(s) and {lines} line(s)"}
-    return {"kind": "failed", "reason": f"the real diff is {files} file(s) and {lines} line(s)"}
+        return {"kind": "salvage", "reason": reason}
+    return {"kind": "failed", "reason": reason}
 
 
 def salvage(
@@ -384,14 +244,28 @@ def salvage(
     github.api(f"issues/{pr}/labels", "--method", "PUT", payload={"labels": sorted(labels)})
     text = (
         f"Factory park retry: {reason}. Releasing the park for a {action} worker at"
-        f" the current head `{head[:12]}`. If that worker makes no progress, the next"
-        " sweep closes this PR as a failed attempt and requeues its issue."
+        f" the current head `{head[:12]}`. The PR stays open; a later park is left for"
+        " a human to resolve."
     )
     github.api(f"issues/{pr}/comments", "--method", "POST", payload={"body": text})
     store.record(
         [heal.event(kind=rules.PARK_RETRY, pr=pr, head=head, ref=f"salvage-{park}", text=text)]
     )
     return {"kind": rules.PARK_RETRY, "pr": pr, "status": "salvaged", "action": action}
+
+
+def operator_note(
+    pull: Mapping[str, Any], disposition: Mapping[str, str], park_text: str = ""
+) -> str:
+    """What the sweep observed and what a person might do about it."""
+    pr, head = _number(pull), _head(pull)
+    reason = disposition.get("reason") or "the evidence did not choose a safe action"
+    park = f" Park: {park_text}" if park_text else ""
+    return (
+        f"Parked #{pr} at `{head[:12]}` and left it open: {reason}.{park} A human"
+        f" decides what happens next: close it with `baste close pr:{pr} --reason ...`,"
+        f" push a fix, or re-age the park with `baste reopen pr:{pr} --yes`."
+    )
 
 
 def resolve_long_parks(
@@ -402,7 +276,12 @@ def resolve_long_parks(
     *,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Classify each parked PR from evidence, then salvage, close or preserve it."""
+    """Classify each parked PR from evidence, then salvage it or leave it parked.
+
+    This sweep never closes a pull request. A disposition that used to close
+    now produces an operator note; the park, its head evidence and the
+    ``factory:parked`` label stay until a person or a push ends them.
+    """
     if not store.enabled():
         return []
     found = evidence(github.repo)
@@ -410,34 +289,45 @@ def resolve_long_parks(
     for pull in pulls:
         park = found["parks"].get(f"pr:{_number(pull)}")
         if park and _head(pull) in turso_loops.parked_heads(park):
-            due.append((pull, int(park["at"].timestamp())))
+            due.append((pull, park))
     if not due:
         return []
     from factory_self_heal_loops import incident_pulls
 
     incidents = incident_pulls(github, pulls)
     done: list[dict[str, Any]] = []
-    taken = 0
     for pull, park in due:
         pr = _number(pull)
         why = exempt(store, pull, incidents, github.repo)
         if why:
             done.append({"pr": pr, "status": why})
             continue
-        if (pr, park) in found["closed"]:
-            done.append({"pr": pr, "status": "reopened after closure"})
-            continue
         disposition = classify(github, pull, found["retries"])
         if disposition["kind"] == "preserve":
             done.append({"pr": pr, "status": "preserve", "reason": disposition["reason"]})
             continue
-        if budget.dry_run or taken >= MAX_PER_SWEEP or not budget.take():
-            done.append({"pr": pr, "status": f"would-{disposition['kind']}"})
+        if disposition["kind"] != "salvage":
+            done.append(
+                {
+                    "pr": pr,
+                    "head": _head(pull),
+                    "status": "parked",
+                    "reason": disposition["reason"],
+                    "text": operator_note(pull, disposition, found["texts"].get(pr, "")),
+                }
+            )
             continue
-        taken += 1
-        if disposition["kind"] == "salvage":
-            done.append(salvage(github, store, pull, park, disposition["reason"]))
+        if budget.dry_run or not budget.take():
+            done.append({"pr": pr, "status": "would-salvage"})
             continue
-        prefix = "superseded: " if disposition["kind"] == "superseded" else "a failed attempt: "
-        done.append(close(github, store, pull, found, park, prefix + disposition["reason"]))
+        at = park.get("at")
+        done.append(
+            salvage(
+                github,
+                store,
+                pull,
+                int(at.timestamp()) if isinstance(at, datetime) else 0,
+                disposition["reason"],
+            )
+        )
     return done
