@@ -14,8 +14,8 @@ Rule, per provider, over the models that are already eligible:
   other action. Each model is judged on its runs of the same action kind
   when it has ``MIN_TRIALS`` of them there, else on all its runs.
 * Models with fewer than ``MIN_TRIALS`` trials, or with no success yet, are
-  untried. ``EXPLORE_SHARE`` of picks go to them uniformly, so new catalog
-  models get tried.
+  untried. ``EXPLORE_SHARE`` of picks go to them by per-tick rotation over
+  the sorted untried set, so new catalog models get tried and none starves.
 * A model with ``PROVEN_BAD_TRIALS`` or more trials and a success rate under
   ``PROVEN_BAD_RATE`` is proven bad and is skipped for that action. The rule
   is absolute: a provider with few models does not lift a bad one. So is a
@@ -29,15 +29,22 @@ Rule, per provider, over the models that are already eligible:
 * The other picks are Thompson sampling over the tried models: Beta posteriors
   around the fleet-wide success rate (every provider, same action), with
   evidence capped at ``EVIDENCE_CAP`` trials. The win probabilities are capped
-  at ``MAX_SHARE`` so concurrent workers spread; each worker samples with its
-  own hash. A hot model (``hot``) may take up to ``HOT_MAX_SHARE``: about
+  at ``MAX_SHARE`` so concurrent workers spread; the pick's cycle position
+  rotates per dispatch tick and phase-shifts per worker (see ``pick``), so
+  concurrent workers spread instead of stacking. A hot model (``hot``) may
+  take up to ``HOT_MAX_SHARE``: about
   68% of all picks while untried models exist (0.8 x 0.85), 85% when none do,
   and the other tried models keep at least 15%.
 * Hot: ``HOT_MIN_TRIALS`` or more trials, and the Wilson lower bound of the
   success rate (90% one sided) at least ``HOT_LIFT`` times the fleet rate and
   at least ``HOT_FLOOR``. The cooldown policy (factory_track_record_cooldown)
   uses the same test. Each value reads ``FACTORY_HOT_*`` from the environment.
-* With no tried model, the pick is the previous uniform hash pick exactly.
+* With no tried model, the pick rotates uniformly over the sorted eligible
+  set: index ``(tick + worker) % count``. The rotation position is named in
+  the reason, so tick fairness is observable in the selection log, not
+  implicit hash luck. The hash seed in :func:`shares` only stabilizes the
+  Thompson share estimate (the same for every worker); it never orders a
+  pick.
 """
 
 from __future__ import annotations
@@ -77,6 +84,12 @@ PROVEN_BAD_TRIALS_BY_BASIS = {"ci-repair": 3, "merge-conflict": 3}
 NEVER_RAN_TRIALS = 4
 NEVER_RAN_FAILURES = frozenset({"unknown_failure", "model_unavailable"})
 DRAWS = 400
+# Per-tick rotation cycle for explore/weighted picks. One cycle position per
+# (tick, worker): consecutive ticks step one position; consecutive workers
+# phase-shift by WORKER_PHASE_STRIDE, coprime to the cycle, so they spread
+# across it instead of clumping in one segment.
+ROTATION_CYCLE = 1000
+WORKER_PHASE_STRIDE = 37
 MAX_AGE_SECONDS = 2 * 24 * 3600
 NON_MODEL_FAILURES = frozenset(
     {"control_plane_failure", "no_capacity", "environment_failure", "worker_environment_failure"}
@@ -305,10 +318,6 @@ def best(kind: str, skip: Collection[str] = ()) -> tuple[str, str, str] | None:
     )
 
 
-def _unit(raw: bytes) -> float:
-    return int.from_bytes(raw, "big") / 2**64
-
-
 def _score(record: Record, prior: float) -> tuple[float, float]:
     scale = min(1.0, EVIDENCE_CAP / record.trials)
     alpha = prior * PRIOR_TRIALS + record.successes * scale
@@ -322,6 +331,8 @@ def shares(source: str, tried: dict[str, Record], prior: float | None = None) ->
     if prior is None:
         prior = fleet_prior({(source, name): record for name, record in tried.items()})
     params = [_score(tried[name], prior) for name in names]
+    # Estimation only: a stable seed makes the share estimate reproducible.
+    # It never orders a pick; pick() rotates over these shares by tick.
     seed = hashlib.sha256(f"{source}:{','.join(names)}".encode()).digest()
     rng = random.Random(int.from_bytes(seed[:8], "big"))
     wins = dict.fromkeys(names, 0)
@@ -350,40 +361,61 @@ def shares(source: str, tried: dict[str, Record], prior: float | None = None) ->
                 result[other] += excess * (result[other] / total if total else 1 / len(rest))
 
 
-def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
-    """One model from ``models`` and why; ``seed`` is the selector's own legacy hash input."""
+def pick(
+    source: str, models: Sequence[str], rotation: int = 0, worker: str = ""
+) -> tuple[str, str]:
+    """One model from ``models`` and why, rotated by dispatch tick.
+
+    ``rotation`` is the existing dispatch/run sequence (the caller's
+    ``GITHUB_RUN_ID``); ``worker`` spreads concurrent slots in the same
+    tick. The eligible set is ordered by sorted model id, and every branch
+    rotates over it: successive ticks with a static set visit every member
+    before any repeats, and the same tick, worker and eligible set always
+    make the same pick. No hash decides the winner.
+    """
     if not models:
         raise ValueError("no eligible models")
-    digest = hashlib.sha256(seed.encode()).digest()
+    ordered = sorted(set(models))
     found = records()
-    bad = [m for m in models if (r := found.get((source, m))) is not None and r.proven_bad]
+    bad = [m for m in ordered if (r := found.get((source, m))) is not None and r.proven_bad]
     if bad and os.environ.get(PINNED_ENV, "auto") == source:
         bad = []
+    eligible = ordered
     if bad:
-        models = [m for m in models if m not in bad]
-        if not models:
+        eligible = [m for m in ordered if m not in bad]
+        if not eligible:
             raise NoUsableModelError(
                 f"every eligible {source} model is proven bad: {PROVEN_BAD_TRIALS}+ trials and "
                 f"under {PROVEN_BAD_RATE:.0%} success in {WINDOW}"
             )
     skipped = f"skipped {len(bad)} proven-bad; " if bad else ""
-    legacy = models[int.from_bytes(digest[:8], "big") % len(models)]
+    tick = int(rotation)
+    worker_value = int(worker) if str(worker).isdecimal() else 0
+    position = (tick + WORKER_PHASE_STRIDE * worker_value) % ROTATION_CYCLE
     sampled = {
-        m: r for m in models if (r := found.get((source, m))) is not None and r.trials >= MIN_TRIALS
+        m: r
+        for m in eligible
+        if (r := found.get((source, m))) is not None and r.trials >= MIN_TRIALS
     }
     tried = {m: r for m, r in sampled.items() if r.successes > 0}
     if not tried:
+        index = (tick + worker_value) % len(eligible)
         need = "a success" if sampled else f"{MIN_TRIALS}+ trials"
-        return legacy, f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}"
-    untried = [m for m in models if m not in tried]
+        return eligible[index], (
+            f"{skipped}uniform: no eligible {source} model has {need} in {WINDOW}; "
+            f"rotation {index + 1}/{len(eligible)} at tick {tick}"
+        )
+    untried = [m for m in eligible if m not in tried]
     # MAX_SHARE caps one model's pick share so concurrent workers spread.
     # Apply it even when only one model has a track record; otherwise a single
     # proven model takes every slot and rate-limits itself.
     explore = EXPLORE_SHARE
     if untried and len(tried) == 1:
         explore = min(1.0, max(EXPLORE_SHARE, 1.0 - setting("MAX_SHARE", MAX_SHARE)))
-    if untried and _unit(digest[8:16]) < explore:
-        model = untried[int.from_bytes(digest[24:32], "big") % len(untried)]
+    point = position / ROTATION_CYCLE
+    if untried and point < explore:
+        index = (tick + worker_value) % len(untried)
+        model = untried[index]
         record = found.get((source, model))
         history = (
             f"{record.trials} trials and no success"
@@ -392,22 +424,28 @@ def pick(source: str, models: Sequence[str], seed: str) -> tuple[str, str]:
         )
         return model, (
             f"{skipped}explore: {history} in {WINDOW}; "
-            f"{explore:.0%} of picks try models with little history"
+            f"{explore:.0%} of picks try models with little history; "
+            f"rotation {index + 1}/{len(untried)} at tick {tick}"
         )
     prior = fleet_prior(found)
     weights = shares(source, tried, prior)
-    point = _unit(digest[16:24])
+    # Partition the cycle: when untried models exist the explore segment
+    # [0, explore) is spent above, so each tried model owns the next
+    # share*(1-explore) of the cycle in sorted order.
+    spent = explore if untried else 0.0
+    segment = point - spent
     chosen = sorted(tried)[-1]
     for name in sorted(tried):
-        point -= weights[name]
-        if point < 0:
+        segment -= weights[name] * (1.0 - spent)
+        if segment < 0:
             chosen = name
             break
     record = tried[chosen]
     return chosen, (
         f"{skipped}track record: {record.successes} of {record.trials} {record.basis} runs "
         f"succeeded in {WINDOW}; score {record.successes / record.trials:.2f}; "
-        f"pick share {weights[chosen]:.2f}{'; hot' if hot(record, prior) else ''}"
+        f"pick share {weights[chosen]:.2f}{'; hot' if hot(record, prior) else ''}; "
+        f"rotation tick {tick}, cycle position {position}/{ROTATION_CYCLE}"
     )
 
 

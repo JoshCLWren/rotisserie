@@ -307,7 +307,9 @@ def test_fleet_tries_assigned_source_before_a_proven_model_elsewhere() -> None:
     )
     # The assigned source gets the first chance even when another provider has
     # proven history. A proven model is a fallback, not a universal default.
-    assert (picked["source"], picked["model"]) == ("nvidia", "generated/a")
+    # Within the assigned source the pick is per-tick rotation over the sorted
+    # eligible set: worker 9 at tick 0 lands on index (0 + 9) % 2.
+    assert (picked["source"], picked["model"]) == ("nvidia", "generated/b")
     fallback = select_next_fleet(
         "9", "nvidia", {("nvidia", "generated/a"), ("nvidia", "generated/b")},
         set(), {}, catalogs, set(catalogs),

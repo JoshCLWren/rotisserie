@@ -55,6 +55,18 @@ def test_go_auto_selection_gives_each_worker_slot_its_own_model():
     assert selected["runtime_model"] == f"opencode-go/{selected['model']}"
 
 
+def test_go_rotation_visits_every_model_before_repeating_for_one_worker():
+    """Per-tick rotation: one worker cycles all eligible models before a
+    repeat, and the same tick/worker pick is deterministic."""
+    worker = "1000000000041"
+    first = [choose(sample(), worker, rotation=r)["model"] for r in range(2)]
+    assert set(first) == {"hy4-flash-free", "other-free"}
+    again = [choose(sample(), worker, rotation=2 + r)["model"] for r in range(2)]
+    assert again == first
+    assert choose(sample(), worker, rotation=5) == choose(sample(), worker, rotation=5)
+    assert "rotation offset" in choose(sample(), worker, rotation=5)["selection_reason"]
+
+
 def test_one_proven_go_model_spreads_consecutive_slots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

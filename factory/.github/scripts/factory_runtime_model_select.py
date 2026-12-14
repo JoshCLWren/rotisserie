@@ -99,7 +99,7 @@ def select(
         raise CandidateUnavailableError(
             f"{source}: catalog contained no eligible candidates outside cooldown"
         )
-    model, why = pick(source, [c.model for c in candidates], f"{source}:{worker}:{rotation}")
+    model, why = pick(source, [c.model for c in candidates], rotation, worker)
     candidate = next(c for c in candidates if c.model == model)
     return {
         "source": source,
