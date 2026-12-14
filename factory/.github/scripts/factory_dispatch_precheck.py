@@ -1,10 +1,10 @@
-"""Drop targeted wakeups that cannot do anything before they take the dispatch lock.
+"""Drop targeted wakeups that cannot do anything before they take a dispatch lane.
 
-Every dispatcher run holds the one ``fixed-model-factory-dispatch`` lock, so a
-burst of wakeups for targets the pool would only defer (a merged PR, an issue
-whose declared prerequisite is still open, an epic) delays every real dispatch
-behind it. This check runs in its own job without that lock and without the
-store. It only reads GitHub and it never writes, so lease safety is unchanged.
+Dispatcher runs queue per target lane, so a burst of wakeups for targets the
+pool would only defer (a merged PR, an issue whose declared prerequisite is
+still open, an epic) still delays real dispatch for that target behind it.
+This check runs in its own job without that lane and without the store. It
+only reads GitHub and it never writes, so lease safety is unchanged.
 
 It skips a target only when the normal pool is certain to defer it:
 

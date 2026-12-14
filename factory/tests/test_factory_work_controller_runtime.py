@@ -918,7 +918,7 @@ def test_dispatcher_validates_controller_assignment_and_survives_dispatch_failur
     """Verify dispatcher validates controller assignment and survives dispatch failure."""
     dispatcher = adopter_view("free-model-factory-dispatch.yml")
 
-    assert "group: fixed-model-factory-dispatch" in dispatcher
+    assert "group: free-model-factory-dispatch-compat" in dispatcher
     assert 'python3 "$controller" reconcile' in dispatcher
     assert 'if ! assignment="$(python3 "$controller" assign --worker "$worker")"' in dispatcher
     assert "unusable controller response" in dispatcher

@@ -320,13 +320,21 @@ def reconcile(repo: str, issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """Make the stored body links match the open issue bodies; writes only a change.
 
     One read of the stored links and at most one batch. A link whose waiting
-    issue is no longer open is removed: a closed issue waits on nothing.
+    issue is no longer open is removed: a closed issue waits on nothing. A row
+    without a hydrated body (the body-free inventory) is UNKNOWN, never
+    "declares nothing": its stored links are kept, so a pass that only read the
+    bodies it decides on cannot erase a dependency the store already proved.
     """
     rows = list(issues)
     stored = read_links(repo)
     wanted = issue_body_links(rows)
+    unknown = {int(row["number"]) for row in rows if "body" not in row}
     keys = {(found.src, found.dst, found.kind) for found in stored}
-    stale = [found for found in stored if found.origin == "body" and found not in wanted]
+    stale = [
+        found
+        for found in stored
+        if found.origin == "body" and found not in wanted and found.dst not in unknown
+    ]
     fresh = [found for found in sorted(wanted) if (found.src, found.dst, found.kind) not in keys]
     statements: list[tuple[str, dict[str, Any]]] = []
     for found in stale:

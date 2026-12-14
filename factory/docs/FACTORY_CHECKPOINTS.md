@@ -8,13 +8,74 @@ parsed `Worker: opencode-free-model-factory-N` producer line. Copied issue
 context cannot introduce extra closure directives. Existing custom PR bodies
 and titles are preserved.
 
+## Principles of Parallel-Friendly Engineering
+
+1. Independent work should be independently writable. When independent
+   workers repeatedly collide on a resource, first question why that
+   resource needs to be shared before building infrastructure to coordinate
+   access to it.
+2. Centralized discovery does not require centralized authorship. Prefer
+   elimination, derivation, co-location and independently owned
+   declarations over shared mutable registries.
+3. Every fact has one authoritative owner. Other representations are
+   projections, not competing sources of authority.
+4. Preserve contributions, not stale snapshots. Integrate the changes a
+   worker made without implicitly reversing unrelated work delivered by
+   others.
+5. Serialize correctness dependencies, not administrative conventions.
+   Independent work should proceed concurrently wherever correctness
+   permits.
+6. Validation cost should be proportional to change impact. Preserve
+   correctness guarantees while eliminating redundant validation and
+   unnecessary infrastructure coupling.
+7. Decompose work by independence as well as size. A collection of small
+   competing tasks is not necessarily more efficient than a smaller
+   collection of independently deliverable tasks.
+8. Policies should enforce outcomes, not incidental mechanisms. Regularly
+   examine whether a safeguard still achieves its original purpose through
+   the simplest available means.
+9. Operational constraints must be observable. Intentional throttling,
+   exhausted capacity, healthy inactivity and genuine failure should be
+   distinguishable.
+10. The correct path should be the easiest path. Prefer architecture that
+    naturally guides independent workers toward correct outcomes over
+    increasingly elaborate instructions and repair mechanisms.
+
+Measure of success: delivered, correct software — not the volume of
+activity required to produce it.
+
+Checkpoint snapshots are the first worked application (principles 4, and
+1/3/10): a checkpoint publishes the worker's contributions — only the paths
+it changed versus its merge-base with current main, applied onto canonical
+current main — never a stale whole-tree snapshot that would reverse
+deletions and edits others delivered after dispatch.
+
 The trusted wrapper stages the writer, handoff helper and review controller
 (with its dependencies) from `main` before loading model-editable PR code. It
-uses a private Git index, commits and pushes tracked and non-ignored new files
-every 45 seconds, and flushes synchronously on finalization or handled signals.
-The trusted writer independently excludes conventional transient paths at any
-level: `target`, `node_modules`, `.pnpm-store`, `.opencode-tools/pnpm-store`,
-`.vitest-reports`, `playwright-report`, `test-results`, and `.opencode_logs`.
+uses a private Git index, commits and pushes snapshots every 45 seconds, and
+flushes synchronously on finalization or handled signals. Each snapshot is
+a changed-paths-only patch: the private index is seeded from canonical
+current `origin/main` (fetched first; a fetch failure fails closed, because
+publishing from a stale local seed could resurrect main-side deletions)
+and only paths changed versus the worker's merge-base with current main
+are applied — tracked changes plus non-ignored new files — so untouched
+paths always carry canonical main bytes and files deleted on main cannot
+reappear. There is no currency gate: a snapshot publishes from any base,
+because paths the worker never touched are never carried in the patch, so
+a stale base cannot resurrect anything. At high merge velocity a base goes
+stale within minutes; refusing to publish until it is current would only
+manufacture refusal churn and force pointless rebases (principles 1/4/10).
+Conflicts on files both sides touched still surface honestly at merge and
+PR-head advancement, which keep their existing guards. The writer never
+rebases silently. A path the worker and main both deleted is absent from
+the seed and the worktree alike and is skipped as a no-op (it is already
+in its end state); a worker deletion of a path main still has is staged
+as a deletion from the seeded index. Nested lockfiles
+below the repo root (`package-lock.json`, `pnpm-lock.yaml`) are never swept
+in. The trusted writer independently excludes conventional transient paths
+at any level: `target`, `node_modules`, `.pnpm-store`,
+`.opencode-tools/pnpm-store`, `.vitest-reports`, `playwright-report`,
+`test-results`, and `.opencode_logs`.
 These names are reserved for generated data; existing base entries stay intact.
 Agent ignore-file edits cannot enable staging these paths. If new local commit
 ancestry changes reserved paths, the writer refuses the push and leaves local

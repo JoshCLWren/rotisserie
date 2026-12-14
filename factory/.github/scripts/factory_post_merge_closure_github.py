@@ -16,6 +16,7 @@ from factory_post_merge_closure_policy import (
 )
 from factory_adopter import MARKER_PREFIX
 import factory_crash
+import factory_gh_budget
 
 
 def _run_gh(*args: str) -> str:
@@ -30,10 +31,15 @@ def _run_gh(*args: str) -> str:
     Raises:
         RuntimeError: If gh exits nonzero.
     """
+    factory_gh_budget.guard().check(list(args))
     completed = factory_crash.gh_with_retry(
         ["gh", *args], lambda: subprocess.run(["gh", *args], capture_output=True, text=True)
     )
+    factory_gh_budget.guard().record(list(args))
     if completed.returncode != 0:
+        spent = factory_gh_budget.detect(completed.stderr)
+        if spent is not None:
+            raise spent
         raise RuntimeError(f"gh {' '.join(args)} failed: {completed.stderr.strip()}")
     return completed.stdout
 

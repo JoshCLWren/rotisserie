@@ -147,6 +147,35 @@ def stats(*rows: tuple[str, str, int, int]) -> dict[str, str]:
     return {"content": base64.b64encode(json.dumps(payload).encode()).decode()}
 
 
+def stats_with_availability(model: str, until: str) -> dict[str, str]:
+    published = json.loads(base64.b64decode(stats(("opencode-free", model, 4, 3))["content"]))
+    published["model_availability"] = {
+        "generated_at": "2026-11-23T21:55:00Z",
+        "sources": {
+            "opencode-free": {
+                model: {
+                    "status": "cooling",
+                    "available_after": until,
+                    "basis": "retry-after",
+                }
+            }
+        },
+    }
+    return {"content": base64.b64encode(json.dumps(published).encode()).decode()}
+
+
+def test_models_list_shows_the_stored_availability_boundary(
+    github: Variables, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = "opencode-go/subq-savant-1.4-free"
+    github.stats = stats_with_availability(model, "2026-11-24T10:11:53+00:00")
+    listing = run(github, ["models", "opencode-go"], monkeypatch)
+    rows = {row["model"]: row for row in listing["models"]}  # type: ignore[attr-defined]
+    assert rows[model]["availability_status"] == "cooling"
+    assert rows[model]["available_after"] == "2026-11-24T10:11:53+00:00"
+    assert rows[model]["availability_basis"] == "retry-after"
+
+
 def test_unstick_never_picks_a_disabled_provider_or_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

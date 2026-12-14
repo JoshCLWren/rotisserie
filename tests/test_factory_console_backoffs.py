@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -136,10 +137,50 @@ def test_backoffs_show_the_run_and_error_behind_each_wait() -> None:
     class Context:
         console = Console(stream, env={"NO_COLOR": "1", "COLUMNS": "400"})
 
-    _show(Context(), data)  # type: ignore[arg-type]
+    _show(Context(), data, datetime(2026, 11, 25, 8, 0, tzinfo=UTC))  # type: ignore[arg-type]
     text = stream.getvalue()
     assert "health unavailable (kept hot)" in text
     assert "Model unavailable: opencode-go/hungerg-free" in text
     assert "run 45588137241" in text
     assert "no run recorded" in text
     assert "15 of 39 runs succeeded in 7d" in text
+    assert "in 2h 25m" in text
+
+
+def test_backoffs_show_relative_and_local_retry_and_the_header_basis() -> None:
+    data = {
+        "providers": {
+            "opencode-free": {
+                "capacity": [
+                    {
+                        "scope": "model",
+                        "kind": "daily",
+                        "model": "subq-savant-1.4-free",
+                        "reset_source": "header",
+                        "basis": "retry-after",
+                        "until": "2026-11-25T10:11:53+00:00",
+                    }
+                ],
+                "availability": [
+                    {
+                        "model": "muse-ember-1.1-free",
+                        "status": "unknown",
+                        "outcome": "provider_quota:unknown",
+                        "basis": "unknown",
+                        "until": None,
+                    }
+                ],
+            }
+        }
+    }
+    stream = io.StringIO()
+
+    class Context:
+        console = Console(stream, env={"NO_COLOR": "1", "COLUMNS": "400"})
+
+    _show(Context(), data, datetime(2026, 11, 25, 8, 0, tzinfo=UTC))  # type: ignore[arg-type]
+    text = stream.getvalue()
+    assert "in 2h 11m" in text
+    assert "reset from header (retry-after)" in text
+    assert "availability unknown" in text
+    assert "provider_quota:unknown (unknown)" in text

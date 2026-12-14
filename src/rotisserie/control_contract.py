@@ -34,6 +34,7 @@ READ_ONLY = frozenset(
     (
         "status",
         "recap",
+        "scorecard",
         "turning",
         "heal",
         "alerts",
@@ -126,6 +127,7 @@ _READ_PARAMETERS = {
     "report": {"since"},
     "prs": {"since"},
     "recap": {"since"},
+    "scorecard": {"since"},
     "heal": {"since"},
     "attempts": {"since"},
     "splits": {"since"},
@@ -210,13 +212,24 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
         if mode not in ("selftest", "export", "migrate"):
             raise InvalidRequest("Invalid store mode")
         args.extend((mode, "--run", _match(_string(query, "run", required=True), RUN_ID, "run")))
-    elif name in ("report", "failures", "recap", "heal", "crashes", "attempts", "splits", "prs"):
+    elif name in (
+        "report",
+        "failures",
+        "recap",
+        "heal",
+        "crashes",
+        "attempts",
+        "splits",
+        "prs",
+        "scorecard",
+    ):
         defaults = {
             "failures": "10h",
             "heal": "24h",
             "crashes": "6h",
             "attempts": "24h",
             "prs": "24h",
+            "scorecard": "24h",
         }
         default = {**defaults, "splits": "3d"}.get(name, "12h")
         since = _string(query, "since") or default

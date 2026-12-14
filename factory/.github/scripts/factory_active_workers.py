@@ -15,9 +15,12 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -83,6 +86,95 @@ def write_memo(repo: str, result: ActiveWorkerResult, *, now: int) -> None:
             "run_workers": result.run_workers,
         },
     )
+
+
+RUN_URL_RE = re.compile(r"/actions/runs/(\d+)")
+
+
+def run_id_from_output(output: object) -> str:
+    """The created run's ID from ``gh workflow run`` stdout, when it prints the run URL."""
+    match = RUN_URL_RE.search(output) if isinstance(output, str) else None
+    return match.group(1) if match else ""
+
+
+def _dispatched_run_id(
+    repo: str, worker: str, claim_id: str, gh_json: GhJson, ledger: Any
+) -> str:
+    """Newest Entry run for the worker created since its claim was acquired.
+
+    The worker held no live claim before this dispatch, so the newest matching
+    run is the one this tick dispatched. Fork repair runs never count.
+    """
+    row = next(
+        (lease for lease in ledger.list_leases(repo) if str(lease.get("claim_id") or "") == claim_id
+         and str(lease.get("worker") or "") == worker),
+        None,
+    )
+    acquired = github_timestamp_epoch(row.get("acquired_at")) if row else None
+    if acquired is None:
+        return ""
+    window = datetime.fromtimestamp(acquired - factory_lease_owners.CLOCK_SKEW_SECONDS, UTC)
+    path = (f"repos/{repo}/actions/workflows/{ENTRY_WORKFLOW}/runs"
+            f"?created=>={window.strftime('%Y-%m-%dT%H:%M:%SZ')}&per_page=20")
+    page = gh_json(["api", path])
+    runs = page.get("workflow_runs") if isinstance(page, dict) else None
+    candidates = [
+        run for run in runs or []
+        if isinstance(run, dict) and str(run.get("id") or "").isdecimal()
+        and factory_lease_owners.run_worker(run, {}) == worker
+        and not factory_lease_owners.is_fork_run(run)
+    ]
+    if not candidates:
+        return ""
+    newest = max(candidates, key=lambda run: str(run.get("created_at") or ""))
+    return str(newest.get("id") or "")
+
+
+def record_dispatch(
+    repo: str,
+    worker: str,
+    claim_id: str,
+    output: object = "",
+    *,
+    gh_json: GhJson | None = None,
+    run_id: str = "",
+) -> bool:
+    """Note the dispatch locally, then record its Entry run on the claim in the same tick.
+
+    The run ID comes from the dispatch output when available, else from the
+    newest Entry run listed for the worker since the claim. Any failure is
+    logged and swallowed: the dispatch already succeeded, so the claim stays
+    for the worker-start record and TTL expiry rather than failing the tick.
+    """
+    note_dispatched(repo, worker)
+    if not claim_id or not worker.isdecimal():
+        return False
+    try:
+        import factory_state_ledger as ledger
+
+        if not ledger.enabled():
+            return False
+        resolved = run_id if run_id.isdecimal() else run_id_from_output(output)
+        if not resolved and gh_json is not None:
+            resolved = _dispatched_run_id(repo, worker, claim_id, gh_json, ledger)
+        if not resolved:
+            print(f"[factory-controller] dispatched run for claim {claim_id[:8]} not yet "
+                  "listable; worker start will record it", file=sys.stderr)
+            return False
+        return bool(ledger.bind_claim_run(repo, claim_id, resolved))
+    except Exception as exc:
+        print(f"[factory-controller] recording dispatched run for claim {claim_id[:8]} "
+              f"failed ({type(exc).__name__}); worker start will record it", file=sys.stderr)
+        return False
+
+
+def _gh_json(args: list[str]) -> object:
+    completed = subprocess.run(
+        ["gh", *args], capture_output=True, text=True, timeout=120, check=False
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args)} failed")
+    return json.loads(completed.stdout) if completed.stdout.strip() else None
 
 
 def note_dispatched(repo: str, worker: str) -> bool:
@@ -271,6 +363,8 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     note = sub.add_parser("note-dispatched")
     note.add_argument("--worker", required=True)
+    note.add_argument("--claim-id", default="")
+    note.add_argument("--run-id", default="")
     sub.add_parser("forget")
     args = parser.parse_args()
     from factory_adopter import repository
@@ -278,6 +372,9 @@ def main() -> int:
     repo = repository()
     if args.command == "forget":
         forget(repo)
+    elif args.claim_id:
+        # Same-tick recording: bind the dispatched Entry run to its claim.
+        record_dispatch(repo, args.worker, args.claim_id, gh_json=_gh_json, run_id=args.run_id)
     elif not note_dispatched(repo, args.worker):
         forget(repo)
     return 0

@@ -1,8 +1,9 @@
 # The dispatcher was renamed to fixed-model-factory-dispatch.yml. Keep this
 # manually invokable entrypoint so older automation and policy checks resolve to
 # the same control-plane contract without creating a second scheduled runner.
-# Coalesce duplicate ingress events for this workflow only. The job-level
-# shared group below serializes every lease writer without canceling other lanes.
+# Coalesce duplicate ingress events for this workflow only. This entrypoint
+# takes no claim itself; it only wakes the canonical dispatcher, whose lane
+# groups and store claim batches own serialization from there.
 name: Fixed Model Factory Dispatcher (compatibility entrypoint)
 on:
   workflow_call:
@@ -22,7 +23,7 @@ permissions:
 jobs:
   dispatch:
     concurrency:
-      group: fixed-model-factory-dispatch
+      group: free-model-factory-dispatch-compat
       queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest

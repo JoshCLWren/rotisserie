@@ -1,9 +1,12 @@
 # A closed/drafted factory PR disappears from the active finalization set.
 # Scheduled/dispatcher sweeps alone can leave a migration waiter stranded.
 # pull_request_target checks out trusted main only, never a PR's untrusted code.
-# Serialize this event-driven reconciliation with dispatch and capacity refill.
-# Coalesce duplicate ingress events for this workflow only. The job-level
-# shared group below serializes every lease writer without canceling other lanes.
+# Serialize this event-driven reconciliation against itself only. It takes
+# no store claim: park/release decisions are recomputed from fresh reads and
+# applied as idempotent label PUTs, so it must not queue behind dispatcher
+# passes any more. Coalesce duplicate ingress events for this workflow only;
+# the job-level lane below serializes migration reconciles with each other
+# without canceling other lanes.
 name: Factory Migration Lane Release
 on:
   workflow_call:
@@ -23,7 +26,7 @@ permissions:
 jobs:
   release-waiter:
     concurrency:
-      group: fixed-model-factory-dispatch
+      group: factory-migration-lane-release
       queue: max
       cancel-in-progress: false
     if: |

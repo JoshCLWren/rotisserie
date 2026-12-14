@@ -60,6 +60,11 @@ def add_insight_parsers(commands: argparse._SubParsersAction[argparse.ArgumentPa
         help="failed worker runs grouped by job and step, with error, class and run links",
     )
     failed.add_argument(
+        "what",
+        nargs="?",
+        help="only this item: pr:N, issue:N, or a bare N (matches either)",
+    )
+    failed.add_argument(
         "--since", default="10h", help="how far back: 10h, 2d, or a date (default 10h)"
     )
     failed.add_argument("--limit", type=int, default=60, help="newest failed runs to read (60)")

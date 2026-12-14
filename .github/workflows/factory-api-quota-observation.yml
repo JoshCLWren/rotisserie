@@ -2,6 +2,11 @@
 name: Factory API Quota Observation
 on:
   workflow_call:
+    secrets:
+      # Optional: absent or expired keys record an explicit status in the
+      # artifact instead of failing the observation.
+      OPENCODE_API_KEY:
+        required: false
 
 env:
   # Operator settings (rotisserie factory settings) reach every factory script.
@@ -36,6 +41,7 @@ jobs:
       - name: Observe job installation quota
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: python3 .github/scripts/factory-quota-observer.py
       - name: Preserve private observation
         uses: actions/upload-artifact@v7
