@@ -374,12 +374,12 @@ def set_work_labels(repo: str, pr: dict, issue: dict | None, saved: dict, run: d
     pr_labels = labels_of(obj(f"repos/{repo}/issues/{pr['number']}"))
     pr_owners = {label for label in pr_labels if OWNER_RE.fullmatch(label)}
     source_lease = lease_first.lookup(repo, int(source["number"]))
+    pr_lease = lease_first.lookup(repo, int(pr["number"]))
     if (lease_first.foreign_holder(source_lease, saved["worker"], source_owners) or source_labels & HOLDS
-            or pr_labels & HOLDS or lease_first.foreign_holder(
-                lease_first.lookup(repo, int(pr["number"])), saved["worker"], pr_owners)):
+            or pr_labels & HOLDS or lease_first.foreign_holder(pr_lease, saved["worker"], pr_owners)):
         return "another live owner or hold preserved"
-    if (run.get("status") == "completed" and (source_owners or any(
-            OWNER_RE.fullmatch(label) for label in pr_labels))
+    if (run.get("status") == "completed" and (lease_first.any_holder(source_lease, source_owners)
+            or lease_first.any_holder(pr_lease, pr_owners))
             and newer_worker_run(repo, run, saved["worker"])):
         return "later factory execution or incomplete run view preserved"
     # A newer ordinary commit or lease belongs to its resumed worker, even if
@@ -398,7 +398,10 @@ def set_work_labels(repo: str, pr: dict, issue: dict | None, saved: dict, run: d
         current = obj(f"repos/{repo}/issues/{target['number']}")
         current_labels = labels_of(current)
         owners = {label for label in current_labels if OWNER_RE.fullmatch(label)}
-        if owners - {owner} or current_labels & HOLDS:
+        # Lease-first per target: foreign/unreadable store preserves labels.
+        target_lease = lease_first.lookup(repo, int(target["number"]))
+        if lease_first.foreign_holder(target_lease, saved["worker"], owners) \
+                or current_labels & HOLDS:
             continue
         # Once released, another controller may have advanced this stage.
         if (not active and not owners and "factory:building" not in current_labels

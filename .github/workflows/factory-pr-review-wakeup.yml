@@ -97,15 +97,17 @@ jobs:
           # advance the PR -- and an authoritatively empty store wins
           # over a stale owner label. Outside claims set no owner label,
           # so labels alone are blind to them. When no store is configured
-          # here, or the configured store is unreadable, fall back to
-          # owner labels; the dispatcher rechecks atomically before any
-          # claim either way.
+          # here, fall back to owner labels; a configured but unreadable
+          # store fails closed (no wake on a label guess). The dispatcher
+          # rechecks atomically before any claim either way.
           owner_labels="$(jq -r '[.labels[].name] | join(",")' <<<"$pr")"
           if ! PR_NUMBER="$PR_NUMBER" OWNER_LABELS="$owner_labels" python3 - <<'PY'
           import os, re, sys
           sys.path.insert(0, ".github/scripts")
           import factory_lease_first as lease_first
           lookup = lease_first.lookup(os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"]))
+          if lookup.source == lease_first.UNAVAILABLE:
+              sys.exit(1)
           if lookup.consulted:
               sys.exit(1 if lookup.row else 0)
           labels = [label for label in os.environ["OWNER_LABELS"].split(",") if label]

@@ -145,7 +145,8 @@ jobs:
             # empty store wins over a stale owner label. The store steps
             # above run only on the review-failure path; without that
             # checkout/store this falls back to owner labels, and the
-            # dispatcher rechecks atomically either way.
+            # dispatcher rechecks atomically either way. A configured
+            # but unreadable store fails closed (no wake on a label guess).
             if ! PR="$pr" PR_LABELS="$(jq -r '[.labels[].name] | join(",")' <<<"$current")" python3 -c '
           import os, re, sys
           sys.path.insert(0, ".github/scripts")
@@ -158,6 +159,8 @@ jobs:
           if lease_first is None:
               sys.exit(1 if label_leased else 0)
           lookup = lease_first.lookup(os.environ["GITHUB_REPOSITORY"], int(os.environ["PR"]))
+          if lookup.source == lease_first.UNAVAILABLE:
+              sys.exit(1)
           if lookup.consulted:
               sys.exit(1 if lookup.row else 0)
           sys.exit(1 if label_leased else 0)

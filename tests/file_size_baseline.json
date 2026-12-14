@@ -7,7 +7,7 @@
   "factory/.github/scripts/factory-visibility.test.cjs": 1708,
   "factory/.github/scripts/factory-work-controller.py": 2697,
   "factory/.github/scripts/factory_candidate_health.py": 546,
-  "factory/.github/scripts/factory_checkpoint_handoff.py": 681,
+  "factory/.github/scripts/factory_checkpoint_handoff.py": 684,
   "factory/.github/scripts/factory_completion_controller.py": 640,
   "factory/.github/scripts/factory_fork_control.py": 641,
   "factory/.github/scripts/factory_implementation_delivery.py": 516,

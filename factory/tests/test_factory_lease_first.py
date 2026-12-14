@@ -276,9 +276,13 @@ def test_decision_workflows_read_leases_through_the_lease_first_lookup(workflow:
         assert "external_holder" not in text
     elif workflow == "factory-pr-review-wakeup.yml":
         assert "factory_lease_first" in text
+        # A configured but unreadable store suppresses the wake (fail
+        # closed); it must not fall back to an owner-label guess.
+        assert "lease_first.UNAVAILABLE" in text
         assert "factory-store" in text and "FACTORY_TURSO_READ_TOKEN" in text
     elif workflow == "factory-check-projection.yml":
         assert "factory_lease_first" in text
+        assert "lease_first.UNAVAILABLE" in text
     else:
         assert "factory-store" in text and "FACTORY_TURSO_READ_TOKEN" in text
     # The old label-only jq leased checks are gone from the wakeups.
