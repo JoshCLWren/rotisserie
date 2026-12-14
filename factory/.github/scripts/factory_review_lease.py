@@ -1,7 +1,8 @@
 """Authorize a semantic review verdict against the live target lease.
 
 Split out of ``factory-review-controller.py``, which may only shrink
-(tests/file_size_baseline.json). The controller owns the GitHub reads; this
+(its cap is derived from the base ref by ``scripts/check_file_size.py``).
+The controller owns the GitHub reads; this
 module owns only the lease decision so it can be tested in isolation.
 """
 

@@ -26,6 +26,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # scripts/check_file_size.py derives caps from origin/main blobs.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v7
         with:
