@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.dirname(__file__))
 from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
 from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_crash  # noqa: E402
-
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
 acceptance_escalation = importlib.import_module("factory_acceptance_escalation")
 implementation_delivery = importlib.import_module("factory_implementation_delivery")
@@ -36,6 +35,7 @@ _review_policy = importlib.import_module("factory_review_policy")
 _review_lease = importlib.import_module("factory_review_lease")
 _review_exclusion = importlib.import_module("factory_review_exclusion")
 _outside_approval = importlib.import_module("factory_outside_approval")
+_carry = importlib.import_module("factory_semantic_carry")
 line_gate = importlib.import_module("factory_review_line_gate")
 approval_can_promote = _review_policy.approval_can_promote
 current_head_approvers = _review_policy.current_head_approvers
@@ -1372,9 +1372,9 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     try:
         comments = review_comment_bodies(pr_number)
         model_comments = model_comment_bodies(pr_number)
-        approvers = current_head_approvers(comments, pr=pr_number, head=head)
+        approvers, strict_comments = _carry.approval(comments, pr=pr_number, head=head, repo=REPO)
         contributors, provenance_complete = exact_head_provenance(
-            reviewer_comments=comments,
+            reviewer_comments=strict_comments if strict_comments is not None else comments,
             model_comments=model_comments,
             pr_number=pr_number,
             head=head,
@@ -2562,9 +2562,9 @@ def authorize_ready(pr_number: int) -> dict[str, Any]:
     producer = producer_worker_from_pr(branch=branch, body=str(pr.get("body") or ""))
     comments = review_comment_bodies(pr_number)
     model_comments = model_comment_bodies(pr_number)
-    approvers = current_head_approvers(comments, pr=pr_number, head=head)
+    approvers, strict_comments = _carry.approval(comments, pr=pr_number, head=head, repo=REPO)
     contributors, provenance_complete = exact_head_provenance(
-        reviewer_comments=comments,
+        reviewer_comments=strict_comments if strict_comments is not None else comments,
         model_comments=model_comments,
         pr_number=pr_number,
         head=head,

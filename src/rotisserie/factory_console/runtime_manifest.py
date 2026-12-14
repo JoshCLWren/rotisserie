@@ -57,6 +57,8 @@ RUNTIME_DEPENDENCIES = (
     "factory_item_isolation",
     "factory_assignment_choice",
     "factory_review_blockers",
+    "factory_semantic_carry",
+    "factory_semantic_carry_rules",
     "factory_discovery",
     "factory_duplicate_context",
     "factory_forced_model",
