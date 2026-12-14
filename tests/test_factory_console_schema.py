@@ -205,7 +205,7 @@ def test_workflows_publish_the_status_and_offer_the_apply_mode() -> None:
     claim = (ROOT / ".github/workflows/rotisserie-label-claim.yml").read_text(encoding="utf-8")
     assert "schema-apply) args=(factory schema --apply) ;;" in claim
     caller = (ROOT / "factory/install/callers/rotisserie-label-claim.yml").read_text()
-    assert "schema-apply]" in caller
+    assert "schema-apply, reopen]" in caller
     overlay = (ROOT / "factory/install/overlay-paths.txt").read_text().split()
     assert ".github/scripts/factory_turso_schema.py" in overlay
 

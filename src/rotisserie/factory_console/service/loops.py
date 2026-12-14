@@ -5,13 +5,15 @@ The rule is the factory's own (``factory_item_loop``), so ``baste turning``,
 Bounded reads: one worker-run list over the loop window (at most three pages),
 the persist job of at most ``LIMIT`` finished runs (a finished job's log is
 cached for good once read), and one open pull-request list. ``parked`` adds
-one search and at most three comment pages for each of ``PARKED_LIMIT`` PRs.
+one search and at most ``MAX_HISTORY_PAGES`` comment pages for each of
+``PARKED_LIMIT`` PRs, and an unreadable page is an error, never an empty park.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
@@ -36,9 +38,15 @@ from rotisserie.factory_console.verdicts import Result, outcome_class, parse_out
 LIMIT = 60
 PARKED_LIMIT = 10
 PARK_LOOKBACK = timedelta(days=30)
+PAGE = 100
+MAX_HISTORY_PAGES = 30
 INCIDENT_NEXT = (
     "Incident work: the loop breaker does not hold it. `baste incident` lists incidents."
 )
+
+
+class IncompleteHistory(RuntimeError):
+    """The trusted park comment history could not be read completely."""
 
 
 def rule() -> ModuleType:
@@ -170,6 +178,121 @@ def live(
     return rows
 
 
+def _strict_page(github: GitHub, path: str, page: int) -> list[Obj]:
+    """One provably well-formed comment page, or :class:`IncompleteHistory`."""
+    where = f"{path} page {page}"
+    join = "&" if "?" in path else "?"
+    try:
+        payload = github.repo_api(f"{path}{join}per_page={PAGE}&page={page}")
+    except GitHubError as exc:
+        raise IncompleteHistory(f"could not read {where}: {exc}") from exc
+    if not isinstance(payload, list):
+        raise IncompleteHistory(f"malformed {where}: expected a list of comments")
+    if len(payload) > PAGE:
+        raise IncompleteHistory(f"malformed {where}: more than {PAGE} comments")
+    rows: list[Obj] = []
+    for row in payload:
+        if not isinstance(row, dict):
+            raise IncompleteHistory(f"malformed {where}: a comment was not an object")
+        rows.append(row)
+    return rows
+
+
+def comment_history(
+    github: GitHub, number: int, *, since: str = "", limit: int = MAX_HISTORY_PAGES
+) -> list[Obj]:
+    """Every comment page for a PR, or :class:`IncompleteHistory`.
+
+    Completeness is proven only by a short, well-formed page, or by a provably
+    empty probe after the last allowed full page. A failed fetch, an empty
+    body, a malformed page or a history past the cap raises instead of reading
+    as "no park": a partial history must never decide that a pull request is
+    unparked. This mirrors the strict paged-history authority in
+    ``factory_review_exclusion`` (on an unmerged branch when written) and
+    should converge on it once that lands.
+    """
+    path = f"issues/{number}/comments"
+    if since:
+        path += f"?since={since}"
+    rows: list[Obj] = []
+    for page in range(1, limit + 1):
+        batch = _strict_page(github, path, page)
+        rows += batch
+        if len(batch) < PAGE:
+            return rows
+    if _strict_page(github, path, limit + 1):
+        raise IncompleteHistory(f"history continues past the {limit}-page cap at {path}")
+    return rows
+
+
+def park_hold(records: Sequence[Obj], *, pr: int, head: str) -> dict[str, str] | None:
+    """The park still on at ``head``, or None when a later release ended it.
+
+    A park and its release are both trusted self-heal comments. Only the newest
+    one at the current head decides the hold, exactly as the store does.
+    """
+    rules = runtime.module("factory_self_heal_rules")
+    holds = [
+        heal
+        for heal in rules.heals(records, pr=pr)
+        if heal["kind"] in (rules.LOOP_PARKED, rules.LOOP_RELEASED) and heal["head"] == head
+    ]
+    return holds[-1] if holds and holds[-1]["kind"] == rules.LOOP_PARKED else None
+
+
+def park_at(github: GitHub, *, pull: Obj, now: datetime) -> dict[str, str] | None:
+    """The park on one PR at its current head, read from its trusted comments."""
+    number = integer(pull, "number") or 0
+    head = string(obj(pull.get("head")), "sha")
+    if not number:
+        raise IncompleteHistory("the pull request number is unreadable")
+    if not head:
+        raise IncompleteHistory(f"PR #{number}: its head is unreadable, so its park is unknown")
+    since = (now - PARK_LOOKBACK).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    records = comment_history(github, number, since=since)
+    return park_hold(records, pr=number, head=head)
+
+
+@dataclass(frozen=True)
+class ParkRelease:
+    """The store's answer to a park release.
+
+    ``released`` is True when a live park was ended (which also re-ages the
+    item's attempt window); False with no ``problem`` means the store held no
+    park to end, so nothing is left to close the PR again. ``problem`` names a
+    real failure: the caller must not reopen.
+    """
+
+    released: bool
+    problem: str = ""
+
+    @property
+    def failed(self) -> bool:
+        return bool(self.problem)
+
+
+def release_park(github: GitHub, number: int, head: str, ref: str) -> ParkRelease:
+    """End a park in the factory store (the same call a targeted run makes).
+
+    A store error is returned as a failure, never hidden: reopening while the
+    store park is live is exactly the useless reopen this command prevents.
+    """
+    try:
+        turso = runtime.module("factory_turso_loops")
+        released = turso.release(github.repo, number, head, ref)
+    except Exception as exc:  # noqa: BLE001 - report a store failure, never swallow it
+        return ParkRelease(False, f"the factory store release failed: {exc}")
+    if released is True:
+        return ParkRelease(True)
+    if released is False:
+        return ParkRelease(False)
+    return ParkRelease(
+        False,
+        f"the factory store release returned {released!r}, not a boolean: whether the park "
+        "was released is unknown",
+    )
+
+
 def parked(
     github: GitHub,
     *,
@@ -179,7 +302,6 @@ def parked(
     incident_issues: Collection[int] = (),
 ) -> list[dict[str, object]]:
     """Open PRs the factory parked at their current head, in any stage (the hold is still on)."""
-    rules = runtime.module("factory_self_heal_rules")
     by_number = {integer(pr, "number") or 0: pr for pr in pulls}
     since = (now - PARK_LOOKBACK).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     query = f'repo:{github.repo} is:pr is:open "Factory self-heal" "Parked" in:comments'
@@ -189,20 +311,20 @@ def parked(
         pr = by_number.get(number)
         if pr is None:
             continue
-        records = review._pages(github, f"issues/{number}/comments?since={since}", limit=3)
         head = string(obj(pr.get("head")), "sha")
-        holds = [
-            heal
-            for heal in rules.heals(records, pr=number)
-            if heal["kind"] in (rules.LOOP_PARKED, rules.LOOP_RELEASED) and heal["head"] == head
-        ]
-        if holds and holds[-1]["kind"] == rules.LOOP_PARKED:
+        if not head:
+            raise IncompleteHistory(f"PR #{number}: its head is unreadable, so its park is unknown")
+        records = comment_history(github, number, since=since)
+        hold = park_hold(records, pr=number, head=head)
+        if hold is not None:
             rows.append(
                 {
                     "number": number,
                     "title": string(pr, "title"),
                     "url": string(pr, "html_url"),
-                    "text": holds[-1]["text"],
+                    "head": head,
+                    "ref": hold["ref"],
+                    "text": hold["text"],
                 }
             )
     mark_incidents(rows, pulls, incident_issues)

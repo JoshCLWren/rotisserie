@@ -132,6 +132,12 @@ jobs:
                 db-usage) args=(factory db-usage --live) ;;
                 # Every schema statement is IF NOT EXISTS; publishes names and counts only.
                 schema-apply) args=(factory schema --apply) ;;
+                reopen)
+                  read -r -a wanted <<< "${TARGETS:-}"
+                  for item in "${wanted[@]}"; do
+                    [[ "$item" =~ ^pr:[1-9][0-9]*$ ]] || exit 2
+                  done
+                  args=(factory reopen "${wanted[@]}" --yes) ;;
                 *) args=(factory labels --audit) ;;
               esac ;;
             *)

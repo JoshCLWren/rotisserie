@@ -40,6 +40,7 @@ READ_ONLY = frozenset(
         "alerts",
         "attempts",
         "splits",
+        "parks",
         "report",
         "failures",
         "stats",
@@ -100,6 +101,7 @@ WRITE_OPERATIONS = frozenset(
         "labels",
         "estimate_neon",
         "close",
+        "reopen",
         "approve",
         "backoffs_reset",
         "allow_self_review",
@@ -335,6 +337,11 @@ def _close(data: Mapping[str, Any]) -> list[str]:
     return args
 
 
+def _reopen(data: Mapping[str, Any]) -> list[str]:
+    target = _match(_string(data, "target", required=True), PR, "target")
+    return ["reopen", target, "--yes"]
+
+
 def _approve(data: Mapping[str, Any]) -> list[str]:
     target = _match(_string(data, "target", required=True), PR, "target")
     model = _match(_string(data, "model", required=True), MODEL, "model")
@@ -408,6 +415,8 @@ def write_command(data: Mapping[str, Any]) -> list[str]:
         return [name, _match(_string(data, "target", required=True), TARGET, "target"), "--no-wait"]
     if name == "close":
         return _close(data)
+    if name == "reopen":
+        return _reopen(data)
     if name == "approve":
         return _approve(data)
     if name == "schema_apply":

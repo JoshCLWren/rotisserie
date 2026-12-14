@@ -52,6 +52,48 @@ def test_a_release_without_a_park_records_nothing(env) -> None:
     assert turso_loops.release(repo, 13, HEAD, "900") is False
 
 
+def test_park_record_distinguishes_no_record_from_an_explicit_release(env) -> None:
+    _, repo = env
+    assert turso_loops.park_record(repo, 12) == turso_loops.ParkRecord(frozenset(), False, False)
+    park(repo, 12)
+    live = turso_loops.park_record(repo, 12)
+    assert live.heads == {HEAD} and live.recorded and not live.explicit_no_park
+    assert turso_loops.release(repo, 12, HEAD, "900") is True
+    ended = turso_loops.park_record(repo, 12)
+    assert ended == turso_loops.ParkRecord(frozenset(), True, True)
+    assert ended.explicit_no_park
+
+
+def test_park_record_never_reads_a_malformed_row_as_no_park(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import factory_turso_core as core
+
+    class Rows:
+        def reads(self, _statements: object) -> list[list[dict[str, Any]]]:
+            return [[{"created_at": 100, "pr": "12", "head": "", "kind": "loop-parked"}]]
+
+    monkeypatch.setattr(core, "enabled", lambda: True)
+    monkeypatch.setattr(core, "store", Rows)
+    with pytest.raises(turso_loops.StoreParkUnknown):
+        turso_loops.park_record("o/r", 12)
+
+
+def test_park_record_never_reads_a_failed_store_as_no_park(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import factory_turso_core as core
+
+    class Broken:
+        def reads(self, _statements: object) -> object:
+            raise RuntimeError("Turso token expired")
+
+    monkeypatch.setattr(core, "enabled", lambda: True)
+    monkeypatch.setattr(core, "store", Broken)
+    with pytest.raises(turso_loops.StoreParkUnknown, match="Turso token expired"):
+        turso_loops.park_record("o/r", 12)
+
+
 def test_the_parks_reader_orders_a_release_after_its_park() -> None:
     rows = [
         {"created_at": 200, "pr": "12", "head": HEAD, "stage": "", "kind": "loop-released"},

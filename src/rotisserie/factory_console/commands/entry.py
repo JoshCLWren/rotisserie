@@ -58,6 +58,7 @@ from rotisserie.factory_console.commands.prs import (
 )
 from rotisserie.factory_console.commands.ready import cmd_ready
 from rotisserie.factory_console.commands.recap import cmd_recap
+from rotisserie.factory_console.commands.reopen import cmd_parks, cmd_reopen
 from rotisserie.factory_console.commands.report import cmd_report, cmd_stats
 from rotisserie.factory_console.commands.run import cmd_run
 from rotisserie.factory_console.commands.schema import cmd_schema
@@ -202,6 +203,8 @@ def _help_text() -> str:
             "  baste alerts        factory health alerts (--follow N re-checks every N minutes)",
             "  baste attempts      PRs closed as failed attempts, and what each issue did next",
             "  baste splits        issues held for a split: runs, rejected plans, result",
+            "  baste parks         PRs the factory parked: each head and the reason",
+            "  baste reopen pr:N --yes  reopen a factory-closed PR, release its park, re-age it",
             "  baste outcomes      did the requested work actually happen",
             "  baste outcome RUN   what one worker run did (--follow waits)",
             "  baste checks pr:N   why its checks fail",
@@ -308,6 +311,8 @@ HANDLERS = {
     "schema": cmd_schema,
     "recap": cmd_recap,
     "scorecard": cmd_scorecard,
+    "reopen": cmd_reopen,
+    "parks": cmd_parks,
     "heal": cmd_heal,
     "alerts": cmd_alerts,
     "attempts": cmd_attempts,
