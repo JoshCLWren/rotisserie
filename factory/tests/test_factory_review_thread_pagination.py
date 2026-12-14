@@ -157,8 +157,10 @@ def blockers_script(wrapper: str) -> str:
     return match.group(0)
 
 
-def run_blockers(tmp_path: Path, wrapper: str, pages: str | None) -> int:
-    env = install_fake_gh(tmp_path, {"count": pages, "reviews": "[]"})
+def run_blockers(
+    tmp_path: Path, wrapper: str, pages: str | None, reviews: str | None = "[[]]"
+) -> int:
+    env = install_fake_gh(tmp_path, {"count": pages, "reviews": reviews})
     script = f"{blockers_script(wrapper)}\nGITHUB_REPOSITORY=acme/widgets\n"
     script += f"if current_head_review_blockers 42 {HEAD}; then exit 0; else exit 1; fi"
     return run_bash(script, env).returncode
@@ -190,6 +192,49 @@ def test_every_wrapper_merge_gate_pages_threads_and_fails_closed(tmp_path: Path)
             case_dir = base / name
             case_dir.mkdir()
             assert run_blockers(case_dir, wrapper, pages) == expected, (wrapper, name)
+
+
+def test_every_wrapper_merge_gate_fails_closed_on_unreadable_reviews(
+    tmp_path: Path,
+) -> None:
+    """A failed/empty/malformed reviews read must never read as zero vetoes.
+
+    Mirrors the Python strict slurp validator: ``gh --paginate --slurp``
+    yields a non-empty list of pages, each at most 100 object rows; a
+    failed fetch, an empty body, an error ``{}`` page, a pageless payload,
+    an oversized page, a non-object row, or truncated JSON all block the
+    gate. A complete clean history passes and a complete history carrying
+    a current-head ``CHANGES_REQUESTED`` veto blocks.
+    """
+    clean_threads = threads_doc([{"isResolved": True}], DONE)
+    veto = json.dumps([{"state": "CHANGES_REQUESTED", "commit_id": HEAD}])
+    approved = json.dumps([{"state": "APPROVED", "commit_id": HEAD}])
+    cases: tuple[tuple[str, str | None, int], ...] = (
+        ("gh-failure", None, 1),
+        ("empty-body", "", 1),
+        ("bare-empty-object", "{}", 1),
+        ("empty-object-page", "[{}]", 1),
+        ("null-page", "[null]", 1),
+        ("pageless-empty", "[]", 1),
+        ("malformed-middle-page", f'[[],{{"message": "oops"}}]', 1),
+        ("malformed-middle-hiding-veto", f'[[],{{"message": "oops"}},{veto}]', 1),
+        ("truncated-json", f"[{approved},", 1),
+        ("non-object-row", "[[42]]", 1),
+        ("oversized-page", json.dumps([[{"state": "APPROVED"}] * 101]), 1),
+        ("complete-clean", f"[{approved},[]]", 0),
+        ("complete-clean-empty", "[[]]", 0),
+        ("complete-with-veto", f"[[],{veto}]", 1),
+    )
+    for wrapper in WRAPPERS:
+        base = tmp_path / wrapper
+        base.mkdir()
+        for name, reviews, expected in cases:
+            case_dir = base / name
+            case_dir.mkdir()
+            result = run_blockers(case_dir, wrapper, clean_threads, reviews)
+            assert result == expected, (wrapper, name)
+        calls = (base / "gh-failure" / "gh-calls.log").read_text()
+        assert "--paginate --slurp" in calls, wrapper
 
 
 def test_no_wrapper_keeps_a_single_page_thread_query() -> None:
@@ -302,5 +347,3 @@ def test_retired_coderabbit_thread_does_not_block_any_wrapper(tmp_path: Path) ->
         case_dir = tmp_path / wrapper
         case_dir.mkdir()
         assert run_blockers(case_dir, wrapper, only_rabbit) == 0, wrapper
-
-

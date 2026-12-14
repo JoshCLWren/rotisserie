@@ -405,10 +405,9 @@ checkout_target() {
 }
 
 current_head_review_blockers() {
-  local pr="$1" head="$2"
-  local changes unresolved
-  changes="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews?per_page=100" \
-    | jq -s --arg head "$head" '[.[][] | select(.state == "CHANGES_REQUESTED" and .commit_id == $head)] | length')"
+  local pr="$1" head="$2" reviews changes unresolved
+  reviews="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls/${pr}/reviews?per_page=100")" || return 1 # strict slurp (factory_review_exclusion): failed/empty/malformed reads block, never zero vetoes
+  changes="$(jq -er --arg head "$head" 'if type != "array" or length == 0 then error("reviews pages unreadable") elif any(.[]; type != "array" or length > 100) then error("reviews page malformed") elif any(.[][]; type != "object") then error("reviews row malformed") else [.[][] | select(.state == "CHANGES_REQUESTED" and .commit_id == $head)] | length end' <<< "$reviews")" || return 1
   [[ "$changes" == "0" ]] || return 1
   # Pages through every review thread; fails closed when a page is missing
   # or pagination is incomplete.
