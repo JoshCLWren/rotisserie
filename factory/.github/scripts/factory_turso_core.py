@@ -30,31 +30,68 @@ LEASE_COLUMNS = (
 EVENT_FIELDS = ("event_id", "run_id", "worker", "claim_id", "source", "model", "outcome_class")
 
 
-USAGE_FILE_ENV = "FACTORY_DB_USAGE_FILE"
 METRICS_FILE_ENV = "FACTORY_STATE_METRICS_FILE"
+USAGE_TTL_SECONDS = 60
+_usage_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 
 
 class ClaimsPaused(libsql.StoreError):
     """New factory claims are paused: store usage is critical or the quota is exhausted."""
 
 
+def _live_usage_report() -> dict[str, Any]:
+    """One fresh Platform-API usage report per TTL window in this process.
+
+    The cache key holds the ``from_env`` callable itself (tests inject
+    fakes by replacing it) and a digest of the token, never the token.
+    """
+    import hashlib
+    import time
+
+    import factory_turso_usage as usage
+
+    token = os.environ.get("FACTORY_TURSO_API_TOKEN", "")
+    key = (
+        usage.from_env,
+        os.environ.get("FACTORY_TURSO_URL", ""),
+        hashlib.sha256(token.encode()).hexdigest() if token else "",
+    )
+    now = time.monotonic()
+    cached = _usage_cache.get(key)
+    if cached is not None and now - cached[0] < USAGE_TTL_SECONDS:
+        return cached[1]
+    report = usage.from_env(os.environ)
+    found = report if isinstance(report, dict) else {}
+    _usage_cache[key] = (now, found)
+    return found
+
+
 def claims_paused() -> str:
     """Why the factory may not start new claims now, or ``""``.
 
-    The report is the published ``db_usage`` value the workflow saved in
-    ``FACTORY_DB_USAGE_FILE``. A missing or unreadable report never pauses;
-    a ``BLOCKED`` store still refuses every request on its own.
+    Usage is read live from the Turso Platform API (the quota authority
+    for the store) at decision time; the published snapshot is a
+    display-only projection and never decides. Fail closed when a
+    Turso store is configured but its usage cannot be read: a missing
+    Platform API token or an error report pauses new claims with the
+    reason recorded here. A local SQLite store has no Turso quota to
+    read, so it never pauses here; a ``BLOCKED`` store still refuses
+    every request on its own. Explicit operator targets bypass this
+    pause in ``acquire_lease``.
     """
     from factory_turso_usage import pause_new_claims
 
-    report: Any = None
-    path = os.environ.get(USAGE_FILE_ENV, "")
-    if path:
-        try:
-            report = json.loads(Path(path).read_text(encoding="utf-8"))
-        except OSError, ValueError:
-            report = None
-    paused, reason = pause_new_claims(report if isinstance(report, Mapping) else None)
+    if not (os.environ.get("FACTORY_TURSO_API_TOKEN") and os.environ.get("FACTORY_TURSO_URL")):
+        if os.environ.get("FACTORY_TURSO_URL"):
+            return (
+                "Turso usage cannot be read: the Platform API token is not configured "
+                "for this job; new claims are paused until it can be read"
+            )
+        return ""
+    report = _live_usage_report()
+    if report.get("status") == "error":
+        return "Turso usage could not be read; new claims are paused until it can be read"
+    paused, reason = pause_new_claims(report)
     return reason if paused else ""
 
 
