@@ -8,12 +8,14 @@ was removed (run-job advisory picks) counts as unconsulted, and the
 caller falls back to the published snapshot there. Once consulted, a
 failed read raises ``TrackRecordUnavailable``: pick-path callers fail
 closed with no snapshot fallback, and the cooldown heat reader grants
-no relief.
+no relief. Records are read from the store on every call: decisions
+never reuse an earlier in-process read, so a store change between two
+decisions in one process is honoured by the next one and no cache can
+grow without bound.
 """
 
 from __future__ import annotations
 
-import functools
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,8 +46,15 @@ def store_usable() -> bool:
     return bool(token_file) and Path(token_file).exists()
 
 
-@functools.lru_cache(maxsize=8)
-def _cached(repo: str, kind: str, parse: Parse) -> dict[tuple[str, str], Record]:
+def store_records(repo: str, kind: str, parse: Parse) -> dict[tuple[str, str], Record]:
+    """Per-model records aggregated from store events for ``repo``.
+
+    Read from the store on every call -- this is a decision path, so a
+    cached read could grant eligibility or cooldown relief the current
+    store denies. ``parse`` is ``factory_model_track_record.parse``,
+    passed in so this module never imports the pick module at module
+    load.
+    """
     try:
         from factory_turso_exports import export_reliability
 
@@ -55,14 +64,3 @@ def _cached(repo: str, kind: str, parse: Parse) -> dict[tuple[str, str], Record]
             f"factory store track record could not be read: {type(exc).__name__}"
         ) from exc
     return parse(stats, kind, datetime.now(UTC))
-
-
-def store_records(
-    repo: str, kind: str, parse: Parse
-) -> dict[tuple[str, str], Record]:
-    """Per-model records aggregated from store events for ``repo``.
-
-    ``parse`` is ``factory_model_track_record.parse``, passed in so
-    this module never imports the pick module at module load.
-    """
-    return _cached(repo, kind, parse)

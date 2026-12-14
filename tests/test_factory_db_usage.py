@@ -356,9 +356,9 @@ def test_dispatcher_claims_read_usage_live_not_from_the_snapshot() -> None:
     # advisory pick (no store token in that process) keeps the snapshot,
     # and it displays the snapshot age there.
     for name in ("free-model-factory-entry.yml", "fixed-model-runtime-observer.yml"):
-        assert "FACTORY_TRACK_RECORD_FILE" not in (
-            ROOT / ".github/workflows" / name
-        ).read_text(encoding="utf-8")
+        assert "FACTORY_TRACK_RECORD_FILE" not in (ROOT / ".github/workflows" / name).read_text(
+            encoding="utf-8"
+        )
     run = (ROOT / ".github/workflows/free-model-factory-run.yml").read_text(encoding="utf-8")
     assert "Model track record snapshot age" in run
 

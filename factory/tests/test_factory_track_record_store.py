@@ -37,7 +37,7 @@ def seed_events(db, repo: str, counts: dict[str, tuple[int, int]]) -> None:
         "INSERT INTO factory_state_events (repo, origin, event_type, subject_type,"
         " source, model, outcome_class, created_at, detail)"
         " VALUES (:r, 'test', :t, 'worker', :s, :m, :o, unixepoch() - 259200,"
-        " '{\"delivery_outcome\": \"persisted\", \"action_kind\": \"implement\"}')"
+        ' \'{"delivery_outcome": "persisted", "action_kind": "implement"}\')'
     )
     statements = []
     for model, (completed, failed) in counts.items():
@@ -97,9 +97,7 @@ def test_store_proven_bad_overrides_a_snapshot_grant(store_env, monkeypatch) -> 
     db, repo, tmp_path = store_env
     seed_events(db, repo, {GOOD: (30, 10), BAD: (0, 14)})
     # The published snapshot says the opposite: BAD looks proven, GOOD bad.
-    monkeypatch.setenv(
-        track.FILE_ENV, str(snapshot_file(tmp_path, {GOOD: (0, 14), BAD: (30, 10)}))
-    )
+    monkeypatch.setenv(track.FILE_ENV, str(snapshot_file(tmp_path, {GOOD: (0, 14), BAD: (30, 10)})))
     assert track.proven_bad(SOURCE, [GOOD, BAD]) == {BAD}
     picked = {track.pick(SOURCE, [GOOD, BAD], f"seed-{n}")[0] for n in range(60)}
     assert picked == {GOOD}
@@ -115,6 +113,21 @@ def test_store_grant_overrides_a_snapshot_deny(store_env, monkeypatch) -> None:
     assert GOOD in picked and BAD not in picked
     reason = track.pick(SOURCE, [GOOD, BAD], "seed-1")[1]
     assert "snapshot age" not in reason
+
+
+def test_a_store_change_after_an_early_read_denies_the_next_decision(store_env) -> None:
+    db, repo, _tmp_path = store_env
+    flip = "lab/flip"
+    seed_events(db, repo, {flip: (3, 7)})
+    # Prime an in-process read: 3 of 10 is not proven bad, so the pick grants it.
+    assert track.proven_bad(SOURCE, [flip]) == set()
+    assert track.pick(SOURCE, [flip], "seed-1")[0] == flip
+    # The store moves in the same process: 3 of 70 is proven bad, so the
+    # next decision must deny instead of reusing the earlier records.
+    seed_events(db, repo, {flip: (0, 60)})
+    assert track.proven_bad(SOURCE, [flip]) == {flip}
+    with pytest.raises(track.NoUsableModelError):
+        track.pick(SOURCE, [flip], "seed-1")
 
 
 def test_an_unreadable_consulted_store_fails_closed(store_env, monkeypatch) -> None:
