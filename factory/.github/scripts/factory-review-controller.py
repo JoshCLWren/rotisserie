@@ -36,6 +36,7 @@ _review_policy = importlib.import_module("factory_review_policy")
 _review_lease = importlib.import_module("factory_review_lease")
 _review_exclusion = importlib.import_module("factory_review_exclusion")
 _outside_approval = importlib.import_module("factory_outside_approval")
+_carry = importlib.import_module("factory_semantic_carry")
 line_gate = importlib.import_module("factory_review_line_gate")
 approval_can_promote = _review_policy.approval_can_promote
 current_head_approvers = _review_policy.current_head_approvers
@@ -70,10 +71,8 @@ SENSITIVE_ASSIGNMENT_RE = re.compile(
 BEARER_RE = re.compile(r"(?i)(authorization\s*:\s*bearer\s+)\S+")
 GITHUB_TOKEN_RE = re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")
 API_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")
-# Accept authoritative PR-diff commands, common review inspection paths, and
-# unified-diff hunks. Workers append `gh pr diff` evidence before invoking this
-# controller; the excerpt is a 7000-char tail, so matching `diff --git` keeps
-# honest approvals from soft-failing when only the dumped hunks remain in-window.
+# Accept authoritative PR-diff commands and unified-diff hunks: workers append
+# `gh pr diff` evidence, and matching `diff --git` keeps honest approvals in-window.
 DIFF_INSPECTION_RE = re.compile(
     r"(?i)"
     r"(?:"
@@ -1372,7 +1371,7 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     try:
         comments = review_comment_bodies(pr_number)
         model_comments = model_comment_bodies(pr_number)
-        approvers = current_head_approvers(comments, pr=pr_number, head=head)
+        approvers = _carry.approvers(comments, pr=pr_number, head=head, repo=REPO)
         contributors, provenance_complete = exact_head_provenance(
             reviewer_comments=comments,
             model_comments=model_comments,
@@ -2562,7 +2561,7 @@ def authorize_ready(pr_number: int) -> dict[str, Any]:
     producer = producer_worker_from_pr(branch=branch, body=str(pr.get("body") or ""))
     comments = review_comment_bodies(pr_number)
     model_comments = model_comment_bodies(pr_number)
-    approvers = current_head_approvers(comments, pr=pr_number, head=head)
+    approvers = _carry.approvers(comments, pr=pr_number, head=head, repo=REPO)
     contributors, provenance_complete = exact_head_provenance(
         reviewer_comments=comments,
         model_comments=model_comments,

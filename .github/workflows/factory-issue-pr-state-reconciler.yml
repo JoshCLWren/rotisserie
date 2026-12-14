@@ -115,6 +115,20 @@ jobs:
               await visibility.reconcileMissingPrLabels({ github, context });
             }
 
+      - name: Carry a semantic approval across a pure sync head
+        # Visibility just reverted this synchronize event to factory:review.
+        # When the new head's patch is byte-identical to the approved head's
+        # and no safeguard voids it, factory_semantic_carry.py restores
+        # factory:ci + factory:approved instead of forcing a fresh review;
+        # exact-head CI on the new head still gates promotion to ready.
+        if: >-
+          steps.api_budget.outputs.allow != 'false' &&
+          github.event_name == 'pull_request_target' && github.event.action == 'synchronize'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/factory_semantic_carry.py reconcile --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
+
       - name: Make an outside agent's approved PR ready to merge
         # Owner decision 2026-11-25: an outside approval at the current head
         # merges through the ready drain. factory_outside_approval.py checks
