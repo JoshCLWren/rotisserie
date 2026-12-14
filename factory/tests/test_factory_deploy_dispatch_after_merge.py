@@ -179,6 +179,10 @@ esac
   gates) echo '{{"decision":"{gate}","reason":"test"}}' ;;
   gate) echo '{{"allow":true,"lane":"normal","reason":"green","main":{{"sha":"{"0" * 40}","state":"green"}}}}' ;;
   after-merge) echo '{{"main":{{"explanation":"main verified pending"}}}}' ;;
+  plan) echo "python3 plan $*" >> {log}; printf '{{"batch":['; for ((i=0;i<{prs};i++)); do n=$((100+i)); if (( i > 0 )); then printf ','; fi; printf '{{"pr":%s,"head":"sha%s","labels":["factory:ready"]}}' "$n" "$n"; done; printf '],"reason":"fake batch"}}' ;;
+  next) echo "python3 next $*" >> {log}; if grep -q '"state":"green"' "${{6:-}}" 2>/dev/null; then echo '{{"action":"land","landed_prefix_len":{prs},"stopped_at_pr":null,"reason":"fake combined green"}}'; else echo '{{"action":"probe","prefix_len":{prs},"landed_prefix_len":0,"stopped_at_pr":null,"reason":""}}'; fi ;;
+  probe) echo "python3 probe $*" >> {log}; out=''; k=''; for ((i=1;i<=$#;i++)); do if [[ "${{!i}}" == "--results" ]]; then j=$((i+1)); out="${{!j}}"; fi; if [[ "${{!i}}" == "--prefix-len" ]]; then j=$((i+1)); k="${{!j}}"; fi; done; printf '[{{"prefix_len":%s,"state":"green","sha":""}}]' "$k" > "$out"; echo '{{"prefix_len":0,"state":"green","sha":""}}' ;;
+  step) echo "python3 step $*" >> {log}; echo '{{"allow":true,"reason":"fake step","main_sha":"x"}}' ;;
   *) exit 0 ;;
 esac
 """,
@@ -206,9 +210,13 @@ def test_drains_dispatch_one_deploy_after_the_last_merge(tmp_path: Path) -> None
         calls = _run_drain(tmp_path / str(index), rel)
         merges = [i for i, call in enumerate(calls) if call.startswith("gh pr merge")]
         dispatches = [i for i, call in enumerate(calls) if call.startswith("gh workflow run")]
-        # Serialized: one merge per drain run even with two ready PRs; the
-        # next merge waits for the resulting main's CI.
-        assert len(merges) == 1, (rel, calls)
+        probes = [i for i, call in enumerate(calls) if call.startswith("python3 probe")]
+        # Batch drain (#525): both ready PRs land in one drain run after the
+        # single combined validation probe (fake-green here); the retired
+        # one-merge-per-run serialization now applies within the landing
+        # loop only, under the batch CAS step before each merge.
+        assert len(probes) == 1 and probes[0] < merges[0], (rel, calls)
+        assert len(merges) == 2, (rel, calls)
         assert "--squash --match-head-commit sha100 --subject Fix Roll behavior (#100) --body Fix Roll behavior" in calls[merges[0]]
         assert len(dispatches) == 1, (rel, calls)
         assert dispatches[0] > merges[-1], (rel, calls)
@@ -216,7 +224,7 @@ def test_drains_dispatch_one_deploy_after_the_last_merge(tmp_path: Path) -> None
             "gh workflow run deploy-production.yml --repo acme/widgets --ref main -f source=factory-merge"
             in calls[dispatches[0]]
         )
-        assert "merged 1 PR(s)" in calls[dispatches[0]]
+        assert "merged 2 PR(s)" in calls[dispatches[0]]
 
 
 def test_drains_count_prs_merged_while_gh_errored(tmp_path: Path) -> None:
@@ -227,7 +235,8 @@ def test_drains_count_prs_merged_while_gh_errored(tmp_path: Path) -> None:
         dispatches = [call for call in calls if call.startswith("gh workflow run")]
         assert len(dispatches) == 1, (rel, calls)
         assert "-f source=factory-merge" in dispatches[0]
-        assert "merged 1 PR(s)" in dispatches[0]
+        # Both batch candidates report MERGED through the errored merge call.
+        assert "merged 2 PR(s)" in dispatches[0]
 
 
 def test_drains_without_a_merge_do_not_dispatch(tmp_path: Path) -> None:

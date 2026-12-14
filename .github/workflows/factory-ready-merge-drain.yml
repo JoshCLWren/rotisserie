@@ -344,6 +344,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_MERGE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
           FACTORY_MAIN_CI_WORKFLOWS: ${{ vars.FACTORY_MAIN_CI_WORKFLOWS }}
+          FACTORY_DRAIN_BATCH_SIZE: ${{ vars.FACTORY_DRAIN_BATCH_SIZE }}
+          FACTORY_DRAIN_BATCH_TIMEOUT_SECONDS: ${{ vars.FACTORY_DRAIN_BATCH_TIMEOUT_SECONDS }}
+          FACTORY_DRAIN_BATCH_POLL_SECONDS: ${{ vars.FACTORY_DRAIN_BATCH_POLL_SECONDS }}
           MAIN_STATE: ${{ steps.main_health.outputs.state }}
         run: |
           set -Eeuo pipefail
@@ -387,8 +390,9 @@ jobs:
             fi
           }
 
-          # One merge per run: release the claim, dispatch product CI on the
-          # resulting main, and stop. The next merge waits for that verdict.
+          # Single-candidate path only: release the claim, dispatch product
+          # CI on the resulting main, and stop. The next merge waits for
+          # that verdict. (The batch path retires this per-merge dispatch.)
           finish_merge() {
             local pr="$1" previous="$2" after
             merged_count=$((merged_count + 1))
@@ -398,6 +402,105 @@ jobs:
             else
               echo "Could not dispatch verification of the resulting main; the next drain dispatches it" >&2
             fi
+          }
+
+          # Exact-head candidate checks shared by eligibility and landing:
+          # controller authorization plus mechanical gates at this head.
+          # Returns non-zero to skip this candidate (deny demotes it).
+          check_ready_candidate() {
+            local pr="$1" expected_head="$2"
+            local authorization gate gate_decision gate_reason
+            authorization="$(python3 "$review_controller" authorized --pr "$pr")" || {
+              echo "Unable to verify semantic authorization for PR #${pr}; leaving it open" >&2
+              return 1
+            }
+            [[ "$(jq -r '.authorized // false' <<< "$authorization")" == 'true' ]] || {
+              echo "PR #${pr} lacks semantic authorization; leaving it open"
+              return 1
+            }
+            [[ "$(jq -r '.head // empty' <<< "$authorization")" == "$expected_head" ]] || {
+              echo "PR #${pr} authorization is stale; leaving it open"
+              return 1
+            }
+            gate="$(python3 "$review_controller" gates --pr "$pr" --expected-head "$expected_head")" || {
+              echo "Unable to evaluate mechanical gates for PR #${pr}; leaving it open" >&2
+              return 1
+            }
+            gate_decision="$(jq -r '.decision // "retry"' <<< "$gate")"
+            gate_reason="$(jq -r '.reason // "mechanical gate result unavailable"' <<< "$gate")"
+            case "$gate_decision" in
+              pass) return 0 ;;
+              retry)
+                echo "PR #${pr} mechanical gates are retry-later: ${gate_reason}"
+                return 1
+                ;;
+              deny)
+                echo "PR #${pr} mechanical gates deny merge: ${gate_reason}"
+                python3 "$review_controller" demote-ready --pr "$pr" || echo "Unable to demote ready PR #${pr}; retrying next tick" >&2
+                return 1
+                ;;
+              *)
+                echo "PR #${pr} returned an unknown mechanical gate decision; leaving it open" >&2
+                return 1
+                ;;
+            esac
+          }
+
+          # The guarded merge itself, at the exact head: gh first, then the
+          # REST merge (which answers why), then the workflow-capable token.
+          # A refusal is recorded once per head and returned; the caller owns
+          # claim release and exit status (single path) or batch stop.
+          attempt_exact_head_merge() {
+            local pr="$1" expected_head="$2" merge_method="$3"
+            local state refusal reason prefix marker body
+            FACTORY_MERGE_ATTEMPT_REASON=''
+            echo "Merging semantically authorized ready PR #${pr} at ${expected_head} ${FACTORY_MERGE_CONTEXT:-} with ${merge_method}"
+            if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" \
+              "--${merge_method}" --match-head-commit "$expected_head" \
+              --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
+              echo "Merged ready PR #${pr}"
+              return 0
+            fi
+
+            state="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state --jq .state 2>/dev/null || true)"
+            if [[ "$state" == "MERGED" ]]; then
+              echo "PR #${pr} was merged by another actor; completing any interrupted post-merge closure"
+              return 0
+            fi
+            # gh refuses on its own merge-state check without asking GitHub;
+            # the REST merge either merges this exact head or returns why not.
+            refusal="$RUNNER_TEMP/factory-merge-refusal-${pr}.json"
+            if gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
+              -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
+              echo "Merged ready PR #${pr} through the REST merge"
+              return 0
+            fi
+            reason="$(jq -r '.message // empty' "$refusal" 2>/dev/null || true)"
+            reason="${reason:-$(tr '\n' ' ' < "$refusal" | cut -c1-300)}"
+            # The Actions token can never hold the workflows permission. A PR
+            # whose head another App pushed with workflow changes merges only
+            # with the operator token, at the same exact head.
+            if [[ "$reason" == *'without `workflows` permission'* && -n "${WORKFLOW_MERGE_TOKEN:-}" ]]; then
+              if GH_TOKEN="$WORKFLOW_MERGE_TOKEN" gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
+                -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
+                echo "Merged ready PR #${pr} with the workflow-capable token"
+                return 0
+              fi
+              reason="$(jq -r '.message // empty' "$refusal" 2>/dev/null || true)"
+              reason="${reason:-$(tr '\n' ' ' < "$refusal" | cut -c1-300)}"
+            fi
+            echo "GitHub refused the merge of #${pr} at ${expected_head}: ${reason}" >&2
+            prefix="$(python3 .github/scripts/factory_adopter.py marker-prefix 2>/dev/null || echo factory)"
+            marker="<!-- ${prefix}-merge-refused-v1:pr-${pr}:head-${expected_head} -->"
+            if ! gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments?per_page=100" \
+              --jq '.[].body' 2>/dev/null | grep -qF "$marker"; then
+              body="$(printf '%s\n\n**Factory merge drain:** this PR is approved and ready, but GitHub refused the merge of `%s`: %s. The drain retries on each pass.' \
+                "$marker" "${expected_head:0:12}" "$reason")"
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
+                -f body="$body" >/dev/null || true
+            fi
+            FACTORY_MERGE_ATTEMPT_REASON="$reason"
+            return 1
           }
 
           mapfile -t ready_prs < <(
@@ -414,59 +517,53 @@ jobs:
             exit 0
           fi
 
+          if ! merge_method="$(factory_merge_method)"; then
+            echo "Unsupported FACTORY_MERGE_METHOD; expected squash or merge; no merge this run" >&2
+            exit 0
+          fi
+
+          # Eligibility first, merging second: every ready candidate is
+          # checked at its exact head before any merge decision is taken.
+          eligible_file="$RUNNER_TEMP/factory-drain-eligible.tsv"
+          : > "$eligible_file"
           for candidate in "${ready_prs[@]}"; do
             IFS=$'\t' read -r pr expected_head labels <<< "$candidate"
             [[ -n "$pr" && -n "$expected_head" ]] || continue
             if [[ "${MAIN_STATE:-}" == red &&",${labels}," != *",main-breakage,"* ]]; then
               continue
             fi
-            authorization="$(python3 "$review_controller" authorized --pr "$pr")" || {
-              echo "Unable to verify semantic authorization for PR #${pr}; leaving it open" >&2
-              continue
-            }
-            [[ "$(jq -r '.authorized // false' <<< "$authorization")" == 'true' ]] || {
-              echo "PR #${pr} lacks semantic authorization; leaving it open"
-              continue
-            }
-            [[ "$(jq -r '.head // empty' <<< "$authorization")" == "$expected_head" ]] || {
-              echo "PR #${pr} authorization is stale; leaving it open"
-              continue
-            }
-
-            gate="$(python3 "$review_controller" gates --pr "$pr" --expected-head "$expected_head")" || {
-              echo "Unable to evaluate mechanical gates for PR #${pr}; leaving it open" >&2
-              continue
-            }
-            gate_decision="$(jq -r '.decision // "retry"' <<< "$gate")"
-            gate_reason="$(jq -r '.reason // "mechanical gate result unavailable"' <<< "$gate")"
-            case "$gate_decision" in
-              pass) ;;
-              retry)
-                echo "PR #${pr} mechanical gates are retry-later: ${gate_reason}"
-                continue
-                ;;
-              deny)
-                echo "PR #${pr} mechanical gates deny merge: ${gate_reason}"
-                python3 "$review_controller" demote-ready --pr "$pr" || echo "Unable to demote ready PR #${pr}; retrying next tick" >&2
-                continue
-                ;;
-              *)
-                echo "PR #${pr} returned an unknown mechanical gate decision; leaving it open" >&2
-                continue
-                ;;
-            esac
-
+            check_ready_candidate "$pr" "$expected_head" || continue
             if ! factory_prepare_merge_message "$pr" "$expected_head"; then
               echo "PR #${pr} lacks a descriptive title or current-head metadata; leaving it open" >&2
               continue
             fi
-            if ! merge_method="$(factory_merge_method)"; then
-              echo "Unsupported FACTORY_MERGE_METHOD; expected squash or merge; no merge this run" >&2
-              exit 0
-            fi
-            # Re-check main and take the exclusive merge claim on its exact SHA.
-            # Reuses this run's main snapshot and the listing's labels; only
-            # main's SHA is re-read before the claim.
+            printf '%s\t%s\t%s\n' "$pr" "$expected_head" "$labels" >> "$eligible_file"
+          done
+
+          if [[ ! -s "$eligible_file" ]]; then
+            echo 'No authorized factory:ready PRs to drain'
+            exit 0
+          fi
+
+          # Oldest-first bounded batch (the planner also re-applies the
+          # red-main lane rule; candidates past the bound stay ready).
+          batch_script='.github/scripts/factory_merge_batch.py'
+          batch_file="$RUNNER_TEMP/factory-drain-batch.json"
+          python3 "$batch_script" plan --candidates "$eligible_file" \
+            --main-state "${MAIN_STATE:-unverified}" \
+            --batch-size "${FACTORY_DRAIN_BATCH_SIZE:-5}" > "$batch_file"
+          mapfile -t batch_prs < <(
+            jq -r '.batch[] | [.pr, .head, (.labels | join(","))] | @tsv' "$batch_file"
+          )
+          if (( ${#batch_prs[@]} == 0 )); then
+            echo "No batch to drain: $(jq -r '.reason // "empty batch"' "$batch_file")"
+            exit 0
+          fi
+          IFS=$'\t' read -r pr expected_head labels <<< "${batch_prs[0]}"
+
+          if (( ${#batch_prs[@]} == 1 )); then
+            # Single candidate: the legacy serialized path, unchanged --
+            # claim, merge one, verify the resulting main, stop.
             serial="$(python3 "$main_health" gate --repo "$GITHUB_REPOSITORY" --pr "$pr" \
               --labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json")" || {
               echo "Unable to evaluate the serialized merge gate; no merge this run" >&2
@@ -474,14 +571,10 @@ jobs:
             }
             if [[ "$(jq -r '.allow' <<< "$serial")" != 'true' ]]; then
               echo "PR #${pr} waits: $(jq -r '.reason' <<< "$serial")"
-              [[ "$(jq -r '.main.state' <<< "$serial")" == red ]] && continue
               exit 0
             fi
             main_before="$(jq -r '.main.sha' <<< "$serial")"
-
-            # A stale auto-merge request blocks the guarded immediate merge
-            # with a base-branch-policy refusal. Reconcile it at this exact
-            # head before merging so the PR cannot stay stranded.
+            FACTORY_MERGE_CONTEXT="onto main ${main_before} ($(jq -r '.lane' <<< "$serial") lane)"
             if ! factory_reconcile_auto_merge "$pr" "$expected_head"; then
               reason="${FACTORY_AUTO_MERGE_REASON:-could not reconcile the attached auto-merge request}"
               echo "PR #${pr} cannot merge yet: ${reason}" >&2
@@ -492,62 +585,119 @@ jobs:
             if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
               echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
             fi
-
-            echo "Merging semantically authorized ready PR #${pr} at ${expected_head} onto main ${main_before} ($(jq -r '.lane' <<< "$serial") lane) with ${merge_method}"
-            if gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" \
-              "--${merge_method}" --match-head-commit "$expected_head" \
-              --subject "$FACTORY_MERGE_SUBJECT" --body "$FACTORY_MERGE_BODY"; then
-              echo "Merged ready PR #${pr}"
+            if attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
               finish_merge "$pr" "$main_before"
               exit 0
-            fi
-
-            state="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json state --jq .state 2>/dev/null || true)"
-            if [[ "$state" == "MERGED" ]]; then
-              echo "PR #${pr} was merged by another actor; completing any interrupted post-merge closure"
-              # The merge may have landed even though gh errored; count it so
-              # the deploy is still dispatched and main is still verified.
-              finish_merge "$pr" "$main_before"
-              exit 0
-            fi
-            # gh refuses on its own merge-state check without asking GitHub;
-            # the REST merge either merges this exact head or returns why not.
-            refusal="$RUNNER_TEMP/factory-merge-refusal-${pr}.json"
-            if gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
-              -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
-              echo "Merged ready PR #${pr} through the REST merge"
-              finish_merge "$pr" "$main_before"
-              exit 0
-            fi
-            reason="$(jq -r '.message // empty' "$refusal" 2>/dev/null || true)"
-            reason="${reason:-$(tr '\n' ' ' < "$refusal" | cut -c1-300)}"
-            # The Actions token can never hold the workflows permission. A PR
-            # whose head another App pushed with workflow changes merges only
-            # with the operator token, at the same exact head.
-            if [[ "$reason" == *'without `workflows` permission'* && -n "${WORKFLOW_MERGE_TOKEN:-}" ]]; then
-              if GH_TOKEN="$WORKFLOW_MERGE_TOKEN" gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
-                -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
-                echo "Merged ready PR #${pr} with the workflow-capable token"
-                finish_merge "$pr" "$main_before"
-                exit 0
-              fi
-              reason="$(jq -r '.message // empty' "$refusal" 2>/dev/null || true)"
-              reason="${reason:-$(tr '\n' ' ' < "$refusal" | cut -c1-300)}"
-            fi
-            echo "GitHub refused the merge of #${pr} at ${expected_head}: ${reason}" >&2
-            prefix="$(python3 .github/scripts/factory_adopter.py marker-prefix 2>/dev/null || echo factory)"
-            marker="<!-- ${prefix}-merge-refused-v1:pr-${pr}:head-${expected_head} -->"
-            if ! gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments?per_page=100" \
-              --jq '.[].body' 2>/dev/null | grep -qF "$marker"; then
-              body="$(printf '%s\n\n**Factory merge drain:** this PR is approved and ready, but GitHub refused the merge of `%s`: %s. The drain retries on each pass.' \
-                "$marker" "${expected_head:0:12}" "$reason")"
-              gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
-                -f body="$body" >/dev/null || true
             fi
             python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
             echo "Unable to merge ready PR #${pr} at ${expected_head}; this drain run is not a success" >&2
             exit 1
+          fi
+
+          # Batch path: claim main once, validate the combined synthetic
+          # tree with one product-CI cycle, then land the proven prefix in
+          # order under per-merge CAS. The retired per-merge verification
+          # dispatch is replaced by the single batch-end dispatch below.
+          serial="$(python3 "$main_health" gate --repo "$GITHUB_REPOSITORY" --pr "$pr" \
+            --labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json")" || {
+            echo "Unable to evaluate the serialized merge gate; no merge this run" >&2
+            exit 0
+          }
+          if [[ "$(jq -r '.allow' <<< "$serial")" != 'true' ]]; then
+            echo "Batch waits: $(jq -r '.reason' <<< "$serial")"
+            exit 0
+          fi
+          claim_sha="$(jq -r '.main.sha' <<< "$serial")"
+          expected_main="$claim_sha"
+          first_pr="$pr"
+
+          results_file="$RUNNER_TEMP/factory-drain-batch-results.json"
+          printf '[]\n' > "$results_file"
+          landed_len=0
+          stopped_at_pr=''
+          stop_reason=''
+          probes_done=0
+          probe_bound=$(( ${#batch_prs[@]} * 2 + 3 ))
+          while (( probes_done <= probe_bound )); do
+            action_json="$(python3 "$batch_script" next --batch "$batch_file" --results "$results_file")"
+            if [[ "$(jq -r '.action' <<< "$action_json")" == 'land' ]]; then
+              landed_len="$(jq -r '.landed_prefix_len' <<< "$action_json")"
+              stopped_at_pr="$(jq -r '.stopped_at_pr // empty' <<< "$action_json")"
+              stop_reason="$(jq -r '.reason // empty' <<< "$action_json")"
+              break
+            fi
+            prefix_len="$(jq -r '.prefix_len' <<< "$action_json")"
+            echo "Batch validation probe ${probes_done}: first ${prefix_len} candidate(s) onto main ${claim_sha:0:12}"
+            python3 "$batch_script" probe --repo "$GITHUB_REPOSITORY" --dir . \
+              --base "$claim_sha" --candidates "$batch_file" \
+              --prefix-len "$prefix_len" \
+              --claim-sha "$claim_sha" --claim-pr "$first_pr" \
+              --run-id "${GITHUB_RUN_ID:-manual}" \
+              --timeout "${FACTORY_DRAIN_BATCH_TIMEOUT_SECONDS:-3600}" \
+              --interval "${FACTORY_DRAIN_BATCH_POLL_SECONDS:-30}" \
+              --results "$results_file"
+            probes_done=$((probes_done + 1))
           done
+
+          # Batch landing: recheck each exact head, verify the CAS chain
+          # (claim held, main exactly the expected predecessor), reconcile
+          # auto-merge, then merge that one candidate. First failure stops
+          # the batch; already-landed candidates are the validated prefix.
+          landed_prs=()
+          for (( i = 0; i < landed_len; i++ )); do
+            IFS=$'\t' read -r pr expected_head labels <<< "${batch_prs[i]}"
+            if ! check_ready_candidate "$pr" "$expected_head"; then
+              stopped_at_pr="$pr"
+              stop_reason='exact-head recheck failed at landing time'
+              break
+            fi
+            if ! factory_prepare_merge_message "$pr" "$expected_head"; then
+              stopped_at_pr="$pr"
+              stop_reason='merge message unavailable at landing time'
+              break
+            fi
+            step_json="$(python3 "$batch_script" step --repo "$GITHUB_REPOSITORY" \
+              --claim-sha "$claim_sha" --expected-main "$expected_main" --pr "$pr")"
+            if [[ "$(jq -r '.allow // false' <<< "$step_json")" != 'true' ]]; then
+              stopped_at_pr="$pr"
+              stop_reason="batch CAS refused: $(jq -r '.reason // "unknown"' <<< "$step_json")"
+              break
+            fi
+            if ! factory_reconcile_auto_merge "$pr" "$expected_head"; then
+              reason="${FACTORY_AUTO_MERGE_REASON:-could not reconcile the attached auto-merge request}"
+              echo "PR #${pr} cannot merge yet: ${reason}" >&2
+              record_auto_merge_blocker "$pr" "$expected_head" "$reason"
+              stopped_at_pr="$pr"
+              stop_reason="auto-merge reconciliation failed: ${reason}"
+              break
+            fi
+            if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
+              echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
+            fi
+            FACTORY_MERGE_CONTEXT="onto main ${expected_main} (batch lane)"
+            if ! attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
+              stopped_at_pr="$pr"
+              stop_reason="GitHub refused the merge: ${FACTORY_MERGE_ATTEMPT_REASON:-unknown}"
+              break
+            fi
+            complete_post_merge_closure "$pr" || true
+            merged_count=$((merged_count + 1))
+            landed_prs+=("$pr")
+            expected_main="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq '.sha' || true)"
+          done
+
+          # One verification dispatch on the resulting main; releases the claim.
+          if after_batch="$(python3 "$main_health" after-merge --repo "$GITHUB_REPOSITORY" --previous "$claim_sha")"; then
+            echo "Resulting main: $(jq -r '.main.explanation // empty' <<< "$after_batch")"
+          else
+            echo "Could not dispatch verification of the resulting main; the next drain dispatches it" >&2
+          fi
+          echo "Batch drain: ${probes_done} validation probe(s), landed=[${landed_prs[*]:-}] stopped_at=${stopped_at_pr:-none} reason=${stop_reason:-all candidates landed}"
+          if [[ "${stop_reason:-}" == GitHub\ refused* ]]; then
+            exit 1
+          fi
+          exit 0
+
 
       - name: Report GitHub CLI request usage
         if: ${{ always() }}
