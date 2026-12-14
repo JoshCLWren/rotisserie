@@ -500,28 +500,31 @@ the factory recorded reasons shows "no recorded reason" and retries after 6
 hours. Both views read GitHub only and are in the control room under
 Diagnostics.
 
-`baste parks` lists the pull requests the loop breaker parked. Each row names
-the PR, the head the park was recorded against and the reason, read from the
-trusted self-heal comment the dispatcher writes after the store event. Like
-`attempts` and `splits`, it reads GitHub only and is in the control room under
-Diagnostics.
+`baste parks` lists the open pull requests the loop breaker parked. Each row
+names the PR, the head the park was recorded against and the reason, read from
+the trusted self-heal comment the dispatcher writes after the store event. A PR
+the sweep already closed is not listed; reopen it by number. Like `attempts`
+and `splits`, it reads GitHub only and is in the control room under Diagnostics.
 
 `baste reopen pr:N [pr:M …] --yes` undoes a factory closure. It refuses a pull
 request that is already open and not parked, one held by an explicit
 `factory:claimed` claim, one open with a worker owner or `agent:` label, or a
 merged one. For each other PR it:
 
-1. records a `loop-released` store event when this machine can reach the store,
-   so the park and the item loop's attempt window are re-aged, and always posts
-   the trusted park-release comment the console reads;
-2. reopens the pull request;
-3. replaces its factory stage and stale claim labels with `factory`,
-   `factory:review` and `factory:unowned`, keeping unrelated labels.
+1. records a `loop-released` store event and confirms it, so the park and the
+   item loop's attempt window are re-aged, then posts the trusted park-release
+   comment the console reads;
+2. replaces its factory stage and stale claim labels with `factory`,
+   `factory:review` and `factory:unowned` in one atomic request, keeping
+   unrelated labels;
+3. reopens the pull request last.
 
-It shows what it changed and asks first; outside a terminal it changes nothing
-without `--yes`. A machine without the factory store refuses to pretend it
-released the park: re-run the same command with `--via github`, which runs it in
-the adopter's trusted label workflow where the store connection lives.
+If the park release fails for any reason it does not reopen: the error names the
+failed step and nothing is changed. It shows what it changed and asks first;
+outside a terminal it changes nothing without `--yes`. A machine without the
+factory store refuses to pretend it released the park: re-run the same command
+with `--via github`, which runs it in the adopter's trusted label workflow where
+the store connection lives.
 
 `baste alerts [--follow MINUTES]` checks factory health in one pass and
 reads GitHub only. It raises an alert when the same worker error repeats 3 or

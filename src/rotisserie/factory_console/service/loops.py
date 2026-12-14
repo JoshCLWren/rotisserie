@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
@@ -196,16 +197,36 @@ def park_at(github: GitHub, *, pull: Obj, now: datetime) -> dict[str, str] | Non
     return park_hold(records, pr=number, head=head)
 
 
-def release_park(github: GitHub, number: int, head: str, ref: str) -> bool:
+@dataclass(frozen=True)
+class ParkRelease:
+    """The store's answer to a park release.
+
+    ``released`` is True when a live park was ended (which also re-ages the
+    item's attempt window); False with no ``problem`` means the store held no
+    park to end, so nothing is left to close the PR again. ``problem`` names a
+    real failure: the caller must not reopen.
+    """
+
+    released: bool
+    problem: str = ""
+
+    @property
+    def failed(self) -> bool:
+        return bool(self.problem)
+
+
+def release_park(github: GitHub, number: int, head: str, ref: str) -> ParkRelease:
     """End a park in the factory store (the same call a targeted run makes).
 
-    False means there was no park to end, or this machine cannot reach the
-    store. The trusted release comment still supersedes the park here.
+    A store error is returned as a failure, never hidden: reopening while the
+    store park is live is exactly the useless reopen this command prevents.
     """
     try:
-        return bool(runtime.module("factory_turso_loops").release(github.repo, number, head, ref))
-    except Exception:  # noqa: BLE001 - a missing store must never block the operator
-        return False
+        turso = runtime.module("factory_turso_loops")
+        released = bool(turso.release(github.repo, number, head, ref))
+    except Exception as exc:  # noqa: BLE001 - report a store failure, never swallow it
+        return ParkRelease(False, f"the factory store release failed: {exc}")
+    return ParkRelease(released)
 
 
 def parked(

@@ -17,28 +17,31 @@ Reopen a pull request the factory closed, and stop the factory closing it again.
 
 For each pull request it:
 
-1. releases the loop park in the factory store when this machine can reach it,
-   and always writes the trusted park-release comment the console reads;
-2. re-ages the item, so only worker runs after the reopen count toward a new
-   park instead of the closed attempt's runs;
-3. reopens the pull request;
-4. sets labels to factory, factory:review and factory:unowned, dropping stale
-   stages and claim labels while keeping unrelated labels.
+1. releases the loop park in the factory store and confirms the release, then
+   writes the trusted park-release comment the console reads; the store release
+   also re-ages the item, so only worker runs after the reopen count toward a
+   new park instead of the closed attempt's runs;
+2. replaces the labels atomically with factory, factory:review and
+   factory:unowned, dropping stale stages and claim labels while keeping
+   unrelated labels;
+3. reopens the pull request last.
 
-It refuses to touch a pull request that is already open and not parked, that is
-claimed by a worker or outside agent, or that is already merged. Outside a
-terminal nothing changes without --yes. When the park must be released but this
-machine cannot reach the factory store, use --via github: the adopter's trusted
-workflow has the store and runs the same command there.
+If the park release fails for any reason, it does not reopen: it names the
+failed step and changes nothing. It refuses to touch a pull request that is
+already open and not parked, that is claimed by a worker or outside agent, or
+that is already merged. Outside a terminal nothing changes without --yes. When
+this machine cannot reach the factory store, use --via github: the adopter's
+trusted workflow has the store and runs the same command there.
 """
 
 PARKS_HELP = """\
-List the pull requests the factory parked, with the head and the reason.
+List the open pull requests the factory parked, with the head and the reason.
 
 A park holds a pull request while its head stays the same. The console reads the
 trusted self-heal park comments, which the dispatcher writes after the store
-event, so this list is the factory's own view of what is benched and why.
-Reopen the ones you want back with `baste reopen pr:N`.
+event, so this list is the factory's own view of what is benched and why. A PR
+the sweep already closed is not listed; reopen it by number with `baste reopen
+pr:N`.
 """
 PARK_LIST_LIMIT = 100
 
@@ -79,21 +82,25 @@ def _render(
         head = str(row.get("head") or "")
         console.ok(f"Reopened PR #{number} at {head[:12] or 'unknown head'}")
         if row.get("park_released"):
-            console.line("      released the park in the factory store")
+            console.line(
+                "      released the park in the factory store; reset attempts: only worker "
+                "runs after now count toward a new park"
+            )
         elif row.get("release_url"):
             console.line(
-                "      posted the trusted park release; this machine did not record the store "
-                "release, so use --via github if the park must end now"
+                "      wrote the trusted park release; the store had no park left to re-age"
             )
-        if row.get("park_released") or row.get("release_url"):
-            console.line("      reset attempts: only worker runs after now count toward a new park")
         labels = row.get("labels_after")
         if isinstance(labels, list) and labels:
             console.line(f"      labels: {', '.join(str(label) for label in labels)}")
         if row.get("release_url"):
             console.line(f"      release record: {row['release_url']}")
     for row in refused:
-        if row.get("reason"):
+        if not row.get("reason"):
+            continue
+        if row.get("failed"):
+            console.fail(str(row["reason"]))
+        else:
             console.warn(str(row["reason"]))
 
 
@@ -134,7 +141,10 @@ def cmd_reopen(context: Context, arguments: argparse.Namespace) -> Outcome:
         _render(context, reopened_rows, refused_rows)
         workflow["reopened"] = reopened_rows
         workflow["refused"] = refused_rows
-        result = Result.COMPLETED if reopened_rows else Result.NO_WORK
+        if any(row.get("failed") for row in refused_rows):
+            result = Result.FAILED
+        else:
+            result = Result.COMPLETED if reopened_rows else Result.NO_WORK
         return Outcome(result, EXIT_CODES[result], workflow)
     now = context.clock.now()
     data: dict[str, object] = {"reopened": [], "refused": []}
@@ -176,11 +186,17 @@ def cmd_reopen(context: Context, arguments: argparse.Namespace) -> Outcome:
         except reopen.Refused as exc:
             refused.append({"pr": item.pr, "reason": str(exc)})
             continue
+        except reopen.Failed as exc:
+            refused.append({"pr": item.pr, "reason": str(exc), "failed": True})
+            continue
         done.append(row.to_dict())
     _render(context, done, refused)
     data["reopened"] = done
     data["refused"] = refused
-    result = Result.COMPLETED if done else Result.NO_WORK
+    if any(row.get("failed") for row in refused):
+        result = Result.FAILED
+    else:
+        result = Result.COMPLETED if done else Result.NO_WORK
     return Outcome(result, EXIT_CODES[result], data)
 
 

@@ -21,13 +21,11 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from urllib.parse import quote
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
-    GitHubNotFoundError,
     Obj,
     label_names,
     obj,
@@ -52,6 +50,10 @@ RELEASE_TEXT = (
 
 class Refused(RuntimeError):
     """The pull request does not need reopening, or another owner holds it."""
+
+
+class Failed(RuntimeError):
+    """A reopen step failed; the message names the step and the reason."""
 
 
 @dataclass(frozen=True)
@@ -118,8 +120,8 @@ def _parked(github: GitHub, raw: Obj, labels: set[str], *, now: datetime) -> boo
     try:
         return loops.park_at(github, pull=raw, now=now) is not None
     except GitHubError:
-        # An unreadable comment page cannot prove the PR is unparked. Treating
-        # it as parked only permits the reopen; the label/state checks still run.
+        # An unreadable comment page cannot prove a park. Returning False keeps
+        # an open PR refused and still lets a closed one be reopened.
         return False
 
 
@@ -152,14 +154,21 @@ def plan(github: GitHub, number: int, *, now: datetime) -> Plan:
     )
 
 
-def _rewrite_labels(github: GitHub, number: int, before: set[str], after: set[str]) -> None:
-    for label in sorted(before - after):
-        try:
-            github.repo_api(f"issues/{number}/labels/{quote(label, safe='')}", method="DELETE")
-        except GitHubNotFoundError:
-            pass  # already gone: the change we wanted
-    for label in sorted(after - before):
-        github.repo_api(f"issues/{number}/labels", method="POST", fields={"labels[]": label})
+def _replace_labels(github: GitHub, number: int, labels: tuple[str, ...]) -> None:
+    """Set the full intended label set in one atomic request.
+
+    PUT replaces every label at once, so stale stages and claim labels are
+    removed in the same step that adds the sane set: there is no intermediate
+    state where an old claim and its replacement both exist.
+    """
+    try:
+        github.replace_labels(number, labels)
+    except GitHubError as exc:
+        raise Failed(
+            f"PR #{number}: its park was released, but the atomic label replacement failed "
+            f"({exc}). The pull request is still closed; re-run `baste reopen pr:{number}` to "
+            "finish."
+        ) from exc
 
 
 def store_reachable() -> bool:
@@ -189,13 +198,19 @@ def via_github(
 
 
 def reopen(github: GitHub, number: int, *, now: datetime) -> Reopened:
-    """Undo a factory closure: release and re-age the park, reopen, fix the labels."""
+    """Undo a factory closure in a safe order: release the park, fix the labels, reopen last."""
     current = plan(github, number, now=now)  # re-check after the operator's preview
     rules = runtime.module("factory_self_heal_rules")
     ref = f"reopen-{int(now.timestamp())}"
-    released = loops.release_park(github, number, current.head, ref)
+    release = loops.release_park(github, number, current.head, ref)
+    if release.failed:
+        raise Failed(
+            f"PR #{number}: its park was not released, so it was NOT reopened. "
+            f"{release.problem}. Nothing was changed: fix the store access and retry, or use "
+            "--via github where the trusted workflow has the store."
+        )
     comment: Obj = {}
-    if released or current.parked:
+    if release.released or current.parked:
         body = rules.comment_body(
             kind=rules.LOOP_RELEASED,
             pr=number,
@@ -203,18 +218,29 @@ def reopen(github: GitHub, number: int, *, now: datetime) -> Reopened:
             ref=ref,
             text=RELEASE_TEXT.format(pr=number),
         )
-        comment = obj(
-            github.repo_api(f"issues/{number}/comments", method="POST", fields={"body": body})
-        )
-    github.gh("pr", "reopen", str(number), "--repo", github.repo)
-    before, after = set(current.labels), set(current.desired)
-    _rewrite_labels(github, number, before, after)
+        try:
+            comment = obj(
+                github.repo_api(f"issues/{number}/comments", method="POST", fields={"body": body})
+            )
+        except GitHubError as exc:
+            raise Failed(
+                f"PR #{number}: its park was released, but recording the trusted release comment "
+                f"failed ({exc}). The pull request is still closed; re-run to finish."
+            ) from exc
+    _replace_labels(github, number, current.desired)
+    try:
+        github.gh("pr", "reopen", str(number), "--repo", github.repo)
+    except GitHubError as exc:
+        raise Failed(
+            f"PR #{number}: its park was released and its labels replaced, but reopening failed "
+            f"({exc}). Re-run `baste reopen pr:{number}` to finish."
+        ) from exc
     return Reopened(
         pr=number,
         head=current.head,
         ref=ref,
-        park_released=released,
+        park_released=release.released,
         labels_before=current.labels,
-        labels_after=tuple(sorted(after)),
+        labels_after=current.desired,
         release_url=string(comment, "html_url"),
     )

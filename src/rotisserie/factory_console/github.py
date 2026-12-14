@@ -249,6 +249,13 @@ class GitHub:
             final=str(final),
         )
 
+    def replace_labels(self, number: int, labels: Sequence[str]) -> None:
+        """Set exactly ``labels`` in one request: PUT replaces the whole set atomically."""
+        args = ["api", "--method", "PUT", f"repos/{self.repo}/issues/{number}/labels"]
+        for label in labels:
+            args += ["-f", f"labels[]={label}"]
+        self._call(args)
+
     def text(self, path: str, *, final: str = "") -> str:
         """Fetch a text endpoint such as job logs, with terminal escapes removed."""
         args = ["api", "--allow-escape-sequences", f"repos/{self.repo}/{path}"]

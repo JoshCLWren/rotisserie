@@ -14,6 +14,7 @@ from test_factory_console import (  # type: ignore[import-not-found]
 )
 
 from rotisserie.factory_console import runtime
+from rotisserie.factory_console.github import GitHubError
 from rotisserie.factory_console.service import loops
 from rotisserie.factory_console.service import reopen as reopen_service
 
@@ -59,6 +60,22 @@ def release_called(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
     return calls
 
 
+def label_puts(fake: FakeGitHub) -> list[list[str]]:
+    return [
+        call
+        for call in fake.calls
+        if call[:3] == ["api", "--method", "PUT"] and call[3].endswith("/labels")
+    ]
+
+
+def put_labels(call: list[str]) -> set[str]:
+    return {
+        call[index + 1].removeprefix("labels[]=")
+        for index, item in enumerate(call)
+        if item == "-f"
+    }
+
+
 def posted_comment(fake: FakeGitHub, number: int = 5766) -> str:
     for call in fake.calls:
         path = next((item for item in call if f"issues/{number}/comments" in item), "")
@@ -83,18 +100,31 @@ def test_reopen_releases_the_park_and_reages_the_item(
     rules = runtime.module("factory_self_heal_rules")
     marker = rules.parse_marker(posted_comment(fake).splitlines()[0])
     assert marker is not None and marker["kind"] == "loop-released" and marker["head"] == HEAD
-    deleted = {
-        call[3].rsplit("/", 1)[-1]
-        for call in fake.calls
-        if call[:3] == ["api", "--method", "DELETE"] and "/labels/" in call[3]
+    puts = label_puts(fake)
+    assert len(puts) == 1
+    assert put_labels(puts[0]) == {
+        "factory",
+        "factory:review",
+        "factory:unowned",
+        "priority:P1",
     }
-    assert deleted == {"factory%3Aparked", "factory%3A1234", "agent%3Abob"}
-    added = {
-        call[call.index("-f") + 1].removeprefix("labels[]=")
+    # One atomic replacement removes the stale claim in the same request.
+    assert not any(
+        call[:3] == ["api", "--method", "DELETE"] and "/labels/" in call[3] for call in fake.calls
+    )
+    assert not any(
+        call[:3] == ["api", "--method", "POST"] and call[3].endswith("/labels")
         for call in fake.calls
-        if call[:3] == ["api", "--method", "POST"] and call[3].endswith("/labels")
-    }
-    assert added == {"factory", "factory:review", "factory:unowned"}
+    )
+    # The park is released and the labels are fixed before the PR is reopened.
+    comment_at = next(
+        index
+        for index, call in enumerate(fake.calls)
+        if call[:3] == ["api", "--method", "POST"] and call[3].endswith("/comments")
+    )
+    labels_at = fake.calls.index(puts[0])
+    reopen_at = fake.calls.index(["pr", "reopen", "5766", "--repo", REPO])
+    assert comment_at < labels_at < reopen_at
     # The release supersedes the park comment: the console's own decision now
     # sees no hold at that head.
     assert loops.park_hold([marker_comment("loop-parked")], pr=5766, head=HEAD) is not None
@@ -106,6 +136,45 @@ def test_reopen_releases_the_park_and_reages_the_item(
         )
         is None
     )
+
+
+def test_reopen_does_not_reopen_when_the_store_release_fails(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turso = runtime.module("factory_turso_loops")
+
+    def release(repo: str, number: int, head: str, ref: str) -> bool:
+        raise RuntimeError("Turso token expired")
+
+    monkeypatch.setattr(turso, "release", release)
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull()
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "NOT reopened" in out
+    assert "Turso token expired" in out
+    assert "Nothing was changed" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
+    assert not any(call[:3] == ["api", "--method", "POST"] for call in fake.calls)
+    assert not label_puts(fake)
+
+
+def test_reopen_does_not_reopen_when_the_label_replacement_fails(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release_called(monkeypatch)
+    monkeypatch.setattr(reopen_service, "store_reachable", lambda: True)
+    fake.routes[r"pulls/5766$"] = pull()
+
+    def fail() -> None:
+        raise GitHubError("label API down")
+
+    fake.routes[r"issues/5766/labels$"] = fail
+    code, out = invoke(["reopen", "pr:5766", "--yes"])
+    assert code == 4
+    assert "atomic label replacement failed" in out
+    assert "label API down" in out
+    assert not any(call[:2] == ["pr", "reopen"] for call in fake.calls)
 
 
 def test_reopen_resets_the_attempts_that_would_park_again() -> None:
