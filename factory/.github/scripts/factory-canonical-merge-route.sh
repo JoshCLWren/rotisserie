@@ -211,6 +211,32 @@ factory_merge_with_canonical_gates() {
   fi
   main_before="$(printf '%s' "$serial" | python3 -c 'import json,sys; print(json.load(sys.stdin)["main"]["sha"])')"
 
+  # Exact-head CI only describes the landed tree when the head already
+  # contains current main. This route has no merge-preview probe, so a stale
+  # base is refused for rebase+retest instead of landing an unvalidated tree.
+  # Compare status is head-relative: ahead/identical means main is contained.
+  if ! compare="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${main_before}...${expected_head}")"; then
+    python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+    FACTORY_MERGE_GATE_DECISION='retry'
+    FACTORY_MERGE_GATE_REASON='could not read the compare of head against current main'
+    return 1
+  fi
+  case "$(jq -r '.status // empty' <<< "$compare")" in
+    ahead | identical) ;;
+    behind | diverged)
+      python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+      FACTORY_MERGE_GATE_DECISION='retry'
+      FACTORY_MERGE_GATE_REASON="head ${expected_head:0:12} does not contain main ${main_before:0:12}; rebase and retest required"
+      return 1
+      ;;
+    *)
+      python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+      FACTORY_MERGE_GATE_DECISION='retry'
+      FACTORY_MERGE_GATE_REASON='compare of head against current main had no verdict'
+      return 1
+      ;;
+  esac
+
   if ! factory_reconcile_auto_merge "$pr" "$expected_head"; then
     python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
     FACTORY_MERGE_GATE_DECISION='retry'

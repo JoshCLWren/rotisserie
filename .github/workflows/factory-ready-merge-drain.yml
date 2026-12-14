@@ -308,6 +308,18 @@ jobs:
             dispatch_recovery "$open_pr" "$open_branch" "$workflow_name" || true
           done < <(printf '%s\n' "${open_heads[@]}" | python3 .github/scripts/factory_drain_run_presence.py)
 
+      # GitHub auto-merge fires on GitHub's own check state and ignores factory
+      # labels: a request armed while a PR was ready can land it after a
+      # blocked/migration-wait/changes-requested label appears, or while a
+      # batch probe is still validating the combined tree. The factory never
+      # arms auto-merge (its merges are immediate and guarded), so every
+      # attached request on a factory PR is stale and is disarmed first.
+      - name: Disarm stale factory auto-merge requests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/factory_merge_guard.py disarm --repo "$GITHUB_REPOSITORY"
+
       - name: Check main health before merging
         id: main_health
         shell: bash
@@ -562,8 +574,9 @@ jobs:
           IFS=$'\t' read -r pr expected_head labels <<< "${batch_prs[0]}"
 
           if (( ${#batch_prs[@]} == 1 )); then
-            # Single candidate: the legacy serialized path, unchanged --
-            # claim, merge one, verify the resulting main, stop.
+            # Single candidate: claim, merge one, verify the resulting main,
+            # stop -- with a merge-preview probe first when the head's CI ran
+            # against an older main.
             serial="$(python3 "$main_health" gate --repo "$GITHUB_REPOSITORY" --pr "$pr" \
               --labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json")" || {
               echo "Unable to evaluate the serialized merge gate; no merge this run" >&2
@@ -584,6 +597,35 @@ jobs:
             fi
             if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
               echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
+            fi
+            # Exact-head green is evidence for the landed tree only when the
+            # head already contains current main. Otherwise CI tested an older
+            # base: validate the head-merged-into-main preview before landing.
+            if ! base_check="$(python3 .github/scripts/factory_merge_guard.py base-contains --repo "$GITHUB_REPOSITORY" --main "$main_before" --head "$expected_head")"; then
+              echo "Unable to prove PR #${pr} contains current main; no merge this run" >&2
+              python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+              exit 0
+            fi
+            if [[ "$(jq -r '.contains' <<< "$base_check")" != 'true' ]]; then
+              echo "PR #${pr} does not contain main ${main_before:0:12}; validating the merged tree first"
+              single_batch="$RUNNER_TEMP/factory-drain-single-batch.json"
+              single_results="$RUNNER_TEMP/factory-drain-single-results.json"
+              printf '[{"pr": %s, "head": "%s", "labels": []}]\n' "$pr" "$expected_head" > "$single_batch"
+              printf '[]\n' > "$single_results"
+              python3 "$batch_script" probe --repo "$GITHUB_REPOSITORY" --dir . \
+                --base "$main_before" --candidates "$single_batch" --prefix-len 1 \
+                --claim-sha "$main_before" --claim-pr "$pr" \
+                --run-id "${GITHUB_RUN_ID:-manual}-single" \
+                --timeout "${FACTORY_DRAIN_BATCH_TIMEOUT_SECONDS:-3600}" \
+                --interval "${FACTORY_DRAIN_BATCH_POLL_SECONDS:-30}" \
+                --results "$single_results"
+              preview="$(jq -r '.[-1].state // "error"' "$single_results")"
+              if [[ "$preview" != 'green' ]]; then
+                echo "PR #${pr} merge preview onto main ${main_before:0:12} is ${preview}; not merging"
+                python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+                exit 0
+              fi
+              echo "PR #${pr} merge preview onto main ${main_before:0:12} passed"
             fi
             if attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
               finish_merge "$pr" "$main_before"

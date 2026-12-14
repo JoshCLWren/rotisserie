@@ -183,6 +183,7 @@ def test_only_an_outside_approval_skips_the_acceptance_gate(
 def test_failing_required_checks_still_hold_an_outside_approval(monkeypatch: MonkeyPatch) -> None:
     ctrl = load_controller()
     passing = {"decision": "pass", "reason": "ok"}
+    monkeypatch.setattr(ctrl, "pr_json", lambda _n: {"labels": []})
     monkeypatch.setattr(ctrl, "poll_mergeable_gate", lambda *_a: passing)
     monkeypatch.setattr(
         ctrl, "required_checks_gate", lambda *_a: {"decision": "retry", "reason": "CI pending"}

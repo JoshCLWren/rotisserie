@@ -71,17 +71,17 @@ if sys.argv[1] == "gate":
         "reason": "main 0123 is verified green" if allow else "main 0123 is unverified (no product CI run); merges wait for it",
         "main": {"sha": "0" * 40, "state": "green" if allow else "unverified"},
     }))
+elif sys.argv[1] == "base-contains":
+    print(json.dumps({"contains": os.environ.get("FAKE_BASE_CONTAINS", "1") == "1"}))
 else:
     print("{}")
 """
 
 GH_BODY = """#!/usr/bin/env bash
 printf 'gh %s\\n' "$*" >> "${CALL_LOG:?}"
+[[ "$*" != *"api repos/owner/repo/compare/"* ]] || { printf '{"status":"%s"}\\n' "${FAKE_COMPARE_STATUS:-ahead}"; exit 0; }
 if [[ "${1:-} ${2:-}" == "api repos/owner/repo/pulls/4085" ]]; then printf '%s\\n' '{"head":{"sha":"b65ac536217a64c10071ff8e8371571491d153b8"},"title":"Correct Roll behavior","body":"Closes #4081."}'; exit 0; fi
-if [[ "${1:-} ${2:-}" == "pr merge" ]]; then
-  exit "${FAKE_MERGE_EXIT:-0}"
-fi
-exit 0
+if [[ "${1:-} ${2:-}" == "pr merge" ]]; then exit "${FAKE_MERGE_EXIT:-0}"; fi
 """
 
 def _write_exe(path: Path, body: str) -> None:
