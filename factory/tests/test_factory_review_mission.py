@@ -130,6 +130,11 @@ def test_lane_instruction_is_read_only_only_for_review(tmp_path: Path) -> None:
     assert "Do not edit repository files" in review
     assert "run focused validation" not in review
     assert "Edit only the assigned target" in repair
+    # The one shared edit-lane instruction tells workers to allocate the
+    # migration version up front instead of colliding and parking later.
+    assert "baste migrations" in repair
+    assert "allocation scheme" in repair
+    assert "baste migrations" not in review
 
 
 def test_every_worker_selects_the_review_mission_and_instruction() -> None:

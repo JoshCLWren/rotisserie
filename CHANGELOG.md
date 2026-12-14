@@ -11,6 +11,15 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste migrations` shows numbered-migration allocation before workers
+  collide: each declared family's versions on the default branch, the files
+  open factory PRs add, every version claimed twice, and the next free
+  version for new work and for each colliding PR. The factory overlay also
+  gains `.github/scripts/renumber_migration.py` (dry run by default), which
+  renames one migration file to a target or next-free version, rewrites the
+  exact filename references it can prove safe in text files, refuses on any
+  it cannot, and runs a family's declared `fixture_command` instead of
+  hand-editing fixtures.
 - `baste --version` prints the source revision the console was built from, its
   branch, dirty state and build age; `baste doctor` adds an `install provenance`
   row that warns when that revision is behind its source checkout's
