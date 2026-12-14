@@ -84,6 +84,42 @@ factory_wake_dispatch() {
   done
 }
 
+# Echo how many not-yet-started runs of a dispatcher workflow for one
+# display title are already queued (created in the last 15 minutes). A
+# burst of events for one target coalesces onto the first queued dispatch,
+# which re-reads fresh state when it runs.
+#
+# An in-progress run alone does NOT count: it read state when it started,
+# so an event landing mid-pass is not covered by it. The caller dispatches,
+# that dispatch becomes the one queued follow-up, and later wakes during
+# the pass coalesce onto it; a wake during that follow-up likewise queues
+# exactly one more. No wake during a pass leaves nothing queued, so no
+# follow-up runs. Prints 0 when the count cannot be read, so suppression
+# fails open to a (harmless) extra dispatch.
+factory_wake_pending_count() {
+  local workflow="$1" title="$2" since count
+  since="$(date -u -d '-15 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  count="$(FACTORY_WAKE_TITLE="$title" gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?created=>=${since}&per_page=100" \
+    --jq '[.workflow_runs[] | select(.display_title == $ENV.FACTORY_WAKE_TITLE and (.status == "queued" or .status == "pending" or .status == "waiting" or .status == "requested" or .status == "action_required"))] | length' \
+    2>/dev/null || echo 0)"
+  printf '%s' "${count:-0}"
+}
+
+# Return 0 (and say so) when a not-yet-started dispatch for one target is
+# already queued: the caller must not send another. That queued pass
+# re-reads fresh state when it runs, so suppressing the duplicate loses
+# nothing; a trigger that lands while only an in-progress pass (or no
+# pass) exists returns 1 and the caller dispatches its follow-up.
+factory_wake_pending_for() {
+  local workflow="$1" title="$2" label="$3" pending
+  pending="$(factory_wake_pending_count "$workflow" "$title")"
+  if [[ "$pending" =~ ^[1-9][0-9]*$ ]] && (( pending > 0 )); then
+    echo "A dispatch for ${label} is already waiting; not sending another"
+    return 0
+  fi
+  return 1
+}
+
 # Record a wake that is still owed to a later scheduled tick. The step summary
 # survives the run, and the warning keeps the heartbeat from looking green.
 factory_wake_note_pending() {

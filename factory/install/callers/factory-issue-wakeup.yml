@@ -7,6 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: factory-issue-wakeup-${{ github.event.issue.number }}
+  queue: single
   cancel-in-progress: false
 jobs:
   rotisserie:

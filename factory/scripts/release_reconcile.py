@@ -233,53 +233,45 @@ def _outcome_from_release(release: dict[str, object] | None) -> str:
     return "newly_skipped_internal" if internal else "newly_published"
 
 
-def _prompt(repository: str, source: Source) -> str:
+def _result(source: Source, status: str, **extra: object) -> dict[str, object]:
+    return {"pr": source.number, "status": status, **extra, "merge_sha": source.merge_commit_sha}
+
+
+def _batch_prompt(repository: str, sources: Sequence[Source]) -> str:
+    listing = "\n".join(
+        f"- #{s.number} ({s.title}), merge_sha={s.merge_commit_sha}, merged_at={s.merged_at}"
+        for s in sources
+    )
     if os.getenv("RELEASE_WRITER_STAGE_FILE"):
-        return (
-            f"Prepare exactly one merged PR in {repository}: #{source.number} "
-            f"({source.title}), merge_sha={source.merge_commit_sha}, "
-            f"merged_at={source.merged_at}. Check its exact staged source, "
-            "inspect PR/files/issues through release_writer.py, then stage "
-            "exactly one validated public release or internal skip using "
-            "that helper. Check the staged source again before exiting. "
-            "Staging is NOT durable publication: the separate trusted job "
-            "validates and writes it directly to Neon. Do not process other PRs."
-        )
+        outcome = "stage exactly one validated public release or internal skip for it"
+        closing = "Staging is NOT durable publication: the trusted job validates each candidate."
+    else:
+        outcome = "create exactly one durable outcome: publish public or record an internal skip"
+        closing = "Every listed PR must have exactly one durable outcome."
     return (
-        f"Process exactly one merged pull request in {repository}: "
-        f"#{source.number} ({source.title}). Exact source identity: "
-        f"merge_sha={source.merge_commit_sha}, merged_at={source.merged_at}. "
-        "Check this exact source in the release ledger first. If it is missing, "
-        "inspect the PR with the release_writer.py helper and create exactly one "
-        "durable outcome: publish a public release or record an internal skip. "
-        "Before exiting, run the exact check again. Do not process any other PR."
+        f"Process these {len(sources)} merged PR(s) in {repository}, in this exact order, "
+        f"in this one session:\n{listing}\nFor each listed PR, in order:\n"
+        "1. Check its exact source first. If it already exists, move on to the next listed PR.\n"
+        f"2. If it is missing, inspect it with release_writer.py and {outcome}.\n"
+        "3. Run the exact check again before moving to the next listed PR.\n"
+        "If any exact check reports a source conflict, stop immediately: do not process later "
+        "PRs and never overwrite the conflicting source. Do not process any PR that is not "
+        f"listed above, and do not substitute a different source identity. {closing}"
     )
 
 
-def _run_model(
+def _run_batch_model(
     repository: str,
-    source: Source,
+    sources: Sequence[Source],
     model: str,
 ) -> subprocess.CompletedProcess[str]:
-    workspace = os.getenv("GITHUB_WORKSPACE", os.getcwd())
     command = [
-        "opencode",
-        "run",
-        "-m",
-        model,
-        "--agent",
-        "release-writer",
-        "--auto",
-        "--title",
-        f"Release writer PR #{source.number}",
-        _prompt(repository, source),
+        "opencode", "run", "-m", model, "--agent", "release-writer", "--auto",
+        "--title", f"Release writer batch ({len(sources)} PRs)", _batch_prompt(repository, sources),
     ]
-    result = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-        cwd=workspace,  # OpenCode 2 rejects `opencode run --dir`.
+    result = subprocess.run(  # OpenCode 2 rejects `opencode run --dir`.
+        command, check=False, capture_output=True, text=True,
+        cwd=os.getenv("GITHUB_WORKSPACE", os.getcwd()),
     )
     output = "\n".join(part for part in (result.stdout, result.stderr) if part)
     if output:
@@ -291,84 +283,67 @@ def _model_list(raw: str) -> list[str]:
     return [item.strip() for item in raw.splitlines() if item.strip()]
 
 
-def _process_source(
+def _process_missing_batch(
     repository: str,
-    source: Source,
+    missing: Sequence[tuple[int, Source]],
     models: Sequence[str],
-) -> dict[str, object]:
-    before = _check_source(repository, source)
-    if before.exists:
-        return {
-            "pr": source.number,
-            "status": "already_present",
-            "merge_sha": source.merge_commit_sha,
-        }
+    results: dict[int, dict[str, object]],
+) -> int | None:
+    """One batched pass over the missing sources; returns a conflict index.
 
+    The controller re-checks each exact source after the pass, so a durable
+    record decides per-PR success. A follow-up model re-lists only sources
+    still missing; anything merged mid-pass is re-derived by the next drain.
+    """
+    remaining = list(missing)
+    if not remaining:
+        return None
     if not models:
-        return {
-            "pr": source.number,
-            "status": "failed",
-            "merge_sha": source.merge_commit_sha,
-            "reason": "no healthy release-writer models were available",
-        }
-
-    false_green_models: list[str] = []
-    rate_limited_models: list[str] = []
+        for index, source in remaining:
+            results[index] = _result(source, "failed", reason="no healthy models available")
+        return None
+    false_green: list[str] = []
+    rate_limited: list[str] = []
     for model in models:
-        print(f"::notice::Reconciling PR #{source.number} with {model}")
-        attempt = _run_model(repository, source, model)
-        after = _check_source(repository, source)
-        if after.exists:
-            return {
-                "pr": source.number,
-                "status": _outcome_from_release(after.release),
-                "merge_sha": source.merge_commit_sha,
-                "model": model,
-            }
-
-        combined = "\n".join(
-            part for part in (attempt.stdout, attempt.stderr) if part
-        )
+        print(f"::notice::Reconciling {len(remaining)} PR(s) in one batch run with {model}")
+        attempt = _run_batch_model(repository, [s for _i, s in remaining], model)
+        still_missing: list[tuple[int, Source]] = []
+        for index, source in remaining:
+            try:
+                after = _check_source(repository, source)
+            except SourceConflictError as exc:
+                results[index] = _result(source, "conflict", reason=str(exc))
+                return index
+            except RuntimeError as exc:
+                results[index] = _result(source, "failed", reason=str(exc))
+                continue
+            if after.exists:
+                results[index] = _result(source, _outcome_from_release(after.release), model=model)
+            else:
+                still_missing.append((index, source))
+        remaining = still_missing
+        if not remaining:
+            return None
+        combined = "\n".join(p for p in (attempt.stdout, attempt.stderr) if p)
         if attempt.returncode == 0:
-            false_green_models.append(model)
-            print(
-                f"::warning::Model {model} exited 0 for PR #{source.number} "
-                "without creating a durable release-ledger source."
-            )
+            false_green.append(model)
+            print(f"::warning::Model {model} exited 0 with {len(remaining)} PR(s) still missing.")
             continue
         if _RATE_LIMIT_PATTERN.search(combined):
-            rate_limited_models.append(model)
-            print(
-                f"::warning::Model {model} was rate-limited for "
-                f"PR #{source.number}; trying the next model."
-            )
+            rate_limited.append(model)
+            print(f"::warning::Model {model} was rate-limited; trying the next model.")
             continue
-        return {
-            "pr": source.number,
-            "status": "failed",
-            "merge_sha": source.merge_commit_sha,
-            "model": model,
-            "reason": (
-                f"release writer exited {attempt.returncode} without a durable "
-                "source record"
-            ),
-        }
-
-    reason_parts = []
-    if false_green_models:
-        reason_parts.append(
-            "false-green models: " + ", ".join(false_green_models)
-        )
-    if rate_limited_models:
-        reason_parts.append(
-            "rate-limited models: " + ", ".join(rate_limited_models)
-        )
-    return {
-        "pr": source.number,
-        "status": "failed",
-        "merge_sha": source.merge_commit_sha,
-        "reason": "; ".join(reason_parts) or "all model attempts were exhausted",
-    }
+        reason = f"release writer exited {attempt.returncode} without a durable source record"
+        for index, source in remaining:
+            results[index] = _result(source, "failed", reason=reason, model=model)
+        return None
+    parts = [f"false-green models: {', '.join(false_green)}"] if false_green else []
+    if rate_limited:
+        parts.append(f"rate-limited models: {', '.join(rate_limited)}")
+    reason = "; ".join(parts) or "all model attempts were exhausted"
+    for index, source in remaining:
+        results[index] = _result(source, "failed", reason=reason)
+    return None
 
 
 def _summary(
@@ -435,31 +410,34 @@ def reconcile(
     sources: Sequence[Source],
     models: Sequence[str],
 ) -> tuple[list[dict[str, object]], bool, int]:
-    """Reconcile sources independently, stopping only on provenance conflict."""
-    results: list[dict[str, object]] = []
+    """Reconcile one drain as one batched run; conflicts stop later sources.
+
+    Ledger ``exists`` short-circuits idempotent re-runs; only missing
+    sources reach the model, and every source after a conflict is left
+    unexamined for the next drain to re-derive.
+    """
+    results: dict[int, dict[str, object]] = {}
+    missing: list[tuple[int, Source]] = []
+    conflict_index: int | None = None
     for index, source in enumerate(sources):
         try:
-            results.append(_process_source(repository, source, models))
+            before = _check_source(repository, source)
         except SourceConflictError as exc:
-            results.append(
-                {
-                    "pr": source.number,
-                    "status": "conflict",
-                    "merge_sha": source.merge_commit_sha,
-                    "reason": str(exc),
-                }
-            )
-            return results, True, len(sources) - index - 1
+            results[index] = _result(source, "conflict", reason=str(exc))
+            conflict_index = index
+            break
         except RuntimeError as exc:
-            results.append(
-                {
-                    "pr": source.number,
-                    "status": "failed",
-                    "merge_sha": source.merge_commit_sha,
-                    "reason": str(exc),
-                }
-            )
-    return results, False, 0
+            results[index] = _result(source, "failed", reason=str(exc))
+            continue
+        if before.exists:
+            results[index] = _result(source, "already_present")
+        else:
+            missing.append((index, source))
+    batch_conflict = _process_missing_batch(repository, missing, models, results)
+    if batch_conflict is not None and (conflict_index is None or batch_conflict < conflict_index):
+        conflict_index = batch_conflict
+    ordered = [results[index] for index in sorted(results)]
+    return ordered, conflict_index is not None, len(sources) - len(ordered)
 
 
 def _parser() -> argparse.ArgumentParser:
