@@ -34,9 +34,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     concurrency:
+      # Backstop for adopters that have not synced the caller yet: a newer check
+      # completion reads strictly better state, so collapse per PR instead of
+      # queueing one wake per completion. The caller carries the same policy.
       group: factory-check-wakeup-${{ github.event.workflow_run.pull_requests[0].number }}
-      queue: single
-      cancel-in-progress: false
+      cancel-in-progress: true
     env:
       REVIEW_FAILURE: ${{ (github.event.workflow_run.name == 'PR-Agent Advisory Review' || github.event.workflow_run.name == 'Local Ollama Review') && github.event.workflow_run.conclusion == 'failure' }}
     steps:

@@ -16,7 +16,13 @@ permissions:
   issues: write
   pull-requests: write
 concurrency:
-  group: ${{ (github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event_name == 'issue_comment' || (github.event_name == 'pull_request_target' && github.event.action == 'edited')) && format('factory-greptile-routing-pr-{0}', github.event.pull_request.number || github.event.issue.number) || 'factory-issue-pr-state-reconciler' }}
+  # Per-target serialisation, never cancellation. replace_issue_state reads the
+  # live labels and then PUTs a replacement, so a run cancelled between those
+  # steps can leave a transition unapplied. One global group serialised
+  # independent PRs behind each other and reproduced the queue stall; keying
+  # on the PR (all PR-scoped events) or the issue (plain issue comments) keeps
+  # independent targets parallel while every event stays queued in order.
+  group: factory-issue-pr-state-reconciler-${{ github.event.pull_request.number || github.event.issue.number || 'sweep' }}
   cancel-in-progress: false
 jobs:
   rotisserie:

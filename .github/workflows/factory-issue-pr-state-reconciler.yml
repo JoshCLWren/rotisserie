@@ -14,15 +14,13 @@
 # PR events handle ordinary changes immediately. An hourly safety sweep
 # recovers stuck historical review/building/ready issue labels without
 # repeatedly paging the full PR history every 15 minutes.
-# Issue state is shared by every PR linked to that issue. Serialize all
-# issue-centric reconciliations so duplicate PR events cannot race label
-# replacement. Greptile routing events (pull_request_review, thread replies
-# via pull_request_review_comment, PR-body `edited`) and PR comments (marker and
-# outside-agent `Verdict:` comments) only touch their own PR, so they use a per-PR group instead: a
-# burst of events on one PR can no longer replace a queued routing run for a
-# different PR (run 39140967515 was lost that way). Within one PR group a
-# newer pending run may still replace an older pending one; that is safe
-# because routing is recomputed from live PR state, never from the payload.
+# Issue state is shared by every PR linked to that issue, and
+# replace_issue_state reads labels before it PUTs a replacement, so the
+# installed caller serialises per target and never cancels: cancellation can
+# leave a transition unapplied. Keying on the PR (all PR-scoped events) or the
+# issue (plain issue comments) keeps independent targets parallel; one global
+# group serialised them behind each other and reproduced the queue stall. A
+# newer run recomputes routing from live PR state, never from the payload.
 name: Factory Issue PR State Reconciler
 on:
   workflow_call:

@@ -7,12 +7,12 @@ permissions:
   contents: read
   pull-requests: read
 concurrency:
-  # Per-PR lane: distinct PRs wake in parallel, while a burst for one PR
-  # coalesces to the one running pass plus exactly one pending follow-up
-  # that re-reads fresh PR state (queue: single, never cancelled).
+  # Per-PR collapse: distinct PRs wake in parallel, while a burst for one PR
+  # (opened plus one event per label, a synchronize racing a label) leaves only
+  # the newest wake, which re-reads fresh PR state. The wake is advisory and
+  # recoverable, so cancelling the older pending or running pass is safe.
   group: factory-pr-review-wakeup-${{ github.event.pull_request.number }}
-  queue: single
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   rotisserie:
     cache-mode: read
