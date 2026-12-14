@@ -252,6 +252,7 @@ CACHED_COMMANDS = frozenset(
     {
         "status",
         "recap",
+        "scorecard",
         "heal",
         "attempts",
         "splits",

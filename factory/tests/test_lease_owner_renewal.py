@@ -131,13 +131,14 @@ def test_unrecorded_claim_ignores_a_later_run_of_the_same_worker(env) -> None:
     db, repo = env
     worker = support.uncapped_workers(1)[0]
     token = short_claim(db, repo, worker)
-    later = run(R2, worker, "in_progress", iso(2 * owners.DISPATCH_WINDOW_SECONDS))
+    later = run(R2, worker, "in_progress", iso(3600))
     result = owners.reconcile(repo, getter(), Live(later), ledger)
     assert [o.state for o in result] == ["unknown"]
     assert held(db, token) and left(db, token) <= 120
 
 
-def test_unrecorded_claim_is_never_released_by_an_inferred_owner(env) -> None:
+def test_unrecorded_claim_is_never_released_or_renewed_without_a_recorded_run(env) -> None:
+    """Legacy fallback disposition: no inference, so an unrecorded claim only expires."""
     db, repo = env
     worker = support.uncapped_workers(1)[0]
     token = short_claim(db, repo, worker)
@@ -147,12 +148,105 @@ def test_unrecorded_claim_is_never_released_by_an_inferred_owner(env) -> None:
         )
         assert [o.state for o in result] == ["unknown"]
         assert held(db, token) and left(db, token) <= 120
+    live = run(R1, worker, "in_progress", iso(5))
+    result = owners.reconcile(repo, getter(), Live(live), ledger)
+    assert [o.state for o in result] == ["unknown"]
+    assert held(db, token) and left(db, token) <= 120
     assert (
         owners.claim_owners(leases.list_leases(repo), getter(run(R1, worker, "completed", iso(5))))[
             0
         ].describe()
-        == f"run {R1} (dispatched), completed"
+        == "no owning run found"
     )
+
+
+def test_dispatch_time_recorded_run_resolves_owner_long_after_claim(env) -> None:
+    """Queued-past-window entry: created hours after the claim, still the recorded owner."""
+    db, repo = env
+    worker = support.uncapped_workers(1)[0]
+    token = short_claim(db, repo, worker)
+    assert leases.bind_claim_run(repo, token, R1)
+    queued = run(R1, worker, "in_progress", iso(7200))
+    result = owners.reconcile(repo, getter(), Live(queued), ledger)
+    assert [(o.run_id, o.state, o.recorded) for o in result] == [(R1, "running", True)]
+    assert held(db, token) and left(db, token) > 600
+
+
+def test_completed_queued_run_releases_at_completion_not_at_ttl(env) -> None:
+    db, repo = env
+    worker = support.uncapped_workers(1)[0]
+    token = short_claim(db, repo, worker)
+    assert leases.bind_claim_run(repo, token, R1)
+    done = run(R1, worker, "completed", iso(7200))
+    result = owners.reconcile(repo, getter(done), Live(), ledger)
+    assert [(o.run_id, o.state) for o in result] == [(R1, "completed")]
+    assert not held(db, token)
+
+
+def test_bind_claim_run_writes_the_run_id_on_the_worker_row(env) -> None:
+    db, repo = env
+    worker = support.uncapped_workers(1)[0]
+    token = short_claim(db, repo, worker)
+    assert leases.bind_claim_run(repo, token, R1)
+    (row,) = [r for r in leases.list_leases(repo) if r["key"].endswith(f":worker:{worker}")]
+    assert row["run_id"] == R1
+    assert not leases.bind_claim_run(repo, token, "not-a-run")
+    assert left(db, token) > 600
+
+
+def test_claim_batch_records_a_run_id_known_at_claim_time(env) -> None:
+    db, repo = env
+    worker = support.uncapped_workers(1)[0]
+    token = leases.acquire_lease(repo, worker, [TARGET], ttl=120, run_id=R1)
+    assert token
+    (row,) = [r for r in leases.list_leases(repo) if r["key"].endswith(f":worker:{worker}")]
+    assert row["run_id"] == R1
+    with pytest.raises(ValueError, match="invalid"):
+        leases.acquire_lease(repo, worker, [TARGET], ttl=120, run_id="x")
+
+
+def test_record_dispatch_binds_the_dispatched_run_in_the_same_tick(env) -> None:
+    active = importlib.import_module("factory_active_workers")
+    db, repo = env
+    worker = support.uncapped_workers(1)[0]
+    token = short_claim(db, repo, worker)
+    output = f"https://github.com/acme/widgets/actions/runs/{R1}\n"
+    assert active.record_dispatch(repo, worker, token, output)
+    (row,) = [r for r in leases.list_leases(repo) if r["key"].endswith(f":worker:{worker}")]
+    assert row["run_id"] == R1
+
+
+def test_record_dispatch_falls_back_to_the_newest_listed_run(env) -> None:
+    active = importlib.import_module("factory_active_workers")
+    db, repo = env
+    worker = support.uncapped_workers(1)[0]
+    token = short_claim(db, repo, worker)
+    older = run(R2, worker, "completed", iso(-3600))
+    ours = run(R1, worker, "queued", iso(7200))
+    fork = run("45509999998", worker, "queued", iso(7300))
+    fork["display_title"] = f"Factory {worker} · fork repair · PR 9 · abc"
+
+    def fake_gh_json(_args: list[str]) -> object:
+        return {"workflow_runs": [fork, ours, older]}
+
+    assert active.record_dispatch(repo, worker, token, "", gh_json=fake_gh_json)
+    (row,) = [r for r in leases.list_leases(repo) if r["key"].endswith(f":worker:{worker}")]
+    assert row["run_id"] == R1
+
+
+def test_record_dispatch_failure_leaves_the_claim_unrecorded(env) -> None:
+    active = importlib.import_module("factory_active_workers")
+    db, repo = env
+    worker = support.uncapped_workers(1)[0]
+    token = short_claim(db, repo, worker)
+
+    def broken(_args: list[str]) -> object:
+        raise RuntimeError("gh api failed")
+
+    assert not active.record_dispatch(repo, worker, token, "", gh_json=broken)
+    (row,) = [r for r in leases.list_leases(repo) if r["key"].endswith(f":worker:{worker}")]
+    assert row["run_id"] == ""
+    assert held(db, token)
 
 
 def test_live_fork_repair_run_keeps_a_claim_whose_entry_run_finished(env) -> None:
@@ -213,6 +307,10 @@ def test_controller_renews_the_live_owner_and_releases_the_finished_one(
     stale = short_claim(db, repo, finished)
     started_by_r1(db, repo, finished, stale)
     current = leases.acquire_lease(repo, live, [TARGET + 1], ttl=120)
+    # Dispatch records the entry run on the claim in the same tick; mirror that here.
+    assert leases.bind_claim_run(repo, current, "45500000001")
+    db.batch([("UPDATE factory_lease SET expires_at = unixepoch() + 120 WHERE claim_id = :c",
+               {"c": current})])
     entry_runs = [run("45500000001", live, "in_progress", iso(5))]
     if r2_live:
         entry_runs.append(run(R2, finished, "in_progress", iso(3600)))

@@ -1,0 +1,30 @@
+name: Factory Model Availability
+on:
+  workflow_dispatch:
+    inputs:
+      providers:
+        description: "Comma-separated factory sources (default: configured free-promo boosts)"
+        type: string
+        default: ''
+        required: false
+      models:
+        description: "Comma-separated provider/model ids"
+        type: string
+        default: ''
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: factory-model-availability
+  cancel-in-progress: false
+jobs:
+  rotisserie:
+    uses: JoshCLWren/rotisserie/.github/workflows/factory-model-availability.yml@main
+    with:
+      providers: ${{ inputs.providers }}
+      models: ${{ inputs.models }}
+    secrets:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_ZEN_API_KEY: ${{ secrets.OPENCODE_ZEN_API_KEY }}
+      FACTORY_TURSO_URL: ${{ secrets.FACTORY_TURSO_URL }}
+      FACTORY_TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_TOKEN }}

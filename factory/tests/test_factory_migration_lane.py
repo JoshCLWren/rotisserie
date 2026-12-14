@@ -370,7 +370,8 @@ def test_closed_factory_pr_triggers_trusted_migration_reconciliation() -> None:
     assert "ref: main" in workflow
     assert "persist-credentials: false" in workflow
     assert "python3 .github/scripts/factory_migration_lane.py reconcile" in workflow
-    assert "group: fixed-model-factory-dispatch" in workflow
+    assert "group: factory-migration-lane-release" in workflow
+    assert "group: fixed-model-factory-dispatch\n" not in workflow
     # Park/release PUT labels on PR numbers, which 403s with pull-requests: read
     # even when issues: write is granted. The caller caps the token, so both
     # the reusable workflow and the caller template must grant the write.

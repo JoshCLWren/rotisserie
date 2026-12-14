@@ -20,6 +20,7 @@ from rotisserie.factory_console.service import (
     gh_usage,
     limits,
     outcomes,
+    preflight,
     turning,
     unstick,
     unstick_run,
@@ -357,8 +358,28 @@ def cmd_limits(context: Context, arguments: argparse.Namespace) -> Outcome:
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 
 
+def _render_preflight(context: Context) -> Outcome:
+    console = context.console
+    report = preflight.run(context.github, now=context.clock.now())
+    console.heading("Console preflight")
+    for item in report.findings:
+        line = f"{item.check}: {item.text}"
+        if item.status == "ok":
+            console.ok(line)
+        elif item.status == "warn":
+            console.warn(line)
+        else:
+            console.fail(line)
+    if not report.trusted:
+        console.line(f"Next: {preflight.next_step(report)}")
+    result = Result.COMPLETED if report.trusted else Result.FAILED
+    return Outcome(result, EXIT_CODES[result], {"preflight": report.to_dict()})
+
+
 def cmd_doctor(context: Context, arguments: argparse.Namespace) -> Outcome:
     console = context.console
+    if arguments.preflight:
+        return _render_preflight(context)
     console.heading("Factory health")
     findings = doctor.run_checks(context.github, now=context.clock.now(), clock=context.clock)
     for item in findings:

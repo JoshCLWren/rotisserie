@@ -27,7 +27,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Protocol, cast
 
-from rotisserie.factory_console import runtime
+from rotisserie.factory_console import rest_listing, runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, Obj, obj, string
 from rotisserie.factory_console.service import baseline, checks
 from rotisserie.factory_console.service.queue import PR_FIELDS, _rows
@@ -190,8 +190,10 @@ def load_ledger(env: Mapping[str, str] | None = None) -> tuple[ModuleType | None
     return None, "the store ledger script was not found (run from an adopter checkout)"
 
 
-def _red(github: GitHub, number: int) -> list[checks.FailingCheck]:
+def _red(github: GitHub, number: int, head: str = "") -> list[checks.FailingCheck]:
     try:
+        if github.rest_only:
+            return checks.failing_checks_at(github, head)
         return checks.failing_checks(github, number)
     except GitHubError:
         return []
@@ -211,11 +213,26 @@ def stale_plan(github: GitHub, rows: Sequence[Obj]) -> Plan:
         for row in rows
         if isinstance(number := row.get("number"), int)
     }
+    unknown = {
+        number
+        for row in rows
+        if isinstance(number := row.get("number"), int)
+        and github.rest_only
+        and (not heads[number] or rest_listing.merge_state_unavailable(row))
+    }
+    held = [
+        Held(
+            item.number, f"PR #{item.number}: GitHub REST could not verify merge state; not synced"
+        )
+        for item in backlog
+        if item.number in unknown
+    ]
+    backlog = [item for item in backlog if item.number not in unknown]
     with ThreadPoolExecutor(max_workers=6) as pool:
         red = dict(
             zip(
                 (item.number for item in backlog),
-                pool.map(lambda pr: _red(github, pr.number), backlog),
+                pool.map(lambda pr: _red(github, pr.number, heads.get(pr.number, "")), backlog),
                 strict=True,
             )
         )
@@ -223,9 +240,8 @@ def stale_plan(github: GitHub, rows: Sequence[Obj]) -> Plan:
     try:
         shared = baseline.analyze(github, found) if found else baseline.Report()
     except GitHubError as exc:
-        return Plan((), (), (f"could not compare the failures with main: {exc}",))
+        return Plan((), tuple(held), (f"could not compare the failures with main: {exc}",))
     candidates: list[Candidate] = []
-    held: list[Held] = []
     for item in sorted(backlog, key=lambda pr: pr.number):
         if not red.get(item.number) or not shared.needs_sync(item.number) or item.conflicted:
             continue

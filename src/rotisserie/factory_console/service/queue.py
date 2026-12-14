@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 
-from rotisserie.factory_console import runtime
+from rotisserie.factory_console import rest_listing, runtime
 from rotisserie.factory_console.github import (
     JSON,
     GitHub,
@@ -98,7 +98,12 @@ def read_board(
     prs = parked.stamp(github, prs, backlog_limit, now, looping, hot)
     board = Board(issues, prs, wip_limit, backlog_limit, intake={})
     board.incidents = declared
-    _read_intake(github, board, now)
+    if github.rest_only and any(rest_listing.merge_state_unavailable(row) for row in prs):
+        board.intake_problem = (
+            "GitHub REST could not verify merge state for every open pull request"
+        )
+    else:
+        _read_intake(github, board, now)
     return board
 
 

@@ -169,6 +169,67 @@ def test_operator_concurrency_limit_admits_exactly_one_claim(env) -> None:
     )
 
 
+def test_two_overlapping_passes_one_daily_budget_unit_admits_exactly_one(env) -> None:
+    """Safeguard pin: read phases may overlap, budget admission may not.
+
+    Two dispatcher passes race on the last daily budget unit for one source
+    (distinct workers, distinct targets, no shared job lock). The claim batch
+    re-reads the assigned-event count in-statement, so exactly one admits.
+    """
+    environment, db, repo = env
+    db.batch(
+        [
+            (
+                "INSERT INTO factory_provider_budget (repo, source, concurrency_limit, daily_limit,"
+                " updated_at) VALUES (:r, 'nvidia', NULL, 1, unixepoch())",
+                {"r": repo},
+            )
+        ]
+    )
+    first, second = support.workers_by_source()["nvidia"][:2]
+    calls = [
+        (leases.acquire_lease, repo, first, [TARGET]),
+        (leases.acquire_lease, repo, second, [TARGET + 1]),
+    ]
+    won = [token for token in _race(environment, calls) if token]
+    assert len(won) == 1
+    assert support.count(
+        db, "SELECT count(*) AS n FROM factory_provider_reservation WHERE repo = :r", r=repo
+    ) == 1
+    assert (
+        support.count(
+            db,
+            "SELECT count(*) AS n FROM factory_state_events WHERE repo = :r"
+            " AND event_type = 'worker_assigned'",
+            r=repo,
+        )
+        == 1
+    )
+
+
+def test_entry_cap_admits_exactly_one_of_two_overlapping_passes(env, monkeypatch) -> None:
+    """Capacity admission lives in the batch, not in either pass's snapshot."""
+    environment, db, repo = env
+    monkeypatch.setenv("FACTORY_ENTRY_CAP", "1")
+    monkeypatch.setenv("FACTORY_OMNIROUTE_ENABLED", "off")
+    first, second = support.uncapped_workers(2)
+    calls = [
+        (leases.acquire_lease, repo, first, [TARGET]),
+        (leases.acquire_lease, repo, second, [TARGET + 1]),
+    ]
+    won = [token for token in _race(environment, calls) if token]
+    assert len(won) == 1
+    assert support.count(
+        db, "SELECT count(*) AS n FROM factory_lease WHERE repo = :r AND kind = 'worker'", r=repo
+    ) == 1
+    # Releasing the winner frees the single entry unit for the other pass.
+    winner = first if leases.worker_claim(repo, first) else second
+    loser, loser_target = (second, TARGET + 1) if winner == first else (first, TARGET)
+    token = leases.worker_claim(repo, winner)[0]
+    assert leases.release_lease(repo, winner, token, "test-release")
+    assert leases.acquire_lease(repo, loser, [loser_target])
+
+
 def test_same_provider_slot_race_admits_exactly_one_attempt(env) -> None:
     environment, db, repo = env
     same = support.workers_by_source()["nvidia"][:RACERS]

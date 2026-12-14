@@ -40,6 +40,18 @@ def entry_cap(env: Mapping[str, str] | None = None) -> int:
     return setting_integer("FACTORY_ENTRY_CAP", DEFAULT_ENTRY_CAP, env)
 
 
+def entry_unit_cap() -> int:
+    """The effective cap the store claim batch guards on: the OmniRoute
+    free-pool cap while OmniRoute is enabled, else ``FACTORY_ENTRY_CAP``.
+    Mirrors the controller's entry snapshot so admission re-validates in the
+    claim batch against the same number the snapshot prefiltered with."""
+    if omniroute_enabled():
+        return setting_integer(
+            "FACTORY_OMNIROUTE_FREE_ENTRY_CAP", DEFAULT_OMNIROUTE_FREE_ENTRY_CAP
+        )
+    return entry_cap()
+
+
 
 
 @dataclass(frozen=True)

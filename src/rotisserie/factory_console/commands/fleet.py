@@ -4,15 +4,23 @@ import argparse
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from rotisserie.factory_console import runtime
+from rotisserie.factory_console.commands import availability
 from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, discover_models
 from rotisserie.factory_console.commands.report import _count, _load_stats, _provider_rows, _window
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import Obj, items, string
-from rotisserie.factory_console.service import billing, fleet, model_exclusions, providers
+from rotisserie.factory_console.service import (
+    billing,
+    fleet,
+    model_availability,
+    model_exclusions,
+    providers,
+)
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
-from rotisserie.factory_console.ui import local_time
+from rotisserie.factory_console.ui import duration, local_time
 from rotisserie.factory_console.work import current_work
 
 AUDIT_MIN_RUNS = 10
@@ -257,7 +265,11 @@ def _audit(context: Context, arguments: argparse.Namespace, words: list[str]) ->
 
 
 def cmd_models(context: Context, arguments: argparse.Namespace) -> Outcome:
-    usage = "baste models PROVIDER, disable|enable|boost|unboost PROVIDER MODEL"
+    usage = "baste models PROVIDER, availability [PROVIDER/MODEL...], disable|enable|boost|unboost"
+    if arguments.words[:1] == ["availability"]:
+        return availability.cmd_availability(
+            context, arguments.words[1:], getattr(arguments, "via", "direct")
+        )
     if arguments.words[:1] == ["boost"]:
         return _boost_model(context, arguments)
     if arguments.words[:1] == ["unboost"]:
@@ -378,7 +390,32 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
         if source == provider.source and model not in listed
     ]
     rows.sort(key=lambda row: (row[1] == "", row[0]))
-    shown = [[*row, _reason(switched.model_off(provider.source, row[0])) or "on"] for row in rows]
+    now = context.clock.now()
+    availability = model_availability.read(stats, now) if stats is not None else None
+
+    def boundary(model: str) -> dict[str, Any]:
+        return availability.find(provider, model) if availability else {}
+
+    def available(model: str) -> str:
+        found = boundary(model)
+        try:
+            until = datetime.fromisoformat(str(found.get("available_after")))
+        except TypeError, ValueError:
+            return str(found.get("status") or "") if found else ""
+        if until <= now:
+            return "now"
+        return f"in {duration((until - now).total_seconds())} ({local_time(until)})"
+
+    shown = [
+        [
+            row[0],
+            row[1],
+            row[2],
+            available(row[0]),
+            _reason(switched.model_off(provider.source, row[0])) or "on",
+        ]
+        for row in rows
+    ]
     excluded = model_exclusions.read(stats, context.clock.now()) if stats is not None else None
 
     def refused(model: str) -> str | None:
@@ -393,7 +430,7 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
         console.line("This provider picks its model automatically; use 'auto'.")
     elif not rows:
         console.line("No models discovered. You can still pass an exact model ID.")
-    console.table(["Model", "Last 7 days", "Source", "Switch"], shown)
+    console.table(["Model", "Last 7 days", "Source", "Available", "Switch"], shown)
     console.line()
     for (source, model), item in sorted(boosted.items()):
         if source == provider.source:
@@ -427,6 +464,9 @@ def _list_models(context: Context, provider_name: str) -> Outcome:
                     "disabled": switched.model_off(provider.source, r[0]) is not None,
                     "disabled_reason": _off_reason(switched.model_off(provider.source, r[0])),
                     "excluded": refused(r[0]),
+                    "available_after": boundary(r[0]).get("available_after"),
+                    "availability_status": boundary(r[0]).get("status"),
+                    "availability_basis": boundary(r[0]).get("basis"),
                     "boosted_until": (
                         item.until
                         if (item := boosted.get((provider.source, r[0]))) is not None
