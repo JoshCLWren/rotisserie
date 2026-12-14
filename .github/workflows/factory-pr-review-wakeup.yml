@@ -134,10 +134,12 @@ jobs:
           fi
           # One event burst for this PR (opened plus one labeled event per
           # label, a synchronize racing a label) must not fan out to one
-          # dispatch per event: a dispatch for this PR that has not finished
-          # yet covers them all, because it re-reads fresh PR state when it
-          # runs. Duplicates would only queue behind the dispatcher's
-          # per-target lane and re-derive the same outcome.
+          # dispatch per event: a not-yet-started dispatch for this PR
+          # covers them all, because it re-reads fresh PR state when it
+          # runs. A dispatch that is merely in progress does not cover a
+          # new event (it read state when it started), so that event still
+          # dispatches and queues exactly one follow-up behind it; later
+          # wakes coalesce onto that queued follow-up.
           source .github/scripts/factory-wake-dispatch.sh
           if factory_wake_pending_for fixed-model-factory-dispatch.yml \
             "Factory dispatch · pr:${PR_NUMBER}" "PR #${PR_NUMBER}"; then

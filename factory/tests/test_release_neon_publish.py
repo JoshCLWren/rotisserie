@@ -229,6 +229,14 @@ def test_publisher_selects_one_record_from_a_batched_candidate(
         direct._load_validated(candidate, "acme/widgets", 125)
 
 
+def test_oversized_candidate_is_rejected_before_parsing(tmp_path: Path) -> None:
+    """The 1 MiB total candidate bound rejects an oversized staged file."""
+    candidate = tmp_path / "candidate.json"
+    candidate.write_bytes(b" " * (direct._MAX_CANDIDATE_BYTES + 1))
+    with pytest.raises(ValueError, match="invalid or oversized release candidate"):
+        direct._candidate_records(candidate)
+
+
 def test_publisher_validates_real_merge_before_database_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Reject a candidate whose merge SHA differs from verified GitHub data."""
     candidate = tmp_path / "candidate.json"
