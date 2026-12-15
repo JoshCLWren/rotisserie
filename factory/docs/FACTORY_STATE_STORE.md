@@ -459,6 +459,12 @@ head, stage, lookback and cooldown deadline. Other jobs and standalone calls
 read the store directly. Claims, budgets, WIP, parks and stage-retry reads are
 not served by this cache. Backlog stamping queries loop and park evidence only.
 
-Use the dispatch job’s per-statement metrics to check review-abort joins per
-roster, then compare 24-hour reads and writes alongside assignments and completed
-work. A lower statement count in a local fixture is not a billed-row measurement.
+The roster job likewise shares raw `factory_worker_metrics` rows for at most
+60 seconds across its Jev stats steps and the dispatch step's rank. Worker
+scores and the stats top-100 are recomputed from the shared rows per call;
+lease acquisition never reads worker metrics.
+
+Use the dispatch job’s per-statement metrics to check review-abort joins and
+worker-metrics reads per roster, then compare 24-hour reads and writes
+alongside assignments and completed work. A lower statement count in a local
+fixture is not a billed-row measurement.
