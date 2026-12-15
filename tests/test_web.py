@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -83,6 +85,45 @@ def test_claim_finish_and_label_doctor_writes_return_at_once(
     args = web.write_command(body)
     assert args == expected
     cli.parser().parse_args(["factory", *args])
+
+
+def test_web_checks_never_badge_still_running_checks_as_green() -> None:
+    """renderChecks: queued/running checks are pending, never "No failing checks" green."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [
+            node,
+            str(root / "tests" / "web_checks_harness.cjs"),
+            str(root / "src" / "rotisserie" / "web_ui.js"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    out = json.loads(result.stdout)
+    for key in ("mainPending", "prPending"):
+        html = out[key]
+        assert "Still running" in html, key
+        assert "No failing checks" not in html, key
+        assert "pill good" not in html, key
+    # Counts and the run itself are shown when the payload carries them.
+    assert "49435004951" in out["mainPending"]
+    assert "actions/runs/49435004951" in out["mainPending"]
+    assert "ci" in out["prPending"]
+    # Complete-green rendering is unchanged, for main and for a PR.
+    for key in ("mainGreen", "prGreen"):
+        assert "No failing checks" in out[key], key
+        assert "pill good" in out[key], key
+        assert "Still running" not in out[key], key
+    # Failing still wins over pending, with the pending checks still named.
+    failing = out["mainFailingPending"]
+    assert "Failing" in failing and "1 failing check" in failing
+    assert "No failing checks" not in failing
+    assert "still running" in failing
 
 
 def test_page_has_a_control_for_each_new_operation() -> None:
