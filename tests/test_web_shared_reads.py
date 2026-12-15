@@ -93,9 +93,12 @@ def test_one_overview_load_reads_each_github_resource_once(
     # (95 before the per-invocation read memo; these panels are separate
     # invocations, so only their internal repeats are gone.)
     # The extra cold read is the published runtime snapshot that `baste status`
-    # joins to show the actual provider/model pair.
+    # joins to show the actual provider/model pair. The batched status read's
+    # GraphQL attempt is one more on this fake (unanswered here, so it falls
+    # back to the REST pages and snapshot; against GitHub that one GraphQL
+    # call replaces both).
     assert len(before) >= 85
-    assert len(cold) <= 41 and len(cold) <= len(unique) + 6
+    assert len(cold) <= 42 and len(cold) <= len(unique) + 6
     assert len(warm) <= 3
     assert all(call[:2] == ["secret", "list"] or "workflow" in call for call in warm), warm
 

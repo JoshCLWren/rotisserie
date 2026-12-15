@@ -231,7 +231,9 @@ def test_status_fetches_independent_listings_concurrently(
     assert sum("issues?state=open" in call for call in joined) == 1
     assert sum("status=in_progress" in call for call in joined) == 1
     assert sum("status=queued" in call for call in joined) == 1
-    assert sum("factory-status-snapshot" in call for call in joined) == 1
+    # The REST snapshot read (the GraphQL batched read also names the file
+    # in its query, and on this fake it falls back to REST).
+    assert sum("contents/factory-status-snapshot" in call for call in joined) == 1
 
 
 def test_status_snapshot_failure_degrades_but_listing_failure_propagates(
