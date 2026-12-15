@@ -104,6 +104,106 @@ def test_a_run_with_no_model_rows_counts_by_its_terminal_class() -> None:
     assert history.runs((6,)).attempts == 1
 
 
+def _terminal(
+    run: str, number: int, minutes: int, event_type: str, outcome: str, **extra: Any
+) -> dict[str, Any]:
+    return event(
+        event_type,
+        minutes,
+        run_id=run,
+        selected_number=str(number),
+        outcome_class=outcome,
+        **extra,
+    )
+
+
+def test_verify_terminals_keep_their_class_but_never_count_as_attempts() -> None:
+    # Evidence-only verification is the trusted controller checking recorded
+    # evidence: no model is reached in any class (#367 remainder of #593).
+    # verified and implementation-required keep the success terminal class,
+    # capability-blocked stays an environment failure, and unverified stays
+    # a work failure -- but none of them is a reached-model attempt.
+    rows = [
+        _terminal(
+            "v1",
+            5,
+            40,
+            "worker_completed",
+            "success",
+            action_kind="verify",
+            verification_outcome="verified",
+        ),
+        _terminal(
+            "v2",
+            5,
+            30,
+            "worker_completed",
+            "success",
+            action_kind="verify",
+            verification_outcome="implementation-required",
+        ),
+        _terminal(
+            "v3",
+            5,
+            20,
+            "worker_failed",
+            "environment_failure",
+            action_kind="verify",
+            verification_outcome="capability-blocked",
+        ),
+        _terminal(
+            "v4",
+            5,
+            10,
+            "worker_failed",
+            "work_failure",
+            action_kind="verify",
+            verification_outcome="unverified",
+        ),
+    ]
+    data = neon.summarize(rows, days=30, cap=100, now=NOW)
+    entry = data["numbers"]["5"]  # type: ignore[index]
+    assert entry["terminal_classes"] == {
+        "success": 2,
+        "environment_failure": 1,
+        "work_failure": 1,
+    }
+    runs = {run["run_id"]: run for run in entry["runs"]}
+    assert runs.keys() == {"v1", "v2", "v3", "v4"}
+    for run in runs.values():
+        assert run["reached_model"] is False
+        assert run["action_kind"] == "verify"
+        assert run["models"] == []
+    history = estimate_source.parse(data)
+    counted = history.runs((5,))
+    assert counted.attempts == 0
+    # No model worked on a verify run, so it lands in the no-model bucket.
+    assert counted.capacity_runs == 4
+
+
+def test_implement_terminals_count_as_attempts_exactly_as_before() -> None:
+    rows = [
+        _terminal("i1", 6, 30, "worker_completed", "success", action_kind="implement"),
+        _terminal("i2", 6, 20, "worker_failed", "work_failure", action_kind="implement"),
+        _terminal(
+            "i3",
+            6,
+            10,
+            "worker_failed",
+            "environment_failure",
+            action_kind="implement",
+        ),
+        # No action_kind at all (rows recorded before it was plumbed) keeps
+        # the terminal-class rule too.
+        _terminal("i4", 6, 5, "worker_completed", "success"),
+    ]
+    data = neon.summarize(rows, days=30, cap=100, now=NOW)
+    entry = data["numbers"]["6"]  # type: ignore[index]
+    reached = {run["run_id"]: run["reached_model"] for run in entry["runs"]}
+    assert reached == {"i1": True, "i2": True, "i3": False, "i4": True}
+    assert estimate_source.parse(data).runs((6,)).attempts == 3
+
+
 def test_outcome_classes_map_explicitly_and_unknown_ones_count_as_attempts() -> None:
     assert outcomes.role("no_capacity") == outcomes.CAPACITY
     assert outcomes.role("provider_quota") == outcomes.CAPACITY

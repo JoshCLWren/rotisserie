@@ -36,7 +36,7 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service import checks
+from rotisserie.factory_console.service import checks, run_lookup
 
 RUN_JOB = re.compile(r"/actions/runs/(?P<run>\d+)/job/(?P<job>\d+)")
 MAX_PR_FILE_PAGES = 3
@@ -205,6 +205,7 @@ class Reader:
         self._main: dict[str, MainCheck | None] = {}
         self._changes: dict[str, Change | None] = {}
         self._files: dict[int, frozenset[str]] = {}
+        self._runs = run_lookup.RunLookup(github)
 
     def default_branch(self) -> str:
         if not self._branch:
@@ -237,22 +238,17 @@ class Reader:
         if key in self._main:
             return self._main[key]
         self._main[key] = None
-        run = obj(self.github.repo_api(f"actions/runs/{match.group('run')}"))
-        workflow = integer(run, "workflow_id")
+        workflow = self._runs.workflow_id(match.group("run"))
         if workflow is None:
             return None
-        runs = items(
-            self.github.repo_api(
-                f"actions/workflows/{workflow}/runs?branch={self.default_branch()}"
-                "&status=completed&per_page=10"
-            ),
-            "workflow_runs",
-        )
+        runs = self._runs.branch_runs(workflow, self.default_branch())
         for row in runs:
             if string(row, "event") in PR_EVENTS:
                 continue
             run_id = integer(row, "id")
-            jobs = items(self.github.repo_api(f"actions/runs/{run_id}/jobs?per_page=100"), "jobs")
+            if run_id is None:
+                continue
+            jobs = self._runs.jobs(run_id)
             job = next((item for item in jobs if string(item, "name") == failing.name), None)
             if job is None:
                 continue  # the job was skipped by a path or event filter on this run
