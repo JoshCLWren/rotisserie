@@ -311,9 +311,7 @@ def _read_candidates(
         task_tracker, clone = _task_tracker(base, tracker)
         try:
             reasons = failure_reasons(
-                task_tracker.annotations(
-                    integer(job, "id") or 0, final=completed(job)
-                )
+                task_tracker.annotations(integer(job, "id") or 0, final=completed(job))
             )
         except GitHubError:
             reasons = []
@@ -345,9 +343,7 @@ def _read_candidates(
                 continue
             pending_jobs[pool.submit(jobs_task, run_id, run)] = index
         while pending_jobs or pending_details:
-            done, _ = wait(
-                [*pending_jobs, *pending_details], return_when=FIRST_COMPLETED
-            )
+            done, _ = wait([*pending_jobs, *pending_details], return_when=FIRST_COMPLETED)
             for future in done:
                 if future in pending_jobs:
                     index = pending_jobs.pop(future)

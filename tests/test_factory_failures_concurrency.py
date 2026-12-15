@@ -132,15 +132,11 @@ def test_output_order_matches_sequential_under_staggered_completion() -> None:
 def test_fetch_set_matches_the_sequential_read_failure() -> None:
     """Parallel reading performs exactly the sequential fetches, no more."""
     parallel_hub = Hub(count=4)
-    parallel = failures.worker_failures(
-        cast(GitHub, parallel_hub), START, runs=parallel_hub.runs
-    )
+    parallel = failures.worker_failures(cast(GitHub, parallel_hub), START, runs=parallel_hub.runs)
 
     sequential_hub = Hub(count=4)
     tracker = Tracker(cast(GitHub, sequential_hub))
-    sequential_runs = sorted(
-        sequential_hub.runs, key=lambda r: r["updated_at"], reverse=True
-    )
+    sequential_runs = sorted(sequential_hub.runs, key=lambda r: r["updated_at"], reverse=True)
     sequential = [failures.read_failure(tracker, run) for run in sequential_runs]
 
     assert parallel == sequential
