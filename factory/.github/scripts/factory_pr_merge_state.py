@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from factory_discovery import canonical_target
+from factory_discovery import bounded_map, canonical_target
 
 KNOWN = {"MERGEABLE", "CONFLICTING"}
 
@@ -25,20 +25,31 @@ def needs_live_state(row: dict[str, Any]) -> bool:
 def fill_merge_state(
     rows: list[dict[str, Any]], read_pr: Callable[[int], dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Return ``rows`` with live merge state on factory PRs the listing left unknown."""
-    filled = []
-    for row in rows:
-        if needs_live_state(row):
-            try:
-                live = canonical_target("pr", read_pr(int(row["number"])))
-            except RuntimeError, KeyError, TypeError, ValueError:
-                live = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
-            row = {
-                **row,
-                "mergeable": live["mergeable"],
-                "mergeStateStatus": live["mergeStateStatus"],
-            }
-        filled.append(row)
+    """Return ``rows`` with live merge state on factory PRs the listing left unknown.
+
+    Rows the listing settled pass through untouched. The rest are read
+    live in parallel (bounded, input-ordered): every read is independent
+    and spawns its own gh subprocess, so the filled rows, the per-row
+    ``UNKNOWN`` fallback on unreadable reads, and the earliest failure
+    on unexpected errors match the sequential loop exactly.
+    """
+    pending = [index for index, row in enumerate(rows) if needs_live_state(row)]
+
+    def fill(index: int) -> tuple[int, dict[str, Any]]:
+        row = rows[index]
+        try:
+            live = canonical_target("pr", read_pr(int(row["number"])))
+        except RuntimeError, KeyError, TypeError, ValueError:
+            live = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
+        return index, {
+            **row,
+            "mergeable": live["mergeable"],
+            "mergeStateStatus": live["mergeStateStatus"],
+        }
+
+    filled = list(rows)
+    for index, row in bounded_map(fill, pending):
+        filled[index] = row
     return filled
 
 

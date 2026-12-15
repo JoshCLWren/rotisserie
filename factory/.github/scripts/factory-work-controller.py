@@ -31,7 +31,7 @@ from factory_review_policy import known_author_models, recorded_pr_contributors,
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
 from factory_attempt_history import read_comment_history
-from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, canonical_target, closed_issue_rows, discover, hydrate, issue_inventory, update_labels
+from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, bounded_map, canonical_target, closed_issue_rows, discover, hydrate, issue_inventory, update_labels
 from factory_state_ledger import acquire_lease, forced_refusal, leased_issue_numbers, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
@@ -699,7 +699,8 @@ def resolve_review_head_contributors(
     #3059 makes every worker that authored the exact head ineligible to attest
     it. Resolving provenance here lets queue selection hand the head to another
     eligible reviewer instead of repeatedly dispatching a refused contributor.
-    Only ``factory:review`` candidates need it, and comment reads are bounded.
+    Only ``factory:review`` candidates need it; the bounded comment reads are
+    independent, so they run in parallel and assemble in candidate order.
     """
     heads = {int(pr['number']): str(pr.get('headRefOid') or '') for pr in prs if 'number' in pr}
     review_numbers = [
@@ -707,11 +708,10 @@ def resolve_review_head_contributors(
         for candidate in candidates
         if candidate.kind == 'pr' and candidate.stage == 'factory:review' and not candidate.head_contributors
     ]
-    resolved: dict[int, tuple[set[str], set[str]]] = {}
-    for number in review_numbers[:REVIEW_CONTRIBUTOR_LOOKUP_LIMIT]:
-        if not re.fullmatch(r'[0-9a-f]{40}', heads.get(number, '')):
-            continue
-        resolved[number] = pr_review_provenance(number)
+    wanted = [
+        n for n in review_numbers[:REVIEW_CONTRIBUTOR_LOOKUP_LIMIT]
+        if re.fullmatch(r'[0-9a-f]{40}', heads.get(n, ''))]
+    resolved = dict(zip(wanted, bounded_map(pr_review_provenance, wanted), strict=True))
 
     def _resolved(candidate: Candidate) -> Candidate:
         pair = resolved.get(candidate.number)
