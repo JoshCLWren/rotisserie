@@ -517,6 +517,11 @@ jobs:
           FACTORY_OMNIROUTE_ENABLED: ${{ vars.FACTORY_OMNIROUTE_ENABLED || 'off' }}
         run: |
           set -Eeuo pipefail
+          # Latest-per-worker view rows may be shared within this job for at
+          # most 60 seconds (raw rows; projection and health stay per call).
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_CAPACITY_CACHE="$RUNNER_TEMP/factory-roster-cache/capacity-cooldowns.json"
+          export FACTORY_ROSTER_VIEW_CACHE="$RUNNER_TEMP/factory-roster-cache/runtime-view.json"
           # The self-heal sweep asks for a split run as target split:N; the
           # caller's action choice has no split value, so the target carries it.
           if [[ "$TARGET" =~ ^split:([1-9][0-9]*)$ ]]; then
@@ -799,20 +804,30 @@ jobs:
         run: |
           set -Eeuo pipefail
           controller='.github/scripts/factory-work-controller.py'
-          # Only advisory retry/loop history, model-exclusion rows and
-          # worker-metrics rows are shared (raw rows for at most 60 seconds;
-          # exact head/stage, deadlines, exemptions and ranking recomputed
-          # per worker). Each assignment still refreshes live claims/heads
-          # and changed comments before selecting its lease, and
-          # eligibility, budgets, WIP and leases always read live.
+          # Only advisory retry/loop history, model-exclusion rows,
+          # capacity-cooldown rows, worker-metrics rows and runtime-view rows
+          # are shared (raw rows for at most 60 seconds; exact head/stage,
+          # deadlines, exemptions and ranking recomputed per worker). Each
+          # assignment still refreshes live claims/heads and changed
+          # comments before selecting its lease, and eligibility, budgets,
+          # WIP and leases always read live.
           history_cache_dir="$(mktemp -d "$RUNNER_TEMP/factory-attempt-history.XXXXXX")"
           export FACTORY_ATTEMPT_HISTORY_CACHE="$history_cache_dir/comments.json"
           export FACTORY_ROSTER_REVIEW_ABORT_CACHE="$history_cache_dir/review-aborts.json"
+          export FACTORY_ROSTER_DAILY_USAGE_CACHE="$history_cache_dir/daily-usage.json"
           export FACTORY_ROSTER_STAGE_RETRY_CACHE="$history_cache_dir/stage-retry.json"
           export FACTORY_ROSTER_LOOP_CACHE="$history_cache_dir/loop-holds.json"
+          export FACTORY_ROSTER_CAPACITY_CACHE="$history_cache_dir/capacity-cooldowns.json"
           export FACTORY_ROSTER_EXCLUSIONS_CACHE="$history_cache_dir/model-exclusions.json"
           mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_VIEW_CACHE="$RUNNER_TEMP/factory-roster-cache/runtime-view.json"
           export FACTORY_ROSTER_METRICS_CACHE="$RUNNER_TEMP/factory-roster-cache/worker-metrics.json"
+          # Roster-pass telemetry (#273): assign processes append actual
+          # fetch counts here at exit; the record step after this one
+          # aggregates them with this step's start epoch into one store row.
+          export FACTORY_ROSTER_TELEMETRY_FILE="$history_cache_dir/roster-telemetry.jsonl"
+          echo "FACTORY_ROSTER_TELEMETRY_FILE=$FACTORY_ROSTER_TELEMETRY_FILE" >> "$GITHUB_ENV"
+          echo "FACTORY_ROSTER_PASSED_AT=$(date +%s)" >> "$GITHUB_ENV"
           dispatch_assigned_worker() {
             local worker="$1"
             local assignment kind reason detail attempt=1
@@ -1029,6 +1044,20 @@ jobs:
             exit 1
           fi
           echo "dispatch_failed=false" >> "$GITHUB_OUTPUT"
+
+      # Telemetry only: record this pass's duration and per-source fetch
+      # counts (appended by assign processes) as one store event for
+      # `baste limits`. Fail-soft by construction and continue-on-error:
+      # recording never affects dispatch decisions or outcomes.
+      - name: Record roster pass telemetry
+        if: always() && steps.dispatch_workers.conclusion != 'skipped'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          duration_seconds=$(( $(date +%s) - ${FACTORY_ROSTER_PASSED_AT:-$(date +%s)} ))
+          python3 .github/scripts/factory_roster_cache.py record-pass \
+            --repo "$GITHUB_REPOSITORY" --duration-seconds "$duration_seconds"
 
       # The trusted Qwen reviewer joins normal roster cadence, keeping the
       # existing review controller, leases and canonical merge gate.

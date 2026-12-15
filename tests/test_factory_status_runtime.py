@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
+from typing import Any
 
 import pytest
 from test_factory_console import (  # type: ignore[import-not-found]  # noqa: F401
@@ -12,6 +14,8 @@ from test_factory_console import (  # type: ignore[import-not-found]  # noqa: F4
     fake,
     invoke,
 )
+
+from rotisserie.factory_console.github import GitHubError
 
 
 def _labels(*names: str) -> list[dict[str, str]]:
@@ -184,3 +188,73 @@ def test_status_prefers_the_slot_and_run_over_the_via_label(
     entry = _working(out)["issue:44"]
     assert entry["provider"] == "OpenCode Go"
     assert entry["model"] == "slot-run-model"
+
+
+def test_status_fetches_independent_listings_concurrently(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Listings overlap: the run listing and snapshot rendezvous on a barrier."""
+    fake_github: FakeGitHub = request.getfixturevalue("fake")
+    legacy = "1099857538500"
+    fake_github.routes[r"issues\?state=open&per_page=100&page=1&"] = [
+        {"number": 31, "title": "Legacy identity", "labels": [{"name": f"factory:{legacy}"}]},
+    ]
+    barrier = threading.Barrier(2)
+
+    def in_progress() -> dict[str, Any]:
+        barrier.wait(timeout=10)
+        return {
+            "workflow_runs": [
+                {"id": 31, "display_title": f"Factory {legacy} · auto · fixed-model entry"},
+            ]
+        }
+
+    def snapshot() -> dict[str, Any]:
+        barrier.wait(timeout=10)
+        payload = {
+            "workers": [
+                {
+                    "worker": legacy,
+                    "runtime_source": "opencode-free",
+                    "runtime_model": "subq-savant-1.4-free",
+                }
+            ]
+        }
+        return {"content": base64.b64encode(json.dumps(payload).encode()).decode()}
+
+    fake_github.routes[r"free-model-factory-entry.yml/runs\?status=in_progress"] = in_progress
+    fake_github.routes[r"contents/factory-status-snapshot\.json"] = snapshot
+    code, out = invoke(["status"])
+    assert code == 0
+    assert "subq-savant-1.4-free" in out
+    joined = [" ".join(call) for call in fake_github.calls]
+    assert sum("issues?state=open" in call for call in joined) == 1
+    assert sum("status=in_progress" in call for call in joined) == 1
+    assert sum("status=queued" in call for call in joined) == 1
+    assert sum("factory-status-snapshot" in call for call in joined) == 1
+
+
+def test_status_snapshot_failure_degrades_but_listing_failure_propagates(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Snapshot errors stay fail-soft; run-listing errors still fail status."""
+    fake_github: FakeGitHub = request.getfixturevalue("fake")
+    legacy = "1099857538500"
+    fake_github.routes[r"issues\?state=open&per_page=100&page=1&"] = [
+        {"number": 31, "title": "Legacy identity", "labels": [{"name": f"factory:{legacy}"}]},
+    ]
+
+    def broken_snapshot() -> dict[str, Any]:
+        raise GitHubError("snapshot unavailable")
+
+    fake_github.routes[r"contents/factory-status-snapshot\.json"] = broken_snapshot
+    code, out = invoke(["status"])
+    assert code == 0
+    assert "Legacy identity" in out
+
+    def broken_listing() -> dict[str, Any]:
+        raise GitHubError("listing unavailable")
+
+    fake_github.routes[r"free-model-factory-entry.yml/runs\?status=in_progress"] = broken_listing
+    code, _out = invoke(["status"])
+    assert code != 0

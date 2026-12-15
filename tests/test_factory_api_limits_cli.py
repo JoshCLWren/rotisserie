@@ -20,6 +20,7 @@ from rotisserie.factory_console.github import (
     _classify,
 )
 from rotisserie.factory_console.service import limits as api_limits
+from rotisserie.factory_console.service import loops as loops_service
 from rotisserie.factory_console.tracker import Clock
 
 NOW = datetime(2026, 11, 23, 13, 40, tzinfo=UTC)
@@ -312,3 +313,38 @@ def test_other_command_failure_also_reports_retry(
     assert code == 5
     assert calls[-1] == "rate_limit"
     assert "Earliest known retry:" in out
+
+
+def test_limits_shows_latest_roster_pass_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Latest roster pass renders duration + per-source reads in text and JSON."""
+    monkeypatch.setattr(
+        loops_service,
+        "latest_roster_pass",
+        lambda github: {
+            "at": 1700000000,
+            "duration_seconds": 191,
+            "reads": {"exclusions": 1, "loop": 2},
+        },
+    )
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "Latest roster pass (store telemetry)" in out
+    assert "3m 11s" in out
+    assert "exclusions=1" in out and "loop=2" in out
+
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    result = json.loads(out)
+    assert result["roster_pass"]["duration_seconds"] == 191
+    assert result["roster_pass"]["reads"] == {"exclusions": 1, "loop": 2}
+
+
+def test_limits_roster_pass_zero_state_is_honest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No store/no recorded pass reads as an honest zero state, not a number."""
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    result = json.loads(out)
+    assert result["roster_pass"] is None
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "No roster pass telemetry recorded yet" in out

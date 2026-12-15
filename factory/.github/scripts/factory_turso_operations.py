@@ -195,21 +195,16 @@ def filter_workers(repo: str, workers: list[str]) -> tuple[list[str], list[str]]
     return kept, rejected
 
 
-def daily_usage(repo: str, sources: list[str]) -> dict[str, int] | None:
+def daily_usage(
+    repo: str, sources: list[str], *, now: float | None = None
+) -> dict[str, int] | None:
     if not core.enabled():
         return None
-    rows = core.store().read(
-        "SELECT source, count(*) AS n FROM factory_state_events"
-        " INDEXED BY idx_factory_events_type_time WHERE repo = :repo"
-        " AND event_type = 'worker_assigned' AND created_at >= unixepoch('now', 'start of day')"
-        " GROUP BY source",
-        {"repo": repo},
-    )
-    counts = dict.fromkeys(sources, 0)
-    for row in rows:
-        if row["source"] in counts:
-            counts[row["source"]] = int(row["n"])
-    return counts
+    from factory_roster_daily_usage import assignment_rows, daily_counts
+
+    moment = datetime.now(UTC).timestamp() if now is None else now
+    rows = assignment_rows(core.store(), repo, moment)
+    return daily_counts(rows, sources, moment)
 
 
 def _abort_rows_valid(payload: Any) -> bool:

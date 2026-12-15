@@ -35,7 +35,6 @@ from rotisserie.factory_console.github import (
     integer,
     items,
     job_name,
-    obj,
     string,
     timestamp,
 )
@@ -60,7 +59,11 @@ from rotisserie.factory_console.service.doctor_published import (
 from rotisserie.factory_console.service.doctor_published import (
     Finding as Finding,
 )
-from rotisserie.factory_console.service.doctor_run import run_live_checks, timed_out_finding
+from rotisserie.factory_console.service.doctor_run import (
+    parallel_reads,
+    run_live_checks,
+    timed_out_finding,
+)
 from rotisserie.factory_console.service.failures import WORKER_JOB, first_failed_step
 from rotisserie.factory_console.tracker import (
     DISPATCH_WORKFLOW,
@@ -310,7 +313,8 @@ def shared_failures(github: GitHub, now: datetime) -> Finding:
     variables = providers.repository_variables(github)
     board = queue.summarize_queue(github, now=int(now.timestamp()), variables=variables).board
     backlog = runtime.completion_backlog(list(board.prs))
-    red = {item.number: checks.failing_checks(github, item.number) for item in backlog}
+    numbers = [item.number for item in backlog]
+    red = dict(zip(numbers, parallel_reads(github, numbers, checks.failing_checks), strict=True))
     report = baseline.analyze(github, {number: found for number, found in red.items() if found})
     broken = [item for item in report.incidents if item.state == "broken"]
     if broken:
@@ -325,17 +329,16 @@ def shared_failures(github: GitHub, now: datetime) -> Finding:
         )
     # Conflicting PRs get merge-conflict work, which merges main; update-branch cannot.
     free = {item.number for item in backlog if item.free and not item.conflicted}
-    syncs = []
-    waiting = []
-    for number in sorted(red):
-        if not report.needs_sync(number):
-            continue
+    pending = [number for number in sorted(red) if report.needs_sync(number)]
+    fetch = [number for number in pending if number in free]  # held PRs are never fetched
+    heads = dict(zip(fetch, parallel_reads(github, fetch, checks.pr_head), strict=True))
+    syncs: list[str] = []
+    waiting: list[str] = []
+    for number in pending:
         if number not in free:
             waiting.append(f"#{number}")
-            continue
-        head = string(obj(obj(github.repo_api(f"pulls/{number}")).get("head")), "sha")
-        if head:
-            syncs.append(f"pr:{number}@{head}")
+        elif heads[number]:
+            syncs.append(f"pr:{number}@{heads[number]}")
     held = (
         f"; {', '.join(waiting)} also need it once their workers finish (a review or "
         "repair round on the old base fails validation on main's old files)"

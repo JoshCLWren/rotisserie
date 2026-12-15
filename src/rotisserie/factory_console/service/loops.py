@@ -271,6 +271,25 @@ class ParkRelease:
         return bool(self.problem)
 
 
+def latest_roster_pass(github: GitHub) -> dict[str, object] | None:
+    """The newest roster-pass telemetry event from the store, or None.
+
+    None means the store is not configured here or no pass has been
+    recorded yet; a malformed payload also reads as None rather than a
+    fabricated pass. Store errors propagate to the caller.
+    """
+    turso = runtime.module("factory_turso_loops")
+    result = turso.latest_roster_pass(github.repo)
+    if not isinstance(result, dict):
+        return None
+    reads = result.get("reads")
+    return {
+        "at": result.get("at"),
+        "duration_seconds": result.get("duration_seconds"),
+        "reads": reads if isinstance(reads, dict) else {},
+    }
+
+
 def release_park(github: GitHub, number: int, head: str, ref: str) -> ParkRelease:
     """End a park in the factory store (the same call a targeted run makes).
 
