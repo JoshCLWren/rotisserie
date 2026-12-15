@@ -36,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -56,6 +57,7 @@ NAMED_RESET = re.compile(
 )
 PROBE_TIMEOUT = 20
 _QUOTA: list[dict[str, Any] | None | bool] = []
+_QUOTA_LOCK = threading.Lock()
 
 
 def iso(epoch: int) -> str:
@@ -86,24 +88,27 @@ def _rate_limit(run: Callable[..., object] | None = None) -> dict[str, Any] | No
 
     ``False`` records an unreadable answer, so later calls never probe again.
     """
-    if _QUOTA:
-        return _QUOTA[0] if isinstance(_QUOTA[0], dict) else None
-    caller = run or (
-        lambda command: subprocess.run(
-            command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT
+    # Parallel reads reach this memo together; the lock keeps the probe at
+    # most once per process instead of once per racing thread.
+    with _QUOTA_LOCK:
+        if _QUOTA:
+            return _QUOTA[0] if isinstance(_QUOTA[0], dict) else None
+        caller = run or (
+            lambda command: subprocess.run(
+                command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT
+            )
         )
-    )
-    resources: dict[str, Any] | None = None
-    try:
-        proc = caller(["gh", "api", "rate_limit"])
-        if getattr(proc, "returncode", 1) == 0:
-            body = json.loads(getattr(proc, "stdout", "") or "{}")
-            found = body.get("resources") if isinstance(body, dict) else None
-            resources = found if isinstance(found, dict) else None
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-        resources = None
-    _QUOTA.append(resources if resources is not None else False)
-    return resources
+        resources: dict[str, Any] | None = None
+        try:
+            proc = caller(["gh", "api", "rate_limit"])
+            if getattr(proc, "returncode", 1) == 0:
+                body = json.loads(getattr(proc, "stdout", "") or "{}")
+                found = body.get("resources") if isinstance(body, dict) else None
+                resources = found if isinstance(found, dict) else None
+        except OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError:
+            resources = None
+        _QUOTA.append(resources if resources is not None else False)
+        return resources
 
 
 def probe_reset(run: Callable[..., object] | None = None) -> int | None:
@@ -127,7 +132,8 @@ def probe_reset(run: Callable[..., object] | None = None) -> int | None:
 
 def forget_probe() -> None:
     """Drop the per-process quota answer; tests use this instead of a new module load."""
-    _QUOTA.clear()
+    with _QUOTA_LOCK:
+        _QUOTA.clear()
 
 
 def bulk_read(args: list[str]) -> bool:
@@ -227,21 +233,40 @@ class Guard:
     ``budget_exhausted``.
     """
 
-    def __init__(self, floor: int | None = None,
-                 quota: Callable[[], Mapping[str, Any] | None] | None = None,
-                 enabled: bool = True) -> None:
+    def __init__(
+        self,
+        floor: int | None = None,
+        quota: Callable[[], Mapping[str, Any] | None] | None = None,
+        enabled: bool = True,
+    ) -> None:
         self.floor = floor if floor is not None else _floor()
-        self.spent = 0
+        # Parallel reads record through the one shared guard (and its shallow
+        # clones) from several threads, so the counter lives in a list box
+        # shared with every clone beside the lock that guards it: no update
+        # is lost and every clone reads the same total.
+        self._lock = threading.Lock()
+        self._spent: list[int] = [0]
         self.enabled = enabled
         self._quota = quota or (lambda: _rate_limit())
 
+    @property
+    def spent(self) -> int:
+        with self._lock:
+            return self._spent[0]
+
+    @spent.setter
+    def spent(self, value: int) -> None:
+        with self._lock:
+            self._spent[0] = value
+
     def remaining(self) -> int | None:
+        spent = self.spent
         resources = self._quota()
         core = (resources or {}).get("core")
         value = (core or {}).get("remaining") if isinstance(core, Mapping) else None
         if not isinstance(value, int) or isinstance(value, bool):
             return None
-        return max(0, value - self.spent)
+        return max(0, value - spent)
 
     def check(self, args: list[str]) -> None:
         """Refuse one bulk read below the floor; a write or single read always passes."""
@@ -255,7 +280,8 @@ class Guard:
     def record(self, args: list[str]) -> None:
         """Count one executed gh call against the pass's remaining budget."""
         del args
-        self.spent += 1
+        with self._lock:
+            self._spent[0] += 1
 
 
 def _floor() -> int:
@@ -264,18 +290,21 @@ def _floor() -> int:
 
 
 _GUARD: list[Guard] = []
+_GUARD_LOCK = threading.Lock()
 
 
 def guard() -> Guard:
     """The process-wide guard every factory transport shares."""
-    if not _GUARD:
-        _GUARD.append(Guard(enabled=os.environ.get(GUARD_SETTING, "1") != "0"))
-    return _GUARD[0]
+    with _GUARD_LOCK:
+        if not _GUARD:
+            _GUARD.append(Guard(enabled=os.environ.get(GUARD_SETTING, "1") != "0"))
+        return _GUARD[0]
 
 
 def forget_guard() -> None:
     """Drop the shared guard; tests use this between cases."""
-    _GUARD.clear()
+    with _GUARD_LOCK:
+        _GUARD.clear()
 
 
 def detect(

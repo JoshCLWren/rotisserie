@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 import importlib.util
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -161,6 +163,68 @@ def test_every_sibling_transport_uses_the_shared_helper():
         for call in calls:
             assert call in source, f"{module} must use {call}"
         assert "rate limit exceeded" not in source.lower(), f"{module} must not re-implement detection"
+
+
+def _record_concurrently(guard: budget.Guard, per_thread_counts: list[int]) -> list[budget.Guard]:
+    """Record through one shallow clone per thread, released together."""
+    clones = [copy.copy(guard) for _ in per_thread_counts]
+    barrier = threading.Barrier(len(clones))
+
+    def record_many(clone: budget.Guard, count: int) -> None:
+        barrier.wait()
+        for _ in range(count):
+            clone.record(["pr", "view", "1"])
+
+    threads = [
+        threading.Thread(target=record_many, args=(clone, count))
+        for clone, count in zip(clones, per_thread_counts, strict=True)
+    ]
+    previous = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(previous)
+    return clones
+
+
+def test_guard_concurrent_clone_records_are_exact() -> None:
+    """Parallel roster reads share one guard: no record may be lost."""
+    guard = budget.Guard(
+        floor=450,
+        quota=lambda: {"core": {"remaining": 100_000, "reset": RESET}},
+    )
+
+    clones = _record_concurrently(guard, [2_000] * 6)
+
+    expected = 12_000
+    assert guard.spent == expected
+    assert all(clone.spent == expected for clone in clones)
+    assert guard.remaining() == 100_000 - expected
+
+
+def test_guard_check_after_concurrent_records_uses_the_exact_total(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """check() must refuse a bulk read at the sequential total, not a drifted one."""
+    monkeypatch.setattr(budget, "probe_reset", lambda *args, **kwargs: RESET)
+    guard = budget.Guard(
+        floor=450,
+        quota=lambda: {"core": {"remaining": 1_000, "reset": RESET}},
+    )
+
+    _record_concurrently(guard, [100] * 6)
+
+    assert guard.remaining() == 400
+    with pytest.raises(budget.GitHubBudgetLow) as found:
+        guard.check(["issue", "list", "--repo", "o/r"])
+    assert found.value.remaining == 400
+    assert found.value.floor == 450
+    # A single-target read is never refused, even below the floor.
+    guard.check(["pr", "view", "1"])
 
 
 def test_a_refusal_is_pass_level_not_one_failed_item():
