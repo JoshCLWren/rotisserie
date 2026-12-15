@@ -172,26 +172,32 @@ def test_a_store_failure_marks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     assert holds.stamp("acme/widgets", prs) == prs
 
 
-def test_roster_stamps_skip_retry_reads_and_live_pool_shares_only_abort_history(
+def test_roster_stamps_skip_retry_reads_and_pool_shares_advisory_holds_once(
     env, monkeypatch, tmp_path
 ) -> None:
     db, repo = env
     observed = []
-    original = type(db).read
+    original_reads = type(db).reads
 
-    def record(store, sql, *args, **kwargs):
-        observed.append(sql)
-        return original(store, sql, *args, **kwargs)
+    def record_reads(store, statements, *args, **kwargs):
+        # read() delegates to reads(), so this sees every statement once.
+        observed.extend(sql for sql, _params in statements)
+        return original_reads(store, statements, *args, **kwargs)
 
-    monkeypatch.setattr(type(db), "read", record)
+    monkeypatch.setattr(type(db), "reads", record_reads)
     monkeypatch.setenv("FACTORY_ROSTER_REVIEW_ABORT_CACHE", str(tmp_path / "roster.json"))
     prs = [pr(41, "factory:review")]
     assert holds.stamp(repo, prs) == prs
     assert not any("factory_pr_stage_retry" in q or "pre-session-abort" in q for q in observed)
     from factory_state_operations import cooling_prs
 
+    monkeypatch.setenv("FACTORY_ROSTER_STAGE_RETRY_CACHE", str(tmp_path / "stage.json"))
+    monkeypatch.setenv("FACTORY_ROSTER_LOOP_CACHE", str(tmp_path / "loop.json"))
+    observed.clear()
     for _ in range(12):
         assert holds.stamp(repo, prs) == prs
         assert cooling_prs(repo, {41: (HEAD, "factory:review")}) == set()
-    assert sum("factory_pr_stage_retry" in q for q in observed) == 12
+    assert sum("factory_pr_stage_retry" in q for q in observed) == 1
     assert sum("pre-session-abort" in q for q in observed) == 1
+    assert sum("worker_completed" in q for q in observed) == 1
+    assert sum("idx_factory_events_loop_parks" in q for q in observed) == 1

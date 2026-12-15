@@ -7,10 +7,12 @@ import io
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
 from rotisserie.factory_console import commands
+from rotisserie.factory_console.conditional import COUNTERS_FILE
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
@@ -92,6 +94,51 @@ def test_limits_json_includes_resource_metadata(monkeypatch: pytest.MonkeyPatch)
     assert result["rate_limits"]["core"]["remaining"] == 0
     assert result["rate_limits"]["core"]["reset_at"].startswith("2026-11-23T")
     assert result["rate_limits"]["graphql"]["used"] == 200
+
+
+def seed_counters(tmp_path: Path, payload: str) -> Path:
+    folder = tmp_path / "gh-reads" / "acme__widgets"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / COUNTERS_FILE
+    path.write_text(payload, encoding="utf-8")
+    return path
+
+
+def test_limits_reports_persisted_conditional_counters(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ROTISSERIE_CACHE_DIR", str(tmp_path))
+    seed_counters(tmp_path, '{"requests": 7, "hits": 5}')
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "conditional: 5 of 7 revalidations answered 304" in out
+
+
+def test_limits_json_includes_persisted_conditional_counters(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ROTISSERIE_CACHE_DIR", str(tmp_path))
+    seed_counters(tmp_path, '{"requests": 7, "hits": 5}')
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    result = json.loads(out)
+    assert result["rate_limits"]["conditional"] == {"requests": 7, "hits": 5}
+
+
+def test_limits_treats_absent_or_corrupt_conditional_counters_as_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ROTISSERIE_CACHE_DIR", str(tmp_path))
+    seeded = seed_counters(tmp_path, "not json")
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "conditional: 0 of 0 revalidations answered 304" in out
+
+    seeded.unlink()
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    result = json.loads(out)
+    assert result["rate_limits"]["conditional"] == {"requests": 0, "hits": 0}
 
 
 def test_doctor_rate_limit_stops_probing_and_reports_when_it_can_retry(
