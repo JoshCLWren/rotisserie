@@ -8,10 +8,14 @@
 # (ETag validator + presenting credential fingerprint) followed by a
 # blank line and the exact response body. Body and validator are
 # written together to a temp file and renamed into place under a
-# per-key exclusive flock, so no reader can ever observe one fetch's
-# body paired with another fetch's ETag (the baste read-cache
-# discipline from #580). Legacy body-only files (pre-header caches
-# restored by actions/cache) still serve as bodies with no validator.
+# per-key exclusive flock, and readers take ONE snapshot of the whole
+# record (a single open/read into memory) and parse + serve from that
+# snapshot only — never re-opening the path between reading the header
+# and serving the body — so no reader can ever observe one fetch's
+# body paired with another fetch's ETag across a concurrent rename
+# (the baste read-cache discipline from #580). Legacy body-only files
+# (pre-header caches restored by actions/cache) still serve as bodies
+# with no validator, detected from the same snapshot's first lines.
 #
 # The fingerprint is a truncated SHA-256 of the exact credential this
 # invocation will send: FACTORY_READ_TOKEN when the meter's token swap
@@ -60,33 +64,45 @@ factory_gh_fingerprint() {
   printf '%s' "$material" | sha256sum | cut -c1-16
 }
 
-factory_gh_entry_header_value() {
-  local file="$1" key="$2"
-  [[ -f "$file" ]] || return 0
-  head -n 1 "$file" 2>/dev/null | grep -qx '#factory-gh-cache-v1' || return 0
-  sed -n "2,3s/^${key}=//p" "$file" | head -n 1
+# Read helpers operate ONLY on an in-memory snapshot of the whole
+# entry, taken with a single open/read by the caller. Parsing the
+# header from one snapshot and serving the body from the same snapshot
+# is what keeps validator, fingerprint, and body paired even when a
+# writer renames a replacement record in between.
+factory_gh_snapshot_header_value() {
+  local snapshot="$1" key="$2"
+  awk -v key="$key" '
+    NR == 1 { if ($0 != "#factory-gh-cache-v1") exit; next }
+    NR <= 3 && index($0, key "=") == 1 { print substr($0, length(key) + 2); exit }
+  ' <<< "$snapshot"
 }
 
-# True when the entry may be served to (or replayed for) this
-# credential: a legacy body-only file, or a header without an auth
+# True when the snapshot may be served to (or replayed for) this
+# credential: a legacy body-only snapshot, or a header without an auth
 # line (stored with no credential material available), serves as
 # before; a fingerprinted entry serves only to its own fingerprint.
-factory_gh_auth_allows() {
-  local stored=''
-  [[ -f "$1" ]] || return 0
-  head -n 1 "$1" 2>/dev/null | grep -qx '#factory-gh-cache-v1' || return 0
-  stored="$(factory_gh_entry_header_value "$1" auth)"
+factory_gh_snapshot_auth_allows() {
+  local first="${1%%$'\n'*}" stored=''
+  [[ "$first" == '#factory-gh-cache-v1' ]] || return 0
+  stored="$(factory_gh_snapshot_header_value "$1" auth)"
   if [[ -z "$stored" ]]; then
     return 0
   fi
   [[ -n "$2" && "$stored" == "$2" ]]
 }
 
-factory_gh_serve_entry() {
-  if head -n 1 "$1" 2>/dev/null | grep -qx '#factory-gh-cache-v1'; then
-    tail -n +5 "$1"
+factory_gh_snapshot_serve() {
+  local snapshot="$1" rest=''
+  [[ -n "$snapshot" ]] || return 0
+  if [[ "${snapshot%%$'\n'*}" == '#factory-gh-cache-v1' ]]; then
+    # Strip magic, etag, auth, and the blank separator line.
+    rest="${snapshot#*$'\n'}"
+    rest="${rest#*$'\n'}"
+    rest="${rest#*$'\n'}"
+    rest="${rest#*$'\n'}"
+    printf '%s\n' "$rest"
   else
-    cat "$1"
+    printf '%s\n' "$snapshot"
   fi
 }
 
@@ -159,22 +175,28 @@ factory_gh_real() {
   key="$(printf '%s\0' "$@" | sha256sum | cut -c1-40)"
   file="$FACTORY_GH_READ_CACHE/$tag/$key"
   now="$(date +%s)"
+  # One snapshot of the whole record (single open/read): freshness,
+  # auth, ETag replay, and any served body all derive from this same
+  # bytes, so a concurrent rename cannot pair this read's validator
+  # with another record's body (or flip formats mid-read).
+  local snapshot=''
   if [[ -f "$file" ]]; then
+    snapshot="$(cat "$file")"
     age=$(( now - $(stat -c %Y "$file") ))
     if (( age >= 0 && age < ${FACTORY_GH_READ_CACHE_TTL:-45} )) \
-      && factory_gh_auth_allows "$file" "$fingerprint"; then
+      && factory_gh_snapshot_auth_allows "$snapshot" "$fingerprint"; then
       # Usage reports subtract hits: the meter logged this invocation already.
       [[ -z "${FACTORY_GH_CALL_LOG:-}" ]] || printf '%s\tcache-hit\n' "$now" >> "$FACTORY_GH_CALL_LOG"
-      factory_gh_serve_entry "$file"
+      factory_gh_snapshot_serve "$snapshot"
       return 0
     fi
   fi
   mkdir -p "$FACTORY_GH_READ_CACHE/$tag"
   factory_gh_prune_cache
   if [[ "${1:-}" == api ]] && factory_gh_can_revalidate "$@"; then
-    if [[ -f "$file" && -n "$fingerprint" ]] \
-      && factory_gh_auth_allows "$file" "$fingerprint"; then
-      stored_etag="$(factory_gh_entry_header_value "$file" etag)"
+    if [[ -n "$snapshot" && -n "$fingerprint" ]] \
+      && factory_gh_snapshot_auth_allows "$snapshot" "$fingerprint"; then
+      stored_etag="$(factory_gh_snapshot_header_value "$snapshot" etag)"
     fi
     if [[ -n "$stored_etag" ]]; then
       raw="$(factory_gh_live api --include -H "If-None-Match: $stored_etag" "${@:2}")" || status=$?
@@ -187,7 +209,8 @@ factory_gh_real() {
       if [[ "$code" == 304 && -n "$stored_etag" ]]; then
         touch "$file"
         [[ -z "${FACTORY_GH_CALL_LOG:-}" ]] || printf '%s\tcache-hit\n' "$now" >> "$FACTORY_GH_CALL_LOG"
-        factory_gh_serve_entry "$file"
+        # Serve the snapshot the ETag came from, never a re-opened path.
+        factory_gh_snapshot_serve "$snapshot"
         return 0
       fi
       etag="$(grep -i '^etag:' <<< "$raw" | head -n 1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r' || true)"

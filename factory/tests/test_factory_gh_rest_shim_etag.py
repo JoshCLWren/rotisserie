@@ -281,47 +281,70 @@ def test_fingerprint_covers_the_meter_read_token_swap(tmp_path: Path) -> None:
 def test_concurrent_writers_never_pair_a_body_with_another_validator(
     tmp_path: Path,
 ) -> None:
-    """Interleaved stores at the storage layer keep body+ETag paired.
+    """Production read path under mid-read swaps keeps body+validator paired.
 
-    Two writers repeatedly store different (etag, body) records to the
-    same entry through the locked store while a reader snapshots the
-    entry; every observed pair must be one writer's complete record.
+    A v1 locked-store writer and a legacy body-only writer (the old
+    format a restored cache can still contain) swap the same entry
+    while the reader loops through the REAL snapshot functions the
+    shim uses (single snapshot read, header parse, auth gate, serve).
+    Every served body must match the ETag/auth parsed from that same
+    snapshot, and both formats must actually be observed.
     """
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir()
     entry = cache_dir / ("0" * 40)
     violations = tmp_path / "violations.txt"
+    seen = tmp_path / "seen.txt"
     harness = tmp_path / "race.sh"
     harness.write_text(
         f"""#!/usr/bin/env bash
 set -Eeuo pipefail
 source {HELPER_SCRIPT}
-store_pair() {{
-  local marker="$1" tmp="{entry}.body.$1.$2"
-  printf '%s\\n' "$marker" > "$tmp"
-  factory_gh_locked_store "{entry}" "auth-$marker" "\\"etag-$marker\\"" "$tmp"
-  rm -f "$tmp"
+writer_v1() {{
+  local n tmp
+  for n in $(seq 1 80); do
+    tmp="{entry}.bodyA.$n"
+    printf '%s\\n' "body-A" > "$tmp"
+    factory_gh_locked_store "{entry}" "auth-A" 'etag-A' "$tmp"
+    rm -f "$tmp"
+  done
 }}
-read_pair() {{
-  local content etag body
-  [[ -f "{entry}" ]] || return 0
-  content="$(cat "{entry}")"
-  etag="$(grep -m1 '^etag=' <<< "$content" | cut -d= -f2-)"
-  body="$(tail -n +5 <<< "$content")"
-  if [[ "$etag" != "\\"etag-$body\\"" ]]; then
-    printf 'etag=%s body=%s\\n' "$etag" "$body" >> "{violations}"
-  fi
-}}
-writer() {{
-  local marker="$1" n
-  for n in $(seq 1 60); do store_pair "$marker" "$n"; done
+writer_legacy() {{
+  local n tmp
+  for n in $(seq 1 80); do
+    tmp="{entry}.legacy.$n"
+    printf '%s\\n' "body-legacy" > "$tmp"
+    mv "$tmp" "{entry}"
+  done
 }}
 reader() {{
-  local n
-  for n in $(seq 1 300); do read_pair; done
+  local n snapshot etag served
+  for n in $(seq 1 400); do
+    [[ -f "{entry}" ]] || continue
+    snapshot="$(cat "{entry}")"
+    etag="$(factory_gh_snapshot_header_value "$snapshot" etag)"
+    if ! factory_gh_snapshot_auth_allows "$snapshot" "auth-A"; then
+      printf 'auth-gate mismatch\\n' >> "{violations}"
+      continue
+    fi
+    served="$(factory_gh_snapshot_serve "$snapshot")"
+    case "$etag" in
+      'etag-A')
+        [[ "$served" == "body-A" ]] || printf 'etag=%s served=%s\\n' "$etag" "$served" >> "{violations}"
+        printf 'v1\\n' >> "{seen}"
+        ;;
+      '')
+        [[ "$served" == "body-legacy" ]] || printf 'legacy served=%s\\n' "$served" >> "{violations}"
+        printf 'legacy\\n' >> "{seen}"
+        ;;
+      *)
+        printf 'unexpected etag=%s served=%s\\n' "$etag" "$served" >> "{violations}"
+        ;;
+    esac
+  done
 }}
-writer A &
-writer B &
+writer_v1 &
+writer_legacy &
 reader
 wait
 """,
@@ -332,6 +355,9 @@ wait
     )
     assert result.returncode == 0, result.stderr
     assert not violations.exists() or violations.read_text(encoding="utf-8") == ""
+    observed = seen.read_text(encoding="utf-8") if seen.exists() else ""
+    assert "v1" in observed
+    assert "legacy" in observed
 
 
 def test_stale_entries_are_pruned_on_store(tmp_path: Path) -> None:
