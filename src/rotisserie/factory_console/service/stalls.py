@@ -219,9 +219,16 @@ def scan(github: GitHub, pulls: Sequence[Obj]) -> list[Stall]:
     reads touch no other PR), so inspections run on one bounded pool.
     Results are assembled in watched order — the sequential scan's order —
     regardless of completion order, and the fetch set is unchanged: one
-    inspection per watched PR, exactly as before. A GitHub error from an
-    inspection propagates exactly as it did sequentially (the first
-    failing PR in watched order); nothing is isolated per PR here.
+    inspection per watched PR, exactly as before.
+
+    Error semantics match sequential first-failure exactly: every task's
+    exception is collected with its watched index, the pool fully drains,
+    counters are summed back, and then the earliest-index exception is
+    re-raised whatever its type — an earlier GitHubError therefore wins
+    over a later ValueError, and vice versa. The one inherent difference
+    from sequential is fetch extent: parallel submission has already
+    fetched later PRs by the time the first failure surfaces, where the
+    sequential scan stopped fetching there.
     """
     watched = [
         row for row in pulls if "factory" in label_names(row) and label_names(row) & WATCHED_STAGES
@@ -235,15 +242,21 @@ def scan(github: GitHub, pulls: Sequence[Obj]) -> list[Stall]:
         return inspect(client, number, pull=pull)
 
     workers = min(STALL_SCAN_WORKERS, len(targets))
+    batches: list[list[Stall]] = []
+    errors: dict[int, Exception] = {}
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="baste-stalls") as pool:
-        batches = list(
-            pool.map(
-                read,
-                [number for number, _row in targets],
-                [row for _number, row in targets],
-                [client for client, _counted in clients],
-            )
-        )
+        futures = [
+            pool.submit(read, number, row, client)
+            for (number, row), (client, _counted) in zip(targets, clients, strict=True)
+        ]
+        for index, future in enumerate(futures):
+            try:
+                batches.append(future.result())
+            except Exception as exc:
+                errors[index] = exc
+                batches.append([])
     if isinstance(getattr(github, "calls", None), int):
         github.calls += sum(counted.calls for _client, counted in clients if counted is not None)
+    if errors:
+        raise errors[min(errors)]
     return [stall for batch in batches for stall in batch]

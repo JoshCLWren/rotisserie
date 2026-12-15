@@ -342,6 +342,7 @@ class ParallelHub:
         self.numbers = numbers
         self.delays: dict[int, float] = {}
         self.fail: set[int] = set()
+        self.fail_value: set[int] = set()
         self.requests: list[int] = []
         self.calls = 0
         self.deadline: float | None = None
@@ -377,6 +378,8 @@ class ParallelHub:
             delay = self.delays.get(number, 0.0)
             if delay:
                 time.sleep(delay)
+            if number in self.fail_value:
+                raise ValueError(f"bad json for {number}")
             if number in self.fail:
                 raise GitHubError(f"threads read failed for {number}")
             answered = thread(
@@ -411,6 +414,29 @@ def test_scan_propagates_the_first_failing_prs_error_as_sequential() -> None:
 
     with pytest.raises(GitHubError, match="threads read failed for 2"):
         stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers])
+
+
+def test_scan_reraises_earliest_github_error_over_a_later_value_error() -> None:
+    hub = ParallelHub([1, 2, 3])
+    hub.fail = {2}
+    hub.fail_value = {3}
+    hub.delays = {2: 0.2, 3: 0.0}  # the later error lands first chronologically
+
+    with pytest.raises(GitHubError, match="threads read failed for 2"):
+        stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers])
+    # Counters are summed back even though the error is re-raised.
+    assert hub.calls == 3
+
+
+def test_scan_reraises_earliest_value_error_over_a_later_github_error() -> None:
+    hub = ParallelHub([1, 2, 3])
+    hub.fail_value = {2}
+    hub.fail = {3}
+    hub.delays = {2: 0.2, 3: 0.0}  # the later error lands first chronologically
+
+    with pytest.raises(ValueError, match="bad json for 2"):
+        stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers])
+    assert hub.calls == 3
 
 
 def test_scan_worker_bound_is_enforced_and_fetches_stay_per_pr() -> None:
