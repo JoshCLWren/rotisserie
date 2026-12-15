@@ -187,6 +187,32 @@ def detail_row(row: Mapping[str, Any]) -> bool:
     )
 
 
+def closed_issue_rows(repo: str, run: Callable[[list[str]], Any]) -> list[dict[str, Any]]:
+    """Bounded closed rows (number + explicit CLOSED state only) for dependency reconciliation.
+
+    The open inventory never contains a satisfied prerequisite, so the
+    dependency reconciler cannot release a link whose blocker just closed.
+    Rows carry no body: a body-free row is UNKNOWN to the reconciler for
+    its own outgoing waits, while its explicit CLOSED state marks a
+    prerequisite satisfied. Rows without a usable explicit CLOSED state
+    are dropped, so an unknown state is never treated as closed.
+    """
+    rows = run([
+        'issue', 'list', '--repo', repo, '--state', 'closed',
+        '--limit', str(ISSUE_SCAN_LIMIT), '--json', 'number,state',
+    ])
+    if not isinstance(rows, list):
+        return []
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        number = row.get('number')
+        if type(number) is int and number > 0 and str(row.get('state') or '').upper() == 'CLOSED':
+            found.append({'number': number, 'state': 'CLOSED'})
+    return found
+
+
 def issue_inventory(repo: str, fetch: Callable[[], list[dict[str, Any]]], *,
                     bodies: bool = True) -> list[dict[str, Any]]:
     """The bounded open-issue inventory, body-free until a decision needs bodies."""
