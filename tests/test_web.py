@@ -124,6 +124,19 @@ def test_web_checks_never_badge_still_running_checks_as_green() -> None:
     assert "Failing" in failing and "1 failing check" in failing
     assert "No failing checks" not in failing
     assert "still running" in failing
+    # Unverified (no CI run on the commit) is never green either.
+    unverified = out["mainUnverified"]
+    assert "Unverified" in unverified and "ci.yml" in unverified
+    assert "No failing checks" not in unverified
+    assert "pill good" not in unverified
+    # A red state with an empty detail list still badges Failing/bad.
+    red_empty = out["mainRedEmpty"]
+    assert "Failing" in red_empty and "pill bad" in red_empty
+    assert "No failing checks" not in red_empty
+    assert "pill good" not in red_empty
+    # Legacy absent-state clean payloads stay green (PR shape compatibility).
+    legacy = out["prAbsentStateClean"]
+    assert "No failing checks" in legacy and "pill good" in legacy
 
 
 def test_page_has_a_control_for_each_new_operation() -> None:

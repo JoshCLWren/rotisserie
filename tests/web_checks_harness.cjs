@@ -34,5 +34,14 @@ const out = {
       url: "https://github.com/acme/widgets/actions/runs/7/jobs/1"}],
     pending: [{id: 8, workflow: "ci.yml", event: "push", status: "in_progress", conclusion: "",
       url: "https://github.com/acme/widgets/actions/runs/8"}]}),
+  // No CI run on the commit at all: unverified is never green.
+  mainUnverified: context.renderChecks({branch: "main", head, failing: [], state: "unverified",
+    pending: [], missing: ["ci.yml"],
+    counts: {runs: 0, pending: 0, failing: 0, missing: 1}}),
+  // Red state whose job-level detail list is empty.
+  mainRedEmpty: context.renderChecks({branch: "main", head, failing: [], state: "red", pending: [],
+    counts: {runs: 1, pending: 0, failing: 1, missing: 0}}),
+  // Legacy PR payload shape: no state/pending/missing keys at all, nothing pending.
+  prAbsentStateClean: context.renderChecks({pr: 777, failing: []}),
 };
 process.stdout.write(JSON.stringify(out));
