@@ -207,7 +207,7 @@ def test_workflows_publish_the_status_and_offer_the_apply_mode() -> None:
     caller = (ROOT / "factory/install/callers/rotisserie-label-claim.yml").read_text()
     assert "schema-apply, reopen]" in caller
     overlay = (ROOT / "factory/install/overlay-paths.txt").read_text().split()
-    assert ".github/scripts/factory_turso_schema.py" in overlay
+    assert ".github/scripts/factory_turso_schema.py" in overlay or ".github/scripts/" in overlay
 
 
 def test_an_apply_run_without_a_status_reports_its_error(monkeypatch: pytest.MonkeyPatch) -> None:

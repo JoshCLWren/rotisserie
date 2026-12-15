@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from typing import Any, Literal
 
@@ -213,6 +214,18 @@ def reconcile_blocked_labels(
     comment marker (the visibility reconciler's human gate, whose only
     Python-visible trace is the label this projection would remove).
     Returns ``{"released": [...], "applied": [...]}`` issue numbers.
+
+    Freshness invariant: target (label/body) reads stay just-in-time --
+    candidate i's target is fetched immediately before its decision and
+    any PUT, after candidate i-1's write, exactly as sequential -- so no
+    PUT ever replays a prefetched target snapshot, and the fetch-to-PUT
+    gap is never longer than sequential's (the only wait inside it, for
+    prefetched comments, ends no later than a just-in-time comment read
+    would). Only comment reads overlap: they are read-only, never form
+    a write payload, and are consumed in issue order; their snapshots
+    may predate the decision by the remaining prefetch queue, so a
+    needs-human marker posted in that window can be missed -- the one
+    freshness delta vs sequential, confined to the removal gate.
     """
     fetch_target = fetch_target or (lambda number: _target_bodies(repo, number))
     fetch_comment_bodies = fetch_comment_bodies or (lambda number: _comment_bodies(repo, number))
@@ -222,8 +235,12 @@ def reconcile_blocked_labels(
             {"labels": labels}, True, _GH_TIMEOUT_SECONDS)
 
     put_labels = put_labels or default_put
-    released: list[int] = []
-    applied: list[int] = []
+    # Snapshot screen first (pure). Then, in issue order: just-in-time
+    # target read, live re-decision, write. Only comment reads for
+    # removal candidates are prefetched (bounded pool, consumed in
+    # order); an abort cancels outstanding prefetches instead of
+    # draining the pool, so abort latency matches sequential.
+    candidates: list[tuple[int, bool]] = []
     for item in issues:
         if not isinstance(item, dict) or type(item.get("number")) is not int:
             continue
@@ -234,29 +251,59 @@ def reconcile_blocked_labels(
             snapshot, dep_held=dep_held, manual_only=is_manual_only(item.get("body"))
         ) is None:
             continue
-        target = fetch_target(number)
-        live = labels_of(target)
-        projected = blocked_label_projection(
-            live, dep_held=dep_held, manual_only=is_manual_only(target.get("body")))
-        if projected is None:
-            continue
-        if not dep_held and any(_NEEDS_HUMAN_RE.search(b) for b in fetch_comment_bodies(number)):
-            continue
-
-        def write(n=number, names=projected, live_target=target) -> bool:
-            put_labels(n, names)
-            if refresh is not None:
-                refresh(n, {**live_target, "labels": [{"name": name} for name in names]})
-            return True
-
-        if factory_crash.item(f"blocked label #{number}", write) is factory_crash.SKIPPED:
-            continue
-        (applied if dep_held else released).append(number)
-        print(
-            f"[factory-controller] projected {BLOCKED_STAGE} on #{number}: "
-            f"{'applied (dependency held)' if dep_held else 'released (no dependency obligation)'}",
-            file=sys.stderr,
+        candidates.append((number, dep_held))
+    released: list[int] = []
+    applied: list[int] = []
+    if not candidates:
+        return {"released": released, "applied": applied}
+    removals = sum(1 for _number, dep_held in candidates if not dep_held)
+    pool = ThreadPoolExecutor(max_workers=min(6, removals)) if removals else None
+    try:
+        comment_bodies = (
+            {
+                index: pool.submit(fetch_comment_bodies, number)
+                for index, (number, dep_held) in enumerate(candidates)
+                if not dep_held
+            }
+            if pool is not None
+            else {}
         )
+        for index, (number, dep_held) in enumerate(candidates):
+            target = fetch_target(number)
+            live = labels_of(target)
+            projected = blocked_label_projection(
+                live, dep_held=dep_held, manual_only=is_manual_only(target.get("body")))
+            if projected is None:
+                continue
+            if not dep_held and any(
+                _NEEDS_HUMAN_RE.search(b) for b in comment_bodies[index].result()
+            ):
+                continue
+
+            def write(n=number, names=projected, live_target=target) -> bool:
+                put_labels(n, names)
+                if refresh is not None:
+                    refresh(n, {**live_target, "labels": [{"name": name} for name in names]})
+                return True
+
+            if factory_crash.item(f"blocked label #{number}", write) is factory_crash.SKIPPED:
+                continue
+            (applied if dep_held else released).append(number)
+            outcome = (
+                "applied (dependency held)"
+                if dep_held
+                else "released (no dependency obligation)"
+            )
+            print(
+                f"[factory-controller] projected {BLOCKED_STAGE} on #{number}: {outcome}",
+                file=sys.stderr,
+            )
+    except BaseException:
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    if pool is not None:
+        pool.shutdown(wait=True)
     return {"released": released, "applied": applied}
 
 

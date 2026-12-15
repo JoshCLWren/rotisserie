@@ -1,158 +1,139 @@
-"""Which factory runtime modules the console loads, and every file a wheel must carry."""
+"""Which factory runtime modules the console loads, and every file a wheel must carry.
+
+Registrations are derived, not hand-listed (the hand lists were a standing
+merge-conflict surface: nearly every factory slice edited this file plus
+``pyproject.toml`` and ``overlay-paths.txt``):
+
+- ``RUNTIME_MODULES`` (loaded by name through ``runtime.module()``) is the
+  set of ``module("...")`` string literals in the console sources, plus the
+  small ``_MANUAL_SEEDS`` tuple for legacy names external callers load by
+  string through the public API without a literal in this tree.
+- ``RUNTIME_SOURCES`` is the transitive import closure of those seeds over
+  the on-disk ``factory/.github/scripts/*.py`` files (plus
+  ``factory/scripts/factory_eligibility.py``), plus ``_MANUAL_SOURCES``:
+  shipped modules reachable only from unshipped workflow scripts, kept so
+  the shipped set stays byte-identical to the former hand list.
+- ``RUNTIME_DEPENDENCIES`` is ``RUNTIME_SOURCES`` minus ``RUNTIME_MODULES``.
+
+Adding a module therefore touches no shared registry when it is imported
+by a shipped module (closure) or loaded by name with a literal (seeds).
+"""
 
 from __future__ import annotations
 
-RUNTIME_MODULES = (
-    "factory_provider_registry",
-    "factory_worker_slots",
-    "factory_manual_model",
-    "factory_settings",
-    "factory_dispatch_credential_filter",
-    "factory_fleet_switch",
-    "factory_incident",
-    "factory_published_model_catalog",
-    "factory_work_policy",
-    "factory_rotisserie_adopter",
-    "factory_branch_sync",
-    "factory_main_health",
-    "factory_review_policy",
-    "factory_review_model_guard",
-    "factory_self_heal_rules",
-    "factory_review_exclusion",
-    "factory_outside_approval",
-    "factory_outside_verdict",
-    "factory_self_review_allowance",
-    "factory_label_policy",
-    "factory_adopter",
-    "factory_billing_pool",
-    "factory_turso_usage",
-    "factory_dynamic_outcome",
-    "factory_item_loop",
-    "factory_state_labels",
-    "factory_merge_linkage",
-    "factory_review_findings",
-    "factory_acceptance_criteria",
-    "factory_acceptance_escalation",
-    "factory_deps",
-    "factory_ready",
-    "factory_split_plan",
-    "factory_work_policy_base",
-    "factory_issue_intake_guard",
-    "factory_model_boost",
+import ast
+import re
+from collections.abc import Mapping
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+_REPO_ROOT = _HERE.parents[2]
+_MANUAL_SEEDS = (
     "factory_model_redline",
-    "factory_model_availability",
+    "factory_outside_verdict",
     "factory_redline_cooldown",
     "factory_redline_project",
-    "factory_turso_loops",
+    "factory_review_model_guard",
 )
-
-# Siblings the modules above import, at load or inside functions; never loaded by name.
-RUNTIME_DEPENDENCIES = (
-    "classify_fixed_model_patterns",
-    "factory_capacity_policy",
-    "factory_crash",
-    "factory_crash_store",
-    "factory_duplicate_pr_selection",
-    "factory_issue_pr_guard",
-    "factory_item_isolation",
-    "factory_assignment_choice",
-    "factory_review_blockers",
-    "factory_semantic_carry",
-    "factory_semantic_carry_rules",
-    "factory_discovery",
-    "factory_duplicate_context",
-    "factory_forced_model",
-    "factory_gh_budget",
-    "factory_health_cooldown",
-    "factory_implementation_delivery",
-    "factory_verification_evidence",
-    "factory_kilo_catalog",
-    "factory_lease_owners",
-    "factory_libsql",
-    "factory_memory",
-    "factory_model_attempt_events",
-    "factory_model_trailer",
-    "factory_review_infra",
-    "factory_roster_health",
-    "factory_roster_metrics",
-    "factory_roster_cache",
-    "factory_roster_capacity",
-    "factory_roster_exclusions",
-    "factory_roster_view",
-    "factory_model_reservation",
-    "factory_model_failover",
-    "factory_model_track_record",
-    "factory_weighted_rotation",
-    "factory_no_progress_retirement",
-    "factory_opencode_go",
-    "factory_post_merge_closure",
-    "factory_post_merge_closure_github",
-    "factory_post_merge_closure_policy",
-    "factory_provider_budget",
-    "factory_provider_usage",
-    "factory_provider_candidates",
-    "factory_quota_probe",
-    "factory_quota_reset",
-    "factory_runtime_model_select",
-    "factory_runtime_view",
-    "factory_self_heal",
-    "factory_self_heal_actions",
-    "factory_self_heal_duplicates",
-    "factory_self_heal_incident",
-    "factory_self_heal_issue_ready",
-    "factory_self_heal_loops",
-    "factory_self_heal_park_retry",
-    "factory_loop_disposition",
-    "factory_jev_shadow",
-    "factory_self_heal_self_review",
-    "factory_self_heal_split",
-    "factory_split_reconcile",
-    "factory_self_heal_state",
-    "factory_snapshot_age",
-    "factory_source_budget",
-    "factory_state_ledger",
-    "factory_state_ledger_core",
-    "factory_state_ledger_events",
-    "factory_state_ledger_external",
-    "factory_state_ledger_operations",
-    "factory_state_ledger_slots",
-    "factory_state_operations",
-    "factory_state_operations_backoff",
-    "factory_state_operations_quota",
-    "factory_state_operations_reliability",
-    "factory_state_operations_slots",
-    "factory_track_record_cooldown",
-    "factory_track_record_store",
-    "factory_roster_daily_usage",
-    "factory_turso_backoff",
-    "factory_turso_availability",
-    "factory_turso_claims",
-    "factory_turso_core",
-    "factory_turso_cursors",
-    "factory_turso_events",
-    "factory_turso_exports",
-    "factory_turso_external",
-    "factory_turso_leases",
-    "factory_turso_model_reservations",
-    "factory_turso_model_reset",
-    "factory_turso_operations",
-    "factory_turso_runtime",
-    "factory_turso_slots",
-)
-
-# Every file the wheel must carry, keyed by module name, with its checkout path.
-# The entries after the comprehension are not loaded by name; the modules above import them.
-RUNTIME_SOURCES = {
-    **{
-        name: f"factory/.github/scripts/{name}.py"
-        for name in RUNTIME_MODULES + RUNTIME_DEPENDENCIES
-    },
-    "factory_work_policy_assignment": "factory/.github/scripts/factory_work_policy_assignment.py",
-    "factory_work_policy_backlog": "factory/.github/scripts/factory_work_policy_backlog.py",
-    "factory_work_policy_candidates": "factory/.github/scripts/factory_work_policy_candidates.py",
-    "factory_urgent_intake": "factory/.github/scripts/factory_urgent_intake.py",
-    "factory_acceptance_escalation": "factory/.github/scripts/factory_acceptance_escalation.py",
-    "factory_work_policy_priority": "factory/.github/scripts/factory_work_policy_priority.py",
-    "factory_work_policy_wip": "factory/.github/scripts/factory_work_policy_wip.py",
+_MANUAL_SOURCES: dict[str, str] = {
+    "factory_assignment_choice": "factory/.github/scripts/factory_assignment_choice.py",
+    "factory_discovery": "factory/.github/scripts/factory_discovery.py",
     "factory_eligibility": "factory/scripts/factory_eligibility.py",
+    "factory_item_isolation": "factory/.github/scripts/factory_item_isolation.py",
+    "factory_model_reservation": "factory/.github/scripts/factory_model_reservation.py",
+    "factory_no_progress_retirement": "factory/.github/scripts/factory_no_progress_retirement.py",
+    "factory_semantic_carry": "factory/.github/scripts/factory_semantic_carry.py",
+    "factory_semantic_carry_rules": "factory/.github/scripts/factory_semantic_carry_rules.py",
 }
+_MODULE_LITERAL = re.compile(r'\bmodule\("([A-Za-z0-9_]+)"\)')
+
+
+def _scripts_dir() -> Path:
+    """Scripts directory in a wheel (factory_runtime/) or a checkout."""
+    packaged = _HERE / "factory_runtime"
+    if packaged.is_dir():
+        return packaged
+    return _REPO_ROOT / "factory" / ".github" / "scripts"
+
+
+def discover_seeds(console_dir: Path) -> tuple[str, ...]:
+    """Names loaded by literal ``module("...")`` calls under ``console_dir``."""
+    found: set[str] = set(_MANUAL_SEEDS)
+    packaged = console_dir / "factory_runtime"
+    for path in console_dir.rglob("*.py"):
+        if packaged in path.parents:
+            continue
+        found.update(_MODULE_LITERAL.findall(path.read_text(encoding="utf-8", errors="ignore")))
+    return tuple(sorted(found))
+
+
+def _imports_of(path: Path) -> set[str]:
+    """Top-level module names a script imports (any nesting)."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+    except OSError, SyntaxError:
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+    return names
+
+
+def derive_sources(
+    scripts_dir: Path,
+    seeds: tuple[str, ...],
+    manual_sources: Mapping[str, str] | None = None,
+    eligibility_dir: Path | None = None,
+) -> dict[str, str]:
+    """Import closure of ``seeds`` over ``scripts_dir``, keyed by module name.
+
+    Values are checkout-relative source paths; a manual entry whose file is
+    absent from the checkout layout is included only when its file exists
+    under ``eligibility_dir`` (repo) or the scripts dir (wheel) — in the
+    wheel every shipped file sits in its package directory by stem.
+    """
+
+    def locate(name: str) -> Path | None:
+        candidate = scripts_dir / f"{name}.py"
+        if candidate.is_file():
+            return candidate
+        if eligibility_dir is not None:
+            candidate = eligibility_dir / f"{name}.py"
+            if candidate.is_file():
+                return candidate
+        return None
+
+    resolved: dict[str, Path] = {}
+    frontier = list(seeds)
+    seen: set[str] = set()
+    while frontier:
+        name = frontier.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        path = locate(name)
+        if path is None:
+            continue
+        resolved[name] = path
+        frontier.extend(_imports_of(path) - seen)
+    sources: dict[str, str] = {}
+    for name in sorted(resolved):
+        manual = (manual_sources or {}).get(name)
+        sources[name] = manual or f"factory/.github/scripts/{name}.py"
+    for name, relative in (manual_sources or {}).items():
+        if name not in sources and locate(name) is not None:
+            sources[name] = relative
+    return sources
+
+
+RUNTIME_MODULES = discover_seeds(_HERE)
+RUNTIME_SOURCES = derive_sources(
+    _scripts_dir(),
+    RUNTIME_MODULES,
+    _MANUAL_SOURCES,
+    eligibility_dir=_REPO_ROOT / "factory" / "scripts",
+)
+RUNTIME_DEPENDENCIES = tuple(sorted(set(RUNTIME_SOURCES) - set(RUNTIME_MODULES)))

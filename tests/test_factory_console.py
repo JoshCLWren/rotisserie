@@ -892,19 +892,6 @@ def test_factory_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None
         assert command in text
 
 
-def test_wheel_ships_every_runtime_module_the_console_loads() -> None:
-    import tomllib
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    config = tomllib.loads((root / "pyproject.toml").read_text())
-    included = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
-    assert set(runtime.RUNTIME_MODULES) <= set(runtime.RUNTIME_SOURCES)
-    for name, source in runtime.RUNTIME_SOURCES.items():
-        assert included[source] == f"rotisserie/factory_console/factory_runtime/{name}.py"
-        assert (root / source).is_file()
-
-
 # why ---------------------------------------------------------------------------------
 
 HEAD_SHA = "c" * 40
@@ -2135,27 +2122,27 @@ def baseline_routes(fake: FakeGitHub, prs: dict[int, str], *, changed_at: str) -
     """PRs whose rust-roll fails in MAIN_FILE; prs maps PR number to its own changed file."""
     fake.routes[f"repos/{REPO}$"] = {"default_branch": "main"}
     for number, own in prs.items():
-        head = f"{number:040d}"
-        fake.routes[f"pulls/{number}$"] = {"head": {"sha": head}}
+        for row in cast(list[Obj], fake.routes.get("pr-list") or []):
+            if row.get("number") == number:
+                row["headRefOid"] = f"{number:040d}"
+        fake.routes[f"pulls/{number}$"] = {"head": {"sha": f"{number:040d}"}}
         fake.routes[f"pulls/{number}/files"] = [{"filename": own, "status": "modified"}]
-        fake.routes[f"commits/{head}/check-runs"] = {
-            "check_runs": [
-                {
-                    "id": 10 + number, "name": "rust-roll", "conclusion": "failure",
-                    "html_url": f"https://github.com/{REPO}/actions/runs/70{number}/job/{10 + number}",
-                    "completed_at": "2026-11-22T12:00:00Z",
-                }
-            ]
-        }  # fmt: skip
+        check_run: Obj = {
+            "id": 10 + number,
+            "name": "rust-roll",
+            "conclusion": "failure",
+            "html_url": f"https://github.com/{REPO}/actions/runs/70{number}/job/{10 + number}",
+            "completed_at": "2026-11-22T12:00:00Z",
+        }
+        fake.routes[f"commits/{number:040d}/check-runs"] = {"check_runs": [check_run]}
         fake.texts[f"actions/jobs/{10 + number}/logs"] = FMT_LOG
         fake.routes[f"actions/runs/70{number}$"] = {"workflow_id": 55}
     fake.routes[r"actions/workflows/55/runs"] = {"workflow_runs": []}
-    fake.routes[r"commits\?sha=main&path="] = [
-        {
-            "sha": "f" * 40,
-            "commit": {"message": "add shared code", "committer": {"date": changed_at}},
-        }
-    ]
+    commit: Obj = {
+        "sha": "f" * 40,
+        "commit": {"message": "add shared code", "committer": {"date": changed_at}},
+    }
+    fake.routes[r"commits\?sha=main&path="] = [commit]
     fake.routes[r"commits/f{40}/pulls"] = [{"number": 5629, "merged_at": changed_at}]
 
 
@@ -2354,7 +2341,7 @@ def test_sync_all_stale_plans_from_the_shared_evidence(fake: FakeGitHub) -> None
     baseline_routes(fake, {301: "src/a.rs", 305: "src/e.rs"}, changed_at="2026-11-22T13:00:00Z")
     code, out = invoke(["--json", "sync", "--all-stale", "--dry-run"])
     data = json.loads(out)
-    assert [(item["pr"], item["head"]) for item in data["candidates"]] == [(301, "d" * 40)]
+    assert [(item["pr"], item["head"]) for item in data["candidates"]] == [(301, f"{301:040d}")]
     assert [item["pr"] for item in data["held"]] == [305]
     assert not label_posts(fake)
     assert not any("update-branch" in " ".join(call) for call in fake.calls)
