@@ -252,6 +252,10 @@ def test_overlay_is_invisible_to_git_and_exports_runtime_paths(tmp_path: Path) -
         },
     )
     assert (repo / ".github" / "scripts" / "factory_checkpoint_handoff.py").is_file()
+    # Exact-path shipping pin for the model-reset workflow script: this runs
+    # the real overlay.sh expansion against the dummy adopter tree, so the
+    # pin fails if overlay.sh stops expanding .github/scripts/.
+    assert (repo / ".github" / "scripts" / "factory_turso_model_reset.py").is_file()
     subprocess.run(
         [sys.executable, "-c", "import _rotisserie_native; print(_rotisserie_native.__file__)"],
         cwd=repo / "scripts",
