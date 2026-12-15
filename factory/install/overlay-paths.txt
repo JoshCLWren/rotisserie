@@ -203,6 +203,7 @@
 .github/scripts/factory_turso_model_reservations.py
 .github/scripts/factory_turso_model_reset.py
 .github/scripts/factory_turso_operations.py
+.github/scripts/factory_roster_daily_usage.py
 .github/scripts/factory_urgent_intake.py
 .github/scripts/factory_turso_runtime.py
 .github/scripts/factory_turso_slots.py

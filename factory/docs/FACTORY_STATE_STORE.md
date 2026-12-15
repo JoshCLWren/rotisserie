@@ -458,6 +458,10 @@ long to affect **advisory** cooling; each worker still matches its exact current
 head, stage, lookback and cooldown deadline. Other jobs and standalone calls
 read the store directly. Claims, budgets, WIP, parks and stage-retry reads are
 not served by this cache. Backlog stamping queries loop and park evidence only.
+The same ≤60-second roster-step sharing serves today's assignment rows for
+daily-usage counts (`FACTORY_ROSTER_DAILY_USAGE_CACHE`): counts are recomputed
+per call against the caller's UTC day, and the atomic claim batch still
+revalidates daily caps live.
 
 Use the dispatch job’s per-statement metrics to check review-abort joins per
 roster, then compare 24-hour reads and writes alongside assignments and completed
