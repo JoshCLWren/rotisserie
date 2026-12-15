@@ -87,6 +87,7 @@ include = [
   "/factory/.github/scripts/factory_review_infra.py",
   "/factory/.github/scripts/factory_roster_health.py",
   "/factory/.github/scripts/factory_roster_cache.py",
+  "/factory/.github/scripts/factory_roster_exclusions.py",
   "/factory/.github/scripts/factory_model_reservation.py",
   "/factory/.github/scripts/factory_model_failover.py",
   "/factory/.github/scripts/factory_model_track_record.py",
@@ -236,6 +237,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_review_infra.py" = "rotisserie/factory_console/factory_runtime/factory_review_infra.py"
 "factory/.github/scripts/factory_roster_health.py" = "rotisserie/factory_console/factory_runtime/factory_roster_health.py"
 "factory/.github/scripts/factory_roster_cache.py" = "rotisserie/factory_console/factory_runtime/factory_roster_cache.py"
+"factory/.github/scripts/factory_roster_exclusions.py" = "rotisserie/factory_console/factory_runtime/factory_roster_exclusions.py"
 "factory/.github/scripts/factory_model_reservation.py" = "rotisserie/factory_console/factory_runtime/factory_model_reservation.py"
 "factory/.github/scripts/factory_model_failover.py" = "rotisserie/factory_console/factory_runtime/factory_model_failover.py"
 "factory/.github/scripts/factory_model_track_record.py" = "rotisserie/factory_console/factory_runtime/factory_model_track_record.py"

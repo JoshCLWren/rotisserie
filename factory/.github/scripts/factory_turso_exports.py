@@ -14,6 +14,7 @@ import factory_turso_core as core
 from factory_health_cooldown import end_sql
 from factory_quota_reset import CAPACITY_OUTCOMES, policy
 from factory_redline_cooldown import Projection
+from factory_roster_exclusions import exclusion_rows
 from factory_roster_health import health_rows
 from factory_state_operations_backoff import (
     MAX_FIBONACCI_DELAY_SECONDS,
@@ -79,23 +80,7 @@ def _exclusions(
             )
             if healthy and not account:
                 override = (source, bare)
-    health_rows, backoffs = db.reads(
-        [
-            (
-                "SELECT source, model, status, last_outcome FROM factory_model_health"
-                " INDEXED BY idx_factory_model_health_blocking WHERE repo = :repo"
-                " AND status IN ('retired', 'unavailable', 'cooling')"
-                " AND (status = 'retired' OR factory_model_health.cooldown_until > unixepoch()"
-                f" AND {end_sql()} > unixepoch())",
-                {"repo": repo},
-            ),
-            (
-                "SELECT * FROM factory_backoff WHERE repo = :repo AND kind = 'model'"
-                " AND expires_at > unixepoch()",
-                {"repo": repo},
-            ),
-        ]
-    )
+    health_rows, backoffs = exclusion_rows(db, repo)
     redline = Projection()
     excluded: dict[str, list[str]] = {}
     for row in sorted(health_rows, key=lambda r: (r["source"], r["model"])):

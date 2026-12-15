@@ -34,7 +34,12 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from rotisserie.factory_console.conditional import Fetched, NotModified
+from rotisserie.factory_console.conditional import (
+    Fetched,
+    NotModified,
+    read_counters,
+    record_counters,
+)
 
 try:
     import fcntl
@@ -341,6 +346,19 @@ class ReadCache:
             return None
         return etag
 
+    def conditional_counts(self) -> dict[str, int]:
+        """Cumulative persisted conditional requests/hits; absent/corrupt is zero."""
+        return read_counters(self.directory)
+
+    def _record_conditional(self, *, requests: int = 0, hits: int = 0) -> None:
+        record_counters(
+            self.directory,
+            requests=requests,
+            hits=hits,
+            lock=lambda: self._lock("conditional-counters"),
+            atomic=self._atomic,
+        )
+
     def conditional(
         self,
         key: str,
@@ -381,6 +399,7 @@ class ReadCache:
             etag = self._validator(raw, final=final, generation=generation, auth=auth)
             if etag is not None:
                 self.conditional_requests += 1
+                self._record_conditional(requests=1)
             try:
                 fetched = fetch(etag)
             except NotModified as not_modified:
@@ -388,6 +407,7 @@ class ReadCache:
                     fetched = fetch(None)
                 else:
                     self.conditional_hits += 1
+                    self._record_conditional(hits=1)
                     body = raw.get("body")
                     assert isinstance(body, str)
                     server_max_age = raw.get("cc_max_age")
@@ -444,6 +464,7 @@ CACHED_COMMANDS = frozenset(
         "doctor",
         "leases",
         "checks",
+        "prs",
         "review",
         "conflicts",
         "refill",
