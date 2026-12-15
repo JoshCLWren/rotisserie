@@ -14,6 +14,7 @@ from typing import Any
 
 import factory_turso_core as core
 from factory_libsql import placeholders
+from factory_roster_view import latest_rows
 from factory_review_infra import review_infra_failure
 from factory_state_ledger_core import WORKER_RE
 from factory_turso_leases import bind_run_statements, renewal_statements
@@ -308,7 +309,7 @@ def export_view(repo: str) -> dict[str, Any]:
     from factory_runtime_view import project_events
     from factory_turso_exports import export_candidate_health
 
-    rows = core.store().read(_latest_sql(), {"repo": repo, "origin": ORIGIN})
+    rows = [dict(row) for row in latest_rows(core.store(), repo, _latest_sql(), ORIGIN)]
     for row in rows:
         row["created_at"] = datetime.fromtimestamp(int(row["created_at"]), UTC)
     view: dict[str, Any] = project_events(rows)

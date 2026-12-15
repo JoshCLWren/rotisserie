@@ -195,6 +195,7 @@
 .github/scripts/factory_turso_claims.py
 .github/scripts/factory_turso_core.py
 .github/scripts/factory_turso_cursors.py
+.github/scripts/factory_roster_view.py
 .github/scripts/factory_turso_events.py
 .github/scripts/factory_turso_exports.py
 .github/scripts/factory_turso_external.py
