@@ -8,12 +8,10 @@ capacity checks run inside the batch itself (``factory_turso_leases``).
 
 from __future__ import annotations
 
-import json
-import os
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
+import factory_roster_cache as roster_cache
 import factory_turso_core as core
 from factory_health_cooldown import end_sql
 from factory_libsql import placeholders
@@ -213,43 +211,77 @@ def daily_usage(repo: str, sources: list[str]) -> dict[str, int] | None:
     return counts
 
 
+def _abort_rows_valid(payload: Any) -> bool:
+    return isinstance(payload, list) and all(
+        isinstance(row, dict)
+        and "pr" in row
+        and "head" in row
+        and type(row.get("created_at")) is int
+        for row in payload
+    )
+
+
 def _review_abort_rows(db: core.Store, repo: str, now: float) -> list[dict[str, Any]]:
     """Only historical advisory evidence is shared, in the trusted roster step's temp dir."""
-    filename = os.environ.get("FACTORY_ROSTER_REVIEW_ABORT_CACHE")
-    cache = Path(filename) if filename else None
-    if cache is not None:
-        try:
-            saved = json.loads(cache.read_text())
-            rows = saved["rows"]
-            if (saved["repo"] == repo and 0 <= now - saved["at"] < 60
-                    and isinstance(rows, list)
-                    and all(isinstance(r, dict) and "pr" in r and "head" in r
-                            and type(r.get("created_at")) is int for r in rows)):
-                return rows
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-    rows = db.read(
-        "SELECT a.detail ->> '$.assignment.pr' AS pr, a.detail ->> '$.assignment.head' AS head,"
-        " r.created_at FROM factory_state_events AS r"
-        " JOIN factory_state_events AS a ON a.event_id = 'assigned:' || r.claim_id"
-        " AND a.repo = r.repo AND a.worker = r.worker AND a.claim_id = r.claim_id"
-        " AND a.event_type = 'worker_assigned'"
-        " WHERE r.repo = :repo AND r.event_type = 'worker_released'"
-        " AND r.created_at > unixepoch() - :lookback"
-        " AND substr(r.detail ->> 'reason', 1, 17) = 'pre-session-abort'"
-        " AND a.detail ->> '$.assignment.stage' = 'factory:review'",
-        {"repo": repo, "lookback": REVIEW_ABORT_LOOKBACK_SECONDS},
+
+    def fetch() -> list[dict[str, Any]]:
+        return db.read(
+            "SELECT a.detail ->> '$.assignment.pr' AS pr, a.detail ->> '$.assignment.head' AS head,"
+            " r.created_at FROM factory_state_events AS r"
+            " JOIN factory_state_events AS a ON a.event_id = 'assigned:' || r.claim_id"
+            " AND a.repo = r.repo AND a.worker = r.worker AND a.claim_id = r.claim_id"
+            " AND a.event_type = 'worker_assigned'"
+            " WHERE r.repo = :repo AND r.event_type = 'worker_released'"
+            " AND r.created_at > unixepoch() - :lookback"
+            " AND substr(r.detail ->> 'reason', 1, 17) = 'pre-session-abort'"
+            " AND a.detail ->> '$.assignment.stage' = 'factory:review'",
+            {"repo": repo, "lookback": REVIEW_ABORT_LOOKBACK_SECONDS},
+        )
+
+    return roster_cache.load(
+        "FACTORY_ROSTER_REVIEW_ABORT_CACHE", repo, now, fetch, valid=_abort_rows_valid
     )
-    if cache is not None:
-        # No artifacts, database writes or inter-job sharing. Failures fall back
-        # to normal live reads; never cache a failed read as an empty result.
-        try:
-            staging = cache.with_suffix(".tmp")
-            staging.write_text(json.dumps({"at": now, "repo": repo, "rows": rows}))
-            staging.replace(cache)
-        except (OSError, ValueError, TypeError):
-            pass
-    return rows
+
+
+def _stage_retry_valid(payload: Any) -> bool:
+    return isinstance(payload, list) and all(
+        isinstance(row, dict)
+        and type(row.get("pr_number")) is int
+        and isinstance(row.get("head_sha"), str)
+        and isinstance(row.get("stage"), str)
+        and type(row.get("retry_after")) is int
+        for row in payload
+    )
+
+
+def _stage_retry_rows(db: core.Store, repo: str, now: float) -> list[dict[str, Any]]:
+    """Cooling rows, shared raw across one roster pass; filtering stays per call."""
+
+    def fetch() -> list[dict[str, Any]]:
+        return db.read(
+            "SELECT pr_number, head_sha, stage, retry_after FROM factory_pr_stage_retry"
+            " WHERE repo = :repo AND retry_after > unixepoch()",
+            {"repo": repo},
+        )
+
+    return roster_cache.load(
+        "FACTORY_ROSTER_STAGE_RETRY_CACHE", repo, now, fetch, valid=_stage_retry_valid
+    )
+
+
+def _cooling_from_rows(
+    rows: list[dict[str, Any]], heads: dict[int, tuple[str, str]], now_epoch: int
+) -> set[int]:
+    """Exact-head/stage cooling whose deadline has not passed at ``now_epoch``."""
+    cooling = set()
+    for row in rows:
+        retry_after = row.get("retry_after")
+        if retry_after is not None and int(retry_after) <= now_epoch:
+            continue
+        number = int(row["pr_number"])
+        if heads.get(number) == (row["head_sha"], row["stage"]):
+            cooling.add(number)
+    return cooling
 
 
 def _review_churn(db: core.Store, repo: str, heads: dict[int, tuple[str, str]]) -> set[int]:
@@ -306,16 +338,8 @@ def holds(
     db = core.store()
     found: dict[int, str] = {}
     if heads and not loop_only:
-        rows = db.read(
-            "SELECT pr_number, head_sha, stage FROM factory_pr_stage_retry"
-            " WHERE repo = :repo AND retry_after > unixepoch()",
-            {"repo": repo},
-        )
-        cooling = {
-            int(r["pr_number"])
-            for r in rows
-            if heads.get(int(r["pr_number"])) == (r["head_sha"], r["stage"])
-        }
+        now_epoch = int(datetime.now(UTC).timestamp())
+        cooling = _cooling_from_rows(_stage_retry_rows(db, repo, now_epoch), heads, now_epoch)
         found = dict.fromkeys(cooling | _review_churn(db, repo, heads), RETRY_COOLING)
     pr_heads = {number: head for number, (head, _) in heads.items()}
     found.update(held(db, repo, pr_heads, issues, exempt))

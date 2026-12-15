@@ -416,10 +416,10 @@ def history_rows(
         " detail ->> 'outcome_class' AS outcome_class, detail ->> 'source' AS source,"
         " detail ->> 'model' AS model, detail ->> 'duration_ms' AS duration_ms,"
         " detail ->> 'agent_exit_code' AS agent_exit_code, detail ->> 'client' AS client,"
-        " 1 AS row_count FROM recent WHERE ran"
+        " 1 AS row_count, detail ->> 'action_kind' AS action_kind FROM recent WHERE ran"
         " UNION ALL SELECT 'model_attempt', max(created_at), NULL, detail ->> 'run_id', NULL,"
         " detail ->> 'selected_number', detail ->> 'outcome_class', NULL, NULL, NULL, NULL,"
-        " NULL, count(*) FROM recent WHERE NOT ran"
+        " NULL, count(*), max(detail ->> 'action_kind') FROM recent WHERE NOT ran"
         " GROUP BY detail ->> 'run_id', detail ->> 'selected_number',"
         " detail ->> 'outcome_class' ORDER BY created_at DESC LIMIT :cap",
         {**params, "repo": repo, "days": days, "cap": cap},

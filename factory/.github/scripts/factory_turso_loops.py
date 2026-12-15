@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import factory_item_loop as loop
+import factory_roster_cache as roster_cache
 
 PARK_LOOKBACK_SECONDS = 30 * 86400
 PARKED = "held: loop-parked"
@@ -214,6 +215,35 @@ def release(repo: str, number: int, head: str, run: str) -> bool:
     return True
 
 
+def _loop_payload_valid(payload: Any) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    return all(
+        isinstance(payload.get(name), list)
+        and all(
+            isinstance(row, dict) and type(row.get("created_at")) is int
+            for row in payload[name]
+        )
+        for name in ("runs", "parks")
+    )
+
+
+def _loop_rows(db: Any, repo: str, seconds: int, now: float) -> dict[str, Any]:
+    """Raw run/park rows, shared across one roster pass; the breaker rule stays per call.
+
+    Only :func:`held` loads through the roster cache. ``park_record``,
+    ``release`` and ``evidence`` always read the store live.
+    """
+
+    def fetch() -> dict[str, Any]:
+        run_rows, park_rows = db.reads([runs_statement(repo, seconds), parks_statement(repo)])
+        return {"runs": run_rows, "parks": park_rows}
+
+    return roster_cache.load(
+        "FACTORY_ROSTER_LOOP_CACHE", repo, now, fetch, valid=_loop_payload_valid, tag=seconds
+    )
+
+
 def held(
     db: Any,
     repo: str,
@@ -227,7 +257,9 @@ def held(
     if not targets:
         return {}
     threshold, window = loop.limits()
-    run_rows, park_rows = db.reads([runs_statement(repo, loop.evidence_seconds(window)), parks_statement(repo)])
+    moment = datetime.now(UTC)
+    payload = _loop_rows(db, repo, loop.evidence_seconds(window), moment.timestamp())
+    run_rows, park_rows = payload["runs"], payload["parks"]
     parked = parks(park_rows)
     hold = {
         number: PARKED
@@ -236,7 +268,7 @@ def held(
     }
     loops = loop.find(
         runs_by_item(run_rows),
-        now=datetime.now(UTC),
+        now=moment,
         open_items={target: () for target in targets},
         current_heads={f"pr:{number}": head for number, head in heads.items()},
         parked_at={target: park["at"] for target, park in parked.items()},

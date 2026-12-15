@@ -738,7 +738,10 @@ worker runs. `estimate issue:N --via github` reads exact history instead:
   with an attempt class, or a delivered run. A catalog refusal (a model row
   that never ran) or a capacity answer is counted as a refusal and is never
   an attempt. A run with no model row is decided by its terminal class. Runs
-  where no model worked are counted separately.
+  where no model worked are counted separately. An evidence-only verify
+  terminal (`action_kind` `verify`) reached no model by construction, so it
+  is never an attempt whatever its terminal class; that class is still
+  published in `terminal_classes`.
 - `src/rotisserie/factory_console/service/estimate_outcomes.py` maps each
   outcome class to attempt, capacity or idle in one table. A class it does
   not know counts as an attempt, and the output names it. An owner claim

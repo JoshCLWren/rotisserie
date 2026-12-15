@@ -415,12 +415,40 @@ def execute(repo: str, assignment: dict[str, Any], worker: str, run: str, api: A
     return terminal
 
 
+def _outcome_lines(assignment: dict[str, Any], result: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Canonical terminal lines downstream log readers classify this run from.
+
+    The store event already keeps evidence-only completion distinct from
+    merge/deployment credit. Without these lines a verified no-diff run reads
+    as an unreadable worker outcome and a held run as a persist-job failure.
+    The classes mirror the store execution classes in ``_runtime_event``.
+    """
+    status = result["status"]
+    verdict, outcome_class = {
+        "verified": ("evidence_verified", "success"),
+        "implementation-required": ("work_completed", "success"),
+        "capability-blocked": ("failed", "environment_failure"),
+    }.get(status, ("failed", "work_failure"))
+    number = assignment.get("number")
+    detail = {
+        "class": outcome_class, "infra": False,
+        "head": str(assignment.get("head") or ""), "source": "", "model": "",
+        "target": f"issue:{number}" if isinstance(number, int) else "",
+        "kind": "verify", "selection": "",
+    }
+    message = f"Evidence-only verification {status} for issue #{number}: {result['reason']}"
+    return f"[factory-outcome] {verdict}: {message}", detail
+
+
 def main() -> int:
     repo = repository()
     assignment = json.loads(os.environ["INPUT_ASSIGNMENT"])
     result = execute(repo, assignment, os.environ["INPUT_WORKER"], os.environ["GITHUB_RUN_ID"], GhCli(repo).api)
     status = result["status"]
     print(f"[factory-verification] {status}: {result['reason']}")
+    line, detail = _outcome_lines(assignment, result)
+    print(line)
+    print(f"[factory-outcome-class] {json.dumps(detail, separators=(',', ':'))}")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write(f"### Evidence-only verification: {status}\n\n{result['reason']}\n"
