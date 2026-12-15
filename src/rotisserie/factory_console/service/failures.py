@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
@@ -29,6 +30,12 @@ WORKER_JOB = "run / factory"
 PERSIST_JOB = "Persist trusted worker outcome"
 FAILED_CONCLUSIONS = ("failure", "timed_out", "startup_failure")
 TITLE_WORKER = re.compile(r"^Factory (\d+) ")
+# Ceiling on concurrent GitHub subprocesses while reading candidates.
+# Unchanged from the previous candidate pool: `gh` process spawns (and
+# the rate-limit budget behind them) are the scarce resource, and the
+# annotations/log reads now overlap inside that same bound instead of
+# chaining sequentially behind each candidate's jobs read.
+FAILURE_WORKERS = 6
 
 
 @dataclass(frozen=True)
@@ -179,6 +186,14 @@ def read_failure(tracker: Tracker, run: Obj) -> WorkerFailure | None:
         if persist
         else {}
     )
+    return _assemble_failure(run_id, run, jobs, errors, recorded)
+
+
+def _assemble_failure(
+    run_id: int, run: Obj, jobs: list[Obj], errors: list[str], recorded: dict[str, str]
+) -> WorkerFailure:
+    """Assemble one row from its already-read jobs, annotations and outcome log."""
+    job, step = first_failed_step(jobs)
     title = TITLE_WORKER.match(string(run, "display_title"))
     worker = title.group(1) if title else ""
     source = recorded.get("source", "")
@@ -225,14 +240,158 @@ def worker_failures(
         runs = runs_since(github, WORKER_WORKFLOW, iso)
     failed = [run for run in runs if string(run, "conclusion") in FAILED_CONCLUSIONS]
     failed.sort(key=lambda run: string(run, "updated_at"), reverse=True)
-    reader = tracker or Tracker(github)
     candidates = failed if target is not None else failed[:limit]
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        found = list(pool.map(lambda run: read_failure(reader, run), candidates))
-    rows = [row for row in found if row is not None]
+    rows = _read_candidates(github, tracker, candidates)
     if target is not None:
         rows = [row for row in rows if target.matches(row.target)]
     return rows[:limit]
+
+
+def _task_tracker(base: GitHub, tracker: Tracker | None) -> tuple[Tracker, GitHub | None]:
+    """A tracker on its own GitHub clone (doctor's per-task discipline).
+
+    Clones carry their own deadline and call count over the shared read
+    cache, so one task's bounded block cannot move another's deadline
+    and call accounting is summed back onto the base client by the
+    caller. Clients without `clone` (test doubles) are shared as-is.
+    The second element is the clone whose calls to sum, or None when
+    the base client itself was used (its counter already moved).
+    """
+    clone: GitHub | None = None
+    factory = getattr(base, "clone", None)
+    if callable(factory):
+        try:
+            clone = factory()
+        except Exception:
+            clone = None
+    client = clone if clone is not None else base
+    # Only a clone with a real call counter contributes to the summed
+    # total; the shared base client's counter already moved for it.
+    counted = clone if isinstance(getattr(clone, "calls", None), int) else None
+    if tracker is not None:
+        return Tracker(client, clock=tracker.clock), counted
+    return Tracker(client), counted
+
+
+def _read_candidates(
+    github: GitHub, tracker: Tracker | None, candidates: list[Obj]
+) -> list[WorkerFailure]:
+    """Read every candidate's jobs, annotations and persist log.
+
+    One pool bounded by `FAILURE_WORKERS` runs the whole task graph: a
+    candidate's annotations and log reads (independent once its jobs
+    are known) are submitted as soon as its jobs read lands, instead of
+    chaining behind it on a single worker. Results are keyed by
+    candidate index and assembled in candidate order, so output order
+    is today's sequential order regardless of completion order. A
+    candidate whose GitHub read fails loses only its own row (or just
+    its annotations/log detail); unexpected errors propagate exactly
+    as they did through the sequential pool.map. The set of fetches is exactly
+    the sequential one: one jobs read per candidate, plus one
+    annotations and one log read when the matching jobs exist.
+    """
+    if not candidates:
+        return []
+    base = tracker.github if tracker is not None else github
+
+    # Fetch tasks isolate GitHub errors to their candidate (the
+    # sequential read_failure semantics); anything else propagates, so
+    # a programming error in a task or in assembly fails loudly here
+    # exactly as it did through the old pool.map instead of silently
+    # dropping every row.
+    def jobs_task(run_id: int, run: Obj) -> tuple[list[Obj] | None, int]:
+        task_tracker, clone = _task_tracker(base, tracker)
+        try:
+            jobs = task_tracker.jobs(run_id, version=run_version(run))
+        except GitHubError:
+            jobs = None
+        return jobs, clone.calls if clone is not None else 0
+
+    def annotations_task(job: Obj) -> tuple[Any, int]:
+        task_tracker, clone = _task_tracker(base, tracker)
+        try:
+            reasons = failure_reasons(
+                task_tracker.annotations(integer(job, "id") or 0, final=completed(job))
+            )
+        except GitHubError:
+            reasons = []
+        return reasons, clone.calls if clone is not None else 0
+
+    def log_task(job: Obj) -> tuple[Any, int]:
+        task_tracker, clone = _task_tracker(base, tracker)
+        try:
+            recorded = outcome_class(
+                task_tracker.log(integer(job, "id") or 0, final=completed(job))
+            )
+        except GitHubError:
+            recorded = {}
+        return recorded, clone.calls if clone is not None else 0
+
+    jobs_by_index: dict[int, list[Obj] | None] = {}
+    errors_by_index: dict[int, list[str]] = {}
+    recorded_by_index: dict[int, dict[str, str]] = {}
+    total_calls = 0
+    with ThreadPoolExecutor(
+        max_workers=FAILURE_WORKERS, thread_name_prefix="baste-failures"
+    ) as pool:
+        pending_jobs: dict[Future[tuple[list[Obj] | None, int]], int] = {}
+        pending_details: dict[Future[tuple[Any, int]], tuple[int, str]] = {}
+        for index, run in enumerate(candidates):
+            run_id = integer(run, "id")
+            if run_id is None:
+                jobs_by_index[index] = None
+                continue
+            pending_jobs[pool.submit(jobs_task, run_id, run)] = index
+        while pending_jobs or pending_details:
+            done, _ = wait([*pending_jobs, *pending_details], return_when=FIRST_COMPLETED)
+            for future in done:
+                if future in pending_jobs:
+                    index = pending_jobs.pop(future)
+                    jobs, calls = future.result()
+                    total_calls += calls
+                    jobs_by_index[index] = jobs
+                    if jobs is None:
+                        continue
+                    job, _step = first_failed_step(jobs)
+                    failing = _job_named(jobs, job) if job else None
+                    persist = _job_named(jobs, PERSIST_JOB)
+                    if failing is not None:
+                        pending_details[pool.submit(annotations_task, failing)] = (
+                            index,
+                            "annotations",
+                        )
+                    if persist is not None:
+                        pending_details[pool.submit(log_task, persist)] = (index, "log")
+                else:
+                    index, kind = pending_details.pop(future)
+                    value, calls = future.result()
+                    total_calls += calls
+                    if kind == "annotations":
+                        errors_by_index[index] = value
+                    else:
+                        recorded_by_index[index] = value
+    if isinstance(getattr(base, "calls", None), int):
+        base.calls += total_calls
+    rows: list[WorkerFailure] = []
+    for index, run in enumerate(candidates):
+        jobs = jobs_by_index.get(index)
+        run_id = integer(run, "id")
+        if jobs is None or run_id is None:
+            continue
+        # Deliberately unguarded: assembly errors are programming
+        # errors, and the sequential path propagated them. Swallowing
+        # them here once hid a missing run_id argument by dropping
+        # every row instead of failing one candidate loudly.
+        rows.append(
+            _assemble_failure(
+                run_id,
+                run,
+                jobs,
+                errors_by_index.get(index, []),
+                recorded_by_index.get(index, {}),
+            )
+        )
+    return rows
 
 
 def group(failures: list[WorkerFailure]) -> list[FailureGroup]:
