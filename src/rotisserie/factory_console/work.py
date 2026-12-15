@@ -23,6 +23,10 @@ from rotisserie.factory_console.github import (
 from rotisserie.factory_console.tracker import WORKER_WORKFLOW, Tracker, session_started
 
 OWNER_LABEL = re.compile(r"^factory:(\d+)$")
+LOCAL_LABEL = "factory:local"
+LOCAL_OWNER = "local"
+# ``via:<route>/<model>``; the route is a factory source key (or ``local``).
+VIA_LABEL = re.compile(r"^via:(?P<route>[^/]+)/(?P<model>.+)$")
 # ``Factory N · MODEL · fixed-model entry``; older runs have no model segment.
 WORKER_TITLE = re.compile(r"^Factory (\d+)(?: · (?P<model>[^·]+?))? · fixed-model entry$")
 
@@ -62,33 +66,55 @@ class Item:
 
     @property
     def provider(self) -> str:
-        if not self.owner:
-            return ""
         if self.runtime_source:
             return runtime.provider_for_source(self.runtime_source)
-        found = runtime.provider_for_worker(self.owner)
-        if found:
-            return found.name
-        return f"worker {self.owner} (source not in the current slot map)"
+        if self.owner and self.owner != LOCAL_OWNER:
+            found = runtime.provider_for_worker(self.owner)
+            if found:
+                return found.name
+        route, _model = via_parts(self.labels)
+        if route:
+            return "Local" if route == "local" else runtime.provider_for_source(route)
+        if self.owner == LOCAL_OWNER:
+            return "Local"
+        if self.owner:
+            return f"worker {self.owner} (source not in the current slot map)"
+        return ""
 
     @property
     def model(self) -> str:
         """The worker's model in operator words; empty when nothing is running."""
         if self.runtime_model:
             return self.runtime_model
-        if self.run is None:
-            return ""
-        if self.run.model == "auto":
-            return "auto (not yet reported)"
-        return self.run.model or "not recorded (older run)"
+        if self.run is not None:
+            if self.run.model == "auto":
+                return "auto (not yet reported)"
+            return self.run.model or "not recorded (older run)"
+        _route, via_model = via_parts(self.labels)
+        return via_model
 
 
 def owner_of(labels: set[str]) -> str:
+    """The claiming worker's identity: its number, ``local``, or "" when unheld."""
     for label in sorted(labels):
         match = OWNER_LABEL.match(label)
         if match:
             return match.group(1)
-    return ""
+    return LOCAL_OWNER if LOCAL_LABEL in labels else ""
+
+
+def via_parts(labels: set[str]) -> tuple[str, str]:
+    """The ``via:<route>/<model>`` label as a route/source and model pair.
+
+    Canonical labels carry exactly one slash; a model segment containing
+    further slashes is read by its last segment, matching the console's
+    other ``via:`` readers.
+    """
+    for label in sorted(labels):
+        match = VIA_LABEL.match(label)
+        if match:
+            return match.group("route"), match.group("model").rsplit("/", 1)[-1]
+    return "", ""
 
 
 def open_items(github: GitHub, *, limit: int = 300) -> list[Item]:
@@ -227,7 +253,13 @@ def one_per_worker(work: list[Item]) -> list[Item]:
     """
     by_worker: dict[str, list[Item]] = {}
     for item in work:
-        by_worker.setdefault(item.owner, []).append(item)
+        # Distinct local sessions share the ``local`` owner; their ``via:``
+        # label is the only session signal the labels carry, so group by it.
+        key = item.owner
+        if key == LOCAL_OWNER:
+            route, via_model = via_parts(item.labels)
+            key = f"{LOCAL_OWNER}:{route}/{via_model}" if route else LOCAL_OWNER
+        by_worker.setdefault(key, []).append(item)
     merged: list[Item] = []
     for held in by_worker.values():
         pr = next((item for item in held if item.kind == "pr"), None)

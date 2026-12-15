@@ -169,7 +169,9 @@ def queue_groups(
     """
     groups: dict[str, list[Queued]] = {name: [] for name in GROUP_ORDER}
     for pull in pulls:
-        if work.owner_of(set(pull.labels)):
+        # Numeric owners only here: a local claim is ownership solely while
+        # fresh, which the ``fresh_local`` check below decides.
+        if any(work.OWNER_LABEL.fullmatch(label) for label in pull.labels):
             continue
         if pull.number in fresh_local:
             continue
