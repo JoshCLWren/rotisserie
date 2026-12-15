@@ -9,16 +9,26 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import cast
 
 from rotisserie.factory_console import rest_listing
+from rotisserie.factory_console.conditional import (
+    Fetched,
+    NotModified,
+    cache_control,
+    conditional_candidate,
+    hosts_secret,
+    parse_included,
+)
 from rotisserie.factory_console.read_cache import ReadCache, classify
 
 type JSON = dict[str, JSON] | list[JSON] | str | int | float | bool | None
@@ -147,12 +157,22 @@ def describe_request(args: Sequence[str]) -> str:
 class GitHub:
     """Repository-scoped GitHub access through ``gh``."""
 
-    def __init__(self, repo: str, *, executable: str = "gh", timeout: float = 60) -> None:
+    def __init__(
+        self,
+        repo: str,
+        *,
+        executable: str = "gh",
+        timeout: float = 60,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
             raise ValueError(f"Repository must look like owner/name, not {repo!r}")
         self.repo = repo
         self.executable = executable
         self.timeout = timeout
+        self._env: Mapping[str, str] = os.environ if env is None else env
+        self._fingerprint: str | None = None
+        self._fingerprint_ready = False
         # Wall-clock limit (monotonic) for the calls in one bounded block, or
         # None. baste doctor bounds each check so one slow read cannot hold the
         # whole report.
@@ -165,6 +185,49 @@ class GitHub:
         # Set only when GitHub says GraphQL is not available at all, so later
         # list reads skip it. A single transient refusal never sets this.
         self._graphql_unavailable = False
+
+    def _auth_fingerprint(self) -> str | None:
+        """Truncated hash of the credential ``gh`` will use, or None.
+
+        Computed once, locally: from an env token when one is set, else from
+        the ``gh`` hosts file (which changes when the account or host does).
+        The raw secret is hashed in memory and never stored or logged; the
+        fingerprint only ever separates cache entries by credential.
+        """
+        if self._fingerprint_ready:
+            return self._fingerprint
+        self._fingerprint_ready = True
+        env = self._env
+        secret = (
+            env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or env.get("GH_ENTERPRISE_TOKEN") or ""
+        ).strip()
+        if not secret:
+            secret = hosts_secret(env)
+        self._fingerprint = (
+            hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16] if secret else None
+        )
+        return self._fingerprint
+
+    def _fetch_conditional(self, args: Sequence[str], etag: str | None) -> Fetched:
+        """Fetch one REST GET with headers, replaying ``etag`` when held."""
+        wire = list(args)
+        if etag is not None:
+            wire += ["-H", f"If-None-Match: {etag}"]
+        wire.append("--include")
+        status, headers, body = parse_included(self._run(wire))
+        no_store, max_age = cache_control(headers.get("cache-control", ""))
+        if status == 304:
+            if etag is None:
+                raise GitHubError("GitHub answered 304 to an unconditional request.")
+            raise NotModified(max_age=max_age)
+        if status is not None and not 200 <= status < 300:
+            raise GitHubError(f"GitHub request failed: HTTP {status}")
+        return Fetched(
+            body=body,
+            etag=headers.get("etag") or None,
+            max_age=max_age,
+            no_store=no_store,
+        )
 
     def use_cache(self, cache: ReadCache, *, reads: bool) -> None:
         """Writes always invalidate ``cache``; only a pure read may be served from it."""
@@ -230,6 +293,14 @@ class GitHub:
         if kind != "cache" or not self.cached_reads or stdin is not None or allow_exit_one:
             return self._raw(args, stdin, allow_exit_one)
         key = json.dumps([self.repo, final, *args])
+        if conditional_candidate(args, kind):
+            return cache.conditional(
+                key,
+                lambda etag: self._fetch_conditional(args, etag),
+                final=bool(final),
+                wait=self._remaining(),
+                auth=self._auth_fingerprint(),
+            )
         return cache.read_through(
             key, lambda: self._run(args), final=bool(final), wait=self._remaining()
         )
@@ -266,6 +337,10 @@ class GitHub:
         except OSError as exc:
             raise GitHubError(f"Could not run the GitHub CLI: {exc}") from None
         if completed.returncode != 0 and not (allow_exit_one and completed.returncode == 1):
+            # gh exits 1 on a 304 for a conditional request; the caller that
+            # asked for headers owns that answer, so hand back its output.
+            if "--include" in args and parse_included(completed.stdout)[0] == 304:
+                return completed.stdout
             error = _classify(completed.stderr or completed.stdout)
             error.request = describe_request(args)
             raise error
