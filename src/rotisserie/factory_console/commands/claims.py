@@ -3,15 +3,24 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 
 from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows
+from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHubError
-from rotisserie.factory_console.service import assign, bridge, claimops, labelclaims, labels
+from rotisserie.factory_console.service import (
+    assign,
+    bridge,
+    claimops,
+    labelclaims,
+    labels,
+    workflow_runs,
+)
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
-from rotisserie.factory_console.ui import Console
+from rotisserie.factory_console.ui import Console, duration, local_time
 
 
 def _show_claim_answer(console: Console, data: dict[str, object]) -> Outcome:
@@ -76,10 +85,14 @@ def cmd_finish(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 def cmd_runs(context: Context, arguments: argparse.Namespace) -> Outcome:
-    _, number = claimops.parse_target(arguments.what)
-    if not 1 <= arguments.limit <= 20:
+    what = getattr(arguments, "what", None)
+    if not what:
+        return _cmd_workflow_runs(context, arguments)
+    _, number = claimops.parse_target(what)
+    limit = 5 if getattr(arguments, "limit", None) is None else int(arguments.limit)
+    if not 1 <= limit <= 20:
         raise UsageError("--limit must be between 1 and 20")
-    rows = claimops.item_runs(context.github, number, limit=arguments.limit)
+    rows = claimops.item_runs(context.github, number, limit=limit)
     console = context.console
     console.heading(f"Label claim controller runs for {arguments.what}")
     for row in rows:
@@ -98,6 +111,61 @@ def cmd_runs(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.line("  No controller run for this item in the last 50 runs.")
     comment = claimops.status_comment(context.github, number)
     data: dict[str, object] = {"target": arguments.what, "runs": rows, "status_comment": comment}
+    return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def _cmd_workflow_runs(context: Context, arguments: argparse.Namespace) -> Outcome:
+    """``baste runs`` with no item: workflow runs in this repository since a time."""
+    console = context.console
+    now = context.clock.now()
+    try:
+        since = parse_since(str(getattr(arguments, "since", None) or "24h"), now)
+    except UsageError:
+        raise UsageError("--since takes 24h, 3d, 90m or a date like 2026-11-21T22:00") from None
+    if since > now:
+        raise UsageError("--since must start before now")
+    limit = (
+        workflow_runs.DEFAULT_LIMIT
+        if getattr(arguments, "limit", None) is None
+        else int(arguments.limit)
+    )
+    status = getattr(arguments, "status", None) or None
+    workflow = getattr(arguments, "workflow", None) or None
+    if workflow and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", workflow):
+        raise UsageError("--workflow takes a workflow file or id, e.g. ci.yml")
+    try:
+        rows = workflow_runs.list_runs(
+            context.github, since=since, limit=limit, status=status, workflow=workflow
+        )
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    scope = f" in {workflow}" if workflow else ""
+    scope += f" with status {status}" if status else ""
+    console.heading(
+        f"Workflow runs{scope} in {context.repo} since {local_time(since)}: {len(rows)} shown"
+    )
+    for row in rows:
+        verdict = row.conclusion or row.status
+        if row.status != "completed":
+            verdict = f"{row.status} (still running)"
+        took = f" · {duration(row.duration_seconds)}" if row.duration_seconds is not None else ""
+        head = f"{row.branch or '?'}@{row.head_sha[:8]}" if row.head_sha else row.branch or "?"
+        when = local_time(workflow_runs.moment(row.created_at))
+        console.line(f"  {row.id} {row.workflow} ({row.event}) {verdict} · {head}{took} · {when}")
+        if row.title:
+            console.line(f"    {row.title}")
+        console.link("    Run", row.url)
+    if not rows:
+        console.line("  No workflow runs were created in this window.")
+        console.line("  👉 Next: baste runs --since 7d")
+    data: dict[str, object] = {
+        "since": since.isoformat(),
+        "status": status,
+        "workflow": workflow,
+        "limit": limit,
+        "count": len(rows),
+        "runs": [row.to_dict() for row in rows],
+    }
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 
 

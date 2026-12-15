@@ -23,6 +23,10 @@ INTEGER = re.compile(r"^[0-9]{1,7}$")
 REASON = re.compile(r"^[A-Za-z0-9 _.,:;()'/+#-]{0,180}$")
 CHECKS = re.compile(r"^(?:pr:[1-9][0-9]*|main)$")
 RUN_ID = re.compile(r"^[1-9][0-9]{0,19}$")
+RUN_STATUSES = frozenset(  # mirrors service.workflow_runs.STATUSES; loaded standalone
+    "completed action_required cancelled failure neutral skipped stale "
+    "success timed_out startup_failure in_progress queued requested waiting pending".split()
+)
 FINGERPRINT = re.compile(r"^[0-9a-f]{6,64}$")
 AGENT = re.compile(r"^[a-z0-9][a-z0-9._-]{0,38}$")
 REQUEST_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -122,7 +126,7 @@ _READ_PARAMETERS = {
     "checks": {"target"},
     "review": {"target"},
     "conflicts": {"target"},
-    "runs": {"target"},
+    "runs": {"target", "since", "status", "limit", "workflow"},
     "history": {"target"},
     "estimate": {"target", "sample", "run"},
     "follow": {"target"},
@@ -197,8 +201,28 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
         args.append(_match(_string(query, "target", required=True), CHECKS, "target"))
     elif name in ("review", "conflicts"):
         args.append(_match(_string(query, "target", required=True), PR, "target"))
-    elif name in ("runs", "history"):
+    elif name == "history":
         args.append(_match(_string(query, "target", required=True), TARGET, "target"))
+    elif name == "runs":
+        target = _string(query, "target")
+        if target:
+            if set(query) - {"target"}:
+                raise InvalidRequest("Runs for one item take no other parameters")
+            args.append(_match(target, TARGET, "target"))
+        else:
+            since = _string(query, "since") or "24h"
+            args.extend(("--since", _match(since, re.compile(r"^[0-9]{1,3}[hdm]$"), "since")))
+            for key in ("status", "limit", "workflow"):
+                value = _string(query, key)
+                if not value:
+                    continue
+                if key == "status" and value not in RUN_STATUSES:
+                    raise InvalidRequest("Invalid status")
+                if key == "limit" and not 1 <= int(_match(value, INTEGER, key)) <= 100:
+                    raise InvalidRequest("Invalid limit")
+                if key == "workflow":
+                    value = _match(value, PROVIDER, key)
+                args.extend((f"--{key}", value))
     elif name == "estimate":
         args.append(_match(_string(query, "target", required=True), TARGET, "target"))
         sample = _string(query, "sample")
