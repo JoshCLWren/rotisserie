@@ -73,6 +73,8 @@ RUNTIME_DEPENDENCIES = (
     "factory_model_attempt_events",
     "factory_model_trailer",
     "factory_review_infra",
+    "factory_roster_cache",
+    "factory_roster_exclusions",
     "factory_roster_daily",
     "factory_model_reservation",
     "factory_model_failover",
