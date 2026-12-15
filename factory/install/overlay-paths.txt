@@ -17,6 +17,7 @@
 .github/scripts/factory-fork-execute.sh
 .github/scripts/factory-fork-worker.sh
 .github/scripts/factory-gh-meter.sh
+.github/scripts/factory-gh-read-cache.sh
 .github/scripts/factory-gh-rest-shim.sh
 .github/scripts/factory-kilo-stage.sh
 .github/scripts/factory-outside-verdict.cjs
