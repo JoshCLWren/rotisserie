@@ -172,6 +172,9 @@ def test_compute_stats_decomposes_the_sample() -> None:
     assert stats.wall.p90_seconds == pytest.approx(1170)
     assert stats.queue.median_seconds == 90
     assert stats.critical_path.median_seconds == 540
+    # No sampled job carried needs edges, so the basis must say so in-payload.
+    assert stats.critical_path_basis == "longest_single_job"
+    assert stats.to_dict()["critical_path_basis"] == "longest_single_job"
     assert stats.residual.median_seconds == 420
     assert stats.runner_minutes.median_seconds == 810
     runner = stats.to_dict()["runner_minutes"]
@@ -181,6 +184,22 @@ def test_compute_stats_decomposes_the_sample() -> None:
     assert stats.run_ids == (202, 201)
     # Bounded calls: one list page + one jobs call per sampled run.
     assert len(fake.calls) == 3
+
+
+def test_basis_is_needs_graph_when_jobs_carry_needs() -> None:
+    """Needs edges in the payload flip the reported basis to needs_graph."""
+    fake = FakeGitHub(
+        [raw_run(201, created_min=60, wall_min=20)],
+        {
+            201: [
+                raw_job(1, "build", start_min=58, dur_s=300),
+                raw_job(2, "test", start_min=57, dur_s=600, needs=[1]),
+            ]
+        },
+    )
+    stats = ci_stats.compute_stats(cast(GitHub, fake), workflow="ci.yml", limit=50)
+    assert stats.critical_path_basis == "needs_graph"
+    assert stats.critical_path.median_seconds == 900
 
 
 def test_sample_filters_attempts_conclusions_and_since() -> None:
@@ -283,7 +302,7 @@ def test_ci_stats_text_and_json(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "CI timing stats for ci.yml in acme/widgets: 2 successful runs" in out
     assert "Wall (created to updated)" in out
     assert "median 17m 30s" in out  # 1050s wall median
-    assert "Critical path" in out
+    assert "Critical path (longest job)" in out
     assert "longest single job" in out
 
     code, out = invoke_ci_stats(
@@ -293,6 +312,7 @@ def test_ci_stats_text_and_json(monkeypatch: pytest.MonkeyPatch) -> None:
     data = json.loads(out)
     assert data["command"] == "ci-stats"
     assert data["sampled"] == 2
+    assert data["critical_path_basis"] == "longest_single_job"
     assert data["wall"]["median_seconds"] == 1050
     assert data["runner_minutes"]["median_minutes"] == 13.5
     assert data["run_ids"] == [202, 201]
@@ -353,3 +373,4 @@ def test_both_control_rooms_have_a_ci_stats_control() -> None:
     script = (ROOT / "src" / "rotisserie" / "web_ui.js").read_text(encoding="utf-8")
     assert 'id="ci-stats-read"' in page
     assert 'get("ci-stats",{limit:"50"})' in script
+    assert "critical_path_basis" in script
