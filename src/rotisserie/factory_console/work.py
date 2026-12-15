@@ -6,6 +6,7 @@ import base64
 import binascii
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -146,32 +147,37 @@ def open_items(github: GitHub, *, limit: int = 300) -> list[Item]:
     return found[:limit]
 
 
-def active_worker_runs(github: GitHub) -> dict[str, WorkerRun]:
-    """Running or queued worker runs, keyed by worker identity."""
+def _runs_for_status(github: GitHub, status: str) -> dict[str, WorkerRun]:
+    """Worker runs with one status, keyed by worker identity."""
     runs: dict[str, WorkerRun] = {}
-    for status in ("in_progress", "queued"):
-        rows = items(
-            github.repo_api(
-                f"actions/workflows/{WORKER_WORKFLOW}/runs?status={status}&per_page=100"
-            ),
-            "workflow_runs",
-        )
-        for row in rows:
-            match = WORKER_TITLE.match(string(row, "display_title"))
-            run_id = integer(row, "id")
-            if match is None or run_id is None:
-                continue
-            runs.setdefault(
+    rows = items(
+        github.repo_api(f"actions/workflows/{WORKER_WORKFLOW}/runs?status={status}&per_page=100"),
+        "workflow_runs",
+    )
+    for row in rows:
+        match = WORKER_TITLE.match(string(row, "display_title"))
+        run_id = integer(row, "id")
+        if match is None or run_id is None:
+            continue
+        runs.setdefault(
+            match.group(1),
+            WorkerRun(
+                run_id,
                 match.group(1),
-                WorkerRun(
-                    run_id,
-                    match.group(1),
-                    string(row, "status"),
-                    timestamp(row, "run_started_at") or timestamp(row, "created_at"),
-                    string(row, "html_url"),
-                    model=(match.group("model") or "").strip(),
-                ),
-            )
+                string(row, "status"),
+                timestamp(row, "run_started_at") or timestamp(row, "created_at"),
+                string(row, "html_url"),
+                model=(match.group("model") or "").strip(),
+            ),
+        )
+    return runs
+
+
+def active_worker_runs(github: GitHub) -> dict[str, WorkerRun]:
+    """Running or queued worker runs, keyed by worker identity (running wins)."""
+    runs = _runs_for_status(github, "in_progress")
+    for worker, run in _runs_for_status(github, "queued").items():
+        runs.setdefault(worker, run)
     return runs
 
 
@@ -207,10 +213,25 @@ def published_worker_models(github: GitHub) -> dict[str, tuple[str, str]]:
 
 
 def current_work(github: GitHub, *, with_session: bool = True) -> list[Item]:
-    """Every open item a worker holds, with its live worker run when there is one."""
-    held = [item for item in open_items(github) if item.owner]
-    runs = active_worker_runs(github)
-    reported = published_worker_models(github)
+    """Every open item a worker holds, with its live worker run when there is one.
+
+    The four list-level reads (open items, both run listings, the published
+    snapshot) are independent, so they run concurrently on cloned clients
+    (shared memo, so identical reads still coalesce). Results, precedence
+    (in-progress before queued), ordering, and error semantics match the
+    sequential form: listing failures propagate, the snapshot degrades to
+    ``{}``, and per-item session failures stay swallowed below.
+    """
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        open_future = pool.submit(open_items, github.clone())
+        running_future = pool.submit(_runs_for_status, github.clone(), "in_progress")
+        queued_future = pool.submit(_runs_for_status, github.clone(), "queued")
+        reported_future = pool.submit(published_worker_models, github.clone())
+        held = [item for item in open_future.result() if item.owner]
+        runs = running_future.result()
+        for worker, run in queued_future.result().items():
+            runs.setdefault(worker, run)
+        reported = reported_future.result()
     tracker = Tracker(github)
     for item in held:
         item.run = runs.get(item.owner)
