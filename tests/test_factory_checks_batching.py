@@ -122,15 +122,25 @@ def rest_run(database_id: int, name: str, status: str, conclusion: str | None) -
 # a newer failed "tests" attempt (300) over an older one (250), "lint"
 # still running at its newest attempt (200) over a finished one (150).
 GRAPHQL_SUITES: list[JSON] = [
-    {"checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [
-        graphql_run(100, "build", "COMPLETED", "SUCCESS"),
-        graphql_run(300, "tests", "COMPLETED", "FAILURE"),
-    ]}},
-    {"checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [
-        graphql_run(250, "tests", "COMPLETED", "FAILURE"),
-        graphql_run(200, "lint", "IN_PROGRESS", None),
-        graphql_run(150, "lint", "COMPLETED", "SUCCESS"),
-    ]}},
+    {
+        "checkRuns": {
+            "pageInfo": {"hasNextPage": False},
+            "nodes": [
+                graphql_run(100, "build", "COMPLETED", "SUCCESS"),
+                graphql_run(300, "tests", "COMPLETED", "FAILURE"),
+            ],
+        }
+    },
+    {
+        "checkRuns": {
+            "pageInfo": {"hasNextPage": False},
+            "nodes": [
+                graphql_run(250, "tests", "COMPLETED", "FAILURE"),
+                graphql_run(200, "lint", "IN_PROGRESS", None),
+                graphql_run(150, "lint", "COMPLETED", "SUCCESS"),
+            ],
+        }
+    },
 ]
 REST_RUNS: list[JSON] = [
     rest_run(300, "tests", "completed", "failure"),
@@ -207,9 +217,7 @@ def test_pr_checks_batched_reads_head_failing_and_pending_in_one_call(fake: Fake
     assert "checkSuites(first: 100)" in query and "checkRuns(first: 100)" in query
     paths = fake.rest_paths()
     assert not any("/pulls/" in path or "/check-runs" in path for path in paths)
-    assert [path for path in paths if "/logs" in path] == [
-        f"repos/{REPO}/actions/jobs/300/logs"
-    ]
+    assert [path for path in paths if "/logs" in path] == [f"repos/{REPO}/actions/jobs/300/logs"]
 
 
 def test_pr_checks_incomplete_window_falls_back_to_the_rest_reads(fake: Fake) -> None:
