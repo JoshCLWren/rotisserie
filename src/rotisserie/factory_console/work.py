@@ -148,32 +148,37 @@ def open_items(github: GitHub, *, limit: int = 300) -> list[Item]:
     return found[:limit]
 
 
-def active_worker_runs(github: GitHub) -> dict[str, WorkerRun]:
-    """Running or queued worker runs, keyed by worker identity."""
+def _runs_for_status(github: GitHub, status: str) -> dict[str, WorkerRun]:
+    """Worker runs with one status, keyed by worker identity."""
     runs: dict[str, WorkerRun] = {}
-    for status in ("in_progress", "queued"):
-        rows = items(
-            github.repo_api(
-                f"actions/workflows/{WORKER_WORKFLOW}/runs?status={status}&per_page=100"
-            ),
-            "workflow_runs",
-        )
-        for row in rows:
-            match = WORKER_TITLE.match(string(row, "display_title"))
-            run_id = integer(row, "id")
-            if match is None or run_id is None:
-                continue
-            runs.setdefault(
+    rows = items(
+        github.repo_api(f"actions/workflows/{WORKER_WORKFLOW}/runs?status={status}&per_page=100"),
+        "workflow_runs",
+    )
+    for row in rows:
+        match = WORKER_TITLE.match(string(row, "display_title"))
+        run_id = integer(row, "id")
+        if match is None or run_id is None:
+            continue
+        runs.setdefault(
+            match.group(1),
+            WorkerRun(
+                run_id,
                 match.group(1),
-                WorkerRun(
-                    run_id,
-                    match.group(1),
-                    string(row, "status"),
-                    timestamp(row, "run_started_at") or timestamp(row, "created_at"),
-                    string(row, "html_url"),
-                    model=(match.group("model") or "").strip(),
-                ),
-            )
+                string(row, "status"),
+                timestamp(row, "run_started_at") or timestamp(row, "created_at"),
+                string(row, "html_url"),
+                model=(match.group("model") or "").strip(),
+            ),
+        )
+    return runs
+
+
+def active_worker_runs(github: GitHub) -> dict[str, WorkerRun]:
+    """Running or queued worker runs, keyed by worker identity (running wins)."""
+    runs = _runs_for_status(github, "in_progress")
+    for worker, run in _runs_for_status(github, "queued").items():
+        runs.setdefault(worker, run)
     return runs
 
 
@@ -241,10 +246,30 @@ def _session_starts(github: GitHub, run_ids: Sequence[int]) -> dict[int, datetim
 
 
 def current_work(github: GitHub, *, with_session: bool = True) -> list[Item]:
-    """Every open item a worker holds, with its live worker run when there is one."""
-    held = [item for item in open_items(github) if item.owner]
-    runs = active_worker_runs(github)
-    reported = published_worker_models(github)
+    """Every open item a worker holds, with its live worker run when there is one.
+
+    The four list-level reads (open items, both run listings, the published
+    snapshot) are independent, so they run concurrently on cloned clients
+    (shared memo, so identical reads still coalesce). Results, precedence
+    (in-progress before queued), ordering, and error semantics match the
+    sequential form: listing failures propagate, the snapshot degrades to
+    ``{}``, and per-item session failures stay swallowed below (in the
+    parallel session-start fetch that follows).
+    """
+    clones = [github.clone() for _ in range(4)]
+    for clone in clones:
+        clone.deadline = github.deadline
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        open_future = pool.submit(open_items, clones[0])
+        running_future = pool.submit(_runs_for_status, clones[1], "in_progress")
+        queued_future = pool.submit(_runs_for_status, clones[2], "queued")
+        reported_future = pool.submit(published_worker_models, clones[3])
+        held = [item for item in open_future.result() if item.owner]
+        runs = running_future.result()
+        for worker, run in queued_future.result().items():
+            runs.setdefault(worker, run)
+        reported = reported_future.result()
+    github.calls += sum(clone.calls for clone in clones)
     for item in held:
         item.run = runs.get(item.owner)
         item.runtime_source, item.runtime_model = reported.get(item.owner, ("", ""))
