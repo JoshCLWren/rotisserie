@@ -17,7 +17,15 @@ A link is ``(src, dst, kind)`` on issue or PR numbers of one repository:
 Links come from two places. ``Blocked by #N`` and ``Depends on #N`` lines in
 open issue bodies are reconciled into the store once per dispatcher pass
 (origin ``body``). The factory writes its own links with ``add`` (origin
-``factory``); a body reconcile never deletes those. A factory write that would
+``factory``); a body reconcile never deletes a factory link merely because a
+body does not repeat it. ``reconcile`` releases a factory ``blocks`` link only
+when the waiting issue's hydrated body no longer declares the edge *and* the
+factory obligation is itself superseded or satisfied: the edge is a sibling
+link (both items share a stored parent, so the factory link mirrors the split
+plan written into the child body) or the prerequisite is closed in the same
+snapshot. Each release is audited with a ``dependency_released`` store event.
+A dependent named in ``leased_numbers`` or carrying an owner label in the
+snapshot is left untouched for that pass. A factory write that would
 close a direct cycle is refused. A cycle declared in issue bodies, or one
 that only appears through a child inheriting its parent's blockers, cannot be
 refused at write time, so ``Graph.cycles`` reports it and its members stay
@@ -38,7 +46,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from factory_work_policy_base import eligibility
+from factory_work_policy_base import eligibility, labels_of, owner_of
 
 KINDS = ("blocks", "parent-child", "related", "duplicates", "supersedes")
 GATING = frozenset({"blocks", "parent-child"})
@@ -316,7 +324,33 @@ def blockers(repo: str, item: int | str, *, open_numbers: Collection[int]) -> li
     return list(Graph(read_links(repo), open_numbers).blockers(item_number(item)))
 
 
-def reconcile(repo: str, issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+def _release_event(repo: str, found: Link, reason: str) -> tuple[str, dict[str, Any]]:
+    """The audit event for one released factory link; ``event_id`` makes it idempotent."""
+    import factory_turso_core as core
+
+    return core.event_insert(
+        repo,
+        "github-actions",
+        "dependency_released",
+        {
+            "event_id": f"dep-release:{repo}:{found.src}:{found.dst}:{found.kind}",
+            "src": found.src,
+            "dst": found.dst,
+            "kind": found.kind,
+            "origin": found.origin,
+            "reason": reason,
+        },
+        subject_type="issue",
+        subject_number=found.dst,
+    )
+
+
+def reconcile(
+    repo: str,
+    issues: Iterable[Mapping[str, Any]],
+    *,
+    leased_numbers: Collection[int] = (),
+) -> dict[str, Any]:
     """Make the stored body links match the open issue bodies; writes only a change.
 
     One read of the stored links and at most one batch. A link whose waiting
@@ -324,11 +358,35 @@ def reconcile(repo: str, issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     without a hydrated body (the body-free inventory) is UNKNOWN, never
     "declares nothing": its stored links are kept, so a pass that only read the
     bodies it decides on cannot erase a dependency the store already proved.
+
+    A factory ``blocks`` link is released (and audited) only when its waiting
+    issue is present with a hydrated body that no longer declares the edge,
+    the waiting issue is not leased this pass, and either both items share a
+    stored parent (a split sibling link superseded by the body edit) or the
+    prerequisite is closed in this snapshot. A factory link still declared in
+    a body, or an independent factory link whose prerequisite is still open,
+    stays: body removal alone never releases it.
     """
     rows = list(issues)
     stored = read_links(repo)
     wanted = issue_body_links(rows)
+    wanted_keys = {(found.src, found.dst, found.kind) for found in wanted}
     unknown = {int(row["number"]) for row in rows if "body" not in row}
+    present = {int(row["number"]) for row in rows}
+    closed = {
+        int(row["number"])
+        for row in rows
+        if str(row.get("state") or "OPEN").upper() != "OPEN"
+    }
+    leased = {int(number) for number in leased_numbers}
+    for row in rows:
+        owner = owner_of(labels_of(dict(row)))
+        if owner not in (None, "factory:unowned"):
+            leased.add(int(row["number"]))
+    parents: dict[int, set[int]] = {}
+    for found in stored:
+        if found.kind == "parent-child":
+            parents.setdefault(found.dst, set()).add(found.src)
     keys = {(found.src, found.dst, found.kind) for found in stored}
     stale = [
         found
@@ -336,6 +394,18 @@ def reconcile(repo: str, issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         if found.origin == "body" and found not in wanted and found.dst not in unknown
     ]
     fresh = [found for found in sorted(wanted) if (found.src, found.dst, found.kind) not in keys]
+    released: list[tuple[Link, str]] = []
+    for found in sorted(stored):
+        if found.origin != "factory" or found.kind != "blocks":
+            continue
+        if found.dst in unknown or found.dst not in present or found.dst in leased:
+            continue
+        if (found.src, found.dst, found.kind) in wanted_keys:
+            continue
+        if parents.get(found.src, set()) & parents.get(found.dst, set()):
+            released.append((found, "sibling-body-removed"))
+        elif found.src in closed:
+            released.append((found, "prerequisite-closed"))
     statements: list[tuple[str, dict[str, Any]]] = []
     for found in stale:
         statements.append(
@@ -354,10 +424,25 @@ def reconcile(repo: str, issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind},
             )
         )
+    executed: list[tuple[Link, str]] = []
+    for found, reason in released:
+        if len(statements) + 2 > MAX_RECONCILE_WRITES:
+            break
+        statements.append(
+            (
+                "DELETE FROM factory_dep WHERE repo = :repo AND src = :src AND dst = :dst"
+                " AND kind = :kind AND origin = 'factory'",
+                {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind},
+            )
+        )
+        statements.append(_release_event(repo, found, reason))
+        executed.append((found, reason))
     statements = statements[:MAX_RECONCILE_WRITES]
     if statements:
         _store().batch(statements)
-    current = [found for found in stored if found not in stale] + fresh
+    released_links = [found for found, _reason in executed]
+    current = [found for found in stored if found not in stale and found not in released_links]
+    current += [found for found in fresh if found not in released_links]
     cycles = graph(rows, current).cycles()
     for cycle in cycles:
         print(
@@ -367,6 +452,10 @@ def reconcile(repo: str, issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     return {
         "added": len(fresh),
         "removed": len(stale),
+        "released": len(executed),
+        "released_links": [
+            {**found.to_dict(), "reason": reason} for found, reason in executed
+        ],
         "links": len(current),
         "cycles": [list(cycle) for cycle in cycles],
     }
