@@ -462,6 +462,11 @@ raw rows. Other jobs and standalone calls read the store directly. Claims,
 budgets, WIP, eligibility, lease acquisition and park release are never
 served by these caches. Backlog stamping queries loop and park evidence only.
 
+The roster job likewise shares raw `factory_worker_metrics` rows for at most
+60 seconds across its Jev stats steps and the dispatch step's rank. Worker
+scores and the stats top-100 are recomputed from the shared rows per call;
+lease acquisition never reads worker metrics.
+
 The same roster step also shares the model-exclusion snapshot rows (blocking
 `factory_model_health` rows and active model backoffs) for at most 60
 seconds. Each worker recomputes the cooldown/backoff deadlines from the raw
@@ -469,7 +474,7 @@ rows; the exact-model override pair read and lease acquisition always read
 live. Provider/pool capacity-cooldown reads are not served by this cache.
 
 Use the dispatch job’s per-statement metrics to check review-abort joins,
-stage-retry reads, loop-evidence reads and model-exclusion reads per
+stage-retry reads, loop-evidence reads and model-exclusion and worker-metrics reads per
 roster, then compare 24-hour reads and writes alongside assignments and
 completed work. A lower statement count in a local fixture is not a
 billed-row measurement.
