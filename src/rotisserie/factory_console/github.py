@@ -8,6 +8,7 @@ what went wrong instead of printing raw ``gh`` output.
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -17,7 +18,6 @@ import subprocess
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import cast
 
 from rotisserie.factory_console import rest_listing
@@ -26,6 +26,7 @@ from rotisserie.factory_console.conditional import (
     NotModified,
     cache_control,
     conditional_candidate,
+    hosts_secret,
     parse_included,
 )
 from rotisserie.factory_console.read_cache import ReadCache, classify
@@ -201,30 +202,11 @@ class GitHub:
             env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or env.get("GH_ENTERPRISE_TOKEN") or ""
         ).strip()
         if not secret:
-            secret = self._gh_hosts_secret(env)
+            secret = hosts_secret(env)
         self._fingerprint = (
             hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16] if secret else None
         )
         return self._fingerprint
-
-    @staticmethod
-    def _gh_hosts_secret(env: Mapping[str, str]) -> str:
-        home = Path(env.get("HOME") or Path.home())
-        xdg = env.get("XDG_CONFIG_HOME")
-        candidates = [
-            env.get("GH_CONFIG_DIR"),
-            str(Path(xdg) / "gh") if xdg else "",
-            str(home / ".config" / "gh"),
-            str(home / "Library" / "Application Support" / "gh"),
-        ]
-        for folder in candidates:
-            if not folder:
-                continue
-            try:
-                return (Path(folder) / "hosts.yml").read_text(encoding="utf-8").strip()
-            except OSError:
-                continue
-        return ""
 
     def _fetch_conditional(self, args: Sequence[str], etag: str | None) -> Fetched:
         """Fetch one REST GET with headers, replaying ``etag`` when held."""
@@ -267,6 +249,17 @@ class GitHub:
             yield
         finally:
             self.deadline = previous
+
+    def clone(self) -> GitHub:
+        """A copy with its own deadline and call count, sharing the read cache.
+
+        Concurrent callers (baste doctor's parallel checks) each get one, so
+        a bounded block on one cannot move another's deadline.
+        """
+        other = copy.copy(self)
+        other.deadline = None
+        other.calls = 0
+        return other
 
     def _remaining(self) -> float | None:
         """Seconds left in the enclosing bounded block, or None when unbounded."""

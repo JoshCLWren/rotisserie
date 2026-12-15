@@ -2,14 +2,17 @@
 
 ``gh api --include`` prints the status line and headers before the body;
 this module splits that output and reads the two headers a revalidation
-needs: ``ETag`` and ``Cache-Control``.
+needs: ``ETag`` and ``Cache-Control``. It also reads the credential
+material whose hash separates entries by login, so an ETag is only ever
+replayed to the credential that stored it.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 
 class NotModified(Exception):
@@ -102,3 +105,23 @@ def cache_control(value: str) -> tuple[bool, int | None]:
             except ValueError:
                 pass
     return no_store, max_age
+
+
+def hosts_secret(env: Mapping[str, str]) -> str:
+    """The credential text in the ``gh`` hosts file for ``env``, or ``""``."""
+    home = Path(env.get("HOME") or Path.home())
+    xdg = env.get("XDG_CONFIG_HOME")
+    candidates = [
+        env.get("GH_CONFIG_DIR"),
+        str(Path(xdg) / "gh") if xdg else "",
+        str(home / ".config" / "gh"),
+        str(home / "Library" / "Application Support" / "gh"),
+    ]
+    for folder in candidates:
+        if not folder:
+            continue
+        try:
+            return (Path(folder) / "hosts.yml").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+    return ""
