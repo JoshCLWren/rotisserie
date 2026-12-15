@@ -36,8 +36,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -233,6 +235,7 @@ class Guard:
         self.floor = floor if floor is not None else _floor()
         self.spent = 0
         self.enabled = enabled
+        self._lock = threading.Lock()
         self._quota = quota or (lambda: _rate_limit())
 
     def remaining(self) -> int | None:
@@ -255,7 +258,10 @@ class Guard:
     def record(self, args: list[str]) -> None:
         """Count one executed gh call against the pass's remaining budget."""
         del args
-        self.spent += 1
+        # Overlapping snapshot reads record from two threads; the spend
+        # total is a sum, so locking keeps it exact under any order.
+        with self._lock:
+            self.spent += 1
 
 
 def _floor() -> int:
@@ -291,19 +297,48 @@ def detect(
 
 
 def inventory(
-    issues: Callable[[], list[object]], prs: Callable[[], list[object]]
+    issues: Callable[[], list[object]], prs: Callable[[], list[object]], *, parallel: bool = True
 ) -> dict[str, object]:
     """A run-local inventory, or an explicit empty one when the budget is spent.
 
     The caller writes this to the run's snapshot file, so a refused pass must
     still answer with the shape it promises; the reason rides alongside instead
     of a generic crash that leaves the file unwritten.
+
+    The two inventories are independent reads (separate discovery files,
+    separate gh subprocesses), so by default they overlap: the issues read
+    no longer waits for -- nor delays -- the PR read. Observable behavior
+    is the sequential loop's exactly: on success the same dict in the same
+    key order; on failure the issues outcome wins (its budget payload, or
+    its error raised as-is), then the PRs outcome, with ``announce()`` run
+    once here in the calling thread. A caller whose two reads can reach
+    shared state (a targeted PR read inside the issues read) passes
+    ``parallel=False`` for the original sequential behavior.
     """
-    try:
-        return {"issues": issues(), "prs": prs()}
-    except GitHubBudgetRefused as error:
-        error.announce()
-        return {**error.payload(), "issues": [], "prs": []}
+    if not parallel:
+        try:
+            return {"issues": issues(), "prs": prs()}
+        except GitHubBudgetRefused as error:
+            error.announce()
+            return {**error.payload(), "issues": [], "prs": []}
+    outcomes: list[tuple[list[object] | None, BaseException | None]] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(issues), pool.submit(prs)]
+        for future in futures:
+            try:
+                outcomes.append((future.result(), None))
+            except BaseException as error:  # collected, decided below in input order
+                outcomes.append((None, error))
+    for _values, outcome_error in outcomes:
+        if outcome_error is None:
+            continue
+        if isinstance(outcome_error, GitHubBudgetRefused):
+            outcome_error.announce()
+            return {**outcome_error.payload(), "issues": [], "prs": []}
+        raise outcome_error
+    issues_values, prs_values = outcomes[0][0], outcomes[1][0]
+    assert issues_values is not None and prs_values is not None
+    return {"issues": issues_values, "prs": prs_values}
 
 
 def degraded_cli(
