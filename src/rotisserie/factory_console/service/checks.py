@@ -128,7 +128,10 @@ def failing_checks_at(
             for job in items(github.repo_api(f"actions/runs/{run_id}/jobs?per_page=100"), "jobs")
         ]
     else:
-        runs = items(github.repo_api(f"commits/{head}/check-runs?per_page=100"), "check_runs")
+        # The same paged read `pending_checks_at` makes, newest run per name:
+        # one fetch serves both, and a superseded attempt cannot fail a head
+        # its newest run passed.
+        runs = latest_runs(github, head)
     return _failing_from_runs(github, runs, read_logs=read_logs)
 
 
@@ -266,12 +269,12 @@ def pr_checks(
 ) -> tuple[list[FailingCheck], list[PendingCheck]]:
     """A pull request's failing and pending checks from one batched read.
 
-    The GraphQL read replaces the head lookup, the failing checks' first
-    check-runs page, and the pending checks' repeated paged read (job logs
-    are still read per failing check, as before). Any GraphQL failure or
-    incomplete window falls back to exactly those REST reads, in the same
-    order: failing from the first 100 runs (REST order), pending from the
-    newest run per name over every page.
+    The GraphQL read replaces the head lookup, the failing checks' check-runs
+    read, and the pending checks' repeated paged read (job logs are still
+    read per failing check, as before). Any GraphQL failure or incomplete
+    window falls back to exactly those REST reads. Both paths decide
+    failing and pending from the newest run per name, so a superseded
+    attempt cannot fail a head its newest run passed.
     """
     runs = _pr_check_runs_graphql(github, number)
     if runs is None:
@@ -281,6 +284,6 @@ def pr_checks(
             pending_checks_at(github, head),
         )
     return (
-        _failing_from_runs(github, runs[:100], read_logs=read_logs),
+        _failing_from_runs(github, _latest_by_name(runs), read_logs=read_logs),
         _pending_from_runs(runs),
     )

@@ -9,8 +9,10 @@ replayed to the credential that stored it.
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -125,3 +127,51 @@ def hosts_secret(env: Mapping[str, str]) -> str:
         except OSError:
             continue
     return ""
+
+
+COUNTERS_FILE = "conditional-counters.json"
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def read_counters(directory: Path) -> dict[str, int]:
+    """Persisted conditional requests/hits in ``directory``; absent/corrupt is zero.
+
+    Reporting must never fail a command: a missing file, unparseable JSON, a
+    non-object payload, or a non-integer/negative field all read as zero for
+    the affected counter.
+    """
+    try:
+        raw = json.loads((directory / COUNTERS_FILE).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {"requests": 0, "hits": 0}
+    if not isinstance(raw, dict):
+        return {"requests": 0, "hits": 0}
+    return {"requests": _count(raw.get("requests")), "hits": _count(raw.get("hits"))}
+
+
+def record_counters(
+    directory: Path,
+    *,
+    requests: int = 0,
+    hits: int = 0,
+    lock: Callable[[], AbstractContextManager[None]],
+    atomic: Callable[[Path, bytes], None],
+) -> None:
+    """Add to the persisted counters under the caller's lock + atomic replace.
+
+    The read-modify-write runs inside ``lock()`` (the read cache's existing
+    flock discipline), so concurrent processes and doctor's per-clone
+    threads serialize on it and cannot lose an increment. Counting failures
+    are swallowed: accounting must never fail a read.
+    """
+    try:
+        with lock():
+            counts = read_counters(directory)
+            counts["requests"] += requests
+            counts["hits"] += hits
+            atomic(directory / COUNTERS_FILE, json.dumps(counts).encode("utf-8"))
+    except OSError:
+        pass
