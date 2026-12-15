@@ -11,8 +11,10 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import factory_deps as deps
@@ -23,6 +25,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 discovery = importlib.import_module("factory_discovery")
+_REAL_HYDRATE = discovery.hydrate
 claim_labels = importlib.import_module("factory_claim_label_write")
 lease_store = importlib.import_module("factory_turso_leases")
 
@@ -303,3 +306,42 @@ def test_leased_dependent_is_neither_released_nor_selected(world: World) -> None
     assert deps.Link(11, 12, "blocks", "factory") in world.links
     assert "factory:blocked" in world.labels[12]
     assert 12 not in world.dispatch_walk()
+
+
+def test_closed_waiter_never_enters_the_issue_snapshot(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: hydrate() must write only OPEN rows to the run-local snapshot.
+
+    The reconcile branch hydrates blocked-labelled rows so deps reconcile can
+    see their body edits; hydrating the merged open+closed rows polluted the
+    snapshot, and the projection (which reads `list_issues()`) could then
+    apply `factory:blocked` to a CLOSED waiter. Real hydrate path here — the
+    fake hydrate used above never writes snapshots.
+    """
+    world.seed([1])
+    world.closed_numbers = [5]
+    world.labels[5] = []
+    world.links = [deps.Link(1, 5, "blocks", "factory")]
+    world.bodies[1] = ""
+
+    def fake_graphql(command: list[str]) -> SimpleNamespace:
+        query = next(a for a in command if a.startswith("query="))
+        numbers = [int(n) for n in re.findall(r"i(\d+):issue", query)]
+        data = {f"i{n}": {"body": world.bodies.get(n, "")} for n in numbers}
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"data": data}))
+
+    def hydrate(
+        repo: str, kind: str, rows: list[dict[str, Any]], numbers: list[int], run: Any = None
+    ) -> int:
+        return _REAL_HYDRATE(repo, kind, rows, numbers, run=fake_graphql)
+
+    monkeypatch.setattr(discovery, "hydrate", hydrate)
+    monkeypatch.setattr(world.controller, "hydrate", hydrate)
+
+    world.reconcile()
+    assert all(number != 5 for number, _labels in world.puts)
+    assert "factory:blocked" not in world.labels.get(5, [])
+    snapshot = discovery.read_snapshot(world.controller.REPO, "issue")
+    assert snapshot is not None
+    assert [row["number"] for row in snapshot] == [1]

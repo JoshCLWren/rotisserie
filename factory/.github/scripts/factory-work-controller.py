@@ -2611,7 +2611,7 @@ def main() -> int:
         repaired = reconcile_contradictory_labels()
         try:
             rows = [*list_issues(), *closed_issue_rows(REPO, gh_json)] if ledger_enabled() else []  # leases read inside reconcile, after snapshot; later claim races (#364 PR)
-            hydrate(REPO, 'issue', rows, [int(r['number']) for r in rows if 'factory:blocked' in labels_of(r)])  # blocked rows skip inventory hydration; deps reconcile must see their body edits (#364 PR)
+            hydrate(REPO, 'issue', [r for r in rows if str(r.get('state') or 'OPEN').upper() == 'OPEN'], [int(r['number']) for r in rows if 'factory:blocked' in labels_of(r)])  # blocked rows skip inventory hydration; hydrate OPEN rows only so closed rows never enter the snapshot (#364 PR)
             links, blocked = (factory_deps.reconcile(REPO, rows, leased_numbers=leased_issue_numbers(REPO)) if ledger_enabled() else {}), (claim_labels.reconcile_blocked_labels(REPO, list_issues(), factory_deps.graph(rows, factory_deps.read_links(REPO)), refresh=refresh_discovery_after_label_change) if ledger_enabled() else {'released': [], 'applied': []})
         except factory_gh_budget.GitHubBudgetRefused:
             raise  # a budget refusal is the pass's state, never a dependency error
