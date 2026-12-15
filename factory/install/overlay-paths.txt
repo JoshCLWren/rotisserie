@@ -209,6 +209,7 @@
 .github/scripts/factory_roster_daily.py
 .github/scripts/factory_roster_metrics.py
 .github/scripts/factory_turso_operations.py
+.github/scripts/factory_roster_daily_usage.py
 .github/scripts/factory_urgent_intake.py
 .github/scripts/factory_turso_runtime.py
 .github/scripts/factory_turso_slots.py

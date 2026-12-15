@@ -195,17 +195,16 @@ def filter_workers(repo: str, workers: list[str]) -> tuple[list[str], list[str]]
     return kept, rejected
 
 
-def daily_usage(repo: str, sources: list[str]) -> dict[str, int] | None:
+def daily_usage(
+    repo: str, sources: list[str], *, now: float | None = None
+) -> dict[str, int] | None:
     if not core.enabled():
         return None
-    from factory_roster_daily import daily_counts
+    from factory_roster_daily_usage import assignment_rows, daily_counts
 
-    available = daily_counts(core.store(), repo)
-    counts = dict.fromkeys(sources, 0)
-    for source, used in available.items():
-        if source in counts:
-            counts[source] = used
-    return counts
+    moment = datetime.now(UTC).timestamp() if now is None else now
+    rows = assignment_rows(core.store(), repo, moment)
+    return daily_counts(rows, sources, moment)
 
 
 def _abort_rows_valid(payload: Any) -> bool:

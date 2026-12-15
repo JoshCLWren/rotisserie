@@ -14,6 +14,7 @@ from pathlib import Path
 import factory_roster_daily as roster_daily
 import factory_turso_operations as operations
 import pytest
+
 from tests import turso_support as support
 
 REPO = "acme/widgets"
@@ -124,16 +125,21 @@ def test_daily_usage_fetched_once_per_roster_pass(env, monkeypatch, tmp_path) ->
         )
     ]
     db.batch(statements)
-    observed = []
-    original_reads = type(db).reads
+    # Merged wiring: operations.daily_usage now rides #601's shared
+    # assignment-rows fetch (per-caller UTC-day cutoff), not this module's
+    # precomputed-counts cache. The fetch-once guarantee is asserted on the
+    # assignment-rows read exactly as before.
+    observed: list[str] = []
+    original_read = type(db).read
 
-    def record_reads(store, statements_, *args, **kwargs):
-        observed.extend(sql for sql, _params in statements_)
-        return original_reads(store, statements_, *args, **kwargs)
+    def record_read(store, sql, *args, **kwargs):
+        if "worker_assigned" in sql:
+            observed.append(sql)
+        return original_read(store, sql, *args, **kwargs)
 
-    monkeypatch.setattr(type(db), "reads", record_reads)
-    monkeypatch.setenv("FACTORY_ROSTER_DAILY_CACHE", str(tmp_path / "daily.json"))
+    monkeypatch.setattr(type(db), "read", record_read)
+    monkeypatch.setenv("FACTORY_ROSTER_DAILY_USAGE_CACHE", str(tmp_path / "daily-usage.json"))
     expected = {"nvidia": 2, "opencode-free": 1, "mistral": 0}
     for _ in range(12):
         assert operations.daily_usage(repo, ["nvidia", "opencode-free", "mistral"]) == expected
-    assert sum("GROUP BY source" in q for q in observed) == 1
+    assert len(observed) == 1
