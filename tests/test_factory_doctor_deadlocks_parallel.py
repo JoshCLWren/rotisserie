@@ -70,6 +70,7 @@ class Hub:
         *,
         delays: dict[tuple[str, int], float] | None = None,
         fail_threads: set[int] | None = None,
+        fail_value: set[int] | None = None,
     ) -> None:
         self.routes: list[str] = []
         self.lock = threading.Lock()
@@ -77,6 +78,7 @@ class Hub:
         self.peak = 0
         self.delays = delays or {}
         self.fail_threads = fail_threads or set()
+        self.fail_value = fail_value or set()
 
     def _enter(self, route: str) -> None:
         with self.lock:
@@ -102,6 +104,8 @@ class Hub:
             self._enter(route)
             try:
                 self._sleep("threads", number)
+                if number in self.fail_value:
+                    raise ValueError(f"bad json for #{number}")
                 if number in self.fail_threads:
                     raise GitHubError(f"threads boom for #{number}")
                 listing = {"pageInfo": {"hasNextPage": False}, "nodes": [_answered(number)]}
@@ -192,6 +196,29 @@ def test_earliest_watch_error_surfaces_after_the_pool_drains(hub: Hub, wire: Non
         stalls.scan(github, pulls)
     # PR #303 was still fetched despite #302 failing (drain, then raise).
     assert "graphql:303" in hub.routes
+    assert github.calls == len(hub.routes)
+
+
+def test_earliest_github_error_beats_a_later_value_error(hub: Hub, wire: None) -> None:
+    pulls = [_pull(number, "factory:review") for number in (301, 302, 303)]
+    hub.fail_threads = {302}
+    hub.fail_value = {303}
+    hub.delays = {("threads", 303): 0.0, ("threads", 302): 0.2}
+    github = GitHub(REPO)
+    with pytest.raises(GitHubError, match="threads boom for #302"):
+        stalls.scan(github, pulls)
+    # Counters summed back even though an exception is re-raised.
+    assert github.calls == len(hub.routes)
+
+
+def test_earliest_value_error_beats_a_later_github_error(hub: Hub, wire: None) -> None:
+    pulls = [_pull(number, "factory:review") for number in (301, 302, 303)]
+    hub.fail_value = {302}
+    hub.fail_threads = {303}
+    hub.delays = {("threads", 303): 0.0, ("threads", 302): 0.2}
+    github = GitHub(REPO)
+    with pytest.raises(ValueError, match="bad json for #302"):
+        stalls.scan(github, pulls)
     assert github.calls == len(hub.routes)
 
 
