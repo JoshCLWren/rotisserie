@@ -225,7 +225,12 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
             [
                 ("Wall (created to updated)", _metric_text(stats.wall)),
                 ("Queue to first job", _metric_text(stats.queue)),
-                ("Critical path", _metric_text(stats.critical_path)),
+                (
+                    "Critical path (longest job)"
+                    if stats.critical_path_basis == "longest_single_job"
+                    else "Critical path (needs graph)",
+                    _metric_text(stats.critical_path),
+                ),
                 ("Residual ready-gaps", _metric_text(stats.residual)),
                 ("Runner-minutes (sum of jobs)", runner_text),
             ]

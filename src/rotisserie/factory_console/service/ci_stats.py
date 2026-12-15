@@ -15,6 +15,9 @@ roots and the critical path degenerates to the longest single job. That
 approximation is stated here, in the command output, and in tests; parsing
 workflow YAML to invent edges is deliberately out of scope. If the API
 starts returning ``needs`` (ids or names), the DP uses them unchanged.
+Every payload carries ``critical_path_basis`` (``longest_single_job`` when
+no sampled job had needs edges, else ``needs_graph``) so the approximation
+cannot be misread from JSON or the web UI either.
 
 Request bounds: the runs list is paginated at 100 rows for at most
 ``MAX_RUN_PAGES`` pages, and each sampled run costs one jobs call per page
@@ -93,6 +96,7 @@ class CiStats:
     residual: MetricSummary
     runner_minutes: MetricSummary
     concurrent_median: float | None
+    critical_path_basis: str  # "longest_single_job" | "needs_graph"
 
     def to_dict(self) -> dict[str, object]:
         """Plain-data view for the command's JSON output."""
@@ -108,6 +112,7 @@ class CiStats:
             "wall": self.wall.to_dict(),
             "queue": self.queue.to_dict(),
             "critical_path": self.critical_path.to_dict(),
+            "critical_path_basis": self.critical_path_basis,
             "residual": self.residual.to_dict(),
             "runner_minutes": {
                 "median_minutes": (
@@ -330,6 +335,7 @@ def compute_stats(
     residuals: list[float] = []
     runner_seconds: list[float] = []
     excluded = 0
+    saw_needs = False
     for run in runs:
         wall = run.duration_seconds
         if wall is None:
@@ -347,6 +353,7 @@ def compute_stats(
             excluded += 1
             continue
         queue = max(0.0, (min(starts) - created).total_seconds())
+        saw_needs = saw_needs or any(job.needs for job in timed)
         critical = critical_path_seconds(timed)
         queues.append(queue)
         criticals.append(critical)
@@ -368,4 +375,5 @@ def compute_stats(
         residual=summarize(residuals),
         runner_minutes=summarize(runner_seconds),
         concurrent_median=_concurrent_median(runs),
+        critical_path_basis="needs_graph" if saw_needs else "longest_single_job",
     )
