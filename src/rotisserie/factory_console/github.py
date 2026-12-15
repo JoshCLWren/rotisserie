@@ -31,13 +31,13 @@ from rotisserie.factory_console.conditional import (
     parse_included,
 )
 from rotisserie.factory_console.github_errors import (
+    VALUE_FLAGS,
     GitHubAuthError,
     GitHubError,
     GitHubGraphQLUnavailableError,
     GitHubNotFoundError,
     GitHubRateLimitError,
     GitHubTimeoutError,
-    VALUE_FLAGS,
     _classify,
     describe_request,
 )
