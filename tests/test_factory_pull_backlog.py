@@ -13,7 +13,7 @@ import pytest
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands import prs as prs_command
-from rotisserie.factory_console.github import JSON, GitHub, Obj
+from rotisserie.factory_console.github import JSON, GitHub, GitHubError, Obj
 from rotisserie.factory_console.service import providers, pull_backlog
 from rotisserie.factory_console.ui import Console
 
@@ -95,7 +95,7 @@ def node(
     }
 
 
-def graphql(*rows: Obj) -> JSON:
+def graphql(*rows: Obj, created: int = 0, merged: int = 0, closed: int = 0) -> JSON:
     return {
         "data": {
             "repository": {
@@ -104,9 +104,28 @@ def graphql(*rows: Obj) -> JSON:
                     "pageInfo": {"hasNextPage": False},
                     "nodes": list(rows),
                 }
-            }
+            },
+            "created": {"issueCount": created},
+            "merged": {"issueCount": merged},
+            "closed": {"issueCount": closed},
         }
     }
+
+
+def query_of(argv: list[str]) -> str:
+    return next(arg[len("query=") :] for arg in argv if arg.startswith("query="))
+
+
+def stub_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        providers,
+        "repository_variables",
+        lambda github: {
+            "FACTORY_PR_WIP_LIMIT": "10000",
+            "FACTORY_REVIEW_BACKLOG_LIMIT": "10000",
+            "FACTORY_ENTRY_CAP": "100000",
+        },
+    )
 
 
 def test_blocker_precedence_stops_at_the_first_thing_that_blocks_a_merge() -> None:
@@ -191,36 +210,38 @@ def test_read_groups_pulls_by_blocker_and_counts_the_window(
 ) -> None:
     runtime.bind_repository(REPO)
     marker = "widgets-factory-acceptance-rejected-v1"
-    fake.routes["graphql"] = graphql(
+    rows = [
         node(6377, ["factory:review", "factory:parked"], mergeable="CONFLICTING", age_hours=48),
-        node(
-            6466,
-            ["factory:review", "factory:gate-rejected"],
-            age_hours=8,
-        ),
+        node(6466, ["factory:review", "factory:gate-rejected"], age_hours=8),
         node(6557, ["factory:changes-requested"], age_hours=4),
         node(6560, ["factory:review"], checks="FAILURE", age_hours=2),
         node(6553, ["factory:review", "factory:1234"], age_hours=1),
         node(6551, [], age_hours=0.5),
-    )
-    fake.routes[r"search/issues\?q=.*created"] = {"total_count": 12}
-    fake.routes[r"search/issues\?q=.*is%3Aunmerged"] = {"total_count": 3}
-    fake.routes[r"search/issues\?q=.*is%3Amerged"] = {"total_count": 5}
-    fake.routes[r"issues/6466/comments"] = [
-        {
-            "body": f"<!-- {marker}:pr-6466:head-{HEAD} -->\n"
-            "Approval rejected: the criterion cites a file this PR does not change"
-        }
     ]
-    monkeypatch.setattr(
-        providers,
-        "repository_variables",
-        lambda github: {
-            "FACTORY_PR_WIP_LIMIT": "10000",
-            "FACTORY_REVIEW_BACKLOG_LIMIT": "10000",
-            "FACTORY_ENTRY_CAP": "100000",
-        },
-    )
+
+    def batched(argv: list[str]) -> JSON:
+        if "issueCount" in query_of(argv):
+            return graphql(*rows, created=12, merged=5, closed=3)
+        return {
+            "data": {
+                "repository": {
+                    "pr6466": {
+                        "comments": {
+                            "nodes": [
+                                {
+                                    "body": f"<!-- {marker}:pr-6466:head-{HEAD} -->\n"
+                                    "Approval rejected: the criterion cites a file "
+                                    "this PR does not change"
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+
+    fake.routes["graphql"] = batched
+    stub_variables(monkeypatch)
 
     backlog = pull_backlog.read(GitHub(REPO), now=NOW, since=NOW - timedelta(hours=24))
 
@@ -242,6 +263,90 @@ def test_read_groups_pulls_by_blocker_and_counts_the_window(
     assert data["leased"] == 1 and data["completion_backlog"] == 5
     assert data["open"] == 6 and data["net_open"] == 4
     assert not any("limit is" in note for note in backlog.notes)
+    # Batched: before, this read cost 1 GraphQL open list + 3 REST searches +
+    # 1 REST comment read = 5 calls (variables stubbed). Now the counts ride
+    # the open-list request and the gate comments take one aliased request.
+    assert len(fake.calls) == 2
+    assert all("graphql" in call for call in fake.calls)
+    assert not any(
+        "search/issues" in arg or "/comments?" in arg for call in fake.calls for arg in call
+    )
+    queries = [query_of(call) for call in fake.calls]
+    assert "issueCount" in queries[0] and "pullRequests" in queries[0]
+    assert "pr6466: pullRequest(number: 6466)" in queries[1]
+    assert "comments(first: 100)" in queries[1]
+
+
+def test_read_without_gate_rejected_prs_costs_one_graphql_request(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime.bind_repository(REPO)
+    rows = [node(11, ["factory:review"], age_hours=2), node(12, ["factory:ready"], age_hours=1)]
+    fake.routes["graphql"] = lambda argv: graphql(*rows, created=2, merged=1, closed=0)
+    stub_variables(monkeypatch)
+
+    backlog = pull_backlog.read(GitHub(REPO), now=NOW, since=NOW - timedelta(hours=24))
+
+    # Before batching: 1 GraphQL open list + 3 REST search counts = 4 calls.
+    assert len(fake.calls) == 1
+    assert (backlog.created, backlog.merged, backlog.closed) == (2, 1, 0)
+    assert [pull.number for pull in backlog.pulls] == [12, 11]
+    assert all(pull.gate_reason == "" and pull.gate_rejections == 0 for pull in backlog.pulls)
+
+
+def test_gate_batch_failure_falls_back_to_the_per_pr_rest_read(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime.bind_repository(REPO)
+    marker = "widgets-factory-acceptance-rejected-v1"
+    rows = [node(6466, ["factory:review", "factory:gate-rejected"], age_hours=8)]
+
+    def batched(argv: list[str]) -> JSON:
+        if "issueCount" in query_of(argv):
+            return graphql(*rows, created=1, merged=0, closed=0)
+        raise GitHubError("GraphQL refused the comment batch")
+
+    fake.routes["graphql"] = batched
+    fake.routes[r"issues/6466/comments"] = [
+        {
+            "body": f"<!-- {marker}:pr-6466:head-{HEAD} -->\n"
+            "Approval rejected: restored by the REST fallback"
+        }
+    ]
+    stub_variables(monkeypatch)
+
+    backlog = pull_backlog.read(GitHub(REPO), now=NOW, since=NOW - timedelta(hours=24))
+
+    assert backlog.pulls[0].gate_reason == "restored by the REST fallback"
+    assert backlog.pulls[0].gate_rejections == 1
+    # Open list, refused batch, then the one per-PR REST comment read.
+    assert len(fake.calls) == 3
+    assert any("/comments?" in arg for arg in fake.calls[-1])
+
+
+def test_gate_reasons_chunks_comment_batches(fake: Fake) -> None:
+    runtime.bind_repository(REPO)
+
+    def batched(argv: list[str]) -> JSON:
+        numbers = [int(n) for n in re.findall(r"pr(\d+): pullRequest", query_of(argv))]
+        return {
+            "data": {
+                "repository": {
+                    f"pr{number}": {"comments": {"nodes": [{"body": "plain comment"}]}}
+                    for number in numbers
+                }
+            }
+        }
+
+    fake.routes["graphql"] = batched
+    targets = [(1000 + index, HEAD) for index in range(11)]
+
+    found = pull_backlog.gate_reasons(GitHub(REPO), targets)
+
+    assert set(found) == {number for number, _ in targets}
+    assert all(reason == ("", 0) for reason in found.values())
+    # 11 PRs at 10 per request: two GraphQL calls instead of eleven REST reads.
+    assert len(fake.calls) == 2
 
 
 OLD_HEAD = "b" * 40
