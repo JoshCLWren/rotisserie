@@ -104,7 +104,14 @@ class World:
 
     def _gh(self, args: list[str]) -> Any:
         if "closed" in args:
-            return [{"number": n, "state": "CLOSED"} for n in self.closed_numbers]
+            return [
+                {
+                    "number": n,
+                    "state": "CLOSED",
+                    "labels": [{"name": x} for x in self.labels.get(n, [])],
+                }
+                for n in self.closed_numbers
+            ]
         return [
             {
                 "number": n,
@@ -189,7 +196,8 @@ class World:
         self.monkeypatch.setattr(sys, "argv", ["factory-work-controller.py", "reconcile"])
         assert self.controller.main() == 0
         lines = [line for line in self.capsys.readouterr().out.splitlines() if line.strip()]
-        return json.loads(lines[-1])
+        parsed: dict[str, Any] = json.loads(lines[-1])
+        return parsed
 
     def dispatch_walk(self) -> list[int]:
         self.walked = []
@@ -319,29 +327,48 @@ def test_closed_waiter_never_enters_the_issue_snapshot(
     apply `factory:blocked` to a CLOSED waiter. Real hydrate path here — the
     fake hydrate used above never writes snapshots.
     """
-    world.seed([1])
-    world.closed_numbers = [5]
-    world.labels[5] = []
-    world.links = [deps.Link(1, 5, "blocks", "factory")]
+    # An OPEN blocked-labelled waiter (#7) makes the hydrate `numbers` list
+    # non-empty (closed rows carry no labels through `closed_issue_rows`), so
+    # real hydrate reaches its snapshot write on either code version — an
+    # empty numbers list early-returns before writing, which made the
+    # previous version of this test pass vacuously on the broken code too.
+    # Pre-fix the merged rows are written, so #5/#6 pollute the snapshot and
+    # the projection sees closed waiter #6 (blocker #2 closed, not held) and
+    # PUTs a label removal for it; post-fix the snapshot is open-only.
+    world.seed([1, 7])
+    world.labels[7] = ["factory", "factory:unowned", "factory:blocked"]
+    world.closed_numbers = [2, 5, 6]
+    for n in (5, 6):
+        world.labels[n] = ["factory", "factory:unowned", "factory:blocked"]
+    world.links = [
+        deps.Link(1, 5, "blocks", "factory"),
+        deps.Link(2, 6, "blocks", "factory"),
+        deps.Link(1, 7, "blocks", "factory"),
+    ]
     world.bodies[1] = ""
+    world.bodies[7] = "Blocked by #1"
 
     def fake_graphql(command: list[str]) -> SimpleNamespace:
         query = next(a for a in command if a.startswith("query="))
         numbers = [int(n) for n in re.findall(r"i(\d+):issue", query)]
         data = {f"i{n}": {"body": world.bodies.get(n, "")} for n in numbers}
-        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"data": data}))
+        return SimpleNamespace(
+            returncode=0, stderr="", stdout=json.dumps({"data": {"repository": data}})
+        )
 
     def hydrate(
         repo: str, kind: str, rows: list[dict[str, Any]], numbers: list[int], run: Any = None
     ) -> int:
-        return _REAL_HYDRATE(repo, kind, rows, numbers, run=fake_graphql)
+        filled: int = _REAL_HYDRATE(repo, kind, rows, numbers, run=fake_graphql)
+        return filled
 
     monkeypatch.setattr(discovery, "hydrate", hydrate)
     monkeypatch.setattr(world.controller, "hydrate", hydrate)
 
     world.reconcile()
-    assert all(number != 5 for number, _labels in world.puts)
-    assert "factory:blocked" not in world.labels.get(5, [])
+    assert all(number not in (5, 6) for number, _labels in world.puts)
+    assert "factory:blocked" in world.labels.get(5, [])
+    assert "factory:blocked" in world.labels.get(6, [])
     snapshot = discovery.read_snapshot(world.controller.REPO, "issue")
     assert snapshot is not None
-    assert [row["number"] for row in snapshot] == [1]
+    assert [row["number"] for row in snapshot] == [1, 7]
