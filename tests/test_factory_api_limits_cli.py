@@ -187,6 +187,8 @@ def test_limits_reports_persisted_conditional_counters(
     code, out, _ = invoke(monkeypatch, ["limits"])
     assert code == 0
     assert "conditional: 5 of 7 revalidations answered 304" in out
+    # Cumulative-only file: hourly history is absent, never fabricated.
+    assert "conditional hourly: no hourly history recorded yet" in out
 
 
 def test_limits_json_includes_persisted_conditional_counters(
@@ -197,7 +199,13 @@ def test_limits_json_includes_persisted_conditional_counters(
     code, out, _ = invoke(monkeypatch, ["limits", "--json"])
     assert code == 0
     result = json.loads(out)
-    assert result["rate_limits"]["conditional"] == {"requests": 7, "hits": 5}
+    assert result["rate_limits"]["conditional"] == {
+        "requests": 7,
+        "hits": 5,
+        "current_hour": None,
+        "trailing_24h": None,
+        "hourly_since": None,
+    }
 
 
 def test_limits_treats_absent_or_corrupt_conditional_counters_as_zero(
@@ -213,7 +221,45 @@ def test_limits_treats_absent_or_corrupt_conditional_counters_as_zero(
     code, out, _ = invoke(monkeypatch, ["limits", "--json"])
     assert code == 0
     result = json.loads(out)
-    assert result["rate_limits"]["conditional"] == {"requests": 0, "hits": 0}
+    assert result["rate_limits"]["conditional"] == {
+        "requests": 0,
+        "hits": 0,
+        "current_hour": None,
+        "trailing_24h": None,
+        "hourly_since": None,
+    }
+
+
+def test_limits_reports_hourly_conditional_buckets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ROTISSERIE_CACHE_DIR", str(tmp_path))
+    seed_counters(
+        tmp_path,
+        json.dumps(
+            {
+                "requests": 7,
+                "hits": 5,
+                "buckets": [
+                    {"hour": "2026-11-23T12:00:00Z", "requests": 3, "hits": 2},
+                    {"hour": "2026-11-23T13:00:00Z", "requests": 4, "hits": 3},
+                ],
+            }
+        ),
+    )
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert (
+        "conditional hourly: 3 of 4 answered 304 this hour; "
+        "5 of 7 in the last 24h (buckets since 2026-11-23T12:00:00Z)" in out
+    )
+
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    conditional = json.loads(out)["rate_limits"]["conditional"]
+    assert conditional["current_hour"] == {"requests": 4, "hits": 3}
+    assert conditional["trailing_24h"] == {"requests": 7, "hits": 5}
+    assert conditional["hourly_since"] == "2026-11-23T12:00:00Z"
 
 
 def test_doctor_rate_limit_stops_probing_and_reports_when_it_can_retry(
