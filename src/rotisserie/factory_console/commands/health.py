@@ -19,6 +19,7 @@ from rotisserie.factory_console.service import (
     doctor,
     gh_usage,
     limits,
+    loops,
     outcomes,
     preflight,
     turning,
@@ -26,7 +27,7 @@ from rotisserie.factory_console.service import (
     unstick_run,
 )
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
-from rotisserie.factory_console.ui import Console, local_time
+from rotisserie.factory_console.ui import Console, duration, local_time
 
 
 def cmd_unstick(context: Context, arguments: argparse.Namespace) -> Outcome:
@@ -354,6 +355,32 @@ def _show_factory_usage(context: Context) -> dict[str, object] | None:
     return report
 
 
+def _show_roster_pass(context: Context) -> dict[str, object] | None:
+    """Latest roster-pass telemetry (duration + per-source reads), fail-soft."""
+    console = context.console
+    console.heading("Latest roster pass (store telemetry)")
+    try:
+        latest = loops.latest_roster_pass(context.github)
+    except Exception as exc:  # noqa: BLE001 - telemetry display must never fail limits
+        console.warn(f"Roster pass telemetry unavailable: {exc}")
+        return None
+    if latest is None:
+        console.line(
+            "  No roster pass telemetry recorded yet (or the store is not configured here)."
+        )
+        return None
+    seconds = latest.get("duration_seconds")
+    when = latest.get("at")
+    took = duration(seconds) if isinstance(seconds, (int, float)) else "unknown duration"
+    reads_raw = latest.get("reads")
+    reads = reads_raw if isinstance(reads_raw, dict) else {}
+    detail = ", ".join(f"{source}={count}" for source, count in sorted(reads.items())) or "no reads"
+    console.line(f"  {took} · reads: {detail}")
+    if when is not None:
+        console.line(f"  Recorded at {when}")
+    return latest
+
+
 def cmd_limits(context: Context, arguments: argparse.Namespace) -> Outcome:
     data = _show_rate_limits(context)
     data["factory_app"] = show_app_budget(context, data.get("rate_limits"))
@@ -361,6 +388,7 @@ def cmd_limits(context: Context, arguments: argparse.Namespace) -> Outcome:
     core = buckets.get("core") if isinstance(buckets, dict) else None
     spent = isinstance(core, dict) and core.get("remaining") == 0
     data["factory_usage"] = None if spent else _show_factory_usage(context)
+    data["roster_pass"] = _show_roster_pass(context)
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 
 

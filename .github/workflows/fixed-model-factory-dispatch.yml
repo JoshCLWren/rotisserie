@@ -813,6 +813,12 @@ jobs:
           export FACTORY_ROSTER_EXCLUSIONS_CACHE="$history_cache_dir/model-exclusions.json"
           mkdir -p "$RUNNER_TEMP/factory-roster-cache"
           export FACTORY_ROSTER_METRICS_CACHE="$RUNNER_TEMP/factory-roster-cache/worker-metrics.json"
+          # Roster-pass telemetry (#273): assign processes append actual
+          # fetch counts here at exit; the record step after this one
+          # aggregates them with this step's start epoch into one store row.
+          export FACTORY_ROSTER_TELEMETRY_FILE="$history_cache_dir/roster-telemetry.jsonl"
+          echo "FACTORY_ROSTER_TELEMETRY_FILE=$FACTORY_ROSTER_TELEMETRY_FILE" >> "$GITHUB_ENV"
+          echo "FACTORY_ROSTER_PASSED_AT=$(date +%s)" >> "$GITHUB_ENV"
           dispatch_assigned_worker() {
             local worker="$1"
             local assignment kind reason detail attempt=1
@@ -1029,6 +1035,20 @@ jobs:
             exit 1
           fi
           echo "dispatch_failed=false" >> "$GITHUB_OUTPUT"
+
+      # Telemetry only: record this pass's duration and per-source fetch
+      # counts (appended by assign processes) as one store event for
+      # `baste limits`. Fail-soft by construction and continue-on-error:
+      # recording never affects dispatch decisions or outcomes.
+      - name: Record roster pass telemetry
+        if: always() && steps.dispatch_workers.conclusion != 'skipped'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          duration_seconds=$(( $(date +%s) - ${FACTORY_ROSTER_PASSED_AT:-$(date +%s)} ))
+          python3 .github/scripts/factory_roster_cache.py record-pass \
+            --repo "$GITHUB_REPOSITORY" --duration-seconds "$duration_seconds"
 
       # The trusted Qwen reviewer joins normal roster cadence, keeping the
       # existing review controller, leases and canonical merge gate.
