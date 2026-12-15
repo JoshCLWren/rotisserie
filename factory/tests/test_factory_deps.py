@@ -345,6 +345,49 @@ def test_operator_upgrade_blocked_by_a_body_cycle_is_refused_explicitly(store: A
         (1, 2, "body"), (2, 1, "body")}
 
 
+def test_each_genuine_operator_removal_gets_its_own_audit_event(store: Any) -> None:
+    """Remove -> re-add -> remove: two genuine removals, two distinct audit events."""
+    db, repo = store
+    for _ in range(2):
+        assert deps.add(repo, 1, 2, "blocks", origin="operator") in ("added", "exists")
+        assert deps.remove(repo, 1, 2, "blocks", origin="operator") is True
+    events = db.read(
+        "SELECT detail FROM factory_state_events WHERE repo = :repo"
+        " AND event_type = 'dependency_released' ORDER BY id",
+        {"repo": repo},
+    )
+    assert len(events) == 2
+    ids = [json.loads(row["detail"])["event_id"] for row in events]
+    assert ids[0] != ids[1]
+    assert all(i.startswith("dep-operator-remove:") for i in ids)
+
+
+def test_operator_removal_audit_failure_leaves_the_edge_undeleted(
+    store: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delete+audit are one batch: an audit failure rolls the removal back."""
+    db, repo = store
+    deps.add(repo, 1, 2, "blocks", origin="operator")
+    original = db.batch
+
+    def failing(statements: Any) -> Any:
+        if any("factory_state_events" in sql and "INSERT" in sql for sql, _params in statements):
+            raise RuntimeError("audit store unavailable")
+        return original(statements)
+
+    monkeypatch.setattr(db, "batch", failing)
+    with pytest.raises(RuntimeError):
+        deps.remove(repo, 1, 2, "blocks", origin="operator")
+    monkeypatch.setattr(db, "batch", original)
+    assert {(f.src, f.dst, f.origin) for f in deps.read_links(repo)} == {(1, 2, "operator")}
+    assert support.count(
+        db,
+        "SELECT COUNT(*) AS n FROM factory_state_events WHERE repo = :repo"
+        " AND event_type = 'dependency_released'",
+        repo=repo,
+    ) == 0
+
+
 def test_stored_holds_nothing_when_the_store_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
     monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)

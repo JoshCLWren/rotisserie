@@ -15,17 +15,14 @@ A link is ``(src, dst, kind)`` on issue or PR numbers of one repository:
   (``src`` replaces ``dst``) are annotations and never hold work.
 
 Links come from three places. ``Blocked by #N``/``Depends on #N`` body lines
-are reconciled per dispatcher pass (origin ``body``); the factory writes its
-own with ``add`` (origin ``factory``), which a body reconcile never deletes
-merely because a body does not repeat it; an explicit operator decision
-(origin ``operator``) is never released or downgraded by reconcile — only an
-audited operator removal deletes it. ``reconcile`` releases a factory
-``blocks`` link only when the waiting issue's hydrated body no longer
-declares it *and* the obligation is superseded/satisfied (sibling link
-mirroring the split plan, or prerequisite closed in the snapshot), audited
-with a ``dependency_released`` event; a leased dependent is untouched. A
-factory write that would close a direct cycle is refused; body-declared
-cycles are reported by ``Graph.cycles`` and their members stay held.
+are reconciled per pass (origin ``body``); the factory writes its own with
+``add`` (origin ``factory``), never deleted merely because a body omits it;
+an operator decision (origin ``operator``) is never released/downgraded by
+reconcile — only an audited operator removal deletes it. ``reconcile``
+releases a factory ``blocks`` link only when the hydrated body dropped it
+*and* it is superseded (sibling) or its prerequisite closed, audited; leased
+dependents stay untouched. Cycle-closing writes are refused; body cycles
+are reported by ``Graph.cycles`` and held.
 
 Public API, for other factory code::
 
@@ -38,6 +35,7 @@ Public API, for other factory code::
 from __future__ import annotations
 
 import sys
+import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -305,8 +303,8 @@ def remove(
     """Delete one link; operator links require the explicit operator action.
 
     Without ``origin`` only body/factory rows are deleted. An operator
-    deletion is audited (``operator-removed``, own event-id namespace) only
-    when a row was actually deleted; a no-op removal writes no event.
+    deletion and its audit event land in ONE batch (event first, guarded on
+    the row still existing): both or neither, and a no-op writes no event.
     """
     if origin is not None and origin not in ORIGINS:
         raise ValueError(f"unknown dependency origin {origin!r}")
@@ -315,29 +313,27 @@ def remove(
     params: dict[str, Any] = {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind}
     if origin is not None:
         params["origin"] = origin
-    results = _store().batch(
-        [
-            (
-                "DELETE FROM factory_dep WHERE repo = :repo AND src = :src AND dst = :dst"
-                f" AND kind = :kind {guard} RETURNING src",
-                params,
-            )
-        ]
+    delete = (
+        "DELETE FROM factory_dep WHERE repo = :repo AND src = :src AND dst = :dst"
+        f" AND kind = :kind {guard} RETURNING src",
+        params,
     )
-    if not (results and results[0]):
-        return False
-    if origin == "operator":
-        _store().batch(
-            [
-                _release_event(
-                    repo,
-                    Link(found.src, found.dst, found.kind, "operator"),
-                    "operator-removed",
-                    event_id=f"dep-operator-remove:{repo}:{found.src}:{found.dst}:{found.kind}",
-                )
-            ]
-        )
-    return True
+    if origin != "operator":
+        results = _store().batch([delete])
+        return bool(results and results[0])
+    event = _release_event(
+        repo,
+        Link(found.src, found.dst, found.kind, "operator"),
+        "operator-removed",
+        event_id=f"dep-operator-remove:{repo}:{found.src}:{found.dst}:{found.kind}:{uuid.uuid4()}",
+        guard=(
+            "EXISTS (SELECT 1 FROM factory_dep WHERE repo = :g_repo AND src = :g_src"
+            " AND dst = :g_dst AND kind = :g_kind AND origin = 'operator')",
+            {"g_repo": repo, "g_src": found.src, "g_dst": found.dst, "g_kind": found.kind},
+        ),
+    )
+    results = _store().batch([event, delete])
+    return bool(results and len(results) > 1 and results[1])
 
 
 def read_links(repo: str) -> list[Link]:
@@ -365,7 +361,12 @@ def blockers(repo: str, item: int | str, *, open_numbers: Collection[int]) -> li
 
 
 def _release_event(
-    repo: str, found: Link, reason: str, *, event_id: str | None = None
+    repo: str,
+    found: Link,
+    reason: str,
+    *,
+    event_id: str | None = None,
+    guard: tuple[str, dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The audit event for one released link; ``event_id`` makes it idempotent."""
     import factory_turso_core as core
@@ -384,6 +385,7 @@ def _release_event(
         },
         subject_type="issue",
         subject_number=found.dst,
+        guard=guard,
     )
 
 
@@ -395,11 +397,9 @@ def reconcile(
 ) -> dict[str, Any]:
     """Make the stored body links match the open issue bodies; writes only a change.
 
-    One read of the stored links and at most one batch. A link whose waiting
-    issue is no longer open is removed: a closed issue waits on nothing. A row
-    without a hydrated body (the body-free inventory) is UNKNOWN, never
-    "declares nothing": its stored links are kept, so a pass that only read the
-    bodies it decides on cannot erase a dependency the store already proved.
+    One read of stored links and at most one batch. A row without a hydrated
+    body is UNKNOWN, never "declares nothing": its stored links are kept, so
+    a body-free pass cannot erase a dependency the store already proved.
 
     A factory ``blocks`` link is released (audited) only when its waiting
     issue is present, hydrated, unleased, no longer declares the edge, and
