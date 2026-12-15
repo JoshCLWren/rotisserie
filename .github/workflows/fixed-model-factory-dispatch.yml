@@ -779,11 +779,14 @@ jobs:
         run: |
           set -Eeuo pipefail
           controller='.github/scripts/factory-work-controller.py'
-          # Only advisory retry history is shared. Each assignment still refreshes
-          # live claims/heads and changed comments before selecting its lease.
+          # Only advisory retry history and model-exclusion rows are shared
+          # (raw rows for at most 60 seconds; deadlines recomputed per
+          # worker). Each assignment still refreshes live claims/heads and
+          # changed comments before selecting its lease.
           history_cache_dir="$(mktemp -d "$RUNNER_TEMP/factory-attempt-history.XXXXXX")"
           export FACTORY_ATTEMPT_HISTORY_CACHE="$history_cache_dir/comments.json"
           export FACTORY_ROSTER_REVIEW_ABORT_CACHE="$history_cache_dir/review-aborts.json"
+          export FACTORY_ROSTER_EXCLUSIONS_CACHE="$history_cache_dir/model-exclusions.json"
           dispatch_assigned_worker() {
             local worker="$1"
             local assignment kind reason detail attempt=1
