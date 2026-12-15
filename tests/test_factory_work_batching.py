@@ -278,3 +278,62 @@ def test_graphql_failure_falls_back_to_the_rest_reads(fake: Fake) -> None:
     assert len(fake.graphql_calls()) == 1
     assert any("issues?" in path for path in fake.paths())
     assert any("contents/" in path for path in fake.paths())
+
+
+def test_graphql_errors_with_null_nodes_falls_back_to_the_rest_reads(fake: Fake) -> None:
+    def handler(fields: dict[str, str]) -> JSON:
+        # A partial-data reply: top-level errors with both connections
+        # present but their nodes null. Reading that as two empty,
+        # exhausted connections would silently lose every item.
+        empty_page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": None}
+        return {
+            "data": {
+                "repository": {
+                    "issues": empty_page,
+                    "pullRequests": empty_page,
+                    "snapshot": snapshot_alias(SNAPSHOT),
+                }
+            },
+            "errors": [{"message": "partial failure"}],
+        }
+
+    fake.graphql_handler = handler
+    fake.routes[r"issues\?state=open&per_page=100&page=1&sort=updated"] = [
+        {
+            "number": 31,
+            "title": "Legacy identity",
+            "labels": [{"name": f"factory:{WORKER}"}],
+            "updated_at": "2026-12-09T15:00:00Z",
+            "html_url": f"https://github.com/{REPO}/issues/31",
+        },
+        {
+            "number": 32,
+            "title": "Second identity",
+            "pull_request": {},
+            "labels": [{"name": f"factory:{WORKER}"}],
+            "updated_at": "2026-12-09T14:00:00Z",
+            "html_url": f"https://github.com/{REPO}/pull/32",
+        },
+    ]
+    snapshot = {
+        "workers": [
+            {
+                "worker": WORKER,
+                "runtime_source": "opencode-free",
+                "runtime_model": "rest-model",
+            }
+        ]
+    }
+    fake.routes[r"contents/factory-status-snapshot\.json"] = {
+        "content": base64.b64encode(json.dumps(snapshot).encode()).decode(),
+    }
+
+    work = current_work(GitHub(REPO), with_session=False)
+
+    # The full REST item set comes back, with the REST snapshot's model —
+    # nothing was silently read as an empty window.
+    assert [(item.kind, item.number) for item in work] == [("issue", 31), ("pr", 32)]
+    assert work[0].runtime_model == "rest-model"
+    assert len(fake.graphql_calls()) == 1
+    assert any("issues?" in path for path in fake.paths())
+    assert any("contents/" in path for path in fake.paths())

@@ -192,9 +192,14 @@ def _graphql_open_page(
     args = ["api", "graphql"] + [item for field in fields for item in ("-f", field)]
     try:
         raw = github.gh(*args)
-        data = obj(obj(json.loads(raw) if raw.strip() else {}).get("data"))
+        payload = obj(json.loads(raw) if raw.strip() else {})
     except GitHubError, ValueError:
         return None
+    # A reply carrying errors may hold partial data (null connections
+    # included); never read it as an empty page — fall back to REST.
+    if payload.get("errors"):
+        return None
+    data = obj(payload.get("data"))
     repository = data.get("repository")
     return repository if isinstance(repository, dict) else None
 
@@ -212,7 +217,10 @@ def _connection_page(repository: Obj, key: str) -> tuple[list[Obj], bool, str] |
         return None
     if has_next and not (isinstance(cursor, str) and cursor):
         return None
-    return items(connection.get("nodes")), has_next, cursor if isinstance(cursor, str) else ""
+    nodes = connection.get("nodes")
+    if not isinstance(nodes, list):
+        return None
+    return items(nodes), has_next, cursor if isinstance(cursor, str) else ""
 
 
 def _graphql_item(row: Obj, kind: str) -> Item | None:
@@ -221,9 +229,7 @@ def _graphql_item(row: Obj, kind: str) -> Item | None:
         return None
     labels = {
         name
-        for name in (
-            string(node, "name") for node in items(obj(row.get("labels")).get("nodes"))
-        )
+        for name in (string(node, "name") for node in items(obj(row.get("labels")).get("nodes")))
         if name
     }
     return Item(
@@ -252,6 +258,12 @@ def _open_items_batched(
     once each connection is exhausted or its tail is strictly older than
     the ``limit``-th newest fetched item, so the merged top-``limit``
     (the REST read's ``sort=updated`` window) is preserved exactly.
+    Rounds are bounded by exhaustion, with no truncating cap: each round
+    advances both connections by one 100-item page, so the worst case
+    (tails tied at the threshold, which the strict-older stop cannot
+    prove complete) fetches both connections to exhaustion —
+    ``max(ceil(open issues / 100), ceil(open PRs / 100))`` rounds — and
+    a round with no progress falls back to REST instead of spinning.
     Returns ``(items, snapshot_models)``; ``snapshot_models`` is ``None``
     when the reply omitted the alias. ``None`` overall means GraphQL
     could not answer and the caller falls back to the REST read.
@@ -299,8 +311,7 @@ def _open_items_batched(
             ordered = sorted(fetched, key=_when, reverse=True)
             threshold = _when(ordered[limit - 1])
             if all(
-                exhausted[kind]
-                or (counts[kind] > 0 and (tails[kind] or _MIN_WHEN) < threshold)
+                exhausted[kind] or (counts[kind] > 0 and (tails[kind] or _MIN_WHEN) < threshold)
                 for kind in ("issue", "pr")
             ):
                 break
