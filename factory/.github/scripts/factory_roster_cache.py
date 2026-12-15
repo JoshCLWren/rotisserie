@@ -214,4 +214,6 @@ def _main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(_main())
+    import factory_crash
+
+    raise SystemExit(factory_crash.run(_main))
