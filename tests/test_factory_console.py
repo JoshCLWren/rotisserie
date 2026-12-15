@@ -928,7 +928,7 @@ def factory_pr(number: int, issue: int, *labels: str) -> Obj:
         "body": "",
         "labels": [{"name": label} for label in labels],
         "headRefName": f"factory/12-{issue}-change",
-        "headRefOid": f"{number:040d}",
+        "headRefOid": "d" * 40,
         "createdAt": "2026-11-10T00:00:00Z",
         "updatedAt": "2026-11-20T00:00:00Z",
         "isDraft": False,
@@ -2135,27 +2135,27 @@ def baseline_routes(fake: FakeGitHub, prs: dict[int, str], *, changed_at: str) -
     """PRs whose rust-roll fails in MAIN_FILE; prs maps PR number to its own changed file."""
     fake.routes[f"repos/{REPO}$"] = {"default_branch": "main"}
     for number, own in prs.items():
-        head = f"{number:040d}"
-        fake.routes[f"pulls/{number}$"] = {"head": {"sha": head}}
+        for row in cast(list[Obj], fake.routes.get("pr-list") or []):
+            if row.get("number") == number:
+                row["headRefOid"] = f"{number:040d}"
+        fake.routes[f"pulls/{number}$"] = {"head": {"sha": f"{number:040d}"}}
         fake.routes[f"pulls/{number}/files"] = [{"filename": own, "status": "modified"}]
-        fake.routes[f"commits/{head}/check-runs"] = {
-            "check_runs": [
-                {
-                    "id": 10 + number, "name": "rust-roll", "conclusion": "failure",
-                    "html_url": f"https://github.com/{REPO}/actions/runs/70{number}/job/{10 + number}",
-                    "completed_at": "2026-11-22T12:00:00Z",
-                }
-            ]
-        }  # fmt: skip
+        check_run: Obj = {
+            "id": 10 + number,
+            "name": "rust-roll",
+            "conclusion": "failure",
+            "html_url": f"https://github.com/{REPO}/actions/runs/70{number}/job/{10 + number}",
+            "completed_at": "2026-11-22T12:00:00Z",
+        }
+        fake.routes[f"commits/{number:040d}/check-runs"] = {"check_runs": [check_run]}
         fake.texts[f"actions/jobs/{10 + number}/logs"] = FMT_LOG
         fake.routes[f"actions/runs/70{number}$"] = {"workflow_id": 55}
     fake.routes[r"actions/workflows/55/runs"] = {"workflow_runs": []}
-    fake.routes[r"commits\?sha=main&path="] = [
-        {
-            "sha": "f" * 40,
-            "commit": {"message": "add shared code", "committer": {"date": changed_at}},
-        }
-    ]
+    commit: Obj = {
+        "sha": "f" * 40,
+        "commit": {"message": "add shared code", "committer": {"date": changed_at}},
+    }
+    fake.routes[r"commits\?sha=main&path="] = [commit]
     fake.routes[r"commits/f{40}/pulls"] = [{"number": 5629, "merged_at": changed_at}]
 
 
