@@ -87,6 +87,7 @@ include = [
   "/factory/.github/scripts/factory_review_infra.py",
   "/factory/.github/scripts/factory_roster_metrics.py",
   "/factory/.github/scripts/factory_roster_cache.py",
+  "/factory/.github/scripts/factory_roster_capacity.py",
   "/factory/.github/scripts/factory_roster_exclusions.py",
   "/factory/.github/scripts/factory_roster_daily.py",
   "/factory/.github/scripts/factory_roster_view.py",
@@ -240,6 +241,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_review_infra.py" = "rotisserie/factory_console/factory_runtime/factory_review_infra.py"
 "factory/.github/scripts/factory_roster_metrics.py" = "rotisserie/factory_console/factory_runtime/factory_roster_metrics.py"
 "factory/.github/scripts/factory_roster_cache.py" = "rotisserie/factory_console/factory_runtime/factory_roster_cache.py"
+"factory/.github/scripts/factory_roster_capacity.py" = "rotisserie/factory_console/factory_runtime/factory_roster_capacity.py"
 "factory/.github/scripts/factory_roster_exclusions.py" = "rotisserie/factory_console/factory_runtime/factory_roster_exclusions.py"
 "factory/.github/scripts/factory_roster_daily.py" = "rotisserie/factory_console/factory_runtime/factory_roster_daily.py"
 "factory/.github/scripts/factory_roster_view.py" = "rotisserie/factory_console/factory_runtime/factory_roster_view.py"

@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
+from rotisserie.factory_console.conditional import HourBucket, hourly_figures, read_hourly_buckets
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
@@ -37,8 +38,9 @@ class Bucket:
         ``None`` when the response carries no usable limit. Clamped to
         [0, 100] so an internally inconsistent payload (used beyond the
         limit) still reads as a share of the window. Nothing here assumes
-        a window length: cumulative conditional counters carry no
-        timestamps, so no hourly burn rate is derived from them.
+        a window length: the cumulative conditional counters carry no
+        timestamps, so no hourly burn rate is derived from them (hourly
+        bucket figures are reported separately, from bounded history).
         """
         if self.limit <= 0:
             return None
@@ -62,19 +64,26 @@ class RateLimits:
     resources: dict[str, Bucket]
     conditional_requests: int = 0
     conditional_hits: int = 0
+    conditional_buckets: tuple[HourBucket, ...] = ()
+
+    def conditional_figures(self, now: datetime) -> dict[str, object]:
+        """Hourly conditional figures derived from the recorded buckets."""
+        return hourly_figures(self.conditional_buckets, now)
 
     def to_dict(self, now: datetime | None = None) -> dict[str, object]:
+        moment = now or datetime.now(UTC)
         data: dict[str, object] = {
-            name: bucket.to_dict(now) for name, bucket in self.resources.items()
+            name: bucket.to_dict(moment) for name, bucket in self.resources.items()
         }
         data["conditional"] = {
             "requests": self.conditional_requests,
             "hits": self.conditional_hits,
+            **self.conditional_figures(moment),
         }
         return data
 
 
-def read(github: GitHub) -> RateLimits:
+def read(github: GitHub, now: datetime | None = None) -> RateLimits:
     """Query the REST rate-limit endpoint using this CLI's actual credentials."""
     resources = obj(obj(github.api("rate_limit")).get("resources"))
     buckets: dict[str, Bucket] = {}
@@ -94,12 +103,15 @@ def read(github: GitHub) -> RateLimits:
     if not buckets:
         raise GitHubError("GitHub did not return usable API quota information.")
     counts = {"requests": 0, "hits": 0}
+    hourly: tuple[HourBucket, ...] = ()
     if github.cache is not None:
         counts = github.cache.conditional_counts()
+        hourly = tuple(read_hourly_buckets(github.cache.directory, now or datetime.now(UTC)))
     return RateLimits(
         buckets,
         conditional_requests=counts["requests"],
         conditional_hits=counts["hits"],
+        conditional_buckets=hourly,
     )
 
 

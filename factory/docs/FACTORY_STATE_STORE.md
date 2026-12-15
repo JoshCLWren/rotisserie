@@ -466,6 +466,12 @@ daily-usage counts (`FACTORY_ROSTER_DAILY_USAGE_CACHE`): counts are recomputed
 per call against the caller's UTC day, and the atomic claim batch still
 revalidates daily caps live.
 
+The same roster step also shares raw provider/pool capacity-cooldown rows
+for at most 60 seconds; the bucket/state conversion and expiry recheck run
+per call, and eligibility reads provider backoffs live. Plan steps 2–3
+(write-time aggregates and one fleet snapshot row) remain gated on the
+production residual measurement in #273, not on further memoization.
+
 The roster job likewise shares raw `factory_worker_metrics` rows for at most
 60 seconds across its Jev stats steps and the dispatch step's rank. Worker
 scores and the stats top-100 are recomputed from the shared rows per call;
@@ -475,7 +481,7 @@ The same roster step also shares the model-exclusion snapshot rows (blocking
 `factory_model_health` rows and active model backoffs) for at most 60
 seconds. Each worker recomputes the cooldown/backoff deadlines from the raw
 rows; the exact-model override pair read and lease acquisition always read
-live. Provider/pool capacity-cooldown reads are not served by this cache.
+live. Provider/pool capacity-cooldown reads use their own separate cache.
 
 The dispatch step also shares today's per-source assignment counts for at
 most 60 seconds and only within the same UTC day. That count is advisory
@@ -489,7 +495,8 @@ moment any cached row crosses the seven-day window boundary.
 
 Use the dispatch job’s per-statement metrics to check review-abort joins,
 stage-retry reads, loop-evidence reads, model-exclusion reads,
-worker-metrics reads, daily assignment counts and runtime-view reads per
+capacity-cooldown reads, worker-metrics reads, daily assignment counts and
+runtime-view reads per
 roster, then compare 24-hour reads and writes alongside assignments and
 completed work. A lower statement count in a local fixture is not a
 billed-row measurement.

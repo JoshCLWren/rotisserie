@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from rotisserie.factory_console.conditional import (
+    BUCKET_HOURS,
     COUNTERS_FILE,
     conditional_candidate,
+    hourly_figures,
     parse_included,
+    read_hourly_buckets,
+    record_counters,
 )
 from rotisserie.factory_console.github import GitHub, GitHubError
 from rotisserie.factory_console.read_cache import ReadCache, classify
@@ -375,3 +381,120 @@ def test_concurrent_revalidations_do_not_lose_counter_updates(
     probe = client(tmp_path).cache
     assert probe is not None
     assert probe.conditional_counts() == {"requests": total, "hits": total}
+
+
+def _record(directory: Path, moment: datetime, *, requests: int = 0, hits: int = 0) -> None:
+    def atomic(path: Path, data: bytes) -> None:
+        path.write_bytes(data)
+
+    record_counters(
+        directory,
+        requests=requests,
+        hits=hits,
+        lock=contextlib.nullcontext,
+        atomic=atomic,
+        now=moment,
+    )
+
+
+def test_hourly_buckets_increment_across_hour_boundary(tmp_path: Path) -> None:
+    folder = tmp_path / "reads"
+    folder.mkdir(parents=True)
+    _record(folder, datetime(2026, 12, 15, 7, 59, tzinfo=UTC), requests=1)
+    _record(folder, datetime(2026, 12, 15, 8, 1, tzinfo=UTC), hits=1)
+    _record(folder, datetime(2026, 12, 15, 8, 30, tzinfo=UTC), requests=1, hits=1)
+    assert ReadCache(folder).conditional_counts() == {"requests": 2, "hits": 2}
+    buckets = read_hourly_buckets(folder, datetime(2026, 12, 15, 8, 45, tzinfo=UTC))
+    assert [(b.hour, b.requests, b.hits) for b in buckets] == [
+        ("2026-12-15T07:00:00Z", 1, 0),
+        ("2026-12-15T08:00:00Z", 1, 2),
+    ]
+    assert hourly_figures(buckets, datetime(2026, 12, 15, 8, 45, tzinfo=UTC)) == {
+        "current_hour": {"requests": 1, "hits": 2},
+        "trailing_24h": {"requests": 2, "hits": 2},
+        "hourly_since": "2026-12-15T07:00:00Z",
+    }
+
+
+def test_read_cache_clock_drives_hourly_buckets(tmp_path: Path) -> None:
+    folder = tmp_path / "reads"
+    folder.mkdir(parents=True, mode=0o700)
+    now = [datetime(2026, 12, 15, 7, 59, tzinfo=UTC).timestamp()]
+    cache = ReadCache(folder, clock=lambda: now[0])
+    cache._record_conditional(requests=1)
+    now[0] = datetime(2026, 12, 15, 8, 1, tzinfo=UTC).timestamp()
+    cache._record_conditional(hits=1)
+    buckets = read_hourly_buckets(folder, datetime(2026, 12, 15, 8, 2, tzinfo=UTC))
+    assert [(b.hour, b.requests, b.hits) for b in buckets] == [
+        ("2026-12-15T07:00:00Z", 1, 0),
+        ("2026-12-15T08:00:00Z", 0, 1),
+    ]
+
+
+def test_old_format_counters_have_no_fabricated_hourly_history(tmp_path: Path) -> None:
+    folder = tmp_path / "reads"
+    folder.mkdir(parents=True)
+    (folder / COUNTERS_FILE).write_text('{"requests": 7, "hits": 5}', encoding="utf-8")
+    moment = datetime(2026, 12, 15, 8, 45, tzinfo=UTC)
+    assert ReadCache(folder).conditional_counts() == {"requests": 7, "hits": 5}
+    assert read_hourly_buckets(folder, moment) == []
+    assert hourly_figures([], moment) == {
+        "current_hour": None,
+        "trailing_24h": None,
+        "hourly_since": None,
+    }
+    # The next increment keeps the cumulative totals and starts buckets now.
+    _record(folder, moment, requests=1)
+    assert ReadCache(folder).conditional_counts() == {"requests": 8, "hits": 5}
+    assert [(b.hour, b.requests, b.hits) for b in read_hourly_buckets(folder, moment)] == [
+        ("2026-12-15T08:00:00Z", 1, 0)
+    ]
+
+
+def test_hourly_buckets_prune_to_retained_window(tmp_path: Path) -> None:
+    folder = tmp_path / "reads"
+    folder.mkdir(parents=True)
+    moment = datetime(2026, 12, 15, 8, 45, tzinfo=UTC)
+    seeded = [
+        {
+            "hour": (moment - timedelta(hours=offset)).strftime("%Y-%m-%dT%H:00:00Z"),
+            "requests": 1,
+            "hits": 0,
+        }
+        for offset in range(30)
+    ]
+    (folder / COUNTERS_FILE).write_text(
+        json.dumps({"requests": 30, "hits": 0, "buckets": seeded}), encoding="utf-8"
+    )
+    _record(folder, moment, requests=1)
+    payload = json.loads((folder / COUNTERS_FILE).read_text(encoding="utf-8"))
+    assert payload["requests"] == 31
+    assert len(payload["buckets"]) == BUCKET_HOURS
+    assert payload["buckets"][0]["hour"] == "2026-12-14T09:00:00Z"
+    assert payload["buckets"][-1] == {"hour": "2026-12-15T08:00:00Z", "requests": 2, "hits": 0}
+
+
+def test_malformed_bucket_entries_are_skipped_never_fatal(tmp_path: Path) -> None:
+    folder = tmp_path / "reads"
+    folder.mkdir(parents=True)
+    (folder / COUNTERS_FILE).write_text(
+        json.dumps(
+            {
+                "requests": 3,
+                "hits": 1,
+                "buckets": [
+                    {"hour": "not-a-time", "requests": 9, "hits": 9},
+                    {"hour": "2026-12-15T07:00:00Z", "requests": -2, "hits": "x"},
+                    {"hour": "2026-12-15T08:00:00Z", "requests": 3, "hits": 1},
+                    "junk",
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    moment = datetime(2026, 12, 15, 8, 45, tzinfo=UTC)
+    buckets = read_hourly_buckets(folder, moment)
+    assert [(b.hour, b.requests, b.hits) for b in buckets] == [
+        ("2026-12-15T07:00:00Z", 0, 0),
+        ("2026-12-15T08:00:00Z", 3, 1),
+    ]
