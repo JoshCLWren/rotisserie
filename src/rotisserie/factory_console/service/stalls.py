@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from types import ModuleType
 
@@ -183,14 +184,66 @@ def inspect(
     return found
 
 
+STALL_SCAN_WORKERS = 6
+
+
+def _task_client(base: GitHub) -> tuple[GitHub, GitHub | None]:
+    """A per-task GitHub clone for one scanned PR (doctor/#598 discipline).
+
+    Clones carry their own call count over the shared caches and memo, so
+    one PR's bounded read cannot move another's deadline; the parent
+    deadline is restored onto the clone (clone clears it) and counted
+    clones are summed back by the caller. Clients without ``clone``
+    (test doubles) are shared as-is, exactly as the sequential scan used
+    the one client. The second element is the counted clone, or ``None``
+    when the base client itself was used (its counter already moved).
+    """
+    clone: GitHub | None = None
+    factory = getattr(base, "clone", None)
+    if callable(factory):
+        try:
+            clone = factory()
+        except Exception:
+            clone = None
+    client = clone if clone is not None else base
+    if clone is not None:
+        clone.deadline = getattr(base, "deadline", None)
+    counted = clone if isinstance(getattr(clone, "calls", None), int) else None
+    return client, counted
+
+
 def scan(github: GitHub, pulls: Sequence[Obj]) -> list[Stall]:
-    """Deadlocks across every open factory PR in a watched stage."""
+    """Deadlocks across every open factory PR in a watched stage.
+
+    Each watched PR's inspection is independent (its threads/comments
+    reads touch no other PR), so inspections run on one bounded pool.
+    Results are assembled in watched order — the sequential scan's order —
+    regardless of completion order, and the fetch set is unchanged: one
+    inspection per watched PR, exactly as before. A GitHub error from an
+    inspection propagates exactly as it did sequentially (the first
+    failing PR in watched order); nothing is isolated per PR here.
+    """
     watched = [
         row for row in pulls if "factory" in label_names(row) and label_names(row) & WATCHED_STAGES
     ]
-    found: list[Stall] = []
-    for row in watched:
-        number = row.get("number")
-        if isinstance(number, int):
-            found += inspect(github, number, pull=row)
-    return found
+    targets = [(number, row) for row in watched if isinstance((number := row.get("number")), int)]
+    if not targets:
+        return []
+    clients = [_task_client(github) for _ in targets]
+
+    def read(number: int, pull: Obj, client: GitHub) -> list[Stall]:
+        return inspect(client, number, pull=pull)
+
+    workers = min(STALL_SCAN_WORKERS, len(targets))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="baste-stalls") as pool:
+        batches = list(
+            pool.map(
+                read,
+                [number for number, _row in targets],
+                [row for _number, row in targets],
+                [client for client, _counted in clients],
+            )
+        )
+    if isinstance(getattr(github, "calls", None), int):
+        github.calls += sum(counted.calls for _client, counted in clients if counted is not None)
+    return [stall for batch in batches for stall in batch]
