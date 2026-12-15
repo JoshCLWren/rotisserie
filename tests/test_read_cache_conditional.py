@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
-from rotisserie.factory_console.conditional import conditional_candidate, parse_included
+from rotisserie.factory_console.conditional import (
+    COUNTERS_FILE,
+    conditional_candidate,
+    parse_included,
+)
 from rotisserie.factory_console.github import GitHub, GitHubError
 from rotisserie.factory_console.read_cache import ReadCache, classify
 
@@ -271,3 +276,102 @@ def test_the_fingerprint_separates_credentials_and_is_none_without_one(tmp_path:
     fingerprint = alice._auth_fingerprint()
     assert fingerprint is not None and len(fingerprint) == 16
     assert anonymous._auth_fingerprint() is None
+
+
+def test_conditional_counters_persist_across_instances(tmp_path: Path, server: Server) -> None:
+    first = client(tmp_path)
+    assert first.repo_api("issues/1") == {"state": "open"}
+    # The unconditional 200 that stores the ETag sends no conditional request.
+    first_cache = first.cache
+    assert first_cache is not None
+    assert first_cache.conditional_counts() == {"requests": 0, "hits": 0}
+
+    second = client(tmp_path)
+    assert second.repo_api("issues/1") == {"state": "open"}  # 304
+    cache = second.cache
+    assert cache is not None
+    assert cache.conditional_counts() == {"requests": 1, "hits": 1}
+
+    third = client(tmp_path)
+    assert third.repo_api("issues/1") == {"state": "open"}  # 304 again
+    cache = third.cache
+    assert cache is not None
+    assert cache.conditional_counts() == {"requests": 2, "hits": 2}
+    # In-memory counters stay per-instance, as before.
+    assert cache.conditional_requests == 1
+    assert cache.conditional_hits == 1
+
+
+def test_a_200_revalidation_records_a_request_but_no_hit(tmp_path: Path, server: Server) -> None:
+    assert client(tmp_path).repo_api("issues/1") == {"state": "open"}
+    server.routes[PATH] = ('W/"v2"', json.dumps({"state": "closed"}), "private, max-age=60")
+
+    second = client(tmp_path)
+    assert second.repo_api("issues/1") == {"state": "closed"}  # 200 revalidation
+    cache = second.cache
+    assert cache is not None
+    assert cache.conditional_counts() == {"requests": 1, "hits": 0}
+
+    third = client(tmp_path)
+    assert third.repo_api("issues/1") == {"state": "closed"}  # 304 on the new ETag
+    cache = third.cache
+    assert cache is not None
+    assert cache.conditional_counts() == {"requests": 2, "hits": 1}
+
+
+def test_absent_conditional_counters_read_as_zero(tmp_path: Path) -> None:
+    assert ReadCache(tmp_path / "missing").conditional_counts() == {"requests": 0, "hits": 0}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    ["not json", "[1, 2]", '{"requests": -1, "hits": "x"}', '{"requests": true, "hits": 1.5}'],
+)
+def test_corrupt_conditional_counters_read_as_zero(tmp_path: Path, payload: str) -> None:
+    folder = tmp_path / "reads"
+    folder.mkdir(parents=True)
+    (folder / COUNTERS_FILE).write_text(payload, encoding="utf-8")
+    assert ReadCache(folder).conditional_counts() == {"requests": 0, "hits": 0}
+
+
+def test_a_corrupt_counter_file_never_fails_a_conditional_read(
+    tmp_path: Path, server: Server
+) -> None:
+    assert client(tmp_path).repo_api("issues/1") == {"state": "open"}
+    folder = tmp_path / "gh-reads" / "acme__widgets"
+    (folder / COUNTERS_FILE).write_text("garbage", encoding="utf-8")
+
+    second = client(tmp_path)
+    assert second.repo_api("issues/1") == {"state": "open"}  # 304 still served
+    cache = second.cache
+    assert cache is not None
+    # Corrupt counts as zero, so the increment restarts them at one.
+    assert cache.conditional_counts() == {"requests": 1, "hits": 1}
+
+
+def test_concurrent_revalidations_do_not_lose_counter_updates(
+    tmp_path: Path, server: Server
+) -> None:
+    total = 6
+    for index in range(total):
+        route = f"repos/{REPO}/issues/{index + 10}"
+        server.routes[route] = (f'W/"v{index}"', json.dumps({"n": index}), "private, max-age=60")
+        assert client(tmp_path).repo_api(f"issues/{index + 10}") == {"n": index}
+
+    errors: list[BaseException] = []
+
+    def revalidate(number: int) -> None:
+        try:
+            assert client(tmp_path).repo_api(f"issues/{number}") == {"n": number - 10}
+        except BaseException as exc:  # thread failures do not propagate on their own
+            errors.append(exc)
+
+    threads = [threading.Thread(target=revalidate, args=(index + 10,)) for index in range(total)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    probe = client(tmp_path).cache
+    assert probe is not None
+    assert probe.conditional_counts() == {"requests": total, "hits": total}
