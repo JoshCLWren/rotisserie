@@ -83,11 +83,22 @@ def test_daily_counts_recompute_the_day_cutoff_per_caller():
 def test_cached_rows_serve_both_sides_of_midnight(tmp_path, monkeypatch):
     monkeypatch.setenv("FACTORY_ROSTER_DAILY_USAGE_CACHE", str(tmp_path / "daily.json"))
     db = seeded()
+    # Distinct sources per side of midnight: alpha assigned twice yesterday,
+    # beta exactly at midnight (the >= cutoff counts it for a caller whose
+    # day starts there, matching the SQL predicate).
+    db.rows = [
+        {"source": "alpha", "created_at": DAY_START - 3600},
+        {"source": "alpha", "created_at": DAY_START - 60},
+        {"source": "beta", "created_at": DAY_START},
+    ]
     before = daily.assignment_rows(db, REPO, DAY_START - 30)
     after = daily.assignment_rows(db, REPO, DAY_START + 15)
     assert db.calls == 1
     assert daily.daily_counts(before, ["alpha"], DAY_START - 30) == {"alpha": 2}
-    assert daily.daily_counts(after, ["alpha"], DAY_START + 15) == {"alpha": 0}
+    assert daily.daily_counts(after, ["alpha", "beta"], DAY_START + 15) == {
+        "alpha": 0,
+        "beta": 1,
+    }
 
 
 def test_unset_env_reads_live_every_time(monkeypatch):
