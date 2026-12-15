@@ -7,6 +7,8 @@ import importlib.util
 import json
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -216,6 +218,128 @@ def test_blocked_label_reconcile_projects_from_live_labels_and_honours_human_mar
     assert puts[3] == ["bug", "factory", "factory:blocked", "factory:unowned"]
     assert 4 not in puts and 5 not in puts  # human holds kept regardless
     assert refreshed == [2, 3]
+
+
+class _FetchTracker:
+    """Thread-safe fetch fake: staggered completion, recorded concurrency."""
+
+    def __init__(self, targets, delays):
+        self._targets = targets
+        self._delays = delays
+        self._lock = threading.Lock()
+        self.active = 0
+        self.peak = 0
+        self.calls: list[int] = []
+
+    def fetch_target(self, number):
+        with self._lock:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            self.calls.append(number)
+        try:
+            time.sleep(self._delays.get(number, 0.0))
+            return self._targets[number]
+        finally:
+            with self._lock:
+                self.active -= 1
+
+
+def test_blocked_label_fetches_overlap_writes_stay_in_issue_order():
+    """Live re-reads overlap (bounded); writes/refresh keep issue order."""
+    rows = [
+        _issue_row(11, "factory", "factory:unowned", "factory:blocked"),
+        _issue_row(12, "factory", "factory:unowned"),
+        _issue_row(13, "factory", "factory:unowned"),
+        _issue_row(14, "factory", "factory:unowned", "factory:blocked"),
+        _issue_row(15, "factory", "factory:unowned", "factory:blocked", "ralph-status:blocked"),
+        _issue_row(16, "factory", "factory:unowned"),
+    ]
+    live = {row["number"]: row for row in rows}
+    delays = {11: 0.20, 12: 0.15, 13: 0.10, 14: 0.05, 16: 0.0}
+    tracker = _FetchTracker(live, delays)
+    comment_calls: list[int] = []
+    puts: dict[int, list[str]] = {}
+    refreshed: list[int] = []
+
+    class Graph:
+        def held(self, number):
+            return number in (12, 13, 16)
+
+    result = claim_labels.reconcile_blocked_labels(
+        "o/r", rows, Graph(),
+        fetch_target=tracker.fetch_target,
+        fetch_comment_bodies=lambda number: comment_calls.append(number) or [],
+        put_labels=lambda number, labels: puts.__setitem__(number, labels),
+        refresh=lambda number, target: refreshed.append(number),
+    )
+
+    assert result == {"released": [11, 14], "applied": [12, 13, 16]}
+    assert refreshed == [11, 12, 13, 14, 16]
+    assert list(puts) == [11, 12, 13, 14, 16]
+    # Snapshot screen #15 (human hold) never reaches a live fetch; comment
+    # bodies are read only for removal candidates, as before.
+    assert sorted(tracker.calls) == [11, 12, 13, 14, 16]
+    assert sorted(comment_calls) == [11, 14]
+    assert 2 <= tracker.peak <= 6
+
+
+def test_blocked_label_write_failure_is_isolated_per_issue():
+    rows = [
+        _issue_row(21, "factory", "factory:unowned"),
+        _issue_row(22, "factory", "factory:unowned"),
+        _issue_row(23, "factory", "factory:unowned"),
+    ]
+    live = {row["number"]: row for row in rows}
+    puts: list[int] = []
+
+    class Graph:
+        def held(self, number):
+            return True
+
+    def put_labels(number, labels):
+        if number == 22:
+            raise claim_labels.factory_crash.GitHubCallError("put boom")
+        puts.append(number)
+
+    result = claim_labels.reconcile_blocked_labels(
+        "o/r", rows, Graph(),
+        fetch_target=lambda number: live[number],
+        fetch_comment_bodies=lambda number: [],
+        put_labels=put_labels,
+    )
+
+    assert result == {"released": [], "applied": [21, 23]}
+    assert puts == [21, 23]
+
+
+def test_blocked_label_fetch_failure_aborts_at_its_issue_after_prior_writes():
+    rows = [
+        _issue_row(31, "factory", "factory:unowned"),
+        _issue_row(32, "factory", "factory:unowned"),
+        _issue_row(33, "factory", "factory:unowned"),
+    ]
+    live = {row["number"]: row for row in rows}
+    puts: list[int] = []
+
+    class Graph:
+        def held(self, number):
+            return True
+
+    def fetch_target(number):
+        if number == 32:
+            time.sleep(0.05)
+            raise RuntimeError("fetch boom")
+        return live[number]
+
+    with pytest.raises(RuntimeError, match="fetch boom"):
+        claim_labels.reconcile_blocked_labels(
+            "o/r", rows, Graph(),
+            fetch_target=fetch_target,
+            fetch_comment_bodies=lambda number: [],
+            put_labels=lambda number, labels: puts.append(number),
+        )
+
+    assert puts == [31]
 
 
 def _run_controller_reconcile(controller, inventory, monkeypatch, capsys, leases):

@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from typing import Any, Literal
 
@@ -222,8 +223,16 @@ def reconcile_blocked_labels(
             {"labels": labels}, True, _GH_TIMEOUT_SECONDS)
 
     put_labels = put_labels or default_put
-    released: list[int] = []
-    applied: list[int] = []
+    # Snapshot screen first (pure), then live reads overlap on a bounded
+    # pool while decisions and writes consume results in issue order: each
+    # write still follows its own live re-read, crash isolation is per
+    # issue as before, and a fetch failure aborts at its own issue after
+    # earlier issues were already decided/written, exactly as sequential.
+    # Comment bodies are prefetched only for removal candidates (the only
+    # ones sequential reads them for); on an unchanged live target the
+    # fetch set is identical, and a changed target may spend one extra
+    # comment read for a candidate sequential would have skipped earlier.
+    candidates: list[tuple[int, bool]] = []
     for item in issues:
         if not isinstance(item, dict) or type(item.get("number")) is not int:
             continue
@@ -234,29 +243,49 @@ def reconcile_blocked_labels(
             snapshot, dep_held=dep_held, manual_only=is_manual_only(item.get("body"))
         ) is None:
             continue
-        target = fetch_target(number)
-        live = labels_of(target)
-        projected = blocked_label_projection(
-            live, dep_held=dep_held, manual_only=is_manual_only(target.get("body")))
-        if projected is None:
-            continue
-        if not dep_held and any(_NEEDS_HUMAN_RE.search(b) for b in fetch_comment_bodies(number)):
-            continue
+        candidates.append((number, dep_held))
+    released: list[int] = []
+    applied: list[int] = []
+    if not candidates:
+        return {"released": released, "applied": applied}
+    with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+        targets = [pool.submit(fetch_target, number) for number, _dep_held in candidates]
+        comment_bodies = {
+            index: pool.submit(fetch_comment_bodies, number)
+            for index, (number, dep_held) in enumerate(candidates)
+            if not dep_held
+        }
+        paired = list(zip(candidates, targets, strict=True))
+        for index, ((number, dep_held), target_future) in enumerate(paired):
+            target = target_future.result()
+            live = labels_of(target)
+            projected = blocked_label_projection(
+                live, dep_held=dep_held, manual_only=is_manual_only(target.get("body")))
+            if projected is None:
+                continue
+            if not dep_held and any(
+                _NEEDS_HUMAN_RE.search(b) for b in comment_bodies[index].result()
+            ):
+                continue
 
-        def write(n=number, names=projected, live_target=target) -> bool:
-            put_labels(n, names)
-            if refresh is not None:
-                refresh(n, {**live_target, "labels": [{"name": name} for name in names]})
-            return True
+            def write(n=number, names=projected, live_target=target) -> bool:
+                put_labels(n, names)
+                if refresh is not None:
+                    refresh(n, {**live_target, "labels": [{"name": name} for name in names]})
+                return True
 
-        if factory_crash.item(f"blocked label #{number}", write) is factory_crash.SKIPPED:
-            continue
-        (applied if dep_held else released).append(number)
-        print(
-            f"[factory-controller] projected {BLOCKED_STAGE} on #{number}: "
-            f"{'applied (dependency held)' if dep_held else 'released (no dependency obligation)'}",
-            file=sys.stderr,
-        )
+            if factory_crash.item(f"blocked label #{number}", write) is factory_crash.SKIPPED:
+                continue
+            (applied if dep_held else released).append(number)
+            outcome = (
+                "applied (dependency held)"
+                if dep_held
+                else "released (no dependency obligation)"
+            )
+            print(
+                f"[factory-controller] projected {BLOCKED_STAGE} on #{number}: {outcome}",
+                file=sys.stderr,
+            )
     return {"released": released, "applied": applied}
 
 
