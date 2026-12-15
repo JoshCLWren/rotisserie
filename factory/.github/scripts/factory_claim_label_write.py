@@ -214,6 +214,18 @@ def reconcile_blocked_labels(
     comment marker (the visibility reconciler's human gate, whose only
     Python-visible trace is the label this projection would remove).
     Returns ``{"released": [...], "applied": [...]}`` issue numbers.
+
+    Freshness invariant: target (label/body) reads stay just-in-time --
+    candidate i's target is fetched immediately before its decision and
+    any PUT, after candidate i-1's write, exactly as sequential -- so no
+    PUT ever replays a prefetched target snapshot, and the fetch-to-PUT
+    gap is never longer than sequential's (the only wait inside it, for
+    prefetched comments, ends no later than a just-in-time comment read
+    would). Only comment reads overlap: they are read-only, never form
+    a write payload, and are consumed in issue order; their snapshots
+    may predate the decision by the remaining prefetch queue, so a
+    needs-human marker posted in that window can be missed -- the one
+    freshness delta vs sequential, confined to the removal gate.
     """
     fetch_target = fetch_target or (lambda number: _target_bodies(repo, number))
     fetch_comment_bodies = fetch_comment_bodies or (lambda number: _comment_bodies(repo, number))
@@ -223,15 +235,11 @@ def reconcile_blocked_labels(
             {"labels": labels}, True, _GH_TIMEOUT_SECONDS)
 
     put_labels = put_labels or default_put
-    # Snapshot screen first (pure), then live reads overlap on a bounded
-    # pool while decisions and writes consume results in issue order: each
-    # write still follows its own live re-read, crash isolation is per
-    # issue as before, and a fetch failure aborts at its own issue after
-    # earlier issues were already decided/written, exactly as sequential.
-    # Comment bodies are prefetched only for removal candidates (the only
-    # ones sequential reads them for); on an unchanged live target the
-    # fetch set is identical, and a changed target may spend one extra
-    # comment read for a candidate sequential would have skipped earlier.
+    # Snapshot screen first (pure). Then, in issue order: just-in-time
+    # target read, live re-decision, write. Only comment reads for
+    # removal candidates are prefetched (bounded pool, consumed in
+    # order); an abort cancels outstanding prefetches instead of
+    # draining the pool, so abort latency matches sequential.
     candidates: list[tuple[int, bool]] = []
     for item in issues:
         if not isinstance(item, dict) or type(item.get("number")) is not int:
@@ -248,16 +256,20 @@ def reconcile_blocked_labels(
     applied: list[int] = []
     if not candidates:
         return {"released": released, "applied": applied}
-    with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
-        targets = [pool.submit(fetch_target, number) for number, _dep_held in candidates]
-        comment_bodies = {
-            index: pool.submit(fetch_comment_bodies, number)
-            for index, (number, dep_held) in enumerate(candidates)
-            if not dep_held
-        }
-        paired = list(zip(candidates, targets, strict=True))
-        for index, ((number, dep_held), target_future) in enumerate(paired):
-            target = target_future.result()
+    removals = sum(1 for _number, dep_held in candidates if not dep_held)
+    pool = ThreadPoolExecutor(max_workers=min(6, removals)) if removals else None
+    try:
+        comment_bodies = (
+            {
+                index: pool.submit(fetch_comment_bodies, number)
+                for index, (number, dep_held) in enumerate(candidates)
+                if not dep_held
+            }
+            if pool is not None
+            else {}
+        )
+        for index, (number, dep_held) in enumerate(candidates):
+            target = fetch_target(number)
             live = labels_of(target)
             projected = blocked_label_projection(
                 live, dep_held=dep_held, manual_only=is_manual_only(target.get("body")))
@@ -286,6 +298,12 @@ def reconcile_blocked_labels(
                 f"[factory-controller] projected {BLOCKED_STAGE} on #{number}: {outcome}",
                 file=sys.stderr,
             )
+    except BaseException:
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    if pool is not None:
+        pool.shutdown(wait=True)
     return {"released": released, "applied": applied}
 
 
