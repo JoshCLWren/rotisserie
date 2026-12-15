@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 from datetime import UTC, datetime
@@ -64,14 +65,54 @@ def provenance(root: Path, now: datetime | None = None) -> dict[str, object]:
     }
 
 
+def runtime_sources(root: Path) -> dict[str, str]:
+    """Derived runtime-module sources from the console manifest (no hand list).
+
+    Loaded by path so the build needs no installed package; the manifest
+    derives its registrations from the on-disk scripts and console seeds.
+    Fails loudly on a missing scripts directory, an empty derivation, a
+    runtime module with no shipped source, or a derived source whose file
+    is absent — a silently incomplete wheel/sdist must never build.
+    """
+    scripts_dir = root / "factory" / ".github" / "scripts"
+    if not scripts_dir.is_dir():
+        raise RuntimeError(f"runtime scripts directory missing: {scripts_dir}")
+    manifest = root / "src" / "rotisserie" / "factory_console" / "runtime_manifest.py"
+    spec = importlib.util.spec_from_file_location("rotisserie_runtime_manifest_build", manifest)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"runtime manifest not found: {manifest}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sources = module.RUNTIME_SOURCES
+    if not isinstance(sources, dict) or not sources:
+        raise RuntimeError("derived runtime sources are empty; refusing to build")
+    modules = module.RUNTIME_MODULES
+    uncovered = [name for name in modules if name not in sources]
+    if uncovered:
+        raise RuntimeError(f"derived runtime sources do not cover runtime modules: {uncovered}")
+    missing = [rel for rel in sources.values() if not (root / str(rel)).is_file()]
+    if missing:
+        raise RuntimeError(f"derived runtime sources missing on disk: {missing}")
+    return {str(name): str(rel) for name, rel in sources.items()}
+
+
 class CustomBuildHook(BuildHookInterface):  # type: ignore[misc]
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
+        include = "force_include_editable" if version == "editable" else "force_include"
+        force_include = build_data.setdefault(include, {})
+        root = Path(self.root)
+        for name, relative in runtime_sources(root).items():
+            destination = (
+                f"rotisserie/factory_console/factory_runtime/{name}.py"
+                if self.target_name == "wheel"
+                else relative
+            )
+            force_include[str(root / relative)] = destination
         if self.target_name != "wheel":
             return
-        builder = run_path(str(Path(self.root) / "factory/native/build_extension.py"))
+        builder = run_path(str(root / "factory/native/build_extension.py"))
         artifact = str(builder["build"]())
         filename = builder["extension_filename"]()
-        include = "force_include_editable" if version == "editable" else "force_include"
         build_data[include][artifact] = filename
         # Keep the generated record alive until Hatch assembles the wheel.
         self._provenance_dir = Path(mkdtemp(prefix="rotisserie-provenance-"))

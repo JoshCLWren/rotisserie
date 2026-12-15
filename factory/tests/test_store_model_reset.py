@@ -111,5 +111,7 @@ def test_the_workflow_checks_one_model_before_any_full_reset() -> None:
     )
     assert caller["jobs"]["rotisserie"]["with"]["model"] == "${{ inputs.model }}"
     assert caller[True]["workflow_dispatch"]["inputs"]["model"]["default"] == ""
-    overlay = (FACTORY / "install/overlay-paths.txt").read_text().split()
-    assert ".github/scripts/factory_turso_model_reset.py" in overlay
+    # Shipping of .github/scripts/factory_turso_model_reset.py itself is
+    # pinned by exercising overlay.sh in test_rotisserie_installer.py;
+    # reimplementing its expansion here would pass even if the installer
+    # stopped expanding the directory.

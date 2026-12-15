@@ -53,7 +53,7 @@ def test_migrate_keeps_both_credentials_in_one_job_and_removes_them() -> None:
     connect = secret_steps[0]["run"]
     for value in ("$TURSO_URL", "$TURSO_TOKEN", "$uri"):
         assert f'echo "::add-mask::{value}"' in connect
-    assert connect.index("::add-mask::$uri") < connect.index('printf \'%s\' "$uri"')
+    assert connect.index("::add-mask::$uri") < connect.index("printf '%s' \"$uri\"")
     assert "umask 077" in connect and "chmod 600" in connect
     assert "::warning::" not in connect and connect.count("exit 1") >= 4
     for line in text.splitlines():
@@ -80,4 +80,7 @@ def test_the_migrate_caller_defaults_to_a_dry_run() -> None:
     assert set(job["secrets"]) == {"NEON_API_KEY", "FACTORY_TURSO_URL", "FACTORY_TURSO_TOKEN"}
     overlay = (CALLERS.parent / "overlay-paths.txt").read_text(encoding="utf-8").split()
     for name in ("", "_map", "_neon", "_rows"):
-        assert f".github/scripts/factory_turso_migrate{name}.py" in overlay
+        assert (
+            f".github/scripts/factory_turso_migrate{name}.py" in overlay
+            or ".github/scripts/" in overlay
+        )
