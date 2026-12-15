@@ -781,7 +781,7 @@ def head_author_record(
     default-branch merge it sits on (a sync carries that parent's author). The
     first commit with evidence decides: every controller author marker for it
     (all of them when they disagree; ``human`` excludes no model), else, when a
-    worker recorded it but no model, every author on the PR (fail closed), else
+    worker recorded it but no model, every author on the PR (eligibility unresolved), else
     its ``Model:`` trailers. ``("", (), "")``: no evidence, nobody excluded.
     """
     rows = [str(body or "").strip() for body in comments]
@@ -908,8 +908,8 @@ def evaluate_review_eligibility(
     rows = [str(body or "") for body in comments]
     approving = sorted({str(item) for item in approvers})
     if excluded is None:
-        decided, found, _source = head_author_record(rows, pr=pr, heads=(head,))
-        unresolved = author_unresolved or not decided
+        decided, found, source = head_author_record(rows, pr=pr, heads=(head,))
+        unresolved = author_unresolved or not decided or source == "unrecorded-worker"
     else:
         found = excluded
         unresolved = author_unresolved
@@ -923,13 +923,13 @@ def evaluate_review_eligibility(
     ]
     self_reviews = sorted({model for model, _agent in records} - {m for m, _a in qualifying})
     authors_text = ", ".join(f"`{model}`" for model in authors)
-    warning = "Author unattributable; approvals count by attestation." if unresolved else ""
+    warning = "Author unresolved; approvals count by attestation." if unresolved else ""
     common = {"author_models": tuple(authors), "self_reviews": tuple(self_reviews),
               "author_unresolved": unresolved}
     if qualifying:
         models = sorted({model for model, _agent in qualifying})
         known = (
-            "an unattributable author" if unresolved
+            "an unresolved author" if unresolved
             else f"head author {authors_text}" if authors else "a human head author"
         )
         return ReviewEligibility(

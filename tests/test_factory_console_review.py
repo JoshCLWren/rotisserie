@@ -64,6 +64,10 @@ def author(model: str, head: str = OLD) -> Obj:
     return bot(policy.agent_model_author_marker(pr=7, head=head, model=model, agent="43"))
 
 
+def contributor(head: str = HEAD) -> Obj:
+    return bot(policy.head_contributor_marker(pr=7, head=head, worker="12", epoch=1))
+
+
 def routes(pr: Obj, comments: list[Obj], issue_labels: list[str] | None = None) -> dict[str, JSON]:
     return {
         "pulls/7": pr,
@@ -113,7 +117,7 @@ def test_unknown_author_approval_counts_by_attestation() -> None:
     assert report.eligible and report.status == "eligible"
     assert report.author_models == () and report.head_authors == ()
     assert report.head_author_source == "unattributable" and report.author_unresolved
-    assert "unattributable" in report.reason
+    assert "unresolved" in report.reason
     lines = review.authorship_lines(report)
     assert lines[0].startswith("! Head author: unknown")
     assert "any recorded approval counts" in lines[0]
@@ -125,7 +129,7 @@ def test_unknown_author_without_approval_is_no_approval_not_blocked() -> None:
     assert not report.eligible and report.status == "no-approval"
     assert report.author_unresolved and report.head_author_source == "unattributable"
     assert "No approval of this exact head yet" in report.reason
-    assert "unattributable" in report.reason
+    assert "unresolved" in report.reason
 
 
 def test_unknown_author_earlier_recorded_model_approval_counts() -> None:
@@ -145,6 +149,44 @@ def test_unknown_author_earlier_recorded_model_approval_counts() -> None:
     assert report.author_unresolved and report.head_authors == ()
     assert report.author_models == ("zai+glm-4.6",)
     assert report.reviewer_models == ("zai+glm-4.6",)
+
+
+def test_unrecorded_worker_approval_by_recorded_author_counts() -> None:
+    """A contributor record with no model is unresolved (repair on #573):
+    the contributor is recorded, the model is not, so the earlier recorded
+    model is not excluded at the gate and any recorded approval counts."""
+    reviewer = bot(
+        policy.reviewer_model_marker(
+            pr=7, head=HEAD, reviewer_model="zai/glm-4.6", reviewer_agent="17"
+        )
+    )
+    github = FakeGitHub(
+        routes(pull(["factory", "factory:unowned", "factory:review"]),
+               [author("zai/glm-4.6"), contributor(), approval(), reviewer])
+    )  # fmt: skip
+    report = review.inspect(github, 7)
+    assert report.eligible and report.status == "eligible"
+    assert report.head_author_source == "unrecorded-worker" and report.author_unresolved
+    assert report.head_authors == () and report.author_models == ("zai+glm-4.6",)
+    assert report.reviewer_models == ("zai+glm-4.6",)
+    lines = review.authorship_lines(report)
+    assert lines[0].startswith("! Head author: unknown")
+    assert "factory worker pushed the head without a model record" in lines[0]
+    assert "any recorded approval counts" in lines[0]
+    assert not any(line.startswith("Excluded from reviewing") for line in lines)
+
+
+def test_unrecorded_worker_without_approval_is_no_approval_not_blocked() -> None:
+    github = FakeGitHub(
+        routes(pull(["factory", "factory:unowned", "factory:review"]),
+               [author("zai/glm-4.6"), contributor()])
+    )  # fmt: skip
+    report = review.inspect(github, 7)
+    assert not report.eligible and report.status == "no-approval"
+    assert report.head_author_source == "unrecorded-worker" and report.author_unresolved
+    assert report.head_authors == () and report.author_models == ("zai+glm-4.6",)
+    assert "No approval of this exact head yet" in report.reason
+    assert "unresolved" in report.reason
 
 
 def test_known_author_reviewing_itself_is_self_review() -> None:

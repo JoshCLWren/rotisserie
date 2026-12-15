@@ -2,9 +2,9 @@
 
 The owner's rule (2026-11-24): the model that authored the current head must
 not approve it. A model that authored only an earlier head may. An
-unattributable head author is a warning only (owner ruling 2026-12-15): any
-recorded approval counts, subject to the reviewer attesting they authored no
-head commit. This service
+unresolved head author (unattributable, or a worker record with no model)
+is a warning only (owner ruling 2026-12-15): any recorded approval counts,
+subject to the reviewer attesting they authored no head commit. This service
 explains, for one PR, who authored the current head (following a sync merge to
 the commit it carries), which models approved that head, whether that is known
 self-review or merely missing metadata,
@@ -63,8 +63,9 @@ class ReviewReport:
     block_head: str  # the head that note was written against ("" if unknown)
     actions: tuple[str, ...] = field(default=())
     self_review_allowed_by: str = ""  # person whose allow-self-review label lifts the rule
-    # True only for an unattributable head author: no proven author model is
-    # excluded, so recorded approvals count by reviewer attestation instead.
+    # True only for an unresolved head author (unattributable or
+    # unrecorded-worker): no proven author model is excluded, so recorded
+    # approvals count by reviewer attestation instead.
     author_unresolved: bool = False
 
     def to_dict(self) -> dict[str, object]:
@@ -184,7 +185,9 @@ def inspect(
     exclusion = _exclusion().resolve(
         github.repo_api, pr=number, head=head, base_branch=base, comments=model_bodies, pull=raw
     )
-    unresolved = exclusion.source == "unattributable" and not exclusion.allowed_by
+    unresolved = (
+        exclusion.source in ("unattributable", "unrecorded-worker") and not exclusion.allowed_by
+    )
     verdict = _exclusion().allowance.noted(
         policy.evaluate_review_eligibility(
             model_bodies,
@@ -241,9 +244,9 @@ def authorship_lines(report: ReviewReport) -> list[str]:
     names = ", ".join(report.head_authors)
     commit = report.head_author_commit[:10]
     fail_closed = _exclusion().FAIL_CLOSED
-    if report.head_author_source == "unattributable":
+    if report.head_author_source in ("unattributable", "unrecorded-worker"):
         lines = [
-            f"! Head author: unknown ({fail_closed['unattributable']}); any recorded "
+            f"! Head author: unknown ({fail_closed[report.head_author_source]}); any recorded "
             "approval counts subject to the reviewer attesting they authored no head commit."
         ]
     elif report.head_author_source in fail_closed:

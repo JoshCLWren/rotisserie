@@ -918,7 +918,7 @@ def review_eligibility(
     )
     verdict = evaluate_review_eligibility(
         comments, pr=pr_number, head=head, approvers=approvers, excluded=found.excluded,
-        author_unresolved=found.source == "unattributable" and not found.allowed_by)
+        author_unresolved=found.source in ("unattributable", "unrecorded-worker") and not found.allowed_by)
     return _review_exclusion.allowance.noted(verdict, found.allowed_by)
 
 
@@ -2301,7 +2301,7 @@ def handle_review(
         )
 
     # A semantic approval alone cannot make this head mergeable: the model that
-    # authored the current head must not approve it. An unattributable author is
+    # authored the current head must not approve it. An unresolved author is
     # only a warning (2026-12-15): recorded approvals count by attestation. A
     # wrong reviewer never strands the PR; it returns to review for another model.
     review_gate = review_eligibility(

@@ -770,8 +770,10 @@ excluded every model that authored any head.
 - The head author comes from the controller's author records for that exact
   head (what the runtime actually executed). Every model those records name is
   excluded, even when they disagree. A head that a factory worker pushed
-  without a model record excludes every model recorded on the PR. Without
-  either record, the head commit's `Model:` trailer counts.
+  without a model record keeps every recorded PR author for audit and
+  selection-time avoidance, but excludes none at the gate (see the
+  unresolved-author rule below). Without either record, the head commit's
+  `Model:` trailer counts.
 - A sync (a merge of the default branch with no change of its own, proven from
   GitHub's compare API) carries the author of the commit it merged into, even
   over a `human` record on the merge. A merge that resolved conflicts or
@@ -790,12 +792,16 @@ excluded every model that authored any head.
   are one model; `glm-4.6` and `glm-4.5` are different models.
 - A head resolved to a human author (a `human` controller record or trailer,
   attested from trusted GitHub identities): any model may review. A head with
-  no author evidence at all is *unattributable*: the author stays honestly
-  unknown and the gate warns instead of blocking (owner ruling 2026-12-15).
-  No model is proven to have authored the head, so no model is excluded and
-  any recorded approval counts, subject to the reviewer attesting they
-  authored no head commit. `baste review` reports this as
-  `author_unresolved: true` with `head_author_source: "unattributable"`.
+  no author evidence at all is *unattributable*, and a head a worker pushed
+  with a contributor record but no model is *unrecorded-worker*: in both
+  cases the model author stays honestly unknown (for `unrecorded-worker`
+  the contributor is recorded, the model is not) and the gate warns instead
+  of blocking (owner ruling 2026-12-15). No model is proven to have authored
+  the head, so no model is excluded and any recorded approval counts,
+  subject to the reviewer attesting they authored no head commit. `baste
+  review` reports this as `author_unresolved: true` with
+  `head_author_source` naming the source; recorded PR authors remain
+  visible informationally in `author_models`.
   The shared reader still finds a `Model:` line in legacy split-paragraph
   shapes in merged history; new commits must carry one contiguous final
   trailer block (`Model:` last), enforced by
