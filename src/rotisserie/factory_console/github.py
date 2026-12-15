@@ -30,129 +30,45 @@ from rotisserie.factory_console.conditional import (
     hosts_secret,
     parse_included,
 )
+from rotisserie.factory_console.github_errors import (
+    GitHubAuthError,
+    GitHubError,
+    GitHubGraphQLUnavailableError,
+    GitHubNotFoundError,
+    GitHubRateLimitError,
+    GitHubTimeoutError,
+    VALUE_FLAGS,
+    _classify,
+    describe_request,
+)
 from rotisserie.factory_console.read_cache import ReadCache, classify
+
+__all__ = [
+    "CALLER_JOB_PREFIX",
+    "VALUE_FLAGS",
+    "GitHub",
+    "GitHubAuthError",
+    "GitHubError",
+    "GitHubGraphQLUnavailableError",
+    "GitHubNotFoundError",
+    "GitHubRateLimitError",
+    "GitHubTimeoutError",
+    "JSON",
+    "Obj",
+    "describe_request",
+    "integer",
+    "items",
+    "job_name",
+    "label_names",
+    "obj",
+    "string",
+    "timestamp",
+]
 
 type JSON = dict[str, JSON] | list[JSON] | str | int | float | bool | None
 type Obj = dict[str, JSON]
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-
-
-class GitHubError(RuntimeError):
-    """GitHub could not complete a request."""
-
-    exit_code = 5
-    # Which call failed, as method and route only (never field values).
-    request: str = ""
-
-
-class GitHubTimeoutError(GitHubError):
-    """GitHub did not answer within the time a bounded operation allowed."""
-
-
-class GitHubAuthError(GitHubError):
-    """The GitHub CLI is missing or not logged in with enough access."""
-
-
-class GitHubRateLimitError(GitHubError):
-    """GitHub throttled the request. A retry time may or may not be known."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        secondary: bool = False,
-        retry_after_seconds: int | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.secondary = secondary
-        self.retry_after_seconds = retry_after_seconds
-
-
-class GitHubNotFoundError(GitHubError):
-    """The requested GitHub object does not exist or is not visible."""
-
-
-class GitHubGraphQLUnavailableError(GitHubError):
-    """This login or network allows the REST API but refuses GitHub GraphQL.
-
-    ``definitive`` is true only when GitHub says GraphQL is not available at all,
-    not for a refusal that could be transient.
-    """
-
-    def __init__(self, message: str, *, definitive: bool = False) -> None:
-        super().__init__(message)
-        self.definitive = definitive
-
-
-def _classify(message: str) -> GitHubError:
-    lower = message.lower()
-    if "rate limit" in lower or "abuse detection" in lower:
-        secondary = "secondary rate limit" in lower or "abuse detection" in lower
-        # `gh` may include the server's Retry-After response in the error text.
-        match = re.search(r"retry[- ]after\s*[:=]?\s*(\d+)\s*(?:seconds?|s)?", lower)
-        retry = int(match.group(1)) if match else None
-        if retry is None:
-            match = re.search(r"retry (?:the request )?after (\d+) seconds?", lower)
-            retry = int(match.group(1)) if match else None
-        return GitHubRateLimitError(
-            "GitHub is applying a secondary rate limit."
-            if secondary
-            else "GitHub's API rate limit is exhausted.",
-            secondary=secondary,
-            retry_after_seconds=retry,
-        )
-    if (
-        "gh auth login" in lower
-        or "authentication" in lower
-        or "http 401" in lower
-        or "bad credentials" in lower
-        or "must authenticate" in lower
-    ):
-        return GitHubAuthError("GitHub CLI is not logged in. Run: gh auth login")
-    if "http 403" in lower and ("permission" in lower or "resource not accessible" in lower):
-        return GitHubAuthError(
-            "Your GitHub login lacks permission for this repository "
-            "(it needs repo and workflow access). Run: gh auth refresh -s repo,workflow"
-        )
-    if "graphql" in lower and ("http 403" in lower or "not available" in lower):
-        return GitHubGraphQLUnavailableError(
-            "GitHub GraphQL is not available to this login; only the REST API answers.",
-            definitive="not available" in lower,
-        )
-    if "http 404" in lower or "not found" in lower or "could not resolve to" in lower:
-        return GitHubNotFoundError("GitHub says that does not exist or you cannot see it.")
-    detail = message.strip().splitlines()[-1] if message.strip() else "no details"
-    return GitHubError(f"GitHub request failed: {detail}")
-
-
-VALUE_FLAGS = frozenset(
-    {"-f", "-F", "--field", "--raw-field", "--input", "--body", "-b", "--jq", "-q"}
-)
-
-
-def describe_request(args: Sequence[str]) -> str:
-    """``gh`` subcommand, method and routes of a call, without any field value."""
-    words: list[str] = []
-    method = "GET"
-    skip = False
-    for index, arg in enumerate(args):
-        if skip:
-            skip = False
-            continue
-        if arg in VALUE_FLAGS:
-            skip = True
-            continue
-        if arg in ("--method", "-X") and index + 1 < len(args):
-            method = args[index + 1]
-            skip = True
-            continue
-        if arg.startswith("-"):
-            continue
-        words.append(arg)
-    if words[:1] == ["api"]:
-        return f"{method} {' '.join(words[1:])}".strip()
-    return " ".join(words)
 
 
 class _MemoEntry:
@@ -337,11 +253,25 @@ class GitHub:
                 raise GitHubTimeoutError("GitHub did not answer in time. Check your connection.")
 
     def _fetch(self, args: Sequence[str], *, final: str = "") -> str:
-        """The unmemoized read: through the shared disk cache when one serves."""
+        """The unmemoized read: through the shared disk cache when one serves.
+
+        A memo miss lands here, so this is where ETag revalidation lives: a
+        plain REST GET goes through ``cache.conditional`` (a 304 serves the
+        stored body, which the memo then holds like any 200 body), and every
+        other cacheable read goes through ``read_through``.
+        """
         cache = self.cache
         if cache is None:
             return self._run(args)
         key = json.dumps([self.repo, final, *args])
+        if conditional_candidate(args, classify(args)):
+            return cache.conditional(
+                key,
+                lambda etag: self._fetch_conditional(args, etag),
+                final=bool(final),
+                wait=self._remaining(),
+                auth=self._auth_fingerprint(),
+            )
         return cache.read_through(
             key, lambda: self._run(args), final=bool(final), wait=self._remaining()
         )
@@ -373,18 +303,9 @@ class GitHub:
                 self.clear_memo()
         if kind != "cache" or not self.cached_reads or stdin is not None or allow_exit_one:
             return self._raw(args, stdin, allow_exit_one)
-        key = json.dumps([self.repo, final, *args])
-        if conditional_candidate(args, kind):
-            return cache.conditional(
-                key,
-                lambda etag: self._fetch_conditional(args, etag),
-                final=bool(final),
-                wait=self._remaining(),
-                auth=self._auth_fingerprint(),
-            )
-        return cache.read_through(
-            key, lambda: self._run(args), final=bool(final), wait=self._remaining()
-        )
+        # Unreachable while the memo check above returns for exactly this
+        # case; kept as the single disk-cache path if that ever changes.
+        return self._fetch(args, final=final)
 
     def _raw(self, args: Sequence[str], stdin: str | None, allow_exit_one: bool) -> str:
         if allow_exit_one:
