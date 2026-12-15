@@ -24,6 +24,10 @@ from rotisserie.factory_console.github import (
 
 FAILED = ("failure", "timed_out", "startup_failure", "action_required")
 
+# A check run in one of these statuses has not completed: it is still running,
+# never evidence that a head is green. A missing status proves nothing.
+PENDING_STATUSES = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
+
 
 def latest_runs(github: GitHub, head: str) -> list[Obj]:
     """The newest check run per name on ``head`` (a re-run supersedes the old attempt)."""
@@ -55,15 +59,39 @@ class FailingCheck:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class PendingCheck:
+    name: str
+    url: str
+    status: str  # queued | in_progress | waiting | requested | pending
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 def summarize_log(log: str) -> tuple[str, str, tuple[str, ...]]:
     """(kind, one-line summary, files) for the first real failure in a job log."""
     return _rotisserie_native.summarize_log(log)
 
 
+def pr_head(github: GitHub, number: int) -> str:
+    return string(obj(obj(github.repo_api(f"pulls/{number}")).get("head")), "sha")
+
+
 def failing_checks(github: GitHub, number: int, *, read_logs: bool = True) -> list[FailingCheck]:
     """Failing check runs on the PR's current head, each with its first real error."""
-    head = string(obj(obj(github.repo_api(f"pulls/{number}")).get("head")), "sha")
-    return failing_checks_at(github, head, read_logs=read_logs)
+    return failing_checks_at(github, pr_head(github, number), read_logs=read_logs)
+
+
+def pending_checks_at(github: GitHub, head: str) -> list[PendingCheck]:
+    """Check runs on ``head`` that have not completed yet, newest per name."""
+    if not head:
+        return []
+    return [
+        PendingCheck(string(run, "name"), string(run, "html_url"), string(run, "status"))
+        for run in latest_runs(github, head)
+        if string(run, "status") in PENDING_STATUSES
+    ]
 
 
 def branch_head(github: GitHub, branch: str) -> str:
