@@ -97,6 +97,57 @@ class Transport:
         argv = list(args)
         if argv[:2] == ["variable", "list"]:
             return "[]"
+        if argv[:2] == ["api", "graphql"]:
+            # The batched PR-checks read (GraphQL) is the production first
+            # path: answer it from the same scripted runs the REST routes
+            # below serve, in GraphQL check-run shape.
+            if self.pr_check_runs is None:
+                return "{}"
+            nodes = [
+                {
+                    "databaseId": int(str(row["id"])),
+                    "name": str(row["name"]),
+                    "status": str(row["status"]).upper(),
+                    "conclusion": (
+                        str(row["conclusion"]).upper() if row.get("conclusion") else None
+                    ),
+                    "detailsUrl": str(row["html_url"]),
+                    "completedAt": row.get("completed_at"),
+                }
+                for row in self.pr_check_runs
+            ]
+            head = "b" * 40
+            return json.dumps(
+                {
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "headRefOid": head,
+                                "commits": {
+                                    "nodes": [
+                                        {
+                                            "commit": {
+                                                "oid": head,
+                                                "checkSuites": {
+                                                    "pageInfo": {"hasNextPage": False},
+                                                    "nodes": [
+                                                        {
+                                                            "checkRuns": {
+                                                                "pageInfo": {"hasNextPage": False},
+                                                                "nodes": nodes,
+                                                            }
+                                                        }
+                                                    ],
+                                                },
+                                            }
+                                        }
+                                    ]
+                                },
+                            }
+                        }
+                    }
+                }
+            )
         path = next(item for item in argv[1:] if item.startswith("repos/"))
         if "--allow-escape-sequences" in argv:
             assert path.endswith("actions/jobs/1/logs"), argv

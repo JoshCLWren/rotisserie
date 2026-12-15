@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Collection, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from typing import Any, Literal
 
 import factory_crash
 import factory_gh_budget
+from factory_adopter import MARKER_PREFIX
 from factory_work_policy import (BLOCKED_LABELS, FIXED_OWNER_RE, OWNER_RE, STAGE_LABELS,
-                                 agent_hold, is_manual_only, item_is_unowned, normalize_target_state)
+                                 agent_hold, is_manual_only, item_is_unowned, labels_of,
+                                 normalize_target_state, owner_of, stage_of)
 
 
 # Scope single-shot transport to the leased dispatcher assignment only; stale-label
@@ -133,6 +138,173 @@ def replacement(current: list[str], owner: str, stage: str | None) -> list[str]:
         labels.remove("ralph-status:in-progress")
         labels.append("ralph-status:pending")
     return sorted(set(labels))
+
+
+BLOCKED_STAGE = "factory:blocked"
+# Holds that are never ours to project away: the ralph/terminal blocked labels
+# plus the human/security checkpoint holds. A needs-human comment marker is
+# checked separately at removal time (see reconcile_blocked_labels).
+OTHER_HOLDS = frozenset((BLOCKED_LABELS - {BLOCKED_STAGE}) | {"needs-human", "do-not-merge", "security-review"})
+_NEEDS_HUMAN_RE = re.compile(rf"{MARKER_PREFIX}-factory-needs-human-v\d+:")
+_GH_TIMEOUT_SECONDS = 120
+
+
+def blocked_label_projection(
+    labels: Collection[str], *, dep_held: bool, manual_only: bool = False
+) -> list[str] | None:
+    """Exact label set with ``factory:blocked`` projected from dependency state.
+
+    Returns None when the label set must stay untouched: manual-only or
+    outside-agent holds, any active owner, any other human/security/terminal
+    hold label, or the label already agrees with the dependency state. When
+    adding, an existing workflow stage is never clobbered. Every other label
+    is preserved exactly.
+    """
+    current = set(labels)
+    if manual_only or agent_hold(current):
+        return None
+    if owner_of(current) not in (None, "factory:unowned"):
+        return None
+    if current & OTHER_HOLDS:
+        return None
+    if dep_held:
+        if BLOCKED_STAGE in current or stage_of(current) is not None:
+            return None
+        return sorted(current | {BLOCKED_STAGE})
+    if BLOCKED_STAGE not in current:
+        return None
+    return sorted(current - {BLOCKED_STAGE})
+
+
+def _target_bodies(repo: str, number: int) -> dict[str, Any]:
+    out = run(["api", f"repos/{repo}/issues/{number}"], None, True, _GH_TIMEOUT_SECONDS)
+    parsed = json.loads(out or "{}")
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _comment_bodies(repo: str, number: int) -> list[str]:
+    out = run(
+        ["api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments?per_page=100"],
+        None, True, _GH_TIMEOUT_SECONDS,
+    )
+    pages = json.loads(out or "[]")
+    comments: list[Any] = pages if isinstance(pages, list) else []
+    if comments and isinstance(comments[0], list):  # --slurp wraps each page
+        comments = [comment for page in comments if isinstance(page, list) for comment in page]
+    return [str(c.get("body") or "") for c in comments if isinstance(c, dict)]
+
+
+def reconcile_blocked_labels(
+    repo: str,
+    issues: Iterable[Any],
+    graph: Any,
+    *,
+    fetch_target: Callable[[int], dict[str, Any]] | None = None,
+    fetch_comment_bodies: Callable[[int], Iterable[str]] | None = None,
+    put_labels: Callable[[int, list[str]], None] | None = None,
+    refresh: Callable[[int, dict[str, Any]], None] | None = None,
+) -> dict[str, list[int]]:
+    """Project ``factory:blocked`` from post-reconcile dependency state.
+
+    ``graph`` is the reconciled ``factory_deps.Graph`` over the same issue
+    rows. Only unowned issues are projected, and every candidate is
+    re-decided against its live labels/body before any write, through the
+    same ``run`` choke point and crash-isolated write wrapper the label
+    repair path uses. A removal additionally requires no needs-human
+    comment marker (the visibility reconciler's human gate, whose only
+    Python-visible trace is the label this projection would remove).
+    Returns ``{"released": [...], "applied": [...]}`` issue numbers.
+
+    Freshness invariant: target (label/body) reads stay just-in-time --
+    candidate i's target is fetched immediately before its decision and
+    any PUT, after candidate i-1's write, exactly as sequential -- so no
+    PUT ever replays a prefetched target snapshot, and the fetch-to-PUT
+    gap is never longer than sequential's (the only wait inside it, for
+    prefetched comments, ends no later than a just-in-time comment read
+    would). Only comment reads overlap: they are read-only, never form
+    a write payload, and are consumed in issue order; their snapshots
+    may predate the decision by the remaining prefetch queue, so a
+    needs-human marker posted in that window can be missed -- the one
+    freshness delta vs sequential, confined to the removal gate.
+    """
+    fetch_target = fetch_target or (lambda number: _target_bodies(repo, number))
+    fetch_comment_bodies = fetch_comment_bodies or (lambda number: _comment_bodies(repo, number))
+
+    def default_put(number: int, labels: list[str]) -> None:
+        run(["api", "--method", "PUT", f"repos/{repo}/issues/{number}/labels", "--input", "-"],
+            {"labels": labels}, True, _GH_TIMEOUT_SECONDS)
+
+    put_labels = put_labels or default_put
+    # Snapshot screen first (pure). Then, in issue order: just-in-time
+    # target read, live re-decision, write. Only comment reads for
+    # removal candidates are prefetched (bounded pool, consumed in
+    # order); an abort cancels outstanding prefetches instead of
+    # draining the pool, so abort latency matches sequential.
+    candidates: list[tuple[int, bool]] = []
+    for item in issues:
+        if not isinstance(item, dict) or type(item.get("number")) is not int:
+            continue
+        number = int(item["number"])
+        dep_held = bool(graph.held(number))
+        snapshot = labels_of(item)
+        if blocked_label_projection(
+            snapshot, dep_held=dep_held, manual_only=is_manual_only(item.get("body"))
+        ) is None:
+            continue
+        candidates.append((number, dep_held))
+    released: list[int] = []
+    applied: list[int] = []
+    if not candidates:
+        return {"released": released, "applied": applied}
+    removals = sum(1 for _number, dep_held in candidates if not dep_held)
+    pool = ThreadPoolExecutor(max_workers=min(6, removals)) if removals else None
+    try:
+        comment_bodies = (
+            {
+                index: pool.submit(fetch_comment_bodies, number)
+                for index, (number, dep_held) in enumerate(candidates)
+                if not dep_held
+            }
+            if pool is not None
+            else {}
+        )
+        for index, (number, dep_held) in enumerate(candidates):
+            target = fetch_target(number)
+            live = labels_of(target)
+            projected = blocked_label_projection(
+                live, dep_held=dep_held, manual_only=is_manual_only(target.get("body")))
+            if projected is None:
+                continue
+            if not dep_held and any(
+                _NEEDS_HUMAN_RE.search(b) for b in comment_bodies[index].result()
+            ):
+                continue
+
+            def write(n=number, names=projected, live_target=target) -> bool:
+                put_labels(n, names)
+                if refresh is not None:
+                    refresh(n, {**live_target, "labels": [{"name": name} for name in names]})
+                return True
+
+            if factory_crash.item(f"blocked label #{number}", write) is factory_crash.SKIPPED:
+                continue
+            (applied if dep_held else released).append(number)
+            outcome = (
+                "applied (dependency held)"
+                if dep_held
+                else "released (no dependency obligation)"
+            )
+            print(
+                f"[factory-controller] projected {BLOCKED_STAGE} on #{number}: {outcome}",
+                file=sys.stderr,
+            )
+    except BaseException:
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    if pool is not None:
+        pool.shutdown(wait=True)
+    return {"released": released, "applied": applied}
 
 
 def run(args: list[str], input_json: object, check: bool, timeout: int) -> str:

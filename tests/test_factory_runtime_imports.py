@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import ast
 import importlib
+import shutil
+import subprocess
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -56,6 +60,69 @@ def test_weighted_rotation_is_shipped_and_importable_through_runtime(
         assert module.max_gap_bound(801, 800, 1000) == 2000
     finally:
         runtime.module.cache_clear()
+
+
+def test_derivation_picks_up_new_modules_with_zero_registry_edits(tmp_path: Path) -> None:
+    """A new dependency and a new loaded-by-name seed derive automatically."""
+    from rotisserie.factory_console import runtime_manifest
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "factory_dummy_seed.py").write_text("import factory_dummy_new\n")
+    (scripts / "factory_dummy_new.py").write_text("VALUE = 1\n")
+    console = tmp_path / "console"
+    console.mkdir()
+    (console / "loader.py").write_text('runtime.module("factory_dummy_seed")\n')
+
+    seeds = runtime_manifest.discover_seeds(console)
+    assert "factory_dummy_seed" in seeds
+    sources = runtime_manifest.derive_sources(scripts, seeds)
+    assert sources["factory_dummy_seed"] == "factory/.github/scripts/factory_dummy_seed.py"
+    assert sources["factory_dummy_new"] == "factory/.github/scripts/factory_dummy_new.py"
+
+
+def test_new_dummy_module_ships_in_sdist_and_wheel(tmp_path: Path) -> None:
+    """A new module imported by a shipped module lands in both artifacts.
+
+    Builds the real sdist+wheel with a temporary dummy module wired into a
+    shipped host module, then removes both — proving packaging derivation
+    picks new modules up with zero shared-file edits.
+    """
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("uv is required to build the dummy-module artifacts")
+    dummy = SCRIPTS / "factory_dummy_pickup.py"
+    host = SCRIPTS / "factory_roster_cache.py"
+    assert not dummy.exists()
+    original = host.read_text(encoding="utf-8")
+    out_dir = tmp_path / "dist"
+    try:
+        dummy.write_text("VALUE = 1\n", encoding="utf-8")
+        host.write_text(
+            original + "\nimport factory_dummy_pickup  # temporary dummy-module test import\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [uv, "build", "--sdist", "--wheel", "--out-dir", str(out_dir)],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        sdist = next(out_dir.glob("*.tar.gz"))
+        with tarfile.open(sdist) as archive:
+            names = archive.getnames()
+        assert any(
+            name.endswith("factory/.github/scripts/factory_dummy_pickup.py") for name in names
+        )
+        wheel = next(out_dir.glob("*.whl"))
+        with zipfile.ZipFile(wheel) as archive:
+            wheel_names = archive.namelist()
+        assert "rotisserie/factory_console/factory_runtime/factory_dummy_pickup.py" in wheel_names
+    finally:
+        host.write_text(original, encoding="utf-8")
+        dummy.unlink(missing_ok=True)
 
 
 def test_deferred_sibling_imports_resolve_after_module_returns(

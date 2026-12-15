@@ -36,8 +36,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -56,6 +58,7 @@ NAMED_RESET = re.compile(
 )
 PROBE_TIMEOUT = 20
 _QUOTA: list[dict[str, Any] | None | bool] = []
+_QUOTA_LOCK = threading.Lock()
 
 
 def iso(epoch: int) -> str:
@@ -86,24 +89,27 @@ def _rate_limit(run: Callable[..., object] | None = None) -> dict[str, Any] | No
 
     ``False`` records an unreadable answer, so later calls never probe again.
     """
-    if _QUOTA:
-        return _QUOTA[0] if isinstance(_QUOTA[0], dict) else None
-    caller = run or (
-        lambda command: subprocess.run(
-            command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT
+    # Parallel reads reach this memo together; the lock keeps the probe at
+    # most once per process instead of once per racing thread.
+    with _QUOTA_LOCK:
+        if _QUOTA:
+            return _QUOTA[0] if isinstance(_QUOTA[0], dict) else None
+        caller = run or (
+            lambda command: subprocess.run(
+                command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT
+            )
         )
-    )
-    resources: dict[str, Any] | None = None
-    try:
-        proc = caller(["gh", "api", "rate_limit"])
-        if getattr(proc, "returncode", 1) == 0:
-            body = json.loads(getattr(proc, "stdout", "") or "{}")
-            found = body.get("resources") if isinstance(body, dict) else None
-            resources = found if isinstance(found, dict) else None
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-        resources = None
-    _QUOTA.append(resources if resources is not None else False)
-    return resources
+        resources: dict[str, Any] | None = None
+        try:
+            proc = caller(["gh", "api", "rate_limit"])
+            if getattr(proc, "returncode", 1) == 0:
+                body = json.loads(getattr(proc, "stdout", "") or "{}")
+                found = body.get("resources") if isinstance(body, dict) else None
+                resources = found if isinstance(found, dict) else None
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            resources = None
+        _QUOTA.append(resources if resources is not None else False)
+        return resources
 
 
 def probe_reset(run: Callable[..., object] | None = None) -> int | None:
@@ -127,7 +133,8 @@ def probe_reset(run: Callable[..., object] | None = None) -> int | None:
 
 def forget_probe() -> None:
     """Drop the per-process quota answer; tests use this instead of a new module load."""
-    _QUOTA.clear()
+    with _QUOTA_LOCK:
+        _QUOTA.clear()
 
 
 def bulk_read(args: list[str]) -> bool:
@@ -227,21 +234,40 @@ class Guard:
     ``budget_exhausted``.
     """
 
-    def __init__(self, floor: int | None = None,
-                 quota: Callable[[], Mapping[str, Any] | None] | None = None,
-                 enabled: bool = True) -> None:
+    def __init__(
+        self,
+        floor: int | None = None,
+        quota: Callable[[], Mapping[str, Any] | None] | None = None,
+        enabled: bool = True,
+    ) -> None:
         self.floor = floor if floor is not None else _floor()
-        self.spent = 0
+        # Parallel reads record through the one shared guard (and its shallow
+        # clones) from several threads, so the counter lives in a list box
+        # shared with every clone beside the lock that guards it: no update
+        # is lost and every clone reads the same total.
+        self._lock = threading.Lock()
+        self._spent: list[int] = [0]
         self.enabled = enabled
         self._quota = quota or (lambda: _rate_limit())
 
+    @property
+    def spent(self) -> int:
+        with self._lock:
+            return self._spent[0]
+
+    @spent.setter
+    def spent(self, value: int) -> None:
+        with self._lock:
+            self._spent[0] = value
+
     def remaining(self) -> int | None:
+        spent = self.spent
         resources = self._quota()
         core = (resources or {}).get("core")
         value = (core or {}).get("remaining") if isinstance(core, Mapping) else None
         if not isinstance(value, int) or isinstance(value, bool):
             return None
-        return max(0, value - self.spent)
+        return max(0, value - spent)
 
     def check(self, args: list[str]) -> None:
         """Refuse one bulk read below the floor; a write or single read always passes."""
@@ -255,7 +281,10 @@ class Guard:
     def record(self, args: list[str]) -> None:
         """Count one executed gh call against the pass's remaining budget."""
         del args
-        self.spent += 1
+        # Overlapping snapshot reads record from two threads; the spend
+        # total is a sum, so locking keeps it exact under any order.
+        with self._lock:
+            self._spent[0] += 1
 
 
 def _floor() -> int:
@@ -264,18 +293,21 @@ def _floor() -> int:
 
 
 _GUARD: list[Guard] = []
+_GUARD_LOCK = threading.Lock()
 
 
 def guard() -> Guard:
     """The process-wide guard every factory transport shares."""
-    if not _GUARD:
-        _GUARD.append(Guard(enabled=os.environ.get(GUARD_SETTING, "1") != "0"))
-    return _GUARD[0]
+    with _GUARD_LOCK:
+        if not _GUARD:
+            _GUARD.append(Guard(enabled=os.environ.get(GUARD_SETTING, "1") != "0"))
+        return _GUARD[0]
 
 
 def forget_guard() -> None:
     """Drop the shared guard; tests use this between cases."""
-    _GUARD.clear()
+    with _GUARD_LOCK:
+        _GUARD.clear()
 
 
 def detect(
@@ -291,19 +323,48 @@ def detect(
 
 
 def inventory(
-    issues: Callable[[], list[object]], prs: Callable[[], list[object]]
+    issues: Callable[[], list[object]], prs: Callable[[], list[object]], *, parallel: bool = True
 ) -> dict[str, object]:
     """A run-local inventory, or an explicit empty one when the budget is spent.
 
     The caller writes this to the run's snapshot file, so a refused pass must
     still answer with the shape it promises; the reason rides alongside instead
     of a generic crash that leaves the file unwritten.
+
+    The two inventories are independent reads (separate discovery files,
+    separate gh subprocesses), so by default they overlap: the issues read
+    no longer waits for -- nor delays -- the PR read. Observable behavior
+    is the sequential loop's exactly: on success the same dict in the same
+    key order; on failure the issues outcome wins (its budget payload, or
+    its error raised as-is), then the PRs outcome, with ``announce()`` run
+    once here in the calling thread. A caller whose two reads can reach
+    shared state (a targeted PR read inside the issues read) passes
+    ``parallel=False`` for the original sequential behavior.
     """
-    try:
-        return {"issues": issues(), "prs": prs()}
-    except GitHubBudgetRefused as error:
-        error.announce()
-        return {**error.payload(), "issues": [], "prs": []}
+    if not parallel:
+        try:
+            return {"issues": issues(), "prs": prs()}
+        except GitHubBudgetRefused as error:
+            error.announce()
+            return {**error.payload(), "issues": [], "prs": []}
+    outcomes: list[tuple[list[object] | None, BaseException | None]] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(issues), pool.submit(prs)]
+        for future in futures:
+            try:
+                outcomes.append((future.result(), None))
+            except BaseException as error:  # collected, decided below in input order
+                outcomes.append((None, error))
+    for _values, outcome_error in outcomes:
+        if outcome_error is None:
+            continue
+        if isinstance(outcome_error, GitHubBudgetRefused):
+            outcome_error.announce()
+            return {**outcome_error.payload(), "issues": [], "prs": []}
+        raise outcome_error
+    issues_values, prs_values = outcomes[0][0], outcomes[1][0]
+    assert issues_values is not None and prs_values is not None
+    return {"issues": issues_values, "prs": prs_values}
 
 
 def degraded_cli(

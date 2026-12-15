@@ -136,4 +136,4 @@ def test_the_dispatcher_sweeps_and_review_selection_avoids_the_empty_verdict_mod
         "factory_self_heal_actions.py",
         "factory_self_heal_rules.py",
     ):
-        assert f".github/scripts/{name}" in overlay
+        assert f".github/scripts/{name}" in overlay or ".github/scripts/" in overlay

@@ -7,7 +7,8 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,30 @@ def _scan_limit(name: str, default: int) -> int:
 # never hidden as "nothing else is open".
 ISSUE_SCAN_LIMIT = _scan_limit('FACTORY_ISSUE_SCAN_LIMIT', 300)
 PR_SCAN_LIMIT = _scan_limit('FACTORY_PR_SCAN_LIMIT', 200)
+
+# Bound for parallel per-item reads: enough overlap to hide gh latency
+# without multiplying parallel API load (the console scan pools use 6).
+PARALLEL_READ_WORKERS = 6
+
+def bounded_map[T, R](
+    function: Callable[[T], R],
+    items: Iterable[T],
+    *,
+    workers: int = PARALLEL_READ_WORKERS,
+) -> list[R]:
+    """Run independent reads concurrently, assembled in input order.
+
+    Each read spawns its own bounded ``gh`` subprocess and shares no
+    mutable state, so overlapping them changes only wall time: results
+    line up with ``items`` however they finish, and a failure re-raises
+    for the earliest failing item in input order, exactly as the
+    sequential loop would. Zero or one item runs inline.
+    """
+    pending = list(items)
+    if len(pending) <= 1:
+        return [function(item) for item in pending]
+    with ThreadPoolExecutor(max_workers=min(workers, len(pending))) as pool:
+        return list(pool.map(function, pending))
 
 
 def snapshot_path(repo: str, kind: str) -> Path | None:

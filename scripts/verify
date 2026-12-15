@@ -1,8 +1,45 @@
 #!/bin/sh
-set -eu
+# Run every verify stage concurrently. The stages are independent read-only
+# checks over the same tree -- no stage consumes another stage's output --
+# so they overlap instead of queueing: wall time becomes the slowest stage
+# rather than the sum. Each stage's stdout+stderr is buffered to its own
+# file and replayed in the original stage order after all stages finish,
+# so log order (and which stage's output appears first) matches the serial
+# script. The exit status is the first failing stage's status in stage
+# order, or 0 when every stage passes. Unlike the serial script, a failure
+# no longer stops later stages from running, so their output is shown too.
+set -u
 
-uv run --locked ruff format --check .
-uv run --locked ruff check .
-uv run --locked python scripts/check_file_size.py
-uv run --locked mypy
-uv run --locked pytest -q
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' 0
+
+uv run --locked ruff format --check . >"$tmp/1.out" 2>&1 &
+pid_1=$!
+uv run --locked ruff check . >"$tmp/2.out" 2>&1 &
+pid_2=$!
+uv run --locked python scripts/check_file_size.py >"$tmp/3.out" 2>&1 &
+pid_3=$!
+uv run --locked mypy >"$tmp/4.out" 2>&1 &
+pid_4=$!
+uv run --locked pytest -q >"$tmp/5.out" 2>&1 &
+pid_5=$!
+
+wait "$pid_1"
+code_1=$?
+wait "$pid_2"
+code_2=$?
+wait "$pid_3"
+code_3=$?
+wait "$pid_4"
+code_4=$?
+wait "$pid_5"
+code_5=$?
+
+cat "$tmp/1.out" "$tmp/2.out" "$tmp/3.out" "$tmp/4.out" "$tmp/5.out"
+
+for code in "$code_1" "$code_2" "$code_3" "$code_4" "$code_5"; do
+  if [ "$code" -ne 0 ]; then
+    exit "$code"
+  fi
+done
+exit 0

@@ -21,10 +21,12 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from types import ModuleType
+from typing import cast
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, Obj, label_names, obj, string
 from rotisserie.factory_console.service import review
+from rotisserie.factory_console.service.doctor_run import parallel_reads
 
 CHANGES_REQUESTED = "factory:changes-requested"
 # The stages where either deadlock holds a PR.
@@ -183,14 +185,28 @@ def inspect(
     return found
 
 
+STALL_SCAN_WORKERS = 6
+
+
 def scan(github: GitHub, pulls: Sequence[Obj]) -> list[Stall]:
-    """Deadlocks across every open factory PR in a watched stage."""
+    """Deadlocks across every open factory PR in a watched stage.
+
+    Per-PR inspection is independent (threads GraphQL per PR, plus
+    comment pages for changes-requested PRs), so watched rows are read
+    on the bounded `parallel_reads` pool and flattened in pull order —
+    the same stalls, in the same order, the sequential loop produced.
+    Error semantics are `parallel_reads`': every task's exception is
+    collected with its watched index, the pool fully drains, counters
+    are summed back, and then the earliest-index exception is re-raised
+    whatever its type. The one inherent difference from sequential is
+    fetch extent: parallel submission has already fetched later PRs by
+    the time the first failure surfaces, where sequential stopped there.
+    """
     watched = [
         row for row in pulls if "factory" in label_names(row) and label_names(row) & WATCHED_STAGES
     ]
-    found: list[Stall] = []
-    for row in watched:
-        number = row.get("number")
-        if isinstance(number, int):
-            found += inspect(github, number, pull=row)
-    return found
+    rows = [row for row in watched if isinstance(row.get("number"), int)]
+    batches = parallel_reads(
+        github, rows, lambda live, row: inspect(live, cast(int, row["number"]), pull=row)
+    )
+    return [stall for batch in batches for stall in batch]

@@ -6,6 +6,7 @@ import importlib
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -174,6 +175,117 @@ def test_inventory_answers_an_empty_shape_instead_of_a_crash(capsys):
         "prs": [],
     }
     assert "skipped issue list --repo" in capsys.readouterr().err
+
+
+def test_inventory_parallel_reads_overlap_and_keep_shape_and_order():
+    """Both snapshot-inventory reads run at once; the dict shape is unchanged.
+
+    Each fake waits at a two-party barrier: run sequentially, the first
+    read would time out at the barrier instead of completing.
+    """
+    barrier = threading.Barrier(2)
+
+    def issues() -> list[object]:
+        barrier.wait(timeout=10)
+        return [{"number": 1}]
+
+    def prs() -> list[object]:
+        barrier.wait(timeout=10)
+        return [{"number": 2}]
+
+    result = budget.inventory(issues, prs)
+
+    assert result == {"issues": [{"number": 1}], "prs": [{"number": 2}]}
+    assert list(result) == ["issues", "prs"]
+    plain_issues = lambda: [{"number": 1}]  # noqa: E731
+    plain_prs = lambda: [{"number": 2}]  # noqa: E731
+    assert json.dumps(budget.inventory(plain_issues, plain_prs)) == json.dumps(
+        budget.inventory(plain_issues, plain_prs, parallel=False)
+    )
+
+
+def test_inventory_parallel_issues_budget_payload_wins(capsys):
+    """Issues-first precedence: its budget payload, announced once."""
+
+    def issues() -> list[object]:
+        raise budget.GitHubBudgetLow("issue list --repo", 12, 450, RESET)
+
+    def prs() -> list[object]:
+        raise RuntimeError("prs boom")
+
+    assert budget.inventory(issues, prs) == {
+        "kind": "none",
+        "reason": "budget_low",
+        "detail": "budget low: skipped issue list --repo (remaining 12 < floor 450); "
+                  "retry after 2027-01-15T08:00:00Z",
+        "skipped": ["issue list --repo"],
+        "issues": [],
+        "prs": [],
+    }
+    err = capsys.readouterr().err
+    assert err.count("::warning title=GitHub budget::") == 1
+    assert "skipped issue list --repo" in err
+
+
+def test_inventory_parallel_prs_budget_payload_when_issues_succeed(capsys):
+    def prs() -> list[object]:
+        raise budget.GitHubBudgetExhausted("gh pr list failed (1)", RESET)
+
+    assert budget.inventory(lambda: [{"number": 1}], prs) == {
+        "kind": "none",
+        "reason": "budget_exhausted",
+        "detail": "GitHub API budget exhausted: gh pr list failed (1); "
+                  "retry after 2027-01-15T08:00:00Z",
+        "skipped": [],
+        "issues": [],
+        "prs": [],
+    }
+    assert "gh pr list failed" in capsys.readouterr().err
+
+
+def test_inventory_parallel_error_precedence_matches_sequential_order():
+    def issues() -> list[object]:
+        raise RuntimeError("issues boom")
+
+    def prs() -> list[object]:
+        raise RuntimeError("prs boom")
+
+    with pytest.raises(RuntimeError, match="issues boom"):
+        budget.inventory(issues, prs)
+    with pytest.raises(RuntimeError, match="prs boom"):
+        budget.inventory(lambda: [{"number": 1}], prs)
+
+
+def test_inventory_sequential_mode_never_calls_prs_after_issues_failure():
+    calls: list[str] = []
+
+    def issues() -> list[object]:
+        calls.append("issues")
+        raise RuntimeError("issues boom")
+
+    def prs() -> list[object]:
+        calls.append("prs")
+        return [{"number": 2}]
+
+    with pytest.raises(RuntimeError, match="issues boom"):
+        budget.inventory(issues, prs, parallel=False)
+    assert calls == ["issues"]
+
+
+def test_guard_spend_total_is_exact_under_concurrent_records():
+    guard = budget.Guard(quota=lambda: None, enabled=False)
+
+    def record_many() -> None:
+        for _ in range(50):
+            guard.record([])
+
+    threads = [threading.Thread(target=record_many) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert guard.spent == 400
 
 
 def test_the_floor_defaults_to_the_dispatcher_worker_reserve(monkeypatch):

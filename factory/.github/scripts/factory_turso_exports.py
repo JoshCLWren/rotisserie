@@ -15,6 +15,7 @@ from factory_health_cooldown import end_sql
 from factory_quota_reset import CAPACITY_OUTCOMES, policy
 from factory_redline_cooldown import Projection
 from factory_roster_exclusions import exclusion_rows
+from factory_roster_health import health_rows
 from factory_state_operations_backoff import (
     MAX_FIBONACCI_DELAY_SECONDS,
     effective_retry_at,
@@ -133,20 +134,7 @@ def export_candidate_health(repo: str) -> dict[str, Any]:
     """Compact advisory evidence for the unprivileged runner; never dispatch authority."""
     if not _need(True, "store health unavailable; cannot prove executable candidates"):
         return {"models": []}
-    models, providers = core.store().reads(
-        [
-            (
-                f"SELECT source, model, status, last_outcome, {end_sql()} AS cooldown_until,"
-                " updated_at FROM factory_model_health WHERE repo = :repo",
-                {"repo": repo},
-            ),
-            (
-                "SELECT source, outcome, expires_at, updated_at FROM factory_backoff"
-                " WHERE repo = :repo AND kind = 'provider' AND expires_at > unixepoch()",
-                {"repo": repo},
-            ),
-        ]
-    )
+    models, providers = health_rows(core.store(), repo)
     return {
         "models": [
             {
@@ -155,7 +143,7 @@ def export_candidate_health(repo: str) -> dict[str, Any]:
                 "status": r["status"],
                 "outcome": r["last_outcome"],
                 "updated": r["updated_at"],
-                "until": r["cooldown_until"],
+                "until": r["cooldown_end"],
             }
             for r in models
         ],
