@@ -521,6 +521,7 @@ jobs:
           # most 60 seconds (raw rows; projection and health stay per call).
           mkdir -p "$RUNNER_TEMP/factory-roster-cache"
           export FACTORY_ROSTER_CAPACITY_CACHE="$RUNNER_TEMP/factory-roster-cache/capacity-cooldowns.json"
+          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
           export FACTORY_ROSTER_VIEW_CACHE="$RUNNER_TEMP/factory-roster-cache/runtime-view.json"
           # The self-heal sweep asks for a split run as target split:N; the
           # caller's action choice has no split value, so the target carries it.
@@ -738,6 +739,7 @@ jobs:
           # Worker-metrics rows are shared with the dispatch step below for
           # at most 60 seconds (raw rows; ranking/stats recomputed per call).
           mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
           export FACTORY_ROSTER_METRICS_CACHE="$RUNNER_TEMP/factory-roster-cache/worker-metrics.json"
           if [[ -n "${FACTORY_TURSO_TOKEN_FILE:-}" ]]; then
             python3 .github/scripts/factory_state_operations.py stats \
@@ -814,6 +816,8 @@ jobs:
           history_cache_dir="$(mktemp -d "$RUNNER_TEMP/factory-attempt-history.XXXXXX")"
           export FACTORY_ATTEMPT_HISTORY_CACHE="$history_cache_dir/comments.json"
           export FACTORY_ROSTER_REVIEW_ABORT_CACHE="$history_cache_dir/review-aborts.json"
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
           export FACTORY_ROSTER_DAILY_USAGE_CACHE="$history_cache_dir/daily-usage.json"
           export FACTORY_ROSTER_STAGE_RETRY_CACHE="$history_cache_dir/stage-retry.json"
           export FACTORY_ROSTER_LOOP_CACHE="$history_cache_dir/loop-holds.json"

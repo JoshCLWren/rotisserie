@@ -466,6 +466,13 @@ daily-usage counts (`FACTORY_ROSTER_DAILY_USAGE_CACHE`): counts are recomputed
 per call against the caller's UTC day, and the atomic claim batch still
 revalidates daily caps live.
 
+The roster job likewise shares raw `factory_model_health` rows and active
+provider backoffs for at most 60 seconds across its Jev stats steps,
+targeted dispatch candidate evidence and the recovery view. Candidate
+health and the stats cooling list recompute their deadline filters from
+the shared rows per call; eligibility and lease acquisition read health
+live per pair.
+
 The same roster step also shares raw provider/pool capacity-cooldown rows
 for at most 60 seconds; the bucket/state conversion and expiry recheck run
 per call, and eligibility reads provider backoffs live. Plan steps 2–3
