@@ -51,23 +51,34 @@ def cmd_ready(context: Context, arguments: argparse.Namespace) -> Outcome:
         snapshot = _snapshot(context, arguments.via)
     except bridge.BridgeError as exc:
         return _bridge_failed(context, exc, "The ready list could not be read")
-    data = ready_service.project(snapshot, limit=arguments.limit)
+    # One contents probe, only on the path that could end in a retry hint:
+    # the store was not read locally and the user did not just run it remotely.
+    caller = False
+    if snapshot.get("store_checked") is not True and arguments.via != "github":
+        caller = bridge.frontier_dispatchable(context.github)
+    data = ready_service.project(
+        snapshot,
+        limit=arguments.limit,
+        repository=context.repo,
+        via=arguments.via,
+        caller_dispatchable=caller,
+    )
     console = context.console
     rows = data["ready"] if isinstance(data["ready"], list) else []
     authoritative = data.get("authoritative") is True
-    repository = data.get("repository")
-    retry = ready_service.retry_command(
-        repository if isinstance(repository, str) and repository else context.repo
-    )
-    if not authoritative:
-        data["retry_command"] = retry
+    retry = data.get("retry_command")
     heading = f"Ready work ({data['ready_count']})"
-    if not authoritative:
+    if not authoritative and arguments.via == "github":
+        heading = (
+            f"Ready work ({data['ready_count']}, store not checked — "
+            "remote read did not return an authoritative result)"
+        )
+    elif not authoritative:
         heading = (
             f"Ready work ({data['ready_count']}, labels alone — factory store not read locally)"
         )
     console.heading(heading)
-    if not authoritative:
+    if isinstance(retry, str) and retry:
         console.line(f"Retry with the store's view: {retry}")
     if rows:
         console.table(
@@ -85,6 +96,11 @@ def cmd_ready(context: Context, arguments: argparse.Namespace) -> Outcome:
         )
     elif authoritative:
         console.line("Nothing is claimable right now. Ask why: baste why")
+    elif arguments.via == "github":
+        console.line(
+            "Nothing claimable from labels alone — store not checked; "
+            "the remote read did not return an authoritative result. Ask why: baste why"
+        )
     else:
         console.line(
             "Nothing claimable from labels alone — factory store not read locally. "

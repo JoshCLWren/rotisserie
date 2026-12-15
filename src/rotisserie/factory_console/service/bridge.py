@@ -9,6 +9,7 @@ can show the same result it shows for a direct call.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import tempfile
@@ -217,6 +218,30 @@ def frontier(
         timeout=timeout,
         started=started,
     )
+
+
+def frontier_dispatchable(github: GitHub) -> bool:
+    """Whether this repository can actually dispatch the frontier workflow.
+
+    Listing workflows is not enough: Rotisserie's own reusable
+    ``rotisserie-external-frontier.yml`` is ``workflow_call``-only, so it is
+    listed there but ``gh workflow run`` rejects it. Adopters instead get a
+    dispatchable caller of the same name (``factory/install/callers/``).
+    Fetch that one file and require a ``workflow_dispatch`` trigger. Any
+    failure means "not proven runnable", so callers omit the retry hint.
+    """
+    try:
+        found = github.api(f"repos/{github.repo}/contents/.github/workflows/{FRONTIER_WORKFLOW}")
+    except GitHubError:
+        return False
+    content = obj(found).get("content")
+    if not isinstance(content, str) or not content:
+        return False
+    try:
+        text = base64.b64decode(content).decode("utf-8", errors="replace")
+    except ValueError:
+        return False
+    return re.search(r"(?m)^\s*workflow_dispatch\s*:", text) is not None
 
 
 def takeable(snapshot: dict[str, object], abilities: frozenset[str]) -> list[dict[str, object]]:

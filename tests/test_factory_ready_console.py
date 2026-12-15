@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -54,6 +55,17 @@ ISSUES = [
 ]
 
 
+DISPATCHABLE_CALLER = "name: frontier\non:\n  workflow_dispatch:\n"
+REUSABLE_ONLY = "name: frontier\non:\n  workflow_call:\n"
+
+
+def caller_route(fake: FakeGitHub, body: str = DISPATCHABLE_CALLER) -> None:
+    fake.routes[r"contents/.github/workflows/rotisserie-external-frontier\.yml"] = {
+        "encoding": "base64",
+        "content": base64.b64encode(body.encode()).decode(),
+    }
+
+
 def capture(monkeypatch: pytest.MonkeyPatch) -> frontier.Frontier:
     board = queue.Board(ISSUES, [], 8, 6, None)
     ready = queue.Verdict("ready", ())
@@ -72,7 +84,7 @@ def capture(monkeypatch: pytest.MonkeyPatch) -> frontier.Frontier:
 
 def test_ready_lists_the_pool_in_the_dispatchers_order(monkeypatch: pytest.MonkeyPatch) -> None:
     snapshot = capture(monkeypatch).to_dict()
-    data = cast(dict[str, Any], ready_service.project(snapshot))
+    data = cast(dict[str, Any], ready_service.project(snapshot, caller_dispatchable=True))
     pool = runtime.module("factory_ready").pool(ISSUES, [], attempt_records=[])
     walked = [f"{c.kind}:{c.number}" for c in pool.candidates]
     assert [row["target"] for row in data["ready"]] == walked == ["issue:3", "issue:1", "issue:6"]
@@ -102,6 +114,7 @@ def test_baste_ready_prints_the_list_and_the_cycle(
 ) -> None:
     snapshot = capture(monkeypatch)
     monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    caller_route(fake)
     code, out = invoke(["ready"])
     assert code == 0
     retry = f"baste --repo {REPO} ready --via github"
@@ -132,7 +145,14 @@ def test_ready_project_names_the_store_retry_only_when_unchecked() -> None:
         ready_service.project({**base, "repository": None, "store_checked": False}),
     )
     assert unchecked["authoritative"] is False and unchecked["store_checked"] is False
-    assert unchecked["retry_command"] == "baste ready --via github"
+    assert unchecked["retry_command"] is None
+    runnable = cast(
+        dict[str, Any],
+        ready_service.project(
+            {**base, "repository": None, "store_checked": False}, caller_dispatchable=True
+        ),
+    )
+    assert runnable["retry_command"] == "baste ready --via github"
 
 
 def test_baste_ready_empty_without_store_does_not_claim_nothing(
@@ -140,6 +160,7 @@ def test_baste_ready_empty_without_store_does_not_claim_nothing(
 ) -> None:
     snapshot = replace(capture(monkeypatch), offers=(), holds=())
     monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    caller_route(fake)
     code, out = invoke(["ready"])
     assert code == 0
     retry = f"baste --repo {REPO} ready --via github"
@@ -174,6 +195,7 @@ def test_baste_ready_with_store_read_is_unchanged(
     assert "Ready work (0)" in out
     assert "Nothing is claimable right now. Ask why: baste why" in out
     assert "--via github" not in out
+    assert not any("contents/" in arg for call in fake.calls for arg in call)
 
 
 def test_baste_next_without_store_qualifies_the_headline(
@@ -181,6 +203,7 @@ def test_baste_next_without_store_qualifies_the_headline(
 ) -> None:
     snapshot = capture(monkeypatch)
     monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    caller_route(fake)
     code, out = invoke(["next"])
     assert code == 0
     retry = f"baste --repo {REPO} next --via github"
@@ -198,6 +221,7 @@ def test_baste_next_empty_without_store_says_so(
 ) -> None:
     snapshot = replace(capture(monkeypatch), offers=(), holds=())
     monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    caller_route(fake)
     code, out = invoke(["next"])
     assert code == 0
     assert "Nothing claimable from labels alone — factory store not read locally." in out
@@ -229,6 +253,124 @@ def test_baste_next_via_github_with_store_read_is_unchanged(fake: FakeGitHub) ->
     assert "pr:44 · merge-conflict · candidate" in out
     assert "Next meaningful factory work (read-only)" in out
     assert "labels alone" not in out and "next --via github" not in out
+
+
+def test_baste_ready_via_github_unchecked_suppresses_retry(fake: FakeGitHub) -> None:
+    bridge_routes(fake)
+    fake.artifacts["rotisserie-work-frontier-900"] = {
+        **frontier_snapshot(),
+        "store_checked": False,
+        "repository": REPO,
+        "notes": [ready_service.NO_STORE],
+    }
+    code, out = invoke(["ready", "--via", "github"])
+    assert code == 0, out
+    assert "store not checked — remote read did not return an authoritative result" in out
+    assert "labels alone — factory store not read locally" not in out
+    assert "ready --via github" not in out
+    assert "Nothing claimable from labels alone" in out
+    code, out = invoke(["ready", "--via", "github", "--json"])
+    data = json.loads(out)
+    assert data["retry_command"] is None and data["store_checked"] is False
+    assert data["repository"] == REPO
+    assert not any("contents/" in arg for call in fake.calls for arg in call)
+
+
+def test_baste_next_via_github_unchecked_suppresses_retry(fake: FakeGitHub) -> None:
+    bridge_routes(fake)
+    fake.artifacts["rotisserie-work-frontier-900"] = {
+        **frontier_snapshot(offer("pr:44", "merge-conflict")),
+        "store_checked": False,
+        "retry_command": f"baste --repo {REPO} next --via github",
+    }
+    code, out = invoke(["next", "--via", "github"])
+    assert code == 0, out
+    assert "store not checked — remote read did not return an authoritative result" in out
+    assert "pr:44 · merge-conflict · candidate" in out
+    assert "next --via github" not in out
+    code, out = invoke(["next", "--via", "github", "--json"])
+    data = json.loads(out)
+    assert data["retry_command"] is None and data["store_checked"] is False
+    assert data["repository"] == REPO
+
+
+def test_baste_ready_without_dispatchable_caller_drops_retry(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = capture(monkeypatch)
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    code, out = invoke(["ready"])
+    assert code == 0
+    assert "Ready work (3, labels alone — factory store not read locally)" in out
+    assert "ready --via github" not in out
+    caller_route(fake, REUSABLE_ONLY)
+    code, out = invoke(["ready"])
+    assert code == 0
+    assert "Ready work (3, labels alone — factory store not read locally)" in out
+    assert "ready --via github" not in out
+    code, out = invoke(["ready", "--json"])
+    data = json.loads(out)
+    assert data["retry_command"] is None and data["repository"] == REPO
+
+
+def test_baste_next_without_dispatchable_caller_drops_retry(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = capture(monkeypatch)
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    code, out = invoke(["next"])
+    assert code == 0
+    assert "Next meaningful factory work (read-only, labels alone" in out
+    assert "next --via github" not in out
+    code, out = invoke(["next", "--json"])
+    data = json.loads(out)
+    assert data["retry_command"] is None and data["repository"] == REPO
+
+
+def test_baste_ready_repository_and_retry_share_one_resolution(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = replace(capture(monkeypatch), repository="")
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    caller_route(fake)
+    code, out = invoke(["ready", "--json"])
+    assert code == 0, out
+    data = json.loads(out)
+    assert data["repository"] == REPO
+    assert data["retry_command"] == f"baste --repo {REPO} ready --via github"
+
+
+def test_retry_command_shell_quotes_the_repository() -> None:
+    assert ready_service.retry_command(REPO) == f"baste --repo {REPO} ready --via github"
+    assert (
+        ready_service.retry_command("acme/widgets; rm -rf ~")
+        == "baste --repo 'acme/widgets; rm -rf ~' ready --via github"
+    )
+    assert ready_service.retry_command("$(evil)") == "baste --repo '$(evil)' ready --via github"
+
+
+def test_ready_project_repository_and_retry_share_one_resolution() -> None:
+    base: dict[str, object] = {
+        "repository": None,
+        "offers": [],
+        "holds": [],
+        "notes": [],
+        "cycles": [],
+        "store_checked": False,
+    }
+    plain = cast(dict[str, Any], ready_service.project(base))
+    assert plain["repository"] is None and plain["retry_command"] is None
+    resolved = cast(
+        dict[str, Any],
+        ready_service.project(base, repository=REPO, caller_dispatchable=True),
+    )
+    assert resolved["repository"] == REPO
+    assert resolved["retry_command"] == f"baste --repo {REPO} ready --via github"
+    via = cast(
+        dict[str, Any],
+        ready_service.project(base, repository=REPO, via="github", caller_dispatchable=True),
+    )
+    assert via["retry_command"] is None
 
 
 def test_why_names_the_links_and_their_source(monkeypatch: pytest.MonkeyPatch) -> None:
