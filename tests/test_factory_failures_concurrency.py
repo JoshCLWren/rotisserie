@@ -75,7 +75,7 @@ class Hub:
                 run_id = int(route.split("/")[1]) // 10
                 self._sleep("annotations", run_id)
                 if run_id in self.fail_annotations:
-                    raise RuntimeError("annotations boom")
+                    raise GitHubError("annotations boom")
                 return [{"annotation_level": "failure", "message": f"error-{run_id}"}]
             run_id = int(route.split("/")[2])
             self._sleep("jobs", run_id)
@@ -108,7 +108,7 @@ class Hub:
             return (
                 '2026-11-24T12:00:01Z [factory-outcome-class] {"class":'
                 f'"control_plane_failure","source":"nvidia","model":"m",'
-                f'"target":"pr:{run_id}","kind":"review","selection":"s"}\n'
+                f'"target":"pr:{run_id}","kind":"review","selection":"s"}}\n'
             )
         finally:
             self._exit()
@@ -188,6 +188,25 @@ class CountingClient:
     def text(self, route: str, **_kwargs: Any) -> str:
         self.calls += 1
         return self.hub.text(route)
+
+
+def test_full_assembly_path_returns_every_candidate_row() -> None:
+    """Regression: assembly must receive each candidate's run_id.
+
+    A missing run_id argument once raised NameError inside assembly
+    for every candidate; the per-candidate swallow around it dropped
+    all rows silently. Two candidates through jobs+annotations+log
+    must both come back, ordered, carrying their own ids.
+    """
+    hub = Hub(count=2)
+    found = failures.worker_failures(cast(GitHub, hub), START, runs=hub.runs)
+    assert [row.run_id for row in found] == [2, 1]
+    assert [row.error for row in found] == ["error-2", "error-1"]
+    assert [row.target for row in found] == ["pr:2", "pr:1"]
+    assert [row.url for row in found] == [
+        "https://github.com/acme/widgets/actions/runs/2",
+        "https://github.com/acme/widgets/actions/runs/1",
+    ]
 
 
 def test_clone_call_counts_are_summed_back_onto_the_base_client() -> None:

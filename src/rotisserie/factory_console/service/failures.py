@@ -186,11 +186,11 @@ def read_failure(tracker: Tracker, run: Obj) -> WorkerFailure | None:
         if persist
         else {}
     )
-    return _assemble_failure(run, jobs, errors, recorded)
+    return _assemble_failure(run_id, run, jobs, errors, recorded)
 
 
 def _assemble_failure(
-    run: Obj, jobs: list[Obj], errors: list[str], recorded: dict[str, str]
+    run_id: int, run: Obj, jobs: list[Obj], errors: list[str], recorded: dict[str, str]
 ) -> WorkerFailure:
     """Assemble one row from its already-read jobs, annotations and outcome log."""
     job, step = first_failed_step(jobs)
@@ -284,8 +284,9 @@ def _read_candidates(
     chaining behind it on a single worker. Results are keyed by
     candidate index and assembled in candidate order, so output order
     is today's sequential order regardless of completion order. A
-    candidate whose read fails (or raises unexpectedly) loses only its
-    own row; siblings are unaffected. The set of fetches is exactly
+    candidate whose GitHub read fails loses only its own row (or just
+    its annotations/log detail); unexpected errors propagate exactly
+    as they did through the sequential pool.map. The set of fetches is exactly
     the sequential one: one jobs read per candidate, plus one
     annotations and one log read when the matching jobs exist.
     """
@@ -293,11 +294,16 @@ def _read_candidates(
         return []
     base = tracker.github if tracker is not None else github
 
+    # Fetch tasks isolate GitHub errors to their candidate (the
+    # sequential read_failure semantics); anything else propagates, so
+    # a programming error in a task or in assembly fails loudly here
+    # exactly as it did through the old pool.map instead of silently
+    # dropping every row.
     def jobs_task(run_id: int, run: Obj) -> tuple[list[Obj] | None, int]:
         task_tracker, clone = _task_tracker(base, tracker)
         try:
             jobs = task_tracker.jobs(run_id, version=run_version(run))
-        except Exception:
+        except GitHubError:
             jobs = None
         return jobs, clone.calls if clone is not None else 0
 
@@ -309,7 +315,7 @@ def _read_candidates(
                     integer(job, "id") or 0, final=completed(job)
                 )
             )
-        except Exception:
+        except GitHubError:
             reasons = []
         return reasons, clone.calls if clone is not None else 0
 
@@ -319,7 +325,7 @@ def _read_candidates(
             recorded = outcome_class(
                 task_tracker.log(integer(job, "id") or 0, final=completed(job))
             )
-        except Exception:
+        except GitHubError:
             recorded = {}
         return recorded, clone.calls if clone is not None else 0
 
@@ -350,13 +356,9 @@ def _read_candidates(
                     jobs_by_index[index] = jobs
                     if jobs is None:
                         continue
-                    try:
-                        job, _step = first_failed_step(jobs)
-                        failing = _job_named(jobs, job) if job else None
-                        persist = _job_named(jobs, PERSIST_JOB)
-                    except Exception:
-                        jobs_by_index[index] = None
-                        continue
+                    job, _step = first_failed_step(jobs)
+                    failing = _job_named(jobs, job) if job else None
+                    persist = _job_named(jobs, PERSIST_JOB)
                     if failing is not None:
                         pending_details[pool.submit(annotations_task, failing)] = (
                             index,
@@ -377,19 +379,22 @@ def _read_candidates(
     rows: list[WorkerFailure] = []
     for index, run in enumerate(candidates):
         jobs = jobs_by_index.get(index)
-        if jobs is None:
+        run_id = integer(run, "id")
+        if jobs is None or run_id is None:
             continue
-        try:
-            rows.append(
-                _assemble_failure(
-                    run,
-                    jobs,
-                    errors_by_index.get(index, []),
-                    recorded_by_index.get(index, {}),
-                )
+        # Deliberately unguarded: assembly errors are programming
+        # errors, and the sequential path propagated them. Swallowing
+        # them here once hid a missing run_id argument by dropping
+        # every row instead of failing one candidate loudly.
+        rows.append(
+            _assemble_failure(
+                run_id,
+                run,
+                jobs,
+                errors_by_index.get(index, []),
+                recorded_by_index.get(index, {}),
             )
-        except Exception:
-            continue
+        )
     return rows
 
 
