@@ -450,15 +450,19 @@ with no store access (the run job's advisory pick) falls back to the
 published snapshot, and its age is named in the pick reason.
 
 
-### Dispatcher review-abort history
+### Dispatcher advisory holds history
 
-The trusted roster step keeps the review-abort query result inside its private
-job temp directory for at most 60 seconds. New historical aborts can take that
-long to affect **advisory** cooling; each worker still matches its exact current
-head, stage, lookback and cooldown deadline. Other jobs and standalone calls
-read the store directly. Claims, budgets, WIP, parks and stage-retry reads are
-not served by this cache. Backlog stamping queries loop and park evidence only.
+The trusted roster step keeps three **advisory** query results inside its
+private job temp directory for at most 60 seconds: historical review-abort
+rows, exact-head stage-retry cooling rows, and the loop breaker's raw
+terminal-run and park rows. New evidence can take that long to affect
+advisory cooling or a loop hold; each worker still matches its exact current
+head, stage, lookback, cooldown deadline, window and exemptions against the
+raw rows. Other jobs and standalone calls read the store directly. Claims,
+budgets, WIP, eligibility, lease acquisition and park release are never
+served by these caches. Backlog stamping queries loop and park evidence only.
 
-Use the dispatch job’s per-statement metrics to check review-abort joins per
-roster, then compare 24-hour reads and writes alongside assignments and completed
-work. A lower statement count in a local fixture is not a billed-row measurement.
+Use the dispatch job’s per-statement metrics to check review-abort joins,
+stage-retry reads and loop-evidence reads per roster, then compare 24-hour
+reads and writes alongside assignments and completed work. A lower statement
+count in a local fixture is not a billed-row measurement.
