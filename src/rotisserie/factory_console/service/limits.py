@@ -34,11 +34,15 @@ class Bucket:
     def used_percent(self) -> float | None:
         """Share of this window's limit already used, from the same response.
 
-        ``None`` when the response carries no usable limit. Nothing here
-        assumes a window length: cumulative conditional counters carry no
+        ``None`` when the response carries no usable limit. Clamped to
+        [0, 100] so an internally inconsistent payload (used beyond the
+        limit) still reads as a share of the window. Nothing here assumes
+        a window length: cumulative conditional counters carry no
         timestamps, so no hourly burn rate is derived from them.
         """
-        return round(100 * self.used / self.limit, 1) if self.limit > 0 else None
+        if self.limit <= 0:
+            return None
+        return min(100.0, max(0.0, round(100 * self.used / self.limit, 1)))
 
     def reset_in_seconds(self, now: datetime) -> int:
         return max(0, int((self.reset_at() - now).total_seconds()))

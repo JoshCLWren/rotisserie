@@ -17,6 +17,7 @@ from rotisserie.factory_console.github import (
     GitHubRateLimitError,
     _classify,
 )
+from rotisserie.factory_console.service import limits as api_limits
 from rotisserie.factory_console.tracker import Clock
 
 NOW = datetime(2026, 11, 23, 13, 40, tzinfo=UTC)
@@ -138,6 +139,37 @@ def test_limits_zero_limit_renders_no_share_instead_of_guessing(
     assert code == 0
     assert "core: 0 / 0 remaining (0 used); resets" in out
     assert "of limit" not in out
+
+
+def test_used_above_limit_clamps_to_100_percent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Internally inconsistent payload (used > limit): the share clamps to
+    # 100.0 in both text and JSON instead of exceeding the window.
+    quota = {
+        "resources": {
+            "core": {"limit": 5000, "remaining": 0, "used": 6000, "reset": RESET}
+        }
+    }
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"], quota=quota)
+    assert code == 0
+    assert json.loads(out)["rate_limits"]["core"]["used_percent"] == 100.0
+    code, out, _ = invoke(monkeypatch, ["limits"], quota=quota)
+    assert code == 0
+    assert "100.0% of limit" in out
+    assert "120.0% of limit" not in out
+
+
+def test_used_percent_clamp_is_total_over_bucket_values() -> None:
+    # read() drops buckets with any negative field upstream, so a negative
+    # used never arrives via the endpoint; the service clamp still keeps
+    # direct values inside [0, 100] and null only for an unusable limit.
+    over = api_limits.Bucket(limit=5000, remaining=0, used=6000, reset=RESET)
+    under = api_limits.Bucket(limit=5000, remaining=5005, used=-5, reset=RESET)
+    zero = api_limits.Bucket(limit=0, remaining=0, used=0, reset=RESET)
+    assert over.used_percent() == 100.0
+    assert under.used_percent() == 0.0
+    assert zero.used_percent() is None
 
 
 def test_doctor_rate_limit_stops_probing_and_reports_when_it_can_retry(
