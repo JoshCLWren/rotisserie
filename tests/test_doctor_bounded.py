@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from test_factory_console import FakeGitHub, fake, invoke  # type: ignore[import-not-found]
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
     JSON,
     GitHub,
     GitHubRateLimitError,
     GitHubTimeoutError,
 )
-from rotisserie.factory_console.service import doctor
+from rotisserie.factory_console.service import baseline, checks, doctor, providers, queue
 
 __all__ = ["fake"]
 
@@ -125,3 +129,58 @@ def test_a_rate_limit_in_the_concurrent_checks_reports_one_api_row(
     assert code == 4
     assert out.count("GitHub API:") == 1
     assert "model availability:" in out
+
+
+def test_shared_failures_reuses_the_board_head_sha(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The board already fetched each PR's head; no pulls/{n} re-reads.
+
+    Pins both reuse sites in ``shared_failures``: the per-PR failing-checks
+    read goes through the board's ``headRefOid``, and the sync loop's head
+    comes from the same map — a `pulls/{n}` fetch would show up here.
+    """
+    head = "a" * 40
+    board_row = {"number": 7, "title": "Seven", "headRefOid": head}
+    monkeypatch.setattr(providers, "repository_variables", lambda github: {})
+    monkeypatch.setattr(
+        queue,
+        "summarize_queue",
+        lambda github, now, variables: SimpleNamespace(board=SimpleNamespace(prs=[board_row])),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "completion_backlog",
+        lambda prs: [SimpleNamespace(number=7, free=True, conflicted=False)],
+    )
+    seen: dict[str, object] = {}
+
+    def failing_at(github: object, at: str) -> list[checks.FailingCheck]:
+        seen["head"] = at
+        return [checks.FailingCheck("tests", "https://example.test/job/1", "tests", "boom")]
+
+    def failing_by_number(github: object, number: int) -> list[checks.FailingCheck]:
+        raise AssertionError(f"failing_checks re-read pulls/{number} head")
+
+    monkeypatch.setattr(checks, "failing_checks_at", failing_at)
+    monkeypatch.setattr(checks, "failing_checks", failing_by_number)
+    monkeypatch.setattr(
+        baseline,
+        "analyze",
+        lambda github, red: SimpleNamespace(incidents=[], needs_sync=lambda number: True),
+    )
+
+    class StubGitHub:
+        calls = 0
+
+        def _remaining(self) -> None:
+            return None
+
+        def clone(self) -> StubGitHub:
+            return self
+
+        def repo_api(self, route: str) -> object:
+            raise AssertionError(f"unexpected repo_api read: {route}")
+
+    finding = doctor.shared_failures(cast(GitHub, StubGitHub()), datetime.now(UTC))
+
+    assert seen["head"] == head
+    assert finding.targets == (f"pr:7@{head}",)

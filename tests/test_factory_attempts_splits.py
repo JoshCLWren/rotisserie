@@ -130,10 +130,16 @@ def test_both_views_are_bounded_live_reads() -> None:
 
 
 def test_the_sdist_carries_every_runtime_source_the_wheel_force_includes() -> None:
+    # Registrations are derived by hatch_build from runtime_manifest, so
+    # pyproject must carry no per-module script entries; the derived set
+    # (manifest RUNTIME_SOURCES) is what both targets ship.
     import tomllib
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     config = tomllib.loads((root / "pyproject.toml").read_text())
     sdist = set(config["tool"]["hatch"]["build"]["targets"]["sdist"]["include"])
-    assert {f"/{source}" for source in runtime.RUNTIME_SOURCES.values()} <= sdist
+    assert not [entry for entry in sdist if "/factory/.github/scripts/" in entry]
+    assert "/factory/scripts/factory_eligibility.py" not in sdist
+    for source in runtime.RUNTIME_SOURCES.values():
+        assert (root / source).is_file()

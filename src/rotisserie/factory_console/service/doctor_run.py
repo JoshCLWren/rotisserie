@@ -69,42 +69,56 @@ def parallel_reads[ItemT, ResultT](
     Each item runs on its own GitHub clone under whatever remains of
     ``github``'s deadline, so a slow item degrades inside the caller's
     budget exactly as the sequential loop would, and clone call counts
-    are summed back onto ``github`` when the pool drains. The earliest
-    item's GitHubError (in list order) is re-raised after every fetch
-    has run — the same error the sequential loop would surface;
-    unexpected exceptions propagate in list order as they did before.
+    are summed back onto ``github`` when the pool drains. Error
+    semantics match sequential first-failure exactly: every item's
+    exception is collected with its index, the pool fully drains, and
+    then the earliest-index exception is re-raised whatever its type —
+    an earlier GitHubError beats a later ValueError and vice versa.
+    The one inherent difference is fetch extent: parallel submission
+    has already fetched later items when the first failure surfaces,
+    where sequential stopped fetching there.
     """
     if not items:
         return []
-    remaining = github._remaining()
+    remaining_fn = getattr(github, "_remaining", None)
+    remaining = remaining_fn() if callable(remaining_fn) else None
     deadline = None if remaining is None else time.monotonic() + remaining
 
-    def run(item: ItemT) -> tuple[ResultT | None, GitHubError | None, int]:
-        clone = github.clone()
+    def run(item: ItemT) -> tuple[ResultT | None, Exception | None, int]:
+        # Cloneless clients (test doubles) are shared as-is; their calls
+        # already land on the base counter, so only real clones sum back.
+        factory = getattr(github, "clone", None)
+        clone = factory() if callable(factory) else github
+        counted = (
+            clone
+            if clone is not github and isinstance(getattr(clone, "calls", None), int)
+            else None
+        )
         try:
             if deadline is None:
                 value = fetch(clone, item)
             else:
                 with clone.bounded(max(0.0, deadline - time.monotonic())):
                     value = fetch(clone, item)
-        except GitHubError as exc:
-            return None, exc, clone.calls
-        return value, None, clone.calls
+        except Exception as exc:
+            return None, exc, counted.calls if counted is not None else 0
+        return value, None, counted.calls if counted is not None else 0
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="baste-doctor-reads") as pool:
         futures = [pool.submit(run, item) for item in items]
         values: list[ResultT | None] = []
-        first_error: GitHubError | None = None
+        errors: dict[int, Exception] = {}
         total_calls = 0
-        for future in futures:
+        for index, future in enumerate(futures):
             value, exc, calls = future.result()
             total_calls += calls
             values.append(value)
-            if first_error is None:
-                first_error = exc
-    github.calls += total_calls
-    if first_error is not None:
-        raise first_error
+            if exc is not None:
+                errors[index] = exc
+    if isinstance(getattr(github, "calls", None), int):
+        github.calls += total_calls
+    if errors:
+        raise errors[min(errors)]
     return cast(list[ResultT], values)
 
 

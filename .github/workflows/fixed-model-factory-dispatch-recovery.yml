@@ -61,6 +61,7 @@ jobs:
 
           # The factory store is the durable, trusted runtime view.
           mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
           export FACTORY_ROSTER_VIEW_CACHE="$RUNNER_TEMP/factory-roster-cache/runtime-view.json"
           report="$RUNNER_TEMP/factory-heartbeat-report.md"
           refresh_health() {

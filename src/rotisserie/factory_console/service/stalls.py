@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from types import ModuleType
+from typing import cast
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, Obj, label_names, obj, string
 from rotisserie.factory_console.service import review
+from rotisserie.factory_console.service.doctor_run import parallel_reads
 
 CHANGES_REQUESTED = "factory:changes-requested"
 # The stages where either deadlock holds a PR.
@@ -187,76 +188,25 @@ def inspect(
 STALL_SCAN_WORKERS = 6
 
 
-def _task_client(base: GitHub) -> tuple[GitHub, GitHub | None]:
-    """A per-task GitHub clone for one scanned PR (doctor/#598 discipline).
-
-    Clones carry their own call count over the shared caches and memo, so
-    one PR's bounded read cannot move another's deadline; the parent
-    deadline is restored onto the clone (clone clears it) and counted
-    clones are summed back by the caller. Clients without ``clone``
-    (test doubles) are shared as-is, exactly as the sequential scan used
-    the one client. The second element is the counted clone, or ``None``
-    when the base client itself was used (its counter already moved).
-    """
-    clone: GitHub | None = None
-    factory = getattr(base, "clone", None)
-    if callable(factory):
-        try:
-            clone = factory()
-        except Exception:
-            clone = None
-    client = clone if clone is not None else base
-    if clone is not None:
-        clone.deadline = getattr(base, "deadline", None)
-    counted = clone if isinstance(getattr(clone, "calls", None), int) else None
-    return client, counted
-
-
 def scan(github: GitHub, pulls: Sequence[Obj]) -> list[Stall]:
     """Deadlocks across every open factory PR in a watched stage.
 
-    Each watched PR's inspection is independent (its threads/comments
-    reads touch no other PR), so inspections run on one bounded pool.
-    Results are assembled in watched order — the sequential scan's order —
-    regardless of completion order, and the fetch set is unchanged: one
-    inspection per watched PR, exactly as before.
-
-    Error semantics match sequential first-failure exactly: every task's
-    exception is collected with its watched index, the pool fully drains,
-    counters are summed back, and then the earliest-index exception is
-    re-raised whatever its type — an earlier GitHubError therefore wins
-    over a later ValueError, and vice versa. The one inherent difference
-    from sequential is fetch extent: parallel submission has already
-    fetched later PRs by the time the first failure surfaces, where the
-    sequential scan stopped fetching there.
+    Per-PR inspection is independent (threads GraphQL per PR, plus
+    comment pages for changes-requested PRs), so watched rows are read
+    on the bounded `parallel_reads` pool and flattened in pull order —
+    the same stalls, in the same order, the sequential loop produced.
+    Error semantics are `parallel_reads`': every task's exception is
+    collected with its watched index, the pool fully drains, counters
+    are summed back, and then the earliest-index exception is re-raised
+    whatever its type. The one inherent difference from sequential is
+    fetch extent: parallel submission has already fetched later PRs by
+    the time the first failure surfaces, where sequential stopped there.
     """
     watched = [
         row for row in pulls if "factory" in label_names(row) and label_names(row) & WATCHED_STAGES
     ]
-    targets = [(number, row) for row in watched if isinstance((number := row.get("number")), int)]
-    if not targets:
-        return []
-    clients = [_task_client(github) for _ in targets]
-
-    def read(number: int, pull: Obj, client: GitHub) -> list[Stall]:
-        return inspect(client, number, pull=pull)
-
-    workers = min(STALL_SCAN_WORKERS, len(targets))
-    batches: list[list[Stall]] = []
-    errors: dict[int, Exception] = {}
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="baste-stalls") as pool:
-        futures = [
-            pool.submit(read, number, row, client)
-            for (number, row), (client, _counted) in zip(targets, clients, strict=True)
-        ]
-        for index, future in enumerate(futures):
-            try:
-                batches.append(future.result())
-            except Exception as exc:
-                errors[index] = exc
-                batches.append([])
-    if isinstance(getattr(github, "calls", None), int):
-        github.calls += sum(counted.calls for _client, counted in clients if counted is not None)
-    if errors:
-        raise errors[min(errors)]
+    rows = [row for row in watched if isinstance(row.get("number"), int)]
+    batches = parallel_reads(
+        github, rows, lambda live, row: inspect(live, cast(int, row["number"]), pull=row)
+    )
     return [stall for batch in batches for stall in batch]

@@ -1,11 +1,12 @@
 """Parallel per-item reads keep sequential-loop semantics, faster.
 
-The roster pass reads live merge state for every factory PR the listing
-left unknown and review provenance for every review candidate. Both sets
-of reads are independent gh subprocess calls; ``bounded_map`` overlaps
-them on a bounded pool while preserving input order, the exact fetch
-set, per-item error isolation where the caller declares it, and
-earliest-in-input-order failure otherwise.
+For review provenance, ``bounded_map`` overlaps the independent gh reads
+on a bounded pool while preserving input order, the exact fetch set, and
+earliest-in-input-order failure. Merge-state fill is the GraphQL batch
+reader in factory_pr_merge_state (#622); the fill tests here pin its
+per-row REST fallback semantics -- input order, per-row UNKNOWN
+isolation, and earliest-in-input-order failure -- which the batch path
+preserves byte for byte.
 """
 
 from __future__ import annotations

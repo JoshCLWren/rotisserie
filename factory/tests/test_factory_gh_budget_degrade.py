@@ -27,6 +27,15 @@ RESET = 1_800_000_000
 REFUSAL = "gh: API rate limit exceeded for installation ID 12345. (HTTP 403)"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_process_state():
+    budget.forget_probe()
+    budget.forget_guard()
+    yield
+    budget.forget_probe()
+    budget.forget_guard()
+
+
 def test_claim_transport_refuses_a_bulk_read_below_the_floor(monkeypatch):
     """The shared guard runs before the command, so a refused read spends nothing."""
     monkeypatch.setenv(budget.GUARD_SETTING, "1")

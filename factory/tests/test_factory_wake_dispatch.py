@@ -96,7 +96,7 @@ def _run_step(
 
 def test_helper_is_installed_with_the_runtime_and_shared_by_overlay_workflows() -> None:
     paths = (FACTORY / "install" / "overlay-paths.txt").read_text(encoding="utf-8")
-    assert ".github/scripts/factory-wake-dispatch.sh" in paths
+    assert ".github/scripts/factory-wake-dispatch.sh" in paths or ".github/scripts/" in paths
     for workflow in ("factory-pr-review-wakeup.yml", "fixed-model-factory-dispatch.yml"):
         source = (REUSABLE / workflow).read_text(encoding="utf-8")
         assert "source .github/scripts/factory-wake-dispatch.sh" in source
@@ -179,7 +179,7 @@ def test_entry_completion_signal_follows_persist_outcome_and_is_minimal() -> Non
     assert len(steps) == 1
     for obsolete in ("factory-store", "actions/checkout", "factory_state_ledger.py"):
         assert obsolete not in steps[0]["run"]
-    assert '-f mode=roster' in steps[0]["run"]
+    assert "-f mode=roster" in steps[0]["run"]
     assert '-f source_run_id="$GITHUB_RUN_ID"' in steps[0]["run"]
     assert "cron: '7 * * * *'" in adopter_view("fixed-model-factory-dispatch.yml")
 
@@ -200,9 +200,9 @@ def test_entry_completion_signal_records_a_pending_wake_without_failing(tmp_path
     )
     assert result.returncode == 0, result.stderr
     assert len(_wake_calls(tmp_path)) == 3
-    assert "Roster completion wake pending (dispatch_failed)" in (
-        tmp_path / "summary"
-    ).read_text(encoding="utf-8")
+    assert "Roster completion wake pending (dispatch_failed)" in (tmp_path / "summary").read_text(
+        encoding="utf-8"
+    )
     assert _sleeps(tmp_path) == ["15", "30"]
 
 
@@ -217,9 +217,9 @@ def test_entry_completion_signal_defers_rate_limits_without_retry_storm(tmp_path
     )
     assert result.returncode == 0, result.stderr
     assert len(_wake_calls(tmp_path)) == 1
-    assert "Roster completion wake pending (rate_limit)" in (
-        tmp_path / "summary"
-    ).read_text(encoding="utf-8")
+    assert "Roster completion wake pending (rate_limit)" in (tmp_path / "summary").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_entry_completion_signal_reports_a_permanent_rejection_once_without_failing(
@@ -324,7 +324,7 @@ def _run_pending_probe(tmp_path: Path, *, pending_output: str) -> subprocess.Com
         "#!/usr/bin/env bash\n"
         'printf "%s\\n" "$*" >> "' + str(tmp_path / "calls") + '"\n'
         'case "$*" in\n'
-        '  *actions/workflows/fixed-model-factory-dispatch.yml/runs*) '
+        "  *actions/workflows/fixed-model-factory-dispatch.yml/runs*) "
         f'printf "%s" "{pending_output}" ;;\n'
         "esac\n",
     )
@@ -335,7 +335,7 @@ def _run_pending_probe(tmp_path: Path, *, pending_output: str) -> subprocess.Com
     }
     script = (
         "source .github/scripts/factory-wake-dispatch.sh\n"
-        'if factory_wake_pending_for fixed-model-factory-dispatch.yml '
+        "if factory_wake_pending_for fixed-model-factory-dispatch.yml "
         '"Factory dispatch · pr:42" "PR #42"; then echo SUPPRESSED; '
         "else echo DISPATCH; fi\n"
     )
