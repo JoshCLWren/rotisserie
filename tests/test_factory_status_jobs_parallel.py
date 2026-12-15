@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from rotisserie.factory_console.github import JSON, GitHub, GitHubError
+from rotisserie.factory_console.github import JSON, GitHub, GitHubError, Obj
 from rotisserie.factory_console.work import SESSION_JOBS_WORKERS, Item, current_work
 
 REPO = "acme/widgets"
@@ -116,10 +116,10 @@ def stub_work(
     fake: Fake,
     workers: Sequence[tuple[str, int, int]],
     *,
-    extra_items: Sequence[dict[str, object]] = (),
+    extra_items: Sequence[Obj] = (),
 ) -> None:
     """Held items (worker, item number, run id) plus shared-run extras."""
-    rows: list[dict[str, object]] = list(extra_items)
+    rows: list[JSON] = [item for item in extra_items]
     for worker, number, _run_id in workers:
         rows.append(
             {
@@ -202,7 +202,7 @@ def test_worker_bound_is_enforced_and_the_pool_actually_overlaps(fake: Fake) -> 
 
 
 def test_a_shared_run_is_fetched_once_and_the_fetch_set_is_unchanged(fake: Fake) -> None:
-    shared = {
+    shared: Obj = {
         "number": 301,
         "title": "The shared run's pull request",
         "pull_request": {},
