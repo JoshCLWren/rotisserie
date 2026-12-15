@@ -199,17 +199,13 @@ def filter_workers(repo: str, workers: list[str]) -> tuple[list[str], list[str]]
 def daily_usage(repo: str, sources: list[str]) -> dict[str, int] | None:
     if not core.enabled():
         return None
-    rows = core.store().read(
-        "SELECT source, count(*) AS n FROM factory_state_events"
-        " INDEXED BY idx_factory_events_type_time WHERE repo = :repo"
-        " AND event_type = 'worker_assigned' AND created_at >= unixepoch('now', 'start of day')"
-        " GROUP BY source",
-        {"repo": repo},
-    )
+    from factory_roster_daily import daily_counts
+
+    available = daily_counts(core.store(), repo)
     counts = dict.fromkeys(sources, 0)
-    for row in rows:
-        if row["source"] in counts:
-            counts[row["source"]] = int(row["n"])
+    for source, used in available.items():
+        if source in counts:
+            counts[source] = used
     return counts
 
 

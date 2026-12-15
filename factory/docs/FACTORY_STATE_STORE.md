@@ -459,6 +459,11 @@ head, stage, lookback and cooldown deadline. Other jobs and standalone calls
 read the store directly. Claims, budgets, WIP, parks and stage-retry reads are
 not served by this cache. Backlog stamping queries loop and park evidence only.
 
+The dispatch step also shares today's per-source assignment counts for at
+most 60 seconds and only within the same UTC day. That count is advisory
+pacing for the budget filters; the claim batch recounts today's
+assignments live in its guard SQL.
+
 Use the dispatch job’s per-statement metrics to check review-abort joins per
 roster, then compare 24-hour reads and writes alongside assignments and completed
 work. A lower statement count in a local fixture is not a billed-row measurement.
