@@ -18,6 +18,7 @@ from rotisserie.factory_console.ui import Console, local_time, since
 
 EXIT_BURNING = 10
 EXIT_SLOWING = 11
+CAPPED_OFF_SHOWN = 5
 ALERT_EXITS = {turning.BURNING: EXIT_BURNING, turning.SLOWING: EXIT_SLOWING}
 FACES = {
     turning.TURNING: "🍗🔄 Turning",
@@ -157,6 +158,15 @@ def _render_loops(console: Console, rows: object) -> None:
             )
 
 
+def _capped_off_line(filtered: dict[str, object]) -> str:
+    """Capped/off catalogue noise, capped in text; cooling names stay full above."""
+    names = sorted(filtered)
+    shown = ", ".join(names[:CAPPED_OFF_SHOWN])
+    extra = len(names) - CAPPED_OFF_SHOWN
+    suffix = f" (+{extra} more — full list in --json)" if extra > 0 else ""
+    return "🧊 Capped or off on the last pass: " + shown + suffix
+
+
 def _render_capacity(console: Console, ev: dict[str, object]) -> None:
     providers = _dict(ev.get("providers"))
     if providers.get("read"):
@@ -170,7 +180,7 @@ def _render_capacity(console: Console, ev: dict[str, object]) -> None:
     first = passes[0] if isinstance(passes, list) and passes else {}
     filtered = first.get("filtered") if isinstance(first, dict) else None
     if isinstance(filtered, dict) and filtered:
-        console.line("🧊 Capped or off on the last pass: " + ", ".join(sorted(filtered)))
+        console.line(_capped_off_line(filtered))
     backlog = _dict(ev.get("backlog"))
     if backlog:
         line = (
