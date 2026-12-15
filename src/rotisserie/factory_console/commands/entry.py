@@ -109,7 +109,7 @@ def main(
     try:
         explicit = getattr(arguments, "repo", None) or getattr(arguments, "repository", None)
         repo = find_repository(explicit, values, Path.cwd())
-        github = GitHub(repo, executable=executable)
+        github = GitHub(repo, executable=executable, env=values)
         max_age = max(0, int(getattr(arguments, "max_age", 0) or 0))
         cache = ReadCache.for_repo(repo, values, max_age=max_age)
         github.use_cache(cache, reads=pure_read(arguments))

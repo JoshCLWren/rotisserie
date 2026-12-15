@@ -1,0 +1,104 @@
+"""Validators and header parsing for conditional GitHub REST reads.
+
+``gh api --include`` prints the status line and headers before the body;
+this module splits that output and reads the two headers a revalidation
+needs: ``ETag`` and ``Cache-Control``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+
+class NotModified(Exception):
+    """A conditional fetch was answered ``304 Not Modified``."""
+
+    def __init__(self, *, max_age: int | None = None) -> None:
+        super().__init__("304 Not Modified")
+        self.max_age = max_age
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """One fetched response body plus the validators worth keeping."""
+
+    body: str
+    etag: str | None = None
+    max_age: int | None = None
+    no_store: bool = False
+
+
+def parse_included(output: str) -> tuple[int | None, dict[str, str], str]:
+    """Split ``gh api --include`` output into status, headers and body.
+
+    Output without an ``HTTP/`` status line (a plain body, as test doubles
+    return) parses as ``(None, {}, output)`` so callers need no second path.
+    """
+    if not output.startswith("HTTP/"):
+        return None, {}, output
+    split = next(
+        (i for i in (output.find("\r\n\r\n"), output.find("\n\n")) if i >= 0),
+        -1,
+    )
+    if split < 0:
+        head, body = output, ""
+    else:
+        head, body = output[:split], output[split + (4 if output[split] == "\r" else 2) :]
+    lines = head.splitlines()
+    match = re.match(r"HTTP/\S+\s+(\d{3})\b", lines[0]) if lines else None
+    headers: dict[str, str] = {}
+    for line in lines[1:]:
+        name, separator, value = line.partition(":")
+        if separator:
+            headers[name.strip().lower()] = value.strip()
+    return (int(match.group(1)) if match else None), headers, body
+
+
+_UNCONDITIONAL = frozenset(
+    {
+        "graphql",
+        "--paginate",
+        "--slurp",
+        "--jq",
+        "-q",
+        "--template",
+        "--input",
+        "--allow-escape-sequences",
+        "--include",
+        "-i",
+        "--cache",
+    }
+)
+
+
+def conditional_candidate(args: Sequence[str], kind: str) -> bool:
+    """True for a plain REST ``GET`` that can carry ``If-None-Match``.
+
+    ``kind`` is the read-cache classification of the same arguments.
+    GraphQL, paginated/slurped and escape-sequence (log) reads keep their
+    existing paths: their output is not one single-header-block response.
+    """
+    return (
+        tuple(args[:1]) == ("api",)
+        and kind == "cache"
+        and not any(arg in _UNCONDITIONAL for arg in args)
+    )
+
+
+def cache_control(value: str) -> tuple[bool, int | None]:
+    """``(no_store, max_age)`` from a Cache-Control header value."""
+    no_store = False
+    max_age: int | None = None
+    for part in value.split(","):
+        name, separator, raw = part.partition("=")
+        name = name.strip().lower()
+        if name == "no-store":
+            no_store = True
+        elif name == "max-age" and separator:
+            try:
+                max_age = max(0, int(raw.strip().strip('"')))
+            except ValueError:
+                pass
+    return no_store, max_age

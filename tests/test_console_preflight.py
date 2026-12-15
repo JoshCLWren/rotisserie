@@ -196,7 +196,8 @@ def test_preflight_cli_prints_one_line_per_check_and_one_cheap_call(
     assert "install provenance: built from 996fd04 on main, clean" in out
     assert "GitHub credential: logged in as operator" in out
     assert "factory store: not configured here" in out
-    assert [call for call in fake.calls if call[0] == "api"] == [["api", "user"]]
+    api_calls = [call for call in fake.calls if call[0] == "api"]
+    assert len(api_calls) == 1 and api_calls[0][:2] == ["api", "user"]
     assert not any("actions/workflows" in " ".join(call) for call in fake.calls)
 
 
