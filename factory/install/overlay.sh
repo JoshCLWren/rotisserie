@@ -28,6 +28,36 @@ if git -C "$adopter" ls-files --error-unmatch -- "$native_script" >/dev/null 2>&
   exit 1
 fi
 
+# The .github/scripts/ entry expands to every non-test file in that
+# directory at install time, so adding a script there needs no registry edit.
+# The test_* files below shipped historically and keep shipping; all other
+# test files stay out of the adopter tree.
+expanded_paths() {
+  while IFS= read -r entry; do
+    if [[ "$entry" == ".github/scripts/" ]]; then
+      (cd "$factory_root/.github/scripts" \
+        && find . -type f ! -name 'test_*.py' ! -name '*.test.cjs' -print \
+        | sed 's|^\./|.github/scripts/|')
+      for shipped_test in \
+        test_classify_fixed_model_run.py \
+        test_classify_fixed_model_run_provider.py \
+        test_factory_merge_linkage.py \
+        test_factory_post_merge_closure_acceptance.py \
+        test_factory_post_merge_closure_dependencies.py \
+        test_factory_post_merge_closure_person_reopen.py \
+        test_factory_post_merge_closure_policy.py \
+        test_factory_post_merge_closure_reopen.py \
+        test_factory_post_merge_closure_sweep.py; do
+        if [[ -f "$factory_root/.github/scripts/$shipped_test" ]]; then
+          printf '.github/scripts/%s\n' "$shipped_test"
+        fi
+      done
+    else
+      printf '%s\n' "$entry"
+    fi
+  done < "$paths_file"
+}
+
 conflicts=()
 while IFS= read -r path; do
   [[ -n "$path" && "$path" != \#* ]] || continue
@@ -40,7 +70,7 @@ while IFS= read -r path; do
   rm -rf "${adopter:?}/$relative"
   cp -R "$factory_root/$relative" "$adopter/$relative"
   grep -qxF "/$relative" "$exclude_file" || printf '/%s\n' "$relative" >> "$exclude_file"
-done < "$paths_file"
+done < <(expanded_paths)
 
 if ((${#conflicts[@]})); then
   # A tracked copy means the adopter still carries the pre-cutover factory.

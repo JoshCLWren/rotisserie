@@ -58,6 +58,25 @@ def test_weighted_rotation_is_shipped_and_importable_through_runtime(
         runtime.module.cache_clear()
 
 
+def test_derivation_picks_up_new_modules_with_zero_registry_edits(tmp_path: Path) -> None:
+    """A new dependency and a new loaded-by-name seed derive automatically."""
+    from rotisserie.factory_console import runtime_manifest
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "factory_dummy_seed.py").write_text("import factory_dummy_new\n")
+    (scripts / "factory_dummy_new.py").write_text("VALUE = 1\n")
+    console = tmp_path / "console"
+    console.mkdir()
+    (console / "loader.py").write_text('runtime.module("factory_dummy_seed")\n')
+
+    seeds = runtime_manifest.discover_seeds(console)
+    assert "factory_dummy_seed" in seeds
+    sources = runtime_manifest.derive_sources(scripts, seeds)
+    assert sources["factory_dummy_seed"] == "factory/.github/scripts/factory_dummy_seed.py"
+    assert sources["factory_dummy_new"] == "factory/.github/scripts/factory_dummy_new.py"
+
+
 def test_deferred_sibling_imports_resolve_after_module_returns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

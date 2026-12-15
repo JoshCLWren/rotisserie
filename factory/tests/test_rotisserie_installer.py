@@ -245,7 +245,11 @@ def test_overlay_is_invisible_to_git_and_exports_runtime_paths(tmp_path: Path) -
         ["bash", ".rotisserie/runtime/factory/install/overlay.sh", "."],
         cwd=repo,
         check=True,
-        env={**os.environ, "GITHUB_ENV": str(env_file), "CARGO_TARGET_DIR": str(FACTORY / "native" / "target")},
+        env={
+            **os.environ,
+            "GITHUB_ENV": str(env_file),
+            "CARGO_TARGET_DIR": str(FACTORY / "native" / "target"),
+        },
     )
     assert (repo / ".github" / "scripts" / "factory_checkpoint_handoff.py").is_file()
     subprocess.run(
@@ -325,7 +329,7 @@ def test_every_factory_script_is_overlaid() -> None:
     missing = sorted(
         f".github/scripts/{path.name}"
         for path in scripts
-        if f".github/scripts/{path.name}" not in listed
+        if f".github/scripts/{path.name}" not in listed and ".github/scripts" not in listed
     )
     assert missing == []
 
