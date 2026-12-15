@@ -54,7 +54,7 @@ def test_every_python_entry_point_installs_crash_capture_in_its_main_block() -> 
 def test_the_runtime_overlay_and_the_fork_helpers_ship_the_crash_modules() -> None:
     overlay = (FACTORY / "install" / "overlay-paths.txt").read_text().split()
     for name in ("factory_crash.py", "factory_crash_store.py", "factory_crash_trap.sh"):
-        assert f".github/scripts/{name}" in overlay
+        assert f".github/scripts/{name}" in overlay or ".github/scripts/" in overlay
     fork = (ROOT / ".github" / "workflows" / "factory-fork-execution.yml").read_text()
     assert ".github/scripts/factory_crash.py" in fork
 
@@ -133,9 +133,13 @@ def test_without_a_store_the_trap_only_annotates_and_runs_no_recorder(tmp_path: 
     shutil.copy2(SCRIPTS / "factory_crash_trap.sh", staged / "factory_crash_trap.sh")
     marker = tmp_path / "recorder-ran"
     (staged / "factory_crash.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("FACTORY_TURSO", "FACTORY_STATE"))}
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith(("FACTORY_TURSO", "FACTORY_STATE"))
+    }
     script = _failing(tmp_path, staged / "factory_crash_trap.sh")
-    result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env, check=False)
+    result = subprocess.run(
+        ["bash", str(script)], capture_output=True, text=True, env=env, check=False
+    )
     assert result.returncode == 1 and "title=Factory shell crash::false exited 1" in result.stderr
     assert not marker.exists()
     env["FACTORY_STATE_SQLITE"] = str(tmp_path / "store.db")

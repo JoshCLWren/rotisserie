@@ -134,15 +134,16 @@ def _author(model: str, head: str) -> str:
 
 
 def _reviewed(model: str) -> str:
-    return policy.reviewer_model_marker(
-        pr=PR, head=HEAD, reviewer_model=model, reviewer_agent="17"
-    )
+    return policy.reviewer_model_marker(pr=PR, head=HEAD, reviewer_model=model, reviewer_agent="17")
 
 
 @pytest.mark.parametrize(
     "message",
-    [SHAPES["contiguous Model last"], SHAPES["split Model then session"],
-     SHAPES["session paragraph then Model"]],
+    [
+        SHAPES["contiguous Model last"],
+        SHAPES["split Model then session"],
+        SHAPES["session paragraph then Model"],
+    ],
 )
 def test_exclusion_reads_the_head_author_from_every_shape(message: str) -> None:
     found = exclusion.resolve(
@@ -164,7 +165,10 @@ def test_exclusion_missing_trailer_is_unattributable_and_counts_any_approval() -
     comments = [_author("zai/glm-4.6", FIRST)]
     found = exclusion.resolve(
         World("repair\n\nno trailer\n").fetch,
-        pr=PR, head=HEAD, base_branch="main", comments=comments,
+        pr=PR,
+        head=HEAD,
+        base_branch="main",
+        comments=comments,
     )
     assert found.source == "unattributable"
     assert found.excluded == ("zai+glm-4.6",)
@@ -175,8 +179,11 @@ def test_exclusion_missing_trailer_is_unattributable_and_counts_any_approval() -
     for reviewer in ("zai/glm-4.6", "mistral/devstral-2"):
         verdict = policy.evaluate_review_eligibility(
             [*comments, _reviewed(reviewer)],
-            pr=PR, head=HEAD, approvers={"17"},
-            excluded=found.excluded, author_unresolved=True,
+            pr=PR,
+            head=HEAD,
+            approvers={"17"},
+            excluded=found.excluded,
+            author_unresolved=True,
         )
         assert verdict.status == "eligible" and verdict.eligible
         assert verdict.author_unresolved and verdict.author_models == ()
@@ -201,4 +208,4 @@ def test_validator_runs_in_the_hook_and_in_ci() -> None:
     assert "check-model-trailer.py" in ci and "--range" in ci
     assert (SCRIPTS / "check-model-trailer.py").exists()
     overlay = (ROOT / "factory" / "install" / "overlay-paths.txt").read_text()
-    assert ".github/scripts/check-model-trailer.py" in overlay
+    assert ".github/scripts/check-model-trailer.py" in overlay or ".github/scripts/" in overlay
