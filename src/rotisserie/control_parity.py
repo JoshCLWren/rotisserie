@@ -29,6 +29,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "claim": ("write:claim",),
     "finish": ("write:finish",),
     "runs": ("read:runs",),
+    "ci-stats": ("read:ci-stats",),
     "history": ("read:history",),
     "estimate": ("read:estimate", "write:estimate_neon"),
     "follow": ("read:follow",),

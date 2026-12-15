@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -42,12 +43,15 @@ def configured_auth_url() -> str:
 
 
 def contract_tables() -> dict[str, object]:
-    """The shared command contract, loaded by path: the Pages job installs nothing."""
-    spec = importlib.util.spec_from_file_location("rotisserie_control_contract", CONTRACT)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("Rotisserie control contract not found")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    """The shared command contract, loaded as a package module from ``src/``.
+
+    The contract re-exports sibling modules (``control_shared`` /
+    ``control_write``), so it must load as ``rotisserie.control_contract``
+    with ``src`` on the path; the Pages job installs nothing but the
+    checkout's ``src`` tree is present.
+    """
+    sys.path.insert(0, str(ROOT / "src"))
+    module = importlib.import_module("rotisserie.control_contract")
     return {
         "public_reads": sorted(module.PUBLIC_READS),
         "live_reads": sorted(module.LIVE_READS),

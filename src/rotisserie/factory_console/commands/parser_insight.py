@@ -51,6 +51,38 @@ def add_insight_parsers(commands: argparse._SubParsersAction[argparse.ArgumentPa
     )
     _common(controller_runs)
 
+    stats = commands.add_parser(
+        "ci-stats",
+        help="CI timing statistics over recent successful runs (read-only)",
+        description=(
+            "Median and p90 wall time, queue to first job, critical-path execution, "
+            "residual ready-gaps and runner-minutes over the newest successful "
+            "first-attempt runs of one workflow (50 by default, max 100) — the "
+            "numbers behind the 10-minute CI target. Critical path uses jobs-API "
+            "needs edges when present; the API returns none today, so it is the "
+            "longest single job. Read-only: runs whose jobs are missing are "
+            "excluded from decomposition and counted, never fabricated."
+        ),
+    )
+    stats.add_argument(
+        "--workflow",
+        default="ci.yml",
+        metavar="FILE",
+        help="workflow file or id to measure (default ci.yml)",
+    )
+    stats.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="successful first-attempt runs to sample (default 50, max 100)",
+    )
+    stats.add_argument(
+        "--since",
+        default=None,
+        help="only runs created since: 24h, 3d, 90m, or a date (default all sampled)",
+    )
+    _common(stats)
+
     timeline = commands.add_parser(
         "history", help="label changes, close/reopen, factory markers and controller runs"
     )

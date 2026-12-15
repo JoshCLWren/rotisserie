@@ -1,0 +1,379 @@
+"""CI timing statistics over recent successful workflow runs (read-only).
+
+Methodology mirrors the W4 CI audit so numbers stay comparable: sample the
+newest successful first-attempt (``run_attempt == 1``) runs of one workflow,
+then per run compute wall time (created to updated), queue time (created to
+first job start), critical-path execution, residual ready-gaps
+(``wall - queue - critical``), and runner-minutes (sum of job durations).
+Medians and p90s are reported per metric with their sample sizes.
+
+Critical path is a longest-path DP over each job's ``needs`` edges *as
+returned by the jobs API*. The REST jobs payload currently carries no
+``needs`` field (verified against live ci.yml runs: job objects expose
+id/name/timestamps/steps only), so jobs without needs data are treated as
+roots and the critical path degenerates to the longest single job. That
+approximation is stated here, in the command output, and in tests; parsing
+workflow YAML to invent edges is deliberately out of scope. If the API
+starts returning ``needs`` (ids or names), the DP uses them unchanged.
+Every payload carries ``critical_path_basis`` (``longest_single_job`` when
+no sampled job had needs edges, else ``needs_graph``) so the approximation
+cannot be misread from JSON or the web UI either.
+
+Request bounds: the runs list is paginated at 100 rows for at most
+``MAX_RUN_PAGES`` pages, and each sampled run costs one jobs call per page
+(``MAX_JOB_PAGES`` pages of 100). A run whose jobs cannot be fetched within
+those bounds is excluded from decomposition and counted, never fabricated.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from rotisserie.factory_console.github import GitHub, Obj, integer, items, string, timestamp
+from rotisserie.factory_console.service.workflow_runs import WorkflowRun, moment, parse_run
+
+MIN_LIMIT = 1
+MAX_LIMIT = 100
+DEFAULT_LIMIT = 50
+MAX_RUN_PAGES = 10
+MAX_JOB_PAGES = 3
+RUNS_PER_PAGE = 100
+
+
+@dataclass(frozen=True)
+class CiJob:
+    """One workflow job with the timestamps timing needs."""
+
+    id: int
+    name: str
+    started_at: str
+    duration_seconds: float | None  # None when either timestamp is missing
+    needs: tuple[str, ...]  # raw needs tokens as returned (ids or names)
+
+    def to_dict(self) -> dict[str, object]:
+        """Plain-data view for JSON output."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "duration_seconds": self.duration_seconds,
+            "needs": list(self.needs),
+        }
+
+
+@dataclass(frozen=True)
+class MetricSummary:
+    """Median and p90 of one metric over its available sample."""
+
+    median_seconds: float | None
+    p90_seconds: float | None
+    n: int
+
+    def to_dict(self) -> dict[str, object]:
+        """Plain-data view for JSON output."""
+        return {
+            "median_seconds": self.median_seconds,
+            "p90_seconds": self.p90_seconds,
+            "n": self.n,
+        }
+
+
+@dataclass(frozen=True)
+class CiStats:
+    """Timing summary for one workflow's recent successful runs."""
+
+    workflow: str
+    limit: int
+    sampled: int
+    decomposed: int
+    excluded_from_decomposition: int
+    window_start: str
+    window_end: str
+    run_ids: tuple[int, ...]
+    wall: MetricSummary
+    queue: MetricSummary
+    critical_path: MetricSummary
+    residual: MetricSummary
+    runner_minutes: MetricSummary
+    concurrent_median: float | None
+    critical_path_basis: str  # "longest_single_job" | "needs_graph"
+
+    def to_dict(self) -> dict[str, object]:
+        """Plain-data view for the command's JSON output."""
+        return {
+            "workflow": self.workflow,
+            "limit": self.limit,
+            "sampled": self.sampled,
+            "decomposed": self.decomposed,
+            "excluded_from_decomposition": self.excluded_from_decomposition,
+            "window_start": self.window_start,
+            "window_end": self.window_end,
+            "run_ids": list(self.run_ids),
+            "wall": self.wall.to_dict(),
+            "queue": self.queue.to_dict(),
+            "critical_path": self.critical_path.to_dict(),
+            "critical_path_basis": self.critical_path_basis,
+            "residual": self.residual.to_dict(),
+            "runner_minutes": {
+                "median_minutes": (
+                    self.runner_minutes.median_seconds / 60
+                    if self.runner_minutes.median_seconds is not None
+                    else None
+                ),
+                "p90_minutes": (
+                    self.runner_minutes.p90_seconds / 60
+                    if self.runner_minutes.p90_seconds is not None
+                    else None
+                ),
+                "n": self.runner_minutes.n,
+            },
+            "concurrent_median": self.concurrent_median,
+        }
+
+
+def percentile(values: list[float], q: float) -> float | None:
+    """Linear-interpolation percentile of ``values``; None when empty."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = q * (len(ordered) - 1)
+    low = int(rank)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (rank - low)
+
+
+def summarize(values: list[float]) -> MetricSummary:
+    """Median + p90 summary for one metric's samples."""
+    return MetricSummary(
+        median_seconds=percentile(values, 0.5),
+        p90_seconds=percentile(values, 0.9),
+        n=len(values),
+    )
+
+
+def _needs_tokens(raw: Obj) -> tuple[str, ...]:
+    """Normalize a job's ``needs`` payload (ids, names, or objects) to strings."""
+    value = raw.get("needs")
+    if not isinstance(value, list):
+        return ()
+    tokens: list[str] = []
+    for entry in value:
+        if isinstance(entry, bool):
+            continue
+        if isinstance(entry, (int, str)):
+            tokens.append(str(entry))
+        elif isinstance(entry, dict):
+            ident = entry.get("id", entry.get("name", ""))
+            if isinstance(ident, (int, str)) and str(ident):
+                tokens.append(str(ident))
+    return tuple(tokens)
+
+
+def parse_job(raw: Obj) -> CiJob:
+    """One jobs-API entry as plain data; missing timestamps keep duration None."""
+    started = timestamp(raw, "started_at")
+    completed = timestamp(raw, "completed_at")
+    duration_seconds = None
+    if started is not None and completed is not None:
+        duration_seconds = max(0.0, (completed - started).total_seconds())
+    return CiJob(
+        id=integer(raw, "id") or 0,
+        name=string(raw, "name"),
+        started_at=string(raw, "started_at"),
+        duration_seconds=duration_seconds,
+        needs=_needs_tokens(raw),
+    )
+
+
+def critical_path_seconds(jobs: list[CiJob]) -> float:
+    """Longest needs-chain duration sum over jobs that have durations.
+
+    Needs tokens resolve by job id first, then by name; unresolved tokens
+    and cycles contribute nothing. With no needs data (the current jobs
+    API) every job is a root and this is the longest single job.
+    """
+    timed = [job for job in jobs if job.duration_seconds is not None]
+    by_id = {str(job.id): job for job in timed}
+    by_name = {job.name: job for job in timed}
+    memo: dict[int, float] = {}
+
+    def longest(job: CiJob, visiting: frozenset[int]) -> float:
+        if job.id in memo:
+            return memo[job.id]
+        if job.id in visiting:
+            return 0.0
+        best = 0.0
+        for token in job.needs:
+            parent = by_id.get(token) or by_name.get(token)
+            if parent is not None and parent.id != job.id:
+                best = max(best, longest(parent, visiting | {job.id}))
+        memo[job.id] = (job.duration_seconds or 0.0) + best
+        return memo[job.id]
+
+    return max((longest(job, frozenset()) for job in timed), default=0.0)
+
+
+def _stamp(since: datetime) -> str:
+    """GitHub ``created>=`` stamp for a moment."""
+    return since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sample_runs(
+    github: GitHub,
+    *,
+    workflow: str,
+    limit: int,
+    since: datetime | None,
+) -> list[WorkflowRun]:
+    """Newest successful first-attempt runs of ``workflow``, at most ``limit``.
+
+    Server-side ``status=success`` plus client-side rechecks (conclusion,
+    attempt, window), newest first, at most ``MAX_RUN_PAGES`` pages of 100.
+    Returns ``WorkflowRun`` rows from ``service.workflow_runs.parse_run``.
+    """
+    if isinstance(limit, bool) or not MIN_LIMIT <= limit <= MAX_LIMIT:
+        raise ValueError(f"--limit must be between {MIN_LIMIT} and {MAX_LIMIT}")
+    found: list[WorkflowRun] = []
+    seen: set[int] = set()
+    page = 1
+    while len(found) < limit and page <= MAX_RUN_PAGES:
+        params = ["status=success", f"per_page={RUNS_PER_PAGE}", f"page={page}"]
+        if since is not None:
+            params.insert(1, f"created=%3E%3D{_stamp(since)}")
+        payload = github.repo_api(f"actions/workflows/{workflow}/runs?{'&'.join(params)}")
+        rows = [parse_run(raw) for raw in items(payload, "workflow_runs")]
+        if not rows:
+            break
+        for run in rows:
+            if run.id in seen:
+                continue
+            seen.add(run.id)
+            if run.status != "completed" or run.conclusion != "success" or run.run_attempt != 1:
+                continue
+            created = moment(run.created_at)
+            if since is not None and (created is None or created < since):
+                continue
+            found.append(run)
+            if len(found) >= limit:
+                break
+        if len(rows) < RUNS_PER_PAGE:
+            break
+        if since is not None:
+            oldest = min(
+                (created for run in rows if (created := moment(run.created_at)) is not None),
+                default=None,
+            )
+            if oldest is not None and oldest < since:
+                break
+        page += 1
+    return found[:limit]
+
+
+def fetch_jobs(github: GitHub, run_id: int) -> list[CiJob] | None:
+    """All jobs of one run, or None when they exceed the bounded page cap."""
+    jobs: list[CiJob] = []
+    page = 1
+    while page <= MAX_JOB_PAGES:
+        payload = github.repo_api(
+            f"actions/runs/{run_id}/jobs?per_page={RUNS_PER_PAGE}&page={page}"
+        )
+        rows = [parse_job(raw) for raw in items(payload, "jobs")]
+        jobs.extend(rows)
+        total_value = payload.get("total_count") if isinstance(payload, dict) else None
+        total = (
+            total_value
+            if isinstance(total_value, int) and not isinstance(total_value, bool)
+            else None
+        )
+        if total is not None and len(jobs) >= total:
+            return jobs
+        if len(rows) < RUNS_PER_PAGE:
+            return jobs
+        page += 1
+    return None
+
+
+def _concurrent_median(runs: list[WorkflowRun]) -> float | None:
+    """Median count of other sampled runs alive at each run's creation.
+
+    Computed only from the already-fetched sample intervals (successful
+    first-attempt runs), so it needs no extra calls; it is a lower bound
+    on true CI concurrency, which also includes filtered-out runs.
+    """
+    intervals: list[tuple[datetime, datetime]] = []
+    for run in runs:
+        created = moment(run.created_at)
+        updated = moment(run.updated_at)
+        if created is not None and updated is not None:
+            intervals.append((created, updated))
+    if len(intervals) < 2:
+        return None
+    counts = [
+        sum(1 for start, end in intervals if start <= created <= end) - 1
+        for created, _updated in intervals
+    ]
+    return percentile([float(count) for count in counts], 0.5)
+
+
+def compute_stats(
+    github: GitHub,
+    *,
+    workflow: str = "ci.yml",
+    limit: int = DEFAULT_LIMIT,
+    since: datetime | None = None,
+) -> CiStats:
+    """Timing statistics for the newest successful first-attempt runs.
+
+    Runs whose jobs are missing, unfetchable within the page cap, or all
+    timestamp-less are excluded from decomposition and counted in
+    ``excluded_from_decomposition``; wall time still uses every sampled run.
+    """
+    runs = sample_runs(github, workflow=workflow, limit=limit, since=since)
+    walls: list[float] = []
+    queues: list[float] = []
+    criticals: list[float] = []
+    residuals: list[float] = []
+    runner_seconds: list[float] = []
+    excluded = 0
+    saw_needs = False
+    for run in runs:
+        wall = run.duration_seconds
+        if wall is None:
+            continue
+        walls.append(float(wall))
+        jobs = fetch_jobs(github, run.id)
+        timed = [job for job in jobs if job.duration_seconds is not None] if jobs else []
+        created = moment(run.created_at)
+        starts: list[datetime] = []
+        for job in timed:
+            started = moment(job.started_at)
+            if started is not None:
+                starts.append(started)
+        if not timed or created is None or not starts:
+            excluded += 1
+            continue
+        queue = max(0.0, (min(starts) - created).total_seconds())
+        saw_needs = saw_needs or any(job.needs for job in timed)
+        critical = critical_path_seconds(timed)
+        queues.append(queue)
+        criticals.append(critical)
+        residuals.append(max(0.0, float(wall) - queue - critical))
+        runner_seconds.append(sum(job.duration_seconds or 0.0 for job in timed))
+    created_values = [run.created_at for run in runs]
+    return CiStats(
+        workflow=workflow,
+        limit=limit,
+        sampled=len(runs),
+        decomposed=len(queues),
+        excluded_from_decomposition=excluded,
+        window_start=min(created_values) if created_values else "",
+        window_end=max(created_values) if created_values else "",
+        run_ids=tuple(run.id for run in runs),
+        wall=summarize(walls),
+        queue=summarize(queues),
+        critical_path=summarize(criticals),
+        residual=summarize(residuals),
+        runner_minutes=summarize(runner_seconds),
+        concurrent_median=_concurrent_median(runs),
+        critical_path_basis="needs_graph" if saw_needs else "longest_single_job",
+    )
