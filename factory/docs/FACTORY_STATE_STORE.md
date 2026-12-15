@@ -126,7 +126,7 @@ same reserve as scheduled dispatch.
 | Model attempt retention | `factory_model_attempt_daily` | |
 | Resumable read cursors | `factory_cursor` | One row per name, added in schema version 3. `attempt-history` keeps the last retry-history read time and only its trusted markers, so the next dispatch job reads one delta page (a full read every 6 hours). `outcome-reconcile` lets one dispatcher job per 15 minutes backfill Entry outcomes. `gh-usage:dispatch` and `gh-usage:merge` keep the last 12 jobs' GitHub request counts and the workflow token budget for `baste recap` and `baste limits`. |
 | Factory crashes | `factory_crash` | One row per uncaught exception in a factory entry point (`fatal = 1`) or per item a pass isolated after a GitHub failure (`fatal = 0`), added in schema version 4. `factory_crash.py` writes it with a fingerprint (exception type, script, function, line), a short scrubbed message, the scrubbed traceback (at most 16 KB, innermost frames kept) and the run. `prune` deletes rows older than 14 days. The status page publishes the last day's groups without tracebacks; `baste crashes --show` reads one traceback in a trusted job. |
-| Dependency links | `factory_dep` | One row per link between two items of a repository, added in schema version 5. `src` blocks `dst`, or `src` is the parent of `dst`; `related`, `duplicates` and `supersedes` never hold work. Rows with origin `body` mirror the `Blocked by #N` and `Depends on #N` lines of open issues and are replaced each dispatcher pass by `factory_deps.reconcile`, which writes only a change. Rows with origin `factory` come from `factory_deps.add(repo, src, dst, kind)`, whose single write refuses a link that would close a cycle; `factory_deps.remove`, `read_links` and `blockers(repo, item, open_numbers=...)` complete the API. |
+| Dependency links | `factory_dep` | One row per link between two items of a repository, added in schema version 5. `src` blocks `dst`, or `src` is the parent of `dst`; `related`, `duplicates` and `supersedes` never hold work. Rows with origin `body` mirror the `Blocked by #N` and `Depends on #N` lines of open issues and are replaced each dispatcher pass by `factory_deps.reconcile`, which writes only a change. Rows with origin `factory` come from `factory_deps.add(repo, src, dst, kind)`, whose single write refuses a link that would close a cycle; the same reconcile releases (with a `dependency_released` event in `factory_state_events`) a factory `blocks` link whose waiting issue's hydrated body no longer declares it when both items share a stored parent (a split sibling link) or the prerequisite is closed in the snapshot, and never for a leased waiting issue. Rows with origin `operator` are explicit operator decisions added with `add(..., origin="operator")` (superseding body/factory rows for the same edge, never downgraded by a factory write); reconcile never releases them — only `remove(..., origin="operator")` deletes one, audited with a `dependency_released` event (reason `operator-removed`). An unqualified `remove` deletes only body/factory rows. Schema version 10 widened the origin check to include `operator`. `factory_deps.remove`, `read_links` and `blockers(repo, item, open_numbers=...)` complete the API. |
 | Closed-issue memories | `factory_memory` | One row per closed issue, added in schema version 6. `factory_memory.remember_closure` writes it when the merge drain closes the issue: a summary of at most 1,200 characters (merged PR title and body, last review; prose only), the PR numbers and the changed files. A sweep that revisits the PR reads the row first and skips the GitHub read. The trusted `validate_assignment` job reads related rows for an issue worker (`factory_memory.py context`). `prune` keeps one line per row older than 30 days and keeps the file list. |
 
 Not carried from Neon: the discovery and projection key families
@@ -450,15 +450,47 @@ with no store access (the run job's advisory pick) falls back to the
 published snapshot, and its age is named in the pick reason.
 
 
-### Dispatcher review-abort history
+### Dispatcher advisory holds history
 
-The trusted roster step keeps the review-abort query result inside its private
-job temp directory for at most 60 seconds. New historical aborts can take that
-long to affect **advisory** cooling; each worker still matches its exact current
-head, stage, lookback and cooldown deadline. Other jobs and standalone calls
-read the store directly. Claims, budgets, WIP, parks and stage-retry reads are
-not served by this cache. Backlog stamping queries loop and park evidence only.
+The trusted roster step keeps three **advisory** query results inside its
+private job temp directory for at most 60 seconds: historical review-abort
+rows, exact-head stage-retry cooling rows, and the loop breaker's raw
+terminal-run and park rows. New evidence can take that long to affect
+advisory cooling or a loop hold; each worker still matches its exact current
+head, stage, lookback, cooldown deadline, window and exemptions against the
+raw rows. Other jobs and standalone calls read the store directly. Claims,
+budgets, WIP, eligibility, lease acquisition and park release are never
+served by these caches. Backlog stamping queries loop and park evidence only.
+The same ≤60-second roster-step sharing serves today's assignment rows for
+daily-usage counts (`FACTORY_ROSTER_DAILY_USAGE_CACHE`): counts are recomputed
+per call against the caller's UTC day, and the atomic claim batch still
+revalidates daily caps live.
 
-Use the dispatch job’s per-statement metrics to check review-abort joins per
-roster, then compare 24-hour reads and writes alongside assignments and completed
-work. A lower statement count in a local fixture is not a billed-row measurement.
+The same roster step also shares raw provider/pool capacity-cooldown rows
+for at most 60 seconds; the bucket/state conversion and expiry recheck run
+per call, and eligibility reads provider backoffs live. Plan steps 2–3
+(write-time aggregates and one fleet snapshot row) remain gated on the
+production residual measurement in #273, not on further memoization.
+
+The roster job likewise shares raw `factory_worker_metrics` rows for at most
+60 seconds across its Jev stats steps and the dispatch step's rank. Worker
+scores and the stats top-100 are recomputed from the shared rows per call;
+lease acquisition never reads worker metrics.
+
+The same roster step also shares the model-exclusion snapshot rows (blocking
+`factory_model_health` rows and active model backoffs) for at most 60
+seconds. Each worker recomputes the cooldown/backoff deadlines from the raw
+rows; the exact-model override pair read and lease acquisition always read
+live. Provider/pool capacity-cooldown reads use their own separate cache.
+
+The trusted dispatch/recovery steps also share the runtime view's raw
+latest-per-worker event rows for at most 60 seconds. The projection and the
+candidate-health read recompute per call, and a snapshot is abandoned the
+moment any cached row crosses the seven-day window boundary.
+
+Use the dispatch job’s per-statement metrics to check review-abort joins,
+stage-retry reads, loop-evidence reads, model-exclusion reads,
+capacity-cooldown reads, worker-metrics reads and runtime-view reads per
+roster, then compare 24-hour reads and writes alongside assignments and
+completed work. A lower statement count in a local fixture is not a
+billed-row measurement.

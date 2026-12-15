@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import factory_item_loop as loop
+import factory_roster_cache as roster_cache
 
 PARK_LOOKBACK_SECONDS = 30 * 86400
 PARKED = "held: loop-parked"
@@ -169,9 +170,7 @@ def park_record(repo: str, number: int) -> ParkRecord:
             continue
         kind = row.get("kind")
         if kind not in (loop.PARK_KIND, loop.RELEASE_KIND):
-            raise StoreParkUnknown(
-                f"PR #{number}: a store park row has an unknown kind {kind!r}"
-            )
+            raise StoreParkUnknown(f"PR #{number}: a store park row has an unknown kind {kind!r}")
         if row.get("created_at") is None:
             raise StoreParkUnknown(f"PR #{number}: a store park row has no time")
         if kind == loop.PARK_KIND and not str(row.get("head") or ""):
@@ -214,6 +213,34 @@ def release(repo: str, number: int, head: str, run: str) -> bool:
     return True
 
 
+def _loop_payload_valid(payload: Any) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    return all(
+        isinstance(payload.get(name), list)
+        and all(
+            isinstance(row, dict) and type(row.get("created_at")) is int for row in payload[name]
+        )
+        for name in ("runs", "parks")
+    )
+
+
+def _loop_rows(db: Any, repo: str, seconds: int, now: float) -> dict[str, Any]:
+    """Raw run/park rows, shared across one roster pass; the breaker rule stays per call.
+
+    Only :func:`held` loads through the roster cache. ``park_record``,
+    ``release`` and ``evidence`` always read the store live.
+    """
+
+    def fetch() -> dict[str, Any]:
+        run_rows, park_rows = db.reads([runs_statement(repo, seconds), parks_statement(repo)])
+        return {"runs": run_rows, "parks": park_rows}
+
+    return roster_cache.load(
+        "FACTORY_ROSTER_LOOP_CACHE", repo, now, fetch, valid=_loop_payload_valid, tag=seconds
+    )
+
+
 def held(
     db: Any,
     repo: str,
@@ -227,7 +254,9 @@ def held(
     if not targets:
         return {}
     threshold, window = loop.limits()
-    run_rows, park_rows = db.reads([runs_statement(repo, loop.evidence_seconds(window)), parks_statement(repo)])
+    moment = datetime.now(UTC)
+    payload = _loop_rows(db, repo, loop.evidence_seconds(window), moment.timestamp())
+    run_rows, park_rows = payload["runs"], payload["parks"]
     parked = parks(park_rows)
     hold = {
         number: PARKED
@@ -236,7 +265,7 @@ def held(
     }
     loops = loop.find(
         runs_by_item(run_rows),
-        now=datetime.now(UTC),
+        now=moment,
         open_items={target: () for target in targets},
         current_heads={f"pr:{number}": head for number, head in heads.items()},
         parked_at={target: park["at"] for target, park in parked.items()},
@@ -253,6 +282,46 @@ def held(
 
 def parked_heads(park: Mapping[str, Any]) -> set[str]:
     return {head for head, _ in park["at_heads"] if head}
+
+
+def latest_roster_pass(repo: str) -> dict[str, Any] | None:
+    """The newest roster-pass telemetry event, or None when unavailable.
+
+    Recorded by ``factory_roster_cache.record_pass`` as a self-heal event
+    with kind ``roster_pass``; duration and per-source fetch counts live in
+    its detail. Returns None when the store is disabled or no pass has been
+    recorded yet; store errors propagate to the caller.
+    """
+    import factory_turso_core as core
+
+    if not core.enabled():
+        return None
+    rows = core.store().read(
+        "SELECT created_at, detail FROM factory_state_events"
+        " WHERE repo = :repo AND event_type = 'factory_self_heal'"
+        " AND detail ->> 'kind' = 'roster_pass'"
+        " ORDER BY created_at DESC LIMIT 1",
+        {"repo": repo},
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    detail = row.get("detail")
+    if isinstance(detail, str):
+        import json
+
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            return None
+    if not isinstance(detail, dict):
+        return None
+    reads = detail.get("reads")
+    return {
+        "at": row.get("created_at"),
+        "duration_seconds": detail.get("duration_seconds"),
+        "reads": reads if isinstance(reads, dict) else {},
+    }
 
 
 def evidence(

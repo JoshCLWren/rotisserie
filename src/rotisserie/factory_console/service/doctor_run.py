@@ -10,8 +10,9 @@ siblings still report. Rows keep the sequential order callers render.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import cast
 
 from rotisserie.factory_console.github import (
     GitHub,
@@ -26,6 +27,11 @@ from rotisserie.factory_console.service.doctor_published import Finding
 JOIN_GRACE = 1.0
 
 type LiveCheck = tuple[str, Callable[[GitHub], Finding]]
+
+# Concurrent per-item reads inside one check stay under this ceiling:
+# gh subprocess spawns are the scarce resource (the same bound the
+# failures task graph uses).
+DEFAULT_WORKERS = 6
 
 
 def timed_out_finding(name: str) -> Finding:
@@ -49,6 +55,61 @@ def _run_one(
         return exc
     except GitHubError as exc:
         return Finding(name, "warn", f"could not check: {exc}")
+
+
+def parallel_reads[ItemT, ResultT](
+    github: GitHub,
+    items: Sequence[ItemT],
+    fetch: Callable[[GitHub, ItemT], ResultT],
+    *,
+    workers: int = DEFAULT_WORKERS,
+) -> list[ResultT]:
+    """Run ``fetch(clone, item)`` per item on a bounded pool, in item order.
+
+    Each item runs on its own GitHub clone under whatever remains of
+    ``github``'s deadline, so a slow item degrades inside the caller's
+    budget exactly as the sequential loop would, and clone call counts
+    are summed back onto ``github`` when the pool drains. Error
+    semantics match sequential first-failure exactly: every item's
+    exception is collected with its index, the pool fully drains, and
+    then the earliest-index exception is re-raised whatever its type —
+    an earlier GitHubError beats a later ValueError and vice versa.
+    The one inherent difference is fetch extent: parallel submission
+    has already fetched later items when the first failure surfaces,
+    where sequential stopped fetching there.
+    """
+    if not items:
+        return []
+    remaining = github._remaining()
+    deadline = None if remaining is None else time.monotonic() + remaining
+
+    def run(item: ItemT) -> tuple[ResultT | None, Exception | None, int]:
+        clone = github.clone()
+        try:
+            if deadline is None:
+                value = fetch(clone, item)
+            else:
+                with clone.bounded(max(0.0, deadline - time.monotonic())):
+                    value = fetch(clone, item)
+        except Exception as exc:
+            return None, exc, clone.calls
+        return value, None, clone.calls
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="baste-doctor-reads") as pool:
+        futures = [pool.submit(run, item) for item in items]
+        values: list[ResultT | None] = []
+        errors: dict[int, Exception] = {}
+        total_calls = 0
+        for index, future in enumerate(futures):
+            value, exc, calls = future.result()
+            total_calls += calls
+            values.append(value)
+            if exc is not None:
+                errors[index] = exc
+    github.calls += total_calls
+    if errors:
+        raise errors[min(errors)]
+    return cast(list[ResultT], values)
 
 
 def run_live_checks(github: GitHub, checks: list[LiveCheck], budget: float) -> list[Finding]:

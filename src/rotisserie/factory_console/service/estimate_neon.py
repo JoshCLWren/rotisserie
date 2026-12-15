@@ -85,9 +85,15 @@ class _Run:
         self.ran_rows = 0
         self.refusals = 0
         self.terminal = ""
+        self.action_kind = ""
         self.models: set[str] = set()
 
     def reached(self) -> bool:
+        # An evidence-only verify run is the trusted controller checking
+        # recorded evidence; it reaches no model in any outcome class, so
+        # its terminal class (still published) must not count as an attempt.
+        if self.action_kind == "verify":
+            return False
         if self.attempt_rows or self.terminal == "success":
             return True
         if self.ran_rows or not self.terminal:
@@ -102,10 +108,12 @@ class _Run:
             "attempt_rows": self.attempt_rows,
             "refusals": self.refusals,
             "terminal": self.terminal,
+            "action_kind": self.action_kind,
             "models": sorted(self.models)[:20],
         }
 
     def add(self, row: Mapping[str, Any], name: str) -> None:
+        self.action_kind = self.action_kind or str(row.get("action_kind") or "")
         if row.get("model"):
             self.models.add(f"{row.get('source') or '?'}/{row.get('model')}")
         if not _ran(row):
@@ -165,6 +173,7 @@ def summarize(
         run = runs[selected][run_id]
         run.at = run.at or _iso(row.get("created_at"))
         if kind in TERMINAL:
+            run.action_kind = str(row.get("action_kind") or run.action_kind)
             run.terminal = name
             classes[selected][name] += 1
         else:

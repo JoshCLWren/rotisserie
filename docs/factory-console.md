@@ -738,7 +738,10 @@ worker runs. `estimate issue:N --via github` reads exact history instead:
   with an attempt class, or a delivered run. A catalog refusal (a model row
   that never ran) or a capacity answer is counted as a refusal and is never
   an attempt. A run with no model row is decided by its terminal class. Runs
-  where no model worked are counted separately.
+  where no model worked are counted separately. An evidence-only verify
+  terminal (`action_kind` `verify`) reached no model by construction, so it
+  is never an attempt whatever its terminal class; that class is still
+  published in `terminal_classes`.
 - `src/rotisserie/factory_console/service/estimate_outcomes.py` maps each
   outcome class to attempt, capacity or idle in one table. A class it does
   not know counts as an attempt, and the output names it. An owner claim
@@ -1636,6 +1639,9 @@ baste claim pr:N                # add factory:claimed, show accepted/rejected
 baste finish pr:N               # remove it, show the hand-off or release
 baste wait-for-work --claim --via github   # wait, then claim the first item
 baste runs pr:N                 # the controller's recent runs and results
+baste runs                      # workflow runs in this repo since --since (24h default)
+baste runs --since 3d --status failure --limit 50
+baste runs --workflow ci.yml    # one workflow only
 baste follow pr:N               # print each stage change until done or held
 baste follow pr:N --once        # where it stands now
 baste labels --via github [--repair]       # label doctor report

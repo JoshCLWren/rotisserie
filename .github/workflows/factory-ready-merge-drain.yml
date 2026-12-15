@@ -95,7 +95,18 @@ jobs:
 
       # The REST shim meters every call, keeps repeated run listings for this
       # job only, and sends pure reads to the read-only App below. Writes and
-      # merges keep the token each step sets.
+      # merges keep the token each step sets. The read cache is restored
+      # across drain runs so run listings revalidate with If-None-Match
+      # (304s are not rate-limit counted); the shim binds each entry to
+      # the credential fingerprint that stored it.
+      - name: Restore factory GitHub read cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/factory-gh-read-cache
+          key: factory-gh-read-cache-${{ runner.os }}-merge-drain-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            factory-gh-read-cache-${{ runner.os }}-merge-drain-
+
       - name: Install REST-backed factory GitHub reads
         shell: bash
         run: |

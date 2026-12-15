@@ -270,18 +270,38 @@ CREATE INDEX IF NOT EXISTS idx_factory_crash_group
 
 -- Dependency links between items (factory_deps.py). src blocks dst, or src is
 -- the parent of dst; related, duplicates and supersedes never hold work.
--- origin body rows mirror issue bodies each dispatcher pass; factory rows stay.
+-- origin body rows mirror issue bodies each dispatcher pass; factory rows
+-- stay unless reconcile releases a superseded blocks link (audited);
+-- operator rows are explicit operator decisions reconcile never releases.
 CREATE TABLE IF NOT EXISTS factory_dep (
     repo TEXT NOT NULL,
     src INTEGER NOT NULL CHECK (src > 0),
     dst INTEGER NOT NULL CHECK (dst > 0 AND dst <> src),
     kind TEXT NOT NULL
         CHECK (kind IN ('blocks', 'parent-child', 'related', 'duplicates', 'supersedes')),
-    origin TEXT NOT NULL CHECK (origin IN ('body', 'factory')),
+    origin TEXT NOT NULL CHECK (origin IN ('body', 'factory', 'operator')),
     created_at INTEGER NOT NULL,
     PRIMARY KEY (repo, src, dst, kind)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_factory_dep_dst ON factory_dep (repo, dst);
+-- Schema v10: widen the origin CHECK on stores created at v9 or earlier.
+-- CREATE TABLE without IF NOT EXISTS is invisible to expected_objects();
+-- the version gate runs these statements once, then records v10.
+CREATE TABLE factory_dep_v10 (
+    repo TEXT NOT NULL,
+    src INTEGER NOT NULL CHECK (src > 0),
+    dst INTEGER NOT NULL CHECK (dst > 0 AND dst <> src),
+    kind TEXT NOT NULL
+        CHECK (kind IN ('blocks', 'parent-child', 'related', 'duplicates', 'supersedes')),
+    origin TEXT NOT NULL CHECK (origin IN ('body', 'factory', 'operator')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, src, dst, kind)
+) STRICT;
+INSERT OR IGNORE INTO factory_dep_v10 (repo, src, dst, kind, origin, created_at)
+    SELECT repo, src, dst, kind, origin, created_at FROM factory_dep;
+DROP TABLE factory_dep;
+ALTER TABLE factory_dep_v10 RENAME TO factory_dep;
+CREATE INDEX idx_factory_dep_dst ON factory_dep (repo, dst);
 
 -- One short memory per closed issue (factory_memory.py): the merged PR's title,
 -- body and last review, capped, and the files it changed. Rows older than 30
@@ -308,3 +328,4 @@ INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (6, unixepoch
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (7, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (8, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (9, unixepoch());
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (10, unixepoch());

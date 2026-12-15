@@ -81,7 +81,7 @@ def test_bulk_issue_scan_requests_no_body(controller, inventory, monkeypatch):
     controller.list_issues()
 
     fields = calls[0][calls[0].index("--json") + 1]
-    assert fields == "number,title,labels,createdAt,updatedAt"
+    assert fields == "number,state,title,labels,createdAt,updatedAt"
     assert "body" not in fields.split(",")
     # Every row a controller consumer can read a body for is detailed; terminal rows are not.
     # `factory:blocked` without an owner is skipped by label rule before any repair
@@ -146,6 +146,157 @@ def test_a_blocked_issues_dependency_link_survives_the_body_free_pass(controller
     assert hydrated == [] and "body" not in rows[0]
     # And the store never treats a body-free row as "declares nothing".
     assert reconciled["removed"] == 0 and statements == []
+
+
+claim_labels = importlib.import_module("factory_claim_label_write")
+adopter = importlib.import_module("factory_adopter")
+
+
+def _issue_row(number, *label_names, body=""):
+    return {"number": number, "state": "OPEN", "body": body,
+            "labels": [{"name": name} for name in label_names]}
+
+
+def test_blocked_projection_releases_only_when_no_obligation_or_hold_remains():
+    project = claim_labels.blocked_label_projection
+    held = {"factory", "factory:unowned", "factory:blocked", "bug"}
+    assert project(held, dep_held=False) == ["bug", "factory", "factory:unowned"]
+    assert project(held, dep_held=True) is None  # already blocked: kept, no write
+    assert project({"factory", "factory:unowned", "bug"}, dep_held=True) == [
+        "bug", "factory", "factory:blocked", "factory:unowned"]
+    assert project({"factory", "factory:unowned"}, dep_held=False) is None
+
+
+def test_blocked_projection_never_touches_human_security_owner_or_stage_holds():
+    project = claim_labels.blocked_label_projection
+    for labels, held_flag in [
+            ({"factory:unowned", "factory:blocked", "ralph-status:blocked"}, False),
+            ({"factory:unowned", "factory:blocked", "security-review"}, False),
+            ({"factory:unowned", "factory:blocked", "needs-human"}, False),
+            ({"factory:unowned", "factory:blocked", "wontfix"}, False),
+            ({"factory:7", "factory:blocked"}, False),
+            ({"factory:unowned", "agent:foo", "factory:blocked"}, False),
+            ({"factory:unowned", "factory:ready"}, True)]:
+        assert project(labels, dep_held=held_flag) is None
+    assert project({"factory:unowned", "factory:blocked"}, dep_held=False, manual_only=True) is None
+
+
+def test_blocked_label_reconcile_projects_from_live_labels_and_honours_human_marker():
+    rows = [
+        _issue_row(2, "factory", "factory:unowned", "factory:blocked"),
+        _issue_row(3, "factory", "factory:unowned"),
+        _issue_row(4, "factory", "factory:unowned", "factory:blocked", "ralph-status:blocked"),
+        _issue_row(5, "factory", "factory:unowned", "factory:blocked"),
+    ]
+    live = {
+        2: _issue_row(2, "factory", "factory:unowned", "factory:blocked", "priority:high"),
+        3: _issue_row(3, "factory", "factory:unowned", "bug"),
+        4: _issue_row(4, "factory", "factory:unowned", "factory:blocked", "ralph-status:blocked"),
+        5: _issue_row(5, "factory", "factory:unowned", "factory:blocked"),
+    }
+    puts: dict[int, list[str]] = {}
+    refreshed: list[int] = []
+
+    class Graph:
+        def held(self, number):
+            return number == 3
+
+    result = claim_labels.reconcile_blocked_labels(
+        "o/r", rows, Graph(),
+        fetch_target=lambda number: live[number],
+        fetch_comment_bodies=lambda number: (
+            [f"<!-- {adopter.MARKER_PREFIX}-factory-needs-human-v1:issue-5 -->"] if number == 5 else []),
+        put_labels=lambda number, labels: puts.__setitem__(number, labels),
+        refresh=lambda number, target: refreshed.append(number),
+    )
+
+    assert result == {"released": [2], "applied": [3]}
+    # Live-only label preserved exactly; only factory:blocked changed.
+    assert puts[2] == ["factory", "factory:unowned", "priority:high"]
+    assert puts[3] == ["bug", "factory", "factory:blocked", "factory:unowned"]
+    assert 4 not in puts and 5 not in puts  # human holds kept regardless
+    assert refreshed == [2, 3]
+
+
+def _run_controller_reconcile(controller, inventory, monkeypatch, capsys, leases):
+    """Drive the real `reconcile` command path with fake gh/store seams.
+
+    Open issue #2's body no longer declares #1; #1 is only visible through
+    the closed fetch, and `leases` stands in for the store lease rows.
+    Returns (printed dependencies dict, recorded store statements, gh calls).
+    """
+    calls: list[list[str]] = []
+    statements: list[tuple] = []
+    bodies = {2: "No longer blocked"}
+
+    def gh(args):
+        calls.append(list(args))
+        if "closed" in args:
+            return [
+                {"number": 1, "state": "CLOSED"},
+                {"number": 4},  # no state: never treated as closed
+                {"number": "x", "state": "CLOSED"},  # unusable number: dropped
+            ]
+        return [{
+            "number": 2, "state": "OPEN", "title": "dependent",
+            "labels": [{"name": "factory:unowned"}],
+            "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+        }]
+
+    def hydrate(repo, kind, rows, numbers, run=None):
+        filled = 0
+        for row in rows:
+            if row["number"] in numbers and row["number"] in bodies:
+                row["body"] = bodies[row["number"]]
+                filled += 1
+        return filled
+
+    (factory_deps,) = [controller.factory_deps]
+    monkeypatch.setattr(controller, "gh_json", gh)
+    monkeypatch.setattr(discovery, "hydrate", hydrate)
+    monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
+    monkeypatch.setattr(controller, "reconcile_contradictory_labels", lambda: [])
+    monkeypatch.setattr(controller, "ledger_enabled", lambda: True)
+    lease_store = importlib.import_module("factory_turso_leases")
+    monkeypatch.setattr(lease_store, "list_leases", lambda repo: leases)
+    monkeypatch.setattr(lease_store.core, "enabled", lambda: True)
+    monkeypatch.setattr(
+        factory_deps, "read_links", lambda repo: [factory_deps.Link(1, 2, "blocks", "factory")])
+    monkeypatch.setattr(factory_deps, "_store", lambda: type(
+        "Store", (), {"batch": lambda self, rows: statements.extend(rows)})())
+    monkeypatch.setattr(sys, "argv", ["factory-work-controller.py", "reconcile"])
+
+    assert controller.main() == 0
+    printed = json.loads(capsys.readouterr().out)
+    return printed["dependencies"], statements, calls
+
+
+def test_controller_reconcile_releases_when_the_closed_fetch_shows_the_prerequisite(
+        controller, inventory, monkeypatch, capsys):
+    """#364 wiring: state in the open fetch + bounded closed fetch reach reconcile."""
+    dependencies, statements, calls = _run_controller_reconcile(
+        controller, inventory, monkeypatch, capsys,
+        leases=[{"active": True, "targets": [77]}, {"active": False, "targets": [2]}])
+
+    assert dependencies["released"] == 1
+    assert dependencies["released_links"][0]["reason"] == "prerequisite-closed"
+    deletes = [params for sql, params in statements if sql.startswith("DELETE FROM factory_dep")]
+    assert deletes == [{"repo": controller.REPO, "src": 1, "dst": 2, "kind": "blocks"}]
+    assert any("factory_state_events" in sql for sql, _params in statements)
+    open_fields = " ".join(calls[0])
+    assert "state" in open_fields.split("--json", 1)[1]
+    assert any("closed" in call for call in calls)
+
+
+def test_controller_reconcile_keeps_a_dependent_under_an_active_store_lease(
+        controller, inventory, monkeypatch, capsys):
+    """#364 wiring: an active store lease row protects the dependent regardless of labels."""
+    dependencies, statements, _calls = _run_controller_reconcile(
+        controller, inventory, monkeypatch, capsys,
+        leases=[{"active": True, "targets": [2]}])
+
+    assert dependencies["released"] == 0
+    assert statements == []
 
 
 def test_one_inventory_read_per_pass(controller, inventory, monkeypatch):

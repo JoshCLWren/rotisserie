@@ -14,6 +14,7 @@ from typing import Any
 
 import factory_turso_core as core
 from factory_libsql import placeholders
+from factory_roster_view import latest_rows
 from factory_review_infra import review_infra_failure
 from factory_state_ledger_core import WORKER_RE
 from factory_turso_leases import bind_run_statements, renewal_statements
@@ -308,7 +309,7 @@ def export_view(repo: str) -> dict[str, Any]:
     from factory_runtime_view import project_events
     from factory_turso_exports import export_candidate_health
 
-    rows = core.store().read(_latest_sql(), {"repo": repo, "origin": ORIGIN})
+    rows = [dict(row) for row in latest_rows(core.store(), repo, _latest_sql(), ORIGIN)]
     for row in rows:
         row["created_at"] = datetime.fromtimestamp(int(row["created_at"]), UTC)
     view: dict[str, Any] = project_events(rows)
@@ -415,10 +416,10 @@ def history_rows(
         " detail ->> 'outcome_class' AS outcome_class, detail ->> 'source' AS source,"
         " detail ->> 'model' AS model, detail ->> 'duration_ms' AS duration_ms,"
         " detail ->> 'agent_exit_code' AS agent_exit_code, detail ->> 'client' AS client,"
-        " 1 AS row_count FROM recent WHERE ran"
+        " 1 AS row_count, detail ->> 'action_kind' AS action_kind FROM recent WHERE ran"
         " UNION ALL SELECT 'model_attempt', max(created_at), NULL, detail ->> 'run_id', NULL,"
         " detail ->> 'selected_number', detail ->> 'outcome_class', NULL, NULL, NULL, NULL,"
-        " NULL, count(*) FROM recent WHERE NOT ran"
+        " NULL, count(*), max(detail ->> 'action_kind') FROM recent WHERE NOT ran"
         " GROUP BY detail ->> 'run_id', detail ->> 'selected_number',"
         " detail ->> 'outcome_class' ORDER BY created_at DESC LIMIT :cap",
         {**params, "repo": repo, "days": days, "cap": cap},
