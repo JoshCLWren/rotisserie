@@ -41,6 +41,7 @@ query($owner: String!, $name: String!) {
       pageInfo { hasNextPage }
       nodes {
         number title url isDraft createdAt mergeable headRefOid reviewDecision
+        reviews(last: 50) { nodes { state commit { oid } author { login } } }
         labels(first: 50) { nodes { name } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
@@ -113,9 +114,28 @@ class Pull:
     draft: bool = False
     gate_reason: str = ""
     gate_rejections: int = 0
+    # Exact-head approval proven by the fetched reviews: "yes",
+    # "none-at-head", "changes-requested", or "" when the row carried no
+    # review commits to prove anything about the head.
+    approval_state: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+# Buckets where the GitHub review decision decides what happens next: ready
+# should already carry an exact-head approval, review waits for one, and
+# changes-requested is the review outcome itself. Other buckets block for
+# reasons approval does not change, so their rows stay as they were; every
+# pull still carries approval_state in JSON.
+APPROVAL_SUFFIX_BLOCKERS = frozenset({"ready", "review", "changes-requested"})
+
+
+def approval_suffix(pull: Pull) -> str:
+    """Compact row suffix naming the exact-head approval state, or "" to stay silent."""
+    if pull.blocker not in APPROVAL_SUFFIX_BLOCKERS or not pull.approval_state:
+        return ""
+    return f"  approval:{pull.approval_state}"
 
 
 @dataclass(frozen=True)
@@ -190,6 +210,38 @@ def _checks(row: Obj) -> str:
 
 def _head(row: Obj) -> str:
     return string(row, "headRefOid").lower()
+
+
+def approval_state(row: Obj, head: str) -> str:
+    """Exact-head approval proven by the review data already fetched for this row.
+
+    ``yes`` requires GitHub's APPROVED decision and the author's latest
+    APPROVED review (the latest-per-author rule ``refresh`` uses) sitting on
+    the current head. An APPROVED decision in a row with no fetched review
+    commits proves nothing about the head, so it stays "" rather than
+    claiming an exact-head approval.
+    """
+    decision = string(row, "reviewDecision")
+    if decision == "CHANGES_REQUESTED":
+        return "changes-requested"
+    fetched = row.get("reviews")
+    if not isinstance(fetched, Mapping):
+        return "" if decision == "APPROVED" else "none-at-head"
+    if decision != "APPROVED" or not head:
+        return "none-at-head"
+    latest: dict[str, tuple[str, str]] = {}
+    for index, node in enumerate(items(obj(fetched).get("nodes"))):
+        state = string(node, "state")
+        if state not in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            continue
+        author = string(obj(node.get("author")), "login")
+        oid = string(obj(node.get("commit")), "oid").lower()
+        latest[author or f"review-{index}"] = (state, oid)
+    if any(state == "CHANGES_REQUESTED" for state, _ in latest.values()):
+        return "changes-requested"
+    if any(state == "APPROVED" and oid == head for state, oid in latest.values()):
+        return "yes"
+    return "none-at-head"
 
 
 def gate_reason(github: GitHub, number: int, head: str) -> tuple[str, int]:
@@ -290,8 +342,9 @@ def classify_rows(
         mergeable = string(row, "mergeable")
         checks = _checks(row)
         blocker = blocker_of(labels, mergeable, checks)
+        head = _head(row)
         reason, rejections = (
-            gate_reason(github, number, _head(row))
+            gate_reason(github, number, head)
             if github is not None and blocker == "gate-rejected"
             else ("", 0)
         )
@@ -308,10 +361,11 @@ def classify_rows(
                 mergeable=mergeable,
                 checks=checks,
                 labels=labels,
-                head=_head(row),
+                head=head,
                 draft=row.get("isDraft") is True,
                 gate_reason=reason,
                 gate_rejections=rejections,
+                approval_state=approval_state(row, head),
             )
         )
     found.sort(key=lambda pull: (BLOCKER_ORDER.index(pull.blocker), -pull.age_hours))

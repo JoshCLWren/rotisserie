@@ -475,7 +475,7 @@ def _show_backlog(console: Console, backlog: pull_backlog.Backlog) -> None:
         stage = pull.blocker.replace("-", " ")
         console.line(
             f"  {console.dot} #{pull.number}  {stage}  {duration(pull.age_hours * 3600)}  "
-            f"{pull.title[:70]}"
+            f"{pull.title[:70]}{pull_backlog.approval_suffix(pull)}"
         )
         if pull.gate_reason:
             times = f" ({pull.gate_rejections} at this head)" if pull.gate_rejections else ""
