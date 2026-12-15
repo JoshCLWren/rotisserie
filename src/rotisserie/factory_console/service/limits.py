@@ -38,9 +38,16 @@ class Bucket:
 @dataclass(frozen=True)
 class RateLimits:
     resources: dict[str, Bucket]
+    conditional_requests: int = 0
+    conditional_hits: int = 0
 
     def to_dict(self) -> dict[str, dict[str, int | str]]:
-        return {name: bucket.to_dict() for name, bucket in self.resources.items()}
+        data = {name: bucket.to_dict() for name, bucket in self.resources.items()}
+        data["conditional"] = {
+            "requests": self.conditional_requests,
+            "hits": self.conditional_hits,
+        }
+        return data
 
 
 def read(github: GitHub) -> RateLimits:
@@ -62,7 +69,14 @@ def read(github: GitHub) -> RateLimits:
         buckets[name] = Bucket(limit, remaining, used, reset)
     if not buckets:
         raise GitHubError("GitHub did not return usable API quota information.")
-    return RateLimits(buckets)
+    counts = {"requests": 0, "hits": 0}
+    if github.cache is not None:
+        counts = github.cache.conditional_counts()
+    return RateLimits(
+        buckets,
+        conditional_requests=counts["requests"],
+        conditional_hits=counts["hits"],
+    )
 
 
 def retry_at(
