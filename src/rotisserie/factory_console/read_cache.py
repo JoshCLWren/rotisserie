@@ -444,6 +444,7 @@ CACHED_COMMANDS = frozenset(
         "doctor",
         "leases",
         "checks",
+        "prs",
         "review",
         "conflicts",
         "refill",
