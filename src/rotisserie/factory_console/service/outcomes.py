@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -27,6 +26,7 @@ from rotisserie.factory_console.github import (
     timestamp,
 )
 from rotisserie.factory_console.service import checks
+from rotisserie.factory_console.service.doctor_run import parallel_reads
 from rotisserie.factory_console.tracker import (
     DISPATCH_WORKFLOW,
     Assignment,
@@ -344,13 +344,11 @@ def request_outcomes(
     )
     if targeted_only:
         runs = [run for run in runs if TITLE.match(string(run, "display_title"))]
-    tracker = Tracker(github, clock)
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        found = [
-            item
-            for batch in pool.map(lambda run: _follow(github, tracker, run), runs[:limit])
-            for item in batch
-        ]
+
+    def follow(clone: GitHub, run: Obj) -> list[RequestOutcome]:
+        return _follow(clone, Tracker(clone, clock), run)
+
+    found = [item for batch in parallel_reads(github, runs[:limit], follow) for item in batch]
     return sorted(
         found, key=lambda item: item.requested_at or datetime.fromtimestamp(0, UTC), reverse=True
     )
