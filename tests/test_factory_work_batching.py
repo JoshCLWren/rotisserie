@@ -19,7 +19,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError
-from rotisserie.factory_console.work import current_work, open_items
+from rotisserie.factory_console.work import (
+    _connection_page,
+    _graphql_open_page,
+    current_work,
+    open_items,
+)
 
 REPO = "acme/widgets"
 BASE = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
@@ -41,7 +46,7 @@ class Fake:
             return ""
         if "graphql" in argv:
             fields = {
-                item.split("=", 1)[0]: item.split("=", 1)[1]
+                argv[index + 1].split("=", 1)[0]: argv[index + 1].split("=", 1)[1]
                 for index, item in enumerate(argv)
                 if item == "-f" and index + 1 < len(argv)
             }
@@ -337,3 +342,80 @@ def test_graphql_errors_with_null_nodes_falls_back_to_the_rest_reads(fake: Fake)
     assert len(fake.graphql_calls()) == 1
     assert any("issues?" in path for path in fake.paths())
     assert any("contents/" in path for path in fake.paths())
+
+
+def test_graphql_page_with_errors_is_rejected_even_when_nodes_parse(fake: Fake) -> None:
+    # Direct validation pin: the reply's nodes are well-formed and a page
+    # of progress could be made from them, but the top-level errors must
+    # still reject the whole reply (the previous head returned it).
+    def handler(fields: dict[str, str]) -> JSON:
+        return {
+            "data": {
+                "repository": {
+                    "issues": page([node(31, [], hours=3)]),
+                    "pullRequests": page([]),
+                }
+            },
+            "errors": [{"message": "partial failure"}],
+        }
+
+    fake.graphql_handler = handler
+
+    assert _graphql_open_page(GitHub(REPO), issues_after="", pulls_after="", snapshot=True) is None
+
+
+def test_connection_with_null_nodes_and_a_cursor_is_rejected() -> None:
+    # Direct validation pin: ``nodes: null`` beside a live cursor must not
+    # read as an empty page that advances pagination (the previous head
+    # returned ``([], True, cursor)`` here). A missing nodes key is the
+    # same shape and equally rejected.
+    with_cursor: JSON = {
+        "pageInfo": {"hasNextPage": True, "endCursor": "abc"},
+        "nodes": None,
+    }
+    assert _connection_page({"issues": with_cursor}, "issues") is None
+    without_nodes: JSON = {"pageInfo": {"hasNextPage": False, "endCursor": None}}
+    assert _connection_page({"issues": without_nodes}, "issues") is None
+
+
+def test_exhausted_connection_leaves_later_rounds_without_duplicating(fake: Fake) -> None:
+    def handler(fields: dict[str, str]) -> JSON:
+        if fields.get("pullsAfter") == "pulls-2":
+            repository: dict[str, JSON] = {
+                "pullRequests": page([node(13, [], hours=5)]),
+            }
+            if "issues(first:" in fields.get("query", ""):
+                # What a server answers when the exhausted issues
+                # connection is re-requested from its stale empty cursor:
+                # its first page again, duplicating items 1 and 2.
+                repository["issues"] = page([node(1, [], hours=10), node(2, [], hours=8)])
+            return {"data": {"repository": repository}}
+        return {
+            "data": {
+                "repository": {
+                    "issues": page([node(1, [], hours=10), node(2, [], hours=8)]),
+                    "pullRequests": page(
+                        [node(11, [], hours=9), node(12, [], hours=8)], cursor="pulls-2"
+                    ),
+                }
+            }
+        }
+
+    fake.graphql_handler = handler
+
+    found = open_items(GitHub(REPO), limit=3)
+
+    # The issues connection exhausts in round 1 and leaves the query, so
+    # round 2 is pullRequests-only and the merged window has no repeats.
+    assert [(item.kind, item.number) for item in found] == [
+        ("issue", 1),
+        ("pr", 11),
+        ("issue", 2),
+    ]
+    assert len(fake.graphql_calls()) == 2
+    second_query = next(
+        arg[len("query=") :] for arg in fake.graphql_calls()[1] if arg.startswith("query=")
+    )
+    assert "issues(first:" not in second_query
+    assert "pullRequests(first:" in second_query
+    assert fake.paths() == []

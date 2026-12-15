@@ -17,6 +17,7 @@ from rotisserie.factory_console.github import (
     integer,
     items,
     label_names,
+    obj,
     string,
     timestamp,
 )
@@ -126,17 +127,30 @@ _SNAPSHOT_ALIAS = (
 _MIN_WHEN = datetime.min.replace(tzinfo=UTC)
 
 
-def _open_items_query(*, snapshot: bool) -> str:
-    fields = (
-        "query($owner: String!, $name: String!, $issuesAfter: String, $pullsAfter: String) {\n"
-        "  repository(owner: $owner, name: $name) {\n"
-        "    issues(first: 100, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}, "
-        "after: $issuesAfter) {\n"
-        f"      pageInfo {{ hasNextPage endCursor }}\n      nodes {{ {_OPEN_NODES} }}\n    }}\n"
-        "    pullRequests(first: 100, states: OPEN, "
-        "orderBy: {field: UPDATED_AT, direction: DESC}, after: $pullsAfter) {\n"
-        f"      pageInfo {{ hasNextPage endCursor }}\n      nodes {{ {_OPEN_NODES} }}\n    }}\n"
-    )
+def _open_items_query(*, snapshot: bool, issues: bool = True, pulls: bool = True) -> str:
+    """The batched query over whichever connections are still live.
+
+    An exhausted connection is left out entirely (with its cursor
+    variable), so a later round can never re-request its first page.
+    """
+    variables = "$owner: String!, $name: String!"
+    if issues:
+        variables += ", $issuesAfter: String"
+    if pulls:
+        variables += ", $pullsAfter: String"
+    fields = f"query({variables}) {{\n  repository(owner: $owner, name: $name) {{\n"
+    if issues:
+        fields += (
+            "    issues(first: 100, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}, "
+            "after: $issuesAfter) {\n"
+            f"      pageInfo {{ hasNextPage endCursor }}\n      nodes {{ {_OPEN_NODES} }}\n    }}\n"
+        )
+    if pulls:
+        fields += (
+            "    pullRequests(first: 100, states: OPEN, "
+            "orderBy: {field: UPDATED_AT, direction: DESC}, after: $pullsAfter) {\n"
+            f"      pageInfo {{ hasNextPage endCursor }}\n      nodes {{ {_OPEN_NODES} }}\n    }}\n"
+        )
     return fields + (_SNAPSHOT_ALIAS if snapshot else "") + "  }\n}\n"
 
 
@@ -176,15 +190,18 @@ def _snapshot_models(repository: Obj) -> dict[str, tuple[str, str]] | None:
 
 
 def _graphql_open_page(
-    github: GitHub, *, issues_after: str, pulls_after: str, snapshot: bool
+    github: GitHub, *, issues_after: str | None, pulls_after: str | None, snapshot: bool
 ) -> Obj | None:
-    """One batched open-items page, or ``None`` when GraphQL cannot answer it."""
+    """One batched open-items page, or ``None`` when GraphQL cannot answer it.
+
+    A ``None`` cursor drops that connection from the query entirely (it is
+    exhausted); ``""`` keeps it and reads its first page.
+    """
     owner, name = github.repo.split("/", 1)
-    fields = [
-        f"query={_open_items_query(snapshot=snapshot)}",
-        f"owner={owner}",
-        f"name={name}",
-    ]
+    query = _open_items_query(
+        snapshot=snapshot, issues=issues_after is not None, pulls=pulls_after is not None
+    )
+    fields = [f"query={query}", f"owner={owner}", f"name={name}"]
     if issues_after:
         fields.append(f"issuesAfter={issues_after}")
     if pulls_after:
@@ -247,14 +264,29 @@ def _when(item: Item) -> datetime:
     return item.updated or _MIN_WHEN
 
 
+def _dedupe_items(fetched: list[Item]) -> list[Item]:
+    """Fetched items with later repeats of a (kind, number) dropped, order kept."""
+    seen: set[tuple[str, int]] = set()
+    unique: list[Item] = []
+    for item in fetched:
+        key = (item.kind, item.number)
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
+
+
 def _open_items_batched(
     github: GitHub, *, limit: int
 ) -> tuple[list[Item], dict[str, tuple[str, str]] | None] | None:
     """Open issues and pull requests from batched GraphQL pages, newest first.
 
-    Both connections ride every request, so each round costs one GraphQL
-    call instead of two REST pages, and the published-status snapshot file
-    rides the first round as ``snapshot: ref(...)``. Fetching stops only
+    Both connections ride every request until one exhausts, so each round
+    costs one GraphQL call instead of two REST pages; an exhausted
+    connection (``hasNextPage`` false) leaves the query for good and is
+    never re-requested on its stale empty cursor. The published-status
+    snapshot file rides the first round as ``snapshot: ref(...)``.
+    Fetching stops only
     once each connection is exhausted or its tail is strictly older than
     the ``limit``-th newest fetched item, so the merged top-``limit``
     (the REST read's ``sort=updated`` window) is preserved exactly.
@@ -281,8 +313,8 @@ def _open_items_batched(
         before = (cursors["issue"], cursors["pr"], len(fetched))
         repository = _graphql_open_page(
             github,
-            issues_after=cursors["issue"],
-            pulls_after=cursors["pr"],
+            issues_after=None if exhausted["issue"] else cursors["issue"],
+            pulls_after=None if exhausted["pr"] else cursors["pr"],
             snapshot=not snapshot_done,
         )
         if repository is None:
@@ -291,6 +323,8 @@ def _open_items_batched(
             snapshot_done = True
             snapshot = _snapshot_models(repository)
         for kind, key in (("issue", "issues"), ("pr", "pullRequests")):
+            if exhausted[kind]:
+                continue
             page = _connection_page(repository, key)
             if page is None:
                 return None
@@ -307,15 +341,16 @@ def _open_items_batched(
                 exhausted[kind] = True
         if (cursors["issue"], cursors["pr"], len(fetched)) == before:
             return None
-        if len(fetched) >= limit:
-            ordered = sorted(fetched, key=_when, reverse=True)
+        unique = _dedupe_items(fetched)
+        if len(unique) >= limit:
+            ordered = sorted(unique, key=_when, reverse=True)
             threshold = _when(ordered[limit - 1])
             if all(
                 exhausted[kind] or (counts[kind] > 0 and (tails[kind] or _MIN_WHEN) < threshold)
                 for kind in ("issue", "pr")
             ):
                 break
-    return sorted(fetched, key=_when, reverse=True)[:limit], snapshot
+    return sorted(_dedupe_items(fetched), key=_when, reverse=True)[:limit], snapshot
 
 
 def open_items(github: GitHub, *, limit: int = 300) -> list[Item]:
