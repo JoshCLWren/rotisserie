@@ -4,16 +4,51 @@ import argparse
 
 from rotisserie.factory_console.commands import _shared, ready
 from rotisserie.factory_console.service import estimate_neon as neon
+from rotisserie.factory_console.service import workflow_runs
 from rotisserie.factory_console.service.estimate import DEFAULT_SAMPLE, SAMPLE_RANGE
 
 
 def add_insight_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     ready.add_parser(commands)
     controller_runs = commands.add_parser(
-        "runs", help="recent label-claim controller runs for an item, with their results"
+        "runs",
+        help="workflow runs in this repo since a time; with issue:N/pr:N, that item's "
+        "label-claim controller runs",
+        description=(
+            "With issue:N or pr:N: recent label-claim controller runs for that item, "
+            "with their results. With no item: repository-wide workflow runs created "
+            "since --since, newest first — status or conclusion, event, branch and "
+            "head, and duration for finished runs. This is a list view only; "
+            "'checks' says why a run's jobs failed."
+        ),
     )
-    controller_runs.add_argument("what", help="issue:N or pr:N")
-    controller_runs.add_argument("--limit", type=int, default=5, help="runs to show (5)")
+    controller_runs.add_argument(
+        "what",
+        nargs="?",
+        default=None,
+        help="issue:N or pr:N for label-claim controller runs; omit for workflow runs",
+    )
+    controller_runs.add_argument(
+        "--since",
+        default="24h",
+        help="workflow runs: how far back: 24h, 3d, 90m, or a date (default 24h)",
+    )
+    controller_runs.add_argument(
+        "--status",
+        choices=workflow_runs.STATUSES,
+        help="workflow runs: only this status or conclusion, e.g. failure (default all)",
+    )
+    controller_runs.add_argument(
+        "--workflow",
+        metavar="FILE",
+        help="workflow runs: only this workflow file or id, e.g. ci.yml (default all)",
+    )
+    controller_runs.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="runs to show (per-item 5; workflow runs 20; max 100)",
+    )
     _common(controller_runs)
 
     timeline = commands.add_parser(

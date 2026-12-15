@@ -1636,6 +1636,9 @@ baste claim pr:N                # add factory:claimed, show accepted/rejected
 baste finish pr:N               # remove it, show the hand-off or release
 baste wait-for-work --claim --via github   # wait, then claim the first item
 baste runs pr:N                 # the controller's recent runs and results
+baste runs                      # workflow runs in this repo since --since (24h default)
+baste runs --since 3d --status failure --limit 50
+baste runs --workflow ci.yml    # one workflow only
 baste follow pr:N               # print each stage change until done or held
 baste follow pr:N --once        # where it stands now
 baste labels --via github [--repair]       # label doctor report

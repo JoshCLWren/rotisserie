@@ -213,6 +213,7 @@ def _help_text() -> str:
             "  baste outcomes      did the requested work actually happen",
             "  baste outcome RUN   what one worker run did (--follow waits)",
             "  baste checks pr:N   why its checks fail",
+            "  baste runs          workflow runs since --since (24h); --status/--limit filter",
             "  baste conflicts pr:N  what main changed under it",
             "  baste sync pr:N     merge main in (never while a worker holds it)",
             "  baste leases        who holds which item",
