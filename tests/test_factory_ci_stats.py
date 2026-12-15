@@ -10,6 +10,7 @@ critical path is the longest single job.
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import re
@@ -22,7 +23,7 @@ import pytest
 
 from rotisserie import cli, control_contract
 from rotisserie.factory_console import commands
-from rotisserie.factory_console.github import GitHub
+from rotisserie.factory_console.github import GitHub, GitHubNotFoundError
 from rotisserie.factory_console.service import ci_stats
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +42,7 @@ def raw_run(
     wall_min: int = 20,
     conclusion: str | None = "success",
     attempt: int = 1,
+    head_sha: str = "204f55d4" + "0" * 32,
 ) -> dict[str, Any]:
     """One successful first-attempt run row by default."""
     created = BASE - timedelta(minutes=created_min)
@@ -55,7 +57,7 @@ def raw_run(
         "status": "completed",
         "conclusion": conclusion,
         "head_branch": "main",
-        "head_sha": "204f55d4" + "0" * 32,
+        "head_sha": head_sha,
         "created_at": created.strftime(fmt),
         "updated_at": updated.strftime(fmt),
         "html_url": f"https://github.com/acme/widgets/actions/runs/{run_id}",
@@ -88,19 +90,30 @@ def raw_job(
 
 
 class FakeGitHub:
-    """Scripted ``repo_api`` routing runs-list and jobs paths, counting calls."""
+    """Scripted ``repo_api`` routing runs-list, jobs, and contents paths."""
 
     def __init__(
         self,
         runs: list[dict[str, Any]],
         jobs_by_run: dict[int, list[dict[str, Any]]],
+        workflows: dict[tuple[str, str], str] | None = None,
     ) -> None:
         self.runs = runs
         self.jobs_by_run = jobs_by_run
+        self.workflows = workflows or {}
         self.calls: list[str] = []
 
     def repo_api(self, path: str) -> Any:
         self.calls.append(path)
+        if path.startswith("contents/"):
+            file, _, query = path.removeprefix("contents/.github/workflows/").partition("?")
+            text = self.workflows.get((file, query.removeprefix("ref=")))
+            if text is None:
+                raise GitHubNotFoundError("no such workflow file")
+            return {
+                "content": base64.b64encode(text.encode()).decode(),
+                "encoding": "base64",
+            }
         jobs_match = re.search(r"actions/runs/(\d+)/jobs", path)
         if jobs_match:
             jobs = self.jobs_by_run.get(int(jobs_match.group(1)), [])
@@ -171,7 +184,9 @@ def test_compute_stats_decomposes_the_sample() -> None:
     assert stats.wall.median_seconds == 1050
     assert stats.wall.p90_seconds == pytest.approx(1170)
     assert stats.queue.median_seconds == 90
-    assert stats.critical_path.median_seconds == 540
+    assert stats.critical_path_longest_single_job.median_seconds == 540
+    assert stats.critical_path_needs_graph.n == 0
+    assert stats.critical_path_needs_graph.median_seconds is None
     # No sampled job carried needs edges, so the basis must say so in-payload.
     assert stats.critical_path_basis == "longest_single_job"
     assert stats.to_dict()["critical_path_basis"] == "longest_single_job"
@@ -182,8 +197,10 @@ def test_compute_stats_decomposes_the_sample() -> None:
     assert runner["median_minutes"] == 13.5
     assert stats.concurrent_median == 0
     assert stats.run_ids == (202, 201)
-    # Bounded calls: one list page + one jobs call per sampled run.
-    assert len(fake.calls) == 3
+    # Bounded calls: one list page + one jobs call per run + one memoized
+    # contents fetch (both runs share workflow+head_sha, fetch 404s here).
+    assert len(fake.calls) == 4
+    assert len([c for c in fake.calls if c.startswith("contents/")]) == 1
 
 
 def test_basis_is_needs_graph_when_jobs_carry_needs() -> None:
@@ -199,7 +216,8 @@ def test_basis_is_needs_graph_when_jobs_carry_needs() -> None:
     )
     stats = ci_stats.compute_stats(cast(GitHub, fake), workflow="ci.yml", limit=50)
     assert stats.critical_path_basis == "needs_graph"
-    assert stats.critical_path.median_seconds == 900
+    assert stats.critical_path_needs_graph.median_seconds == 900
+    assert stats.critical_path_longest_single_job.n == 0
 
 
 def test_sample_filters_attempts_conclusions_and_since() -> None:
@@ -272,7 +290,9 @@ class Transport:
     def __call__(self, args: Sequence[str]) -> str:
         path = next(item for item in args if item.startswith("repos/"))
         self.paths.append(path)
-        assert "actions/workflows/ci.yml/runs?" in path or "/jobs?" in path, path
+        assert (
+            "actions/workflows/ci.yml/runs?" in path or "/jobs?" in path or "/contents/" in path
+        ), path
         return json.dumps(
             self.fake.repo_api(
                 path.removeprefix(f"repos/{path.split('/')[1]}/{path.split('/')[2]}/")
