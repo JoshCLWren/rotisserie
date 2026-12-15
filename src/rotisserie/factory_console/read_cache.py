@@ -9,6 +9,17 @@ generation token, which orphans every mutable entry.
 
 A *final* entry holds data that cannot change for its key, such as the log of a
 completed job. It survives generation changes and lives up to ``FINAL_TTL``.
+
+A stored entry may also carry the response's ``ETag``. When an entry is too
+old to serve outright, the next read revalidates it with ``If-None-Match``
+instead of downloading the body again: GitHub answers ``304`` (which does not
+count against the rate limit) and the cached body is served. Serving without
+any request still happens only inside the operator's ``max_age`` window, and
+a server ``Cache-Control: max-age`` can only shorten that window, never widen
+it. ``no-store`` responses are never written. An ETag is only ever replayed
+to the same credential fingerprint that stored it, so a different login (or
+token) can never be served another account's body. Entries written before
+ETags existed simply revalidate unconditionally once and store one.
 """
 
 from __future__ import annotations
@@ -22,6 +33,8 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
+
+from rotisserie.factory_console.conditional import Fetched, NotModified
 
 try:
     import fcntl
@@ -108,6 +121,8 @@ class ReadCache:
         self.clock = clock
         self.max_total = max_total
         self.oldest: float | None = None
+        self.conditional_requests = 0
+        self.conditional_hits = 0
 
     @classmethod
     def for_repo(cls, repo: str, env: Mapping[str, str], *, max_age: float = 0) -> ReadCache:
@@ -140,7 +155,7 @@ class ReadCache:
     def _path(self, key: str, suffix: str) -> Path:
         return self.directory / (hashlib.sha256(key.encode("utf-8")).hexdigest() + suffix)
 
-    def _load(self, key: str, *, final: bool, generation: str) -> str | None:
+    def _entry(self, key: str, *, final: bool) -> dict[str, object] | None:
         try:
             path = self._path(key, ".final.gz" if final else ".gz")
             raw = json.loads(gzip.decompress(path.read_bytes()))
@@ -151,22 +166,58 @@ class ReadCache:
         at, body = raw.get("at"), raw.get("body")
         if not isinstance(at, (int, float)) or not isinstance(body, str):
             return None
+        return raw
+
+    def _serveable(self, raw: dict[str, object], *, final: bool, generation: str) -> str | None:
+        at, body = raw.get("at"), raw.get("body")
+        if not isinstance(at, (int, float)) or not isinstance(body, str):
+            return None
         age = self.clock() - at
         if final and raw.get("final"):
             return body if age <= FINAL_TTL else None
         stale = self.max_age <= 0 or not 0 <= age <= self.max_age
+        server_max_age = raw.get("cc_max_age")
+        if isinstance(server_max_age, (int, float)) and age > server_max_age:
+            stale = True
         if raw.get("final") or raw.get("gen") != generation or stale:
             return None
         self.oldest = at if self.oldest is None else min(self.oldest, at)
         return body
 
-    def _store(self, key: str, body: str, *, final: bool, generation: str) -> None:
-        record = {"key": key, "at": self.clock(), "gen": generation, "final": final, "body": body}
+    def _load(self, key: str, *, final: bool, generation: str) -> str | None:
+        raw = self._entry(key, final=final)
+        return self._serveable(raw, final=final, generation=generation) if raw else None
+
+    def _store(
+        self,
+        key: str,
+        body: str,
+        *,
+        final: bool,
+        generation: str,
+        etag: str | None = None,
+        auth: str | None = None,
+        server_max_age: int | None = None,
+    ) -> None:
+        record = {
+            "key": key,
+            "at": self.clock(),
+            "gen": generation,
+            "final": final,
+            "body": body,
+            "etag": etag,
+            "auth": auth,
+            "cc_max_age": server_max_age,
+        }
         blob = gzip.compress(json.dumps(record).encode("utf-8"), compresslevel=5)
         if len(blob) > MAX_ENTRY_BYTES:
             return
         self._atomic(self._path(key, ".final.gz" if final else ".gz"), blob)
         self._prune()
+
+    def _delete(self, key: str, *, final: bool) -> None:
+        with contextlib.suppress(OSError):
+            self._path(key, ".final.gz" if final else ".gz").unlink(missing_ok=True)
 
     def _atomic(self, path: Path, blob: bytes) -> None:
         try:
@@ -259,6 +310,119 @@ class ReadCache:
             body = fetch()
             self._store(key, body, final=final, generation=generation)
             return body
+
+    @staticmethod
+    def _auth_matches(raw: dict[str, object] | None, auth: str | None) -> bool:
+        """Legacy entries (no fingerprint) serve as before; fingerprinted
+        entries only serve to the credential that stored them."""
+        if raw is None:
+            return False
+        stored = raw.get("auth")
+        if stored is None:
+            return True
+        return auth is not None and stored == auth
+
+    def _validator(
+        self, raw: dict[str, object] | None, *, final: bool, generation: str, auth: str | None
+    ) -> str | None:
+        """The stored ETag to replay, or None when it must not be sent."""
+        if raw is None or auth is None or raw.get("auth") != auth:
+            return None
+        etag = raw.get("etag")
+        if not isinstance(etag, str) or not etag:
+            return None
+        if final:
+            if not raw.get("final"):
+                return None
+            at = raw.get("at")
+            if not isinstance(at, (int, float)) or self.clock() - at > FINAL_TTL:
+                return None
+        elif raw.get("final") or raw.get("gen") != generation:
+            return None
+        return etag
+
+    def conditional(
+        self,
+        key: str,
+        fetch: Callable[[str | None], Fetched],
+        *,
+        final: bool = False,
+        wait: float | None = None,
+        auth: str | None = None,
+    ) -> str:
+        """Serve a fresh entry, else revalidate its ETag before fetching.
+
+        ``fetch(etag)`` sends ``If-None-Match`` when ``etag`` is given and
+        raises :class:`NotModified` on a 304. Errors propagate and are never
+        stored; a ``no-store`` response deletes any earlier entry.
+        """
+        if not self._ready():
+            fetched = fetch(None)
+            return fetched.body
+        generation = self.generation()
+        raw = self._entry(key, final=final)
+        found = (
+            self._serveable(raw, final=final, generation=generation)
+            if raw and self._auth_matches(raw, auth)
+            else None
+        )
+        if found is not None:
+            return found
+        with self._lock(key, wait):
+            generation = self.generation()
+            raw = self._entry(key, final=final)
+            found = (
+                self._serveable(raw, final=final, generation=generation)
+                if raw and self._auth_matches(raw, auth)
+                else None
+            )
+            if found is not None:
+                return found
+            etag = self._validator(raw, final=final, generation=generation, auth=auth)
+            if etag is not None:
+                self.conditional_requests += 1
+            try:
+                fetched = fetch(etag)
+            except NotModified as not_modified:
+                if raw is None or etag is None:
+                    fetched = fetch(None)
+                else:
+                    self.conditional_hits += 1
+                    body = raw.get("body")
+                    assert isinstance(body, str)
+                    server_max_age = raw.get("cc_max_age")
+                    self._store(
+                        key,
+                        body,
+                        final=final,
+                        generation=generation,
+                        etag=etag,
+                        auth=auth,
+                        server_max_age=(
+                            not_modified.max_age
+                            if not_modified.max_age is not None
+                            else server_max_age
+                            if isinstance(server_max_age, int)
+                            else None
+                        ),
+                    )
+                    at = raw.get("at")
+                    if isinstance(at, (int, float)):
+                        self.oldest = at if self.oldest is None else min(self.oldest, at)
+                    return body
+            if fetched.no_store:
+                self._delete(key, final=final)
+                return fetched.body
+            self._store(
+                key,
+                fetched.body,
+                final=final,
+                generation=generation,
+                etag=fetched.etag,
+                auth=auth,
+                server_max_age=fetched.max_age,
+            )
+            return fetched.body
 
 
 CACHED_COMMANDS = frozenset(
