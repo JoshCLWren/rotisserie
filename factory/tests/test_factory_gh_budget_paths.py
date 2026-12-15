@@ -218,6 +218,87 @@ def test_blocked_label_reconcile_projects_from_live_labels_and_honours_human_mar
     assert refreshed == [2, 3]
 
 
+def _run_controller_reconcile(controller, inventory, monkeypatch, capsys, leases):
+    """Drive the real `reconcile` command path with fake gh/store seams.
+
+    Open issue #2's body no longer declares #1; #1 is only visible through
+    the closed fetch, and `leases` stands in for the store lease rows.
+    Returns (printed dependencies dict, recorded store statements, gh calls).
+    """
+    calls: list[list[str]] = []
+    statements: list[tuple] = []
+    bodies = {2: "No longer blocked"}
+
+    def gh(args):
+        calls.append(list(args))
+        if "closed" in args:
+            return [
+                {"number": 1, "state": "CLOSED"},
+                {"number": 4},  # no state: never treated as closed
+                {"number": "x", "state": "CLOSED"},  # unusable number: dropped
+            ]
+        return [{
+            "number": 2, "state": "OPEN", "title": "dependent",
+            "labels": [{"name": "factory:unowned"}],
+            "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+        }]
+
+    def hydrate(repo, kind, rows, numbers, run=None):
+        filled = 0
+        for row in rows:
+            if row["number"] in numbers and row["number"] in bodies:
+                row["body"] = bodies[row["number"]]
+                filled += 1
+        return filled
+
+    (factory_deps,) = [controller.factory_deps]
+    monkeypatch.setattr(controller, "gh_json", gh)
+    monkeypatch.setattr(discovery, "hydrate", hydrate)
+    monkeypatch.setattr(controller, "reconcile_stale_leases", lambda: [])
+    monkeypatch.setattr(controller, "reconcile_contradictory_labels", lambda: [])
+    monkeypatch.setattr(controller, "ledger_enabled", lambda: True)
+    lease_store = importlib.import_module("factory_turso_leases")
+    monkeypatch.setattr(lease_store, "list_leases", lambda repo: leases)
+    monkeypatch.setattr(lease_store.core, "enabled", lambda: True)
+    monkeypatch.setattr(
+        factory_deps, "read_links", lambda repo: [factory_deps.Link(1, 2, "blocks", "factory")])
+    monkeypatch.setattr(factory_deps, "_store", lambda: type(
+        "Store", (), {"batch": lambda self, rows: statements.extend(rows)})())
+    monkeypatch.setattr(sys, "argv", ["factory-work-controller.py", "reconcile"])
+
+    assert controller.main() == 0
+    printed = json.loads(capsys.readouterr().out)
+    return printed["dependencies"], statements, calls
+
+
+def test_controller_reconcile_releases_when_the_closed_fetch_shows_the_prerequisite(
+        controller, inventory, monkeypatch, capsys):
+    """#364 wiring: state in the open fetch + bounded closed fetch reach reconcile."""
+    dependencies, statements, calls = _run_controller_reconcile(
+        controller, inventory, monkeypatch, capsys,
+        leases=[{"active": True, "targets": [77]}, {"active": False, "targets": [2]}])
+
+    assert dependencies["released"] == 1
+    assert dependencies["released_links"][0]["reason"] == "prerequisite-closed"
+    deletes = [params for sql, params in statements if sql.startswith("DELETE FROM factory_dep")]
+    assert deletes == [{"repo": controller.REPO, "src": 1, "dst": 2, "kind": "blocks"}]
+    assert any("factory_state_events" in sql for sql, _params in statements)
+    open_fields = " ".join(calls[0])
+    assert "state" in open_fields.split("--json", 1)[1]
+    assert any("closed" in call for call in calls)
+
+
+def test_controller_reconcile_keeps_a_dependent_under_an_active_store_lease(
+        controller, inventory, monkeypatch, capsys):
+    """#364 wiring: an active store lease row protects the dependent regardless of labels."""
+    dependencies, statements, _calls = _run_controller_reconcile(
+        controller, inventory, monkeypatch, capsys,
+        leases=[{"active": True, "targets": [2]}])
+
+    assert dependencies["released"] == 0
+    assert statements == []
+
+
 def test_one_inventory_read_per_pass(controller, inventory, monkeypatch):
     """A second identical read inside the pass is served from the run-local inventory."""
     calls: list[list[str]] = []
