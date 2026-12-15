@@ -38,9 +38,9 @@ from rotisserie.factory_console.github_errors import (
     GitHubNotFoundError,
     GitHubRateLimitError,
     GitHubTimeoutError,
-    _classify,
     describe_request,
 )
+from rotisserie.factory_console.github_errors import _classify as _classify
 from rotisserie.factory_console.read_cache import ReadCache, classify
 
 __all__ = [
@@ -55,6 +55,7 @@ __all__ = [
     "GitHubTimeoutError",
     "JSON",
     "Obj",
+    "_classify",
     "describe_request",
     "integer",
     "items",
