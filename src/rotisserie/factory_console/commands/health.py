@@ -299,13 +299,15 @@ def _show_rate_limits(
         console.heading("GitHub API limits (current CLI credential)")
         for name, bucket in report.resources.items():
             reset = bucket.reset_at()
+            percent = bucket.used_percent()
+            share = f", {percent:.1f}% of limit" if percent is not None else ""
             console.line(
                 f"  {name}: {bucket.remaining:,} / {bucket.limit:,} remaining "
-                f"({bucket.used:,} used); resets {limits.local_deadline(reset)} "
+                f"({bucket.used:,} used){share}; resets {limits.local_deadline(reset)} "
                 f"(in {limits.countdown(reset, now)})"
             )
     result: dict[str, object] = {
-        "rate_limits": report.to_dict() if report is not None else None,
+        "rate_limits": report.to_dict(now) if report is not None else None,
     }
     if blocked is not None:
         retry, reason = limits.retry_at(report, blocked, now)

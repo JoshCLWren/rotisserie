@@ -31,16 +31,36 @@ class Bucket:
     def reset_at(self) -> datetime:
         return datetime.fromtimestamp(self.reset, UTC)
 
-    def to_dict(self) -> dict[str, int | str]:
-        return {**asdict(self), "reset_at": self.reset_at().isoformat()}
+    def used_percent(self) -> float | None:
+        """Share of this window's limit already used, from the same response.
+
+        ``None`` when the response carries no usable limit. Nothing here
+        assumes a window length: cumulative conditional counters carry no
+        timestamps, so no hourly burn rate is derived from them.
+        """
+        return round(100 * self.used / self.limit, 1) if self.limit > 0 else None
+
+    def reset_in_seconds(self, now: datetime) -> int:
+        return max(0, int((self.reset_at() - now).total_seconds()))
+
+    def to_dict(self, now: datetime | None = None) -> dict[str, int | float | str | None]:
+        moment = now or datetime.now(UTC)
+        return {
+            **asdict(self),
+            "reset_at": self.reset_at().isoformat(),
+            "used_percent": self.used_percent(),
+            "reset_in_seconds": self.reset_in_seconds(moment),
+        }
 
 
 @dataclass(frozen=True)
 class RateLimits:
     resources: dict[str, Bucket]
 
-    def to_dict(self) -> dict[str, dict[str, int | str]]:
-        return {name: bucket.to_dict() for name, bucket in self.resources.items()}
+    def to_dict(
+        self, now: datetime | None = None
+    ) -> dict[str, dict[str, int | float | str | None]]:
+        return {name: bucket.to_dict(now) for name, bucket in self.resources.items()}
 
 
 def read(github: GitHub) -> RateLimits:

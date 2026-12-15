@@ -80,8 +80,11 @@ def test_limits_command_shows_real_quota_buckets_and_reset(
     assert code == 0
     assert calls == ["rate_limit"]
     assert "core: 0 / 5,000 remaining (5,000 used)" in out
+    assert "100.0% of limit" in out
     assert "graphql: 4,800 / 5,000 remaining" in out
+    assert "4.0% of limit" in out
     assert "search: 25 / 30 remaining" in out
+    assert "16.7% of limit" in out
     assert "in 25m 00s" in out
 
 
@@ -92,6 +95,49 @@ def test_limits_json_includes_resource_metadata(monkeypatch: pytest.MonkeyPatch)
     assert result["rate_limits"]["core"]["remaining"] == 0
     assert result["rate_limits"]["core"]["reset_at"].startswith("2026-11-23T")
     assert result["rate_limits"]["graphql"]["used"] == 200
+    assert result["rate_limits"]["core"]["used_percent"] == 100.0
+    assert result["rate_limits"]["core"]["reset_in_seconds"] == 1500
+    assert result["rate_limits"]["graphql"]["used_percent"] == 4.0
+    assert result["rate_limits"]["search"]["used_percent"] == 16.7
+
+
+def test_limits_reset_in_the_past_reports_zero_seconds_not_a_negative(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    quota = {
+        "resources": {
+            "core": {
+                "limit": 5000,
+                "remaining": 4900,
+                "used": 100,
+                "reset": int(NOW.timestamp()) - 60,
+            }
+        }
+    }
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"], quota=quota)
+    assert code == 0
+    result = json.loads(out)
+    assert result["rate_limits"]["core"]["used_percent"] == 2.0
+    assert result["rate_limits"]["core"]["reset_in_seconds"] == 0
+    code, out, _ = invoke(monkeypatch, ["limits"], quota=quota)
+    assert code == 0
+    assert "2.0% of limit" in out
+    assert "in 0s" in out
+
+
+def test_limits_zero_limit_renders_no_share_instead_of_guessing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    quota = {"resources": {"core": {"limit": 0, "remaining": 0, "used": 0, "reset": RESET}}}
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"], quota=quota)
+    assert code == 0
+    result = json.loads(out)
+    assert result["rate_limits"]["core"]["used_percent"] is None
+    assert result["rate_limits"]["core"]["reset_in_seconds"] == 1500
+    code, out, _ = invoke(monkeypatch, ["limits"], quota=quota)
+    assert code == 0
+    assert "core: 0 / 0 remaining (0 used); resets" in out
+    assert "of limit" not in out
 
 
 def test_doctor_rate_limit_stops_probing_and_reports_when_it_can_retry(
