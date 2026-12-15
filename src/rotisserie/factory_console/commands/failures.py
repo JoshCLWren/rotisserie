@@ -16,8 +16,6 @@ from rotisserie.factory_console.service import failures
 from rotisserie.factory_console.tracker import WORKER_WORKFLOW, Result
 from rotisserie.factory_console.ui import duration, local_time
 
-RUNS_PER_GROUP = 8
-
 
 def _when(stamp: str) -> str:
     try:
@@ -85,7 +83,7 @@ def cmd_failures(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.line()
         where = f"{entry.job} > {entry.step}" if entry.step else entry.job
         console.line(console.bold(f"{len(entry.runs)}×  {where}"))
-        for error, count in entry.errors().most_common(3):
+        for error, count in entry.errors().most_common():
             console.line(f"  error {count}×  {error[:160]}")
         classes = ", ".join(
             f"{count} {_class_word(name)}" for name, count in entry.classes().most_common()
@@ -96,22 +94,20 @@ def cmd_failures(context: Context, arguments: argparse.Namespace) -> Outcome:
                 f"{count} {_class_word(name)}" for name, count in entry.causes().most_common()
             )
             console.line(f"  current rules count these as: {causes}")
-        for run in entry.runs[:RUNS_PER_GROUP]:
+        for run in entry.runs:
+            provider = " / ".join(part for part in (run.provider, run.model) if part) or "?"
             details = "  ".join(
                 part
                 for part in (
                     _when(run.finished_at),
-                    run.provider or "?",
+                    provider,
                     run.target or "no target",
                     run.outcome_class or "unrecorded",
                 )
                 if part
             )
-            console.line(f"    {details}  {run.url}")
-            if run.selection:
-                console.line(f"      chosen by {run.selection}")
-        if len(entry.runs) > RUNS_PER_GROUP:
-            console.note(f"    and {len(entry.runs) - RUNS_PER_GROUP} more (see --json)")
+            chosen = f"  chosen by {run.selection}" if run.selection else ""
+            console.line(f"    {details}  {run.url}{chosen}")
     data: dict[str, object] = {
         "since": start.isoformat(),
         "count": len(found),
