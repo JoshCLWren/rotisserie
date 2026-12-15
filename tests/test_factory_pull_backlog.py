@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 from collections.abc import Callable, Sequence
@@ -11,8 +12,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from rotisserie.factory_console import runtime
+from rotisserie.factory_console.commands import prs as prs_command
 from rotisserie.factory_console.github import JSON, GitHub, Obj
 from rotisserie.factory_console.service import providers, pull_backlog
+from rotisserie.factory_console.ui import Console
 
 REPO = "acme/widgets"
 NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
@@ -59,8 +62,21 @@ def node(
     mergeable: str = "MERGEABLE",
     checks: str = "SUCCESS",
     age_hours: float = 3,
+    decision: str | None = None,
+    reviews: Sequence[tuple[str, str] | tuple[str, str, str | None]] = (),
+    reviews_truncated: bool = False,
 ) -> Obj:
     created = (NOW - timedelta(hours=age_hours)).isoformat().replace("+00:00", "Z")
+
+    def review_row(entry: tuple[str, str] | tuple[str, str, str | None]) -> Obj:
+        state, oid, *rest = entry
+        author = rest[0] if rest else "reviewer"
+        return {
+            "state": state,
+            "commit": {"oid": oid},
+            "author": {"login": author} if author is not None else None,
+        }
+
     return {
         "number": number,
         "title": f"Pull request {number}",
@@ -69,7 +85,11 @@ def node(
         "createdAt": created,
         "mergeable": mergeable,
         "headRefOid": HEAD,
-        "reviewDecision": None,
+        "reviewDecision": decision,
+        "reviews": {
+            "pageInfo": {"hasPreviousPage": reviews_truncated},
+            "nodes": [review_row(entry) for entry in reviews],
+        },
         "labels": {"nodes": [{"name": name} for name in labels]},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]},
     }
@@ -222,3 +242,135 @@ def test_read_groups_pulls_by_blocker_and_counts_the_window(
     assert data["leased"] == 1 and data["completion_backlog"] == 5
     assert data["open"] == 6 and data["net_open"] == 4
     assert not any("limit is" in note for note in backlog.notes)
+
+
+OLD_HEAD = "b" * 40
+
+
+def test_approval_state_is_proven_against_the_current_head() -> None:
+    """Exact-head approval only: an older head's approval never counts as ``yes``."""
+    pulls = pull_backlog.classify_rows(
+        [
+            node(
+                1,
+                ["factory:ready"],
+                decision="APPROVED",
+                reviews=[("APPROVED", OLD_HEAD), ("APPROVED", HEAD)],
+            ),
+            node(2, ["factory:ready"], decision="APPROVED", reviews=[("APPROVED", OLD_HEAD)]),
+            node(3, ["factory:review"]),
+            node(
+                4,
+                ["factory:changes-requested"],
+                decision="CHANGES_REQUESTED",
+                reviews=[("CHANGES_REQUESTED", HEAD)],
+            ),
+            # The author's latest review sits on the old head, so the earlier
+            # head approval was superseded even though GitHub still approves.
+            node(
+                5,
+                ["factory:ready"],
+                decision="APPROVED",
+                reviews=[("APPROVED", HEAD), ("APPROVED", OLD_HEAD)],
+            ),
+            # Ghost (unattributable) authors share one supersession key: the
+            # later ghost DISMISSED supersedes the earlier ghost approval.
+            node(
+                6,
+                ["factory:ready"],
+                decision="APPROVED",
+                reviews=[("APPROVED", HEAD, None), ("DISMISSED", HEAD, None)],
+            ),
+            # A truncated window can hide an older changes-requested review,
+            # so an in-window approval at head proves nothing: "" (unknown).
+            node(
+                7,
+                ["factory:ready"],
+                decision="APPROVED",
+                reviews=[("APPROVED", HEAD)],
+                reviews_truncated=True,
+            ),
+            # ...but a CHANGES_REQUESTED decision still short-circuits.
+            node(
+                8,
+                ["factory:changes-requested"],
+                decision="CHANGES_REQUESTED",
+                reviews=[("CHANGES_REQUESTED", HEAD)],
+                reviews_truncated=True,
+            ),
+            # APPROVED decision with no fetched review nodes proves nothing.
+            node(9, ["factory:ready"], decision="APPROVED"),
+        ],
+        now=NOW,
+    )
+    by_number = {pull.number: pull.approval_state for pull in pulls}
+    assert by_number == {
+        1: "yes",
+        2: "none-at-head",
+        3: "none-at-head",
+        4: "changes-requested",
+        5: "none-at-head",
+        6: "none-at-head",
+        7: "",
+        8: "changes-requested",
+        9: "",
+    }
+    # The additive JSON field carries the same values per pull.
+    data = {row["number"]: row["approval_state"] for row in (pull.to_dict() for pull in pulls)}
+    assert data == by_number
+
+
+def test_approval_state_does_not_claim_a_head_without_review_commits() -> None:
+    """An APPROVED decision alone cannot prove approval at the current head.
+
+    Both shapes stay "": no ``reviews`` mapping at all, and a mapping whose
+    ``nodes`` are missing/empty (the empty-nodes case is also row 9 above).
+    """
+    row = node(1, ["factory:ready"], decision="APPROVED")
+    del row["reviews"]
+    assert pull_backlog.approval_state(row, HEAD) == ""
+    row = node(1, ["factory:ready"], decision="APPROVED")
+    row["reviews"] = {"pageInfo": {"hasPreviousPage": False}}
+    assert pull_backlog.approval_state(row, HEAD) == ""
+
+
+def test_ready_review_and_changes_requested_rows_carry_the_approval_token() -> None:
+    pulls = pull_backlog.classify_rows(
+        [
+            node(1, ["factory:ready"], decision="APPROVED", reviews=[("APPROVED", HEAD)]),
+            node(2, ["factory:ready"], decision="APPROVED", reviews=[("APPROVED", OLD_HEAD)]),
+            node(3, ["factory:review"]),
+            node(
+                4,
+                ["factory:changes-requested"],
+                decision="CHANGES_REQUESTED",
+                reviews=[("CHANGES_REQUESTED", HEAD)],
+            ),
+            # Unowned rows stay unchanged in text even though JSON still
+            # carries their approval_state.
+            node(5, [], decision="APPROVED", reviews=[("APPROVED", HEAD)]),
+        ],
+        now=NOW,
+    )
+    backlog = pull_backlog.Backlog(
+        pulls=pulls,
+        window_hours=24,
+        created=0,
+        merged=0,
+        closed=0,
+        limits={
+            "FACTORY_PR_WIP_LIMIT": {"value": 100, "default": 8},
+            "FACTORY_REVIEW_BACKLOG_LIMIT": {"value": 100, "default": 6},
+            "FACTORY_ENTRY_CAP": {"value": 100, "default": 6},
+        },
+        notes=(),
+    )
+    stream = io.StringIO()
+    prs_command._show_backlog(Console(stream), backlog)
+    lines = {line.split()[1]: line for line in stream.getvalue().splitlines() if "#" in line}
+    assert "approval:yes" in lines["#1"]
+    assert "approval:none-at-head" in lines["#2"]
+    assert "approval:none-at-head" in lines["#3"]
+    assert "approval:changes-requested" in lines["#4"]
+    assert "approval:" not in lines["#5"]
+    assert all("approval_state" in pull.to_dict() for pull in pulls)
