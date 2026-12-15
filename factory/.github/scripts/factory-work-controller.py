@@ -2505,13 +2505,13 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             continue
         if candidate is None:
             continue
-        selected = 'implement' if candidate.kind == 'issue' else completion_action_for(
-            candidate.stage, candidate.conflicted)
         try:
             manual_assignment = assignment_context(candidate, worker)
         except AssignmentSkipped as exc:
             last_defer_reason = str(exc)
             continue
+        selected = str(manual_assignment.get('action') or 'implement') if candidate.kind == 'issue' else completion_action_for(
+            candidate.stage, candidate.conflicted)
         try:
             dispatch_args = [
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
