@@ -81,7 +81,7 @@ def test_bulk_issue_scan_requests_no_body(controller, inventory, monkeypatch):
     controller.list_issues()
 
     fields = calls[0][calls[0].index("--json") + 1]
-    assert fields == "number,title,labels,createdAt,updatedAt"
+    assert fields == "number,state,title,labels,createdAt,updatedAt"
     assert "body" not in fields.split(",")
     # Every row a controller consumer can read a body for is detailed; terminal rows are not.
     # `factory:blocked` without an owner is skipped by label rule before any repair
@@ -146,6 +146,76 @@ def test_a_blocked_issues_dependency_link_survives_the_body_free_pass(controller
     assert hydrated == [] and "body" not in rows[0]
     # And the store never treats a body-free row as "declares nothing".
     assert reconciled["removed"] == 0 and statements == []
+
+
+claim_labels = importlib.import_module("factory_claim_label_write")
+adopter = importlib.import_module("factory_adopter")
+
+
+def _issue_row(number, *label_names, body=""):
+    return {"number": number, "state": "OPEN", "body": body,
+            "labels": [{"name": name} for name in label_names]}
+
+
+def test_blocked_projection_releases_only_when_no_obligation_or_hold_remains():
+    project = claim_labels.blocked_label_projection
+    held = {"factory", "factory:unowned", "factory:blocked", "bug"}
+    assert project(held, dep_held=False) == ["bug", "factory", "factory:unowned"]
+    assert project(held, dep_held=True) is None  # already blocked: kept, no write
+    assert project({"factory", "factory:unowned", "bug"}, dep_held=True) == [
+        "bug", "factory", "factory:blocked", "factory:unowned"]
+    assert project({"factory", "factory:unowned"}, dep_held=False) is None
+
+
+def test_blocked_projection_never_touches_human_security_owner_or_stage_holds():
+    project = claim_labels.blocked_label_projection
+    for labels, held_flag in [
+            ({"factory:unowned", "factory:blocked", "ralph-status:blocked"}, False),
+            ({"factory:unowned", "factory:blocked", "security-review"}, False),
+            ({"factory:unowned", "factory:blocked", "needs-human"}, False),
+            ({"factory:unowned", "factory:blocked", "wontfix"}, False),
+            ({"factory:7", "factory:blocked"}, False),
+            ({"factory:unowned", "agent:foo", "factory:blocked"}, False),
+            ({"factory:unowned", "factory:ready"}, True)]:
+        assert project(labels, dep_held=held_flag) is None
+    assert project({"factory:unowned", "factory:blocked"}, dep_held=False, manual_only=True) is None
+
+
+def test_blocked_label_reconcile_projects_from_live_labels_and_honours_human_marker():
+    rows = [
+        _issue_row(2, "factory", "factory:unowned", "factory:blocked"),
+        _issue_row(3, "factory", "factory:unowned"),
+        _issue_row(4, "factory", "factory:unowned", "factory:blocked", "ralph-status:blocked"),
+        _issue_row(5, "factory", "factory:unowned", "factory:blocked"),
+    ]
+    live = {
+        2: _issue_row(2, "factory", "factory:unowned", "factory:blocked", "priority:high"),
+        3: _issue_row(3, "factory", "factory:unowned", "bug"),
+        4: _issue_row(4, "factory", "factory:unowned", "factory:blocked", "ralph-status:blocked"),
+        5: _issue_row(5, "factory", "factory:unowned", "factory:blocked"),
+    }
+    puts: dict[int, list[str]] = {}
+    refreshed: list[int] = []
+
+    class Graph:
+        def held(self, number):
+            return number == 3
+
+    result = claim_labels.reconcile_blocked_labels(
+        "o/r", rows, Graph(),
+        fetch_target=lambda number: live[number],
+        fetch_comment_bodies=lambda number: (
+            [f"<!-- {adopter.MARKER_PREFIX}-factory-needs-human-v1:issue-5 -->"] if number == 5 else []),
+        put_labels=lambda number, labels: puts.__setitem__(number, labels),
+        refresh=lambda number, target: refreshed.append(number),
+    )
+
+    assert result == {"released": [2], "applied": [3]}
+    # Live-only label preserved exactly; only factory:blocked changed.
+    assert puts[2] == ["factory", "factory:unowned", "priority:high"]
+    assert puts[3] == ["bug", "factory", "factory:blocked", "factory:unowned"]
+    assert 4 not in puts and 5 not in puts  # human holds kept regardless
+    assert refreshed == [2, 3]
 
 
 def test_one_inventory_read_per_pass(controller, inventory, monkeypatch):

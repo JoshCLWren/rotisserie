@@ -96,8 +96,7 @@ def list_issues(*, bodies: bool = True) -> list[dict[str, Any]]:
         number = linked_issue_from_pr(list_prs()[0])
         return [canonical_target('issue', target_json(number))] if number is not None else []
     return issue_inventory(REPO, lambda: cast(list[dict[str, Any]], gh_json([
-        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', str(ISSUE_SCAN_LIMIT),
-        '--json', 'number,title,labels,createdAt,updatedAt',
+        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', str(ISSUE_SCAN_LIMIT), '--json', 'number,state,title,labels,createdAt,updatedAt',
     ])), bodies=bodies)
 
 
@@ -2613,11 +2612,12 @@ def main() -> int:
         repaired = reconcile_contradictory_labels()
         try:
             links = factory_deps.reconcile(REPO, list_issues()) if ledger_enabled() else {}
+            blocked = claim_labels.reconcile_blocked_labels(REPO, list_issues(), factory_deps.graph(list_issues(), factory_deps.read_links(REPO)), refresh=refresh_discovery_after_label_change) if ledger_enabled() else {'released': [], 'applied': []}
         except factory_gh_budget.GitHubBudgetRefused:
             raise  # a budget refusal is the pass's state, never a dependency error
         except Exception as exc:
-            links = {'error': type(exc).__name__}
-        print(json.dumps({'released': released, 'contradictions_repaired': repaired, 'dependencies': links}))
+            links, blocked = {'error': type(exc).__name__}, {'released': [], 'applied': []}
+        print(json.dumps({'released': released, 'contradictions_repaired': repaired, 'dependencies': links, 'blocked_labels': blocked}))
         return 0
     if args.command == 'ready':
         print(json.dumps(factory_ready.report(REPO, ready_inputs, args.limit, args.publish and ledger_enabled())))
