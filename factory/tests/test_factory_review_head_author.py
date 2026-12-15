@@ -52,15 +52,22 @@ def test_gate_rejects_the_current_head_author() -> None:
     assert "authored the current head" in verdict.reason
 
 
-def test_head_without_an_author_record_is_unattributable() -> None:
-    """No author evidence for the head fails closed: an approval cannot count
-    until the author is attested (issue #544), even from a recorded reviewer."""
+def test_head_without_an_author_record_counts_any_recorded_approval() -> None:
+    """No author evidence for the head is a warning only (owner ruling
+    2026-12-15): no model is proven the author, so any recorded approval
+    counts by reviewer attestation, and the author stays honestly unknown."""
     comments = [author(A, FIRST, "40"), author(B, SECOND, "41"), reviewed(A)]
     verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
-    assert not verdict.eligible
-    assert verdict.status == "author-unattributable"
-    assert verdict.author_models == ()
-    assert "cannot be resolved" in verdict.reason
+    assert verdict.eligible and verdict.status == "eligible"
+    assert verdict.author_models == () and verdict.author_unresolved
+    assert "unattributable" in verdict.reason and "human" not in verdict.reason
+
+
+def test_head_without_author_record_or_approval_is_no_approval_not_blocked() -> None:
+    comments = [author(A, FIRST, "40"), author(B, SECOND, "41")]
+    verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD)
+    assert not verdict.eligible and verdict.status == "no-approval"
+    assert verdict.author_unresolved and "No approval" in verdict.reason
 
 
 def test_human_head_excludes_no_model() -> None:

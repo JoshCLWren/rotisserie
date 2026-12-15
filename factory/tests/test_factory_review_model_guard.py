@@ -71,16 +71,18 @@ def test_head_author_is_excluded_and_another_model_counts() -> None:
     assert verdict.self_reviews == ("zen+hy4-flash",)
 
 
-def test_only_a_resolved_human_head_may_be_reviewed_by_any_model() -> None:
+def test_human_and_unattributable_heads_may_be_reviewed_by_any_model() -> None:
     """A ``human`` marker resolves the author, so any model may review. No
-    evidence at all is unattributable (issue #544) and fails closed."""
+    evidence at all is unattributable: a warning only (owner ruling
+    2026-12-15), so any recorded approval counts by attestation -- but the
+    two stay distinguishable via ``author_unresolved``."""
     human = policy.agent_model_author_marker(pr=7, head=HEAD, model="human", agent="interactive-o")
     verdict = policy.evaluate_review_eligibility([human], pr=7, head=HEAD, approvers={"17"})
-    assert verdict.eligible
+    assert verdict.eligible and not verdict.author_unresolved
     assert verdict.author_models == ()
     unattributable = policy.evaluate_review_eligibility([], pr=7, head=HEAD, approvers={"17"})
-    assert not unattributable.eligible
-    assert unattributable.status == "author-unattributable"
+    assert unattributable.eligible and unattributable.status == "eligible"
+    assert unattributable.author_unresolved and unattributable.author_models == ()
 
 
 def test_known_author_with_unrecorded_reviewer_goes_back_to_review() -> None:
@@ -92,16 +94,17 @@ def test_known_author_with_unrecorded_reviewer_goes_back_to_review() -> None:
 
 
 def test_records_for_another_head_or_pr_do_not_count() -> None:
-    # Neither record resolves HEAD's author, so the gate fails closed as
-    # unattributable before it ever reaches the no-approval question.
+    # Neither record resolves HEAD's author or approves HEAD, so the verdict
+    # is no-approval (the unknown author is only a warning, 2026-12-15).
     comments = [_review("zai/glm-4.6", head=OLD_HEAD)]
     verdict = policy.evaluate_review_eligibility(comments, pr=7, head=HEAD)
-    assert verdict.status == "author-unattributable" and not verdict.eligible
+    assert verdict.status == "no-approval" and not verdict.eligible
+    assert verdict.author_unresolved
     other = policy.reviewer_model_marker(
         pr=8, head=HEAD, reviewer_model="zai/glm-4.6", reviewer_agent="17"
     )
     verdict = policy.evaluate_review_eligibility([other], pr=7, head=HEAD)
-    assert verdict.status == "author-unattributable" and not verdict.eligible
+    assert verdict.status == "no-approval" and not verdict.eligible
 
 
 def test_guard_check_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:

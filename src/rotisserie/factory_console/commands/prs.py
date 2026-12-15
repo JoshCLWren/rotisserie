@@ -349,7 +349,10 @@ def cmd_review(context: Context, arguments: argparse.Namespace) -> Outcome:
         mark = console.ok if report.eligible else console.fail
         mark(f"PR #{report.pr} ({report.stage or 'no stage'}): {report.status}")
         for line in review.authorship_lines(report):
-            console.line(f"  {line}")
+            if line.startswith("! "):
+                console.warn(f"  {line[2:]}")
+            else:
+                console.line(f"  {line}")
         reviewers = ", ".join(report.reviewer_models) or "none recorded"
         console.line(
             f"  Approvals on this head: {len(report.approvers)}; reviewer models: {reviewers}"

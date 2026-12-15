@@ -81,12 +81,14 @@ def test_sync_head_blocked_by_the_old_gate_is_requeued_without_inventing_authors
     )  # fmt: skip
     report = review.inspect(github, 7)
     # The sync head itself carries no author evidence, so it is
-    # unattributable (issue #544) and the recorded earlier author is
-    # excluded fail-closed; requeue still invents no authorship.
-    assert report.status == "author-unattributable"
+    # unattributable: a warning only (owner ruling 2026-12-15), no proven
+    # author model is excluded, and with no approval on this head the
+    # verdict is simply no-approval. Requeue still invents no authorship.
+    assert report.status == "no-approval" and not report.eligible
+    assert report.author_unresolved and report.head_author_source == "unattributable"
     assert report.author_models == ("opencode-go+hy4-flash-free",)
     assert not report.head_attributed
-    assert report.head_authors == ("opencode-go+hy4-flash-free",)
+    assert report.head_authors == ()
     assert report.blocked_by_review_gate and report.block_head == OLD
     assert [path for _m, path in github.requests] == [
         "pulls/7",
@@ -102,16 +104,47 @@ def test_sync_head_blocked_by_the_old_gate_is_requeued_without_inventing_authors
     assert all("comments" not in path for _m, path in writes)  # no markers written
 
 
-def test_unknown_author_fails_closed() -> None:
-    """An approval on a head with no author evidence must not count (#544)."""
+def test_unknown_author_approval_counts_by_attestation() -> None:
+    """Owner ruling 2026-12-15: an unattributable author warns, never blocks."""
     github = FakeGitHub(
         routes(pull(["factory", "factory:unowned", "factory:review"]), [approval()])
     )
     report = review.inspect(github, 7)
-    assert not report.eligible and report.status == "author-unattributable"
+    assert report.eligible and report.status == "eligible"
     assert report.author_models == () and report.head_authors == ()
-    assert report.head_author_source == "unattributable"
-    assert "cannot be resolved" in report.reason
+    assert report.head_author_source == "unattributable" and report.author_unresolved
+    assert "unattributable" in report.reason
+    lines = review.authorship_lines(report)
+    assert lines[0].startswith("! Head author: unknown")
+    assert "any recorded approval counts" in lines[0]
+
+
+def test_unknown_author_without_approval_is_no_approval_not_blocked() -> None:
+    github = FakeGitHub(routes(pull(["factory", "factory:unowned", "factory:review"]), []))
+    report = review.inspect(github, 7)
+    assert not report.eligible and report.status == "no-approval"
+    assert report.author_unresolved and report.head_author_source == "unattributable"
+    assert "No approval of this exact head yet" in report.reason
+    assert "unattributable" in report.reason
+
+
+def test_unknown_author_earlier_recorded_model_approval_counts() -> None:
+    """No proven head author means no exclusion, even for a model recorded
+    on an earlier head (the resolver's fail-closed list must not block)."""
+    reviewer = bot(
+        policy.reviewer_model_marker(
+            pr=7, head=HEAD, reviewer_model="zai/glm-4.6", reviewer_agent="17"
+        )
+    )
+    github = FakeGitHub(
+        routes(pull(["factory", "factory:unowned", "factory:review"]),
+               [author("zai/glm-4.6"), approval(), reviewer])
+    )  # fmt: skip
+    report = review.inspect(github, 7)
+    assert report.eligible and report.status == "eligible"
+    assert report.author_unresolved and report.head_authors == ()
+    assert report.author_models == ("zai+glm-4.6",)
+    assert report.reviewer_models == ("zai+glm-4.6",)
 
 
 def test_known_author_reviewing_itself_is_self_review() -> None:
@@ -126,6 +159,8 @@ def test_known_author_reviewing_itself_is_self_review() -> None:
     )  # fmt: skip
     report = review.inspect(github, 7)
     assert report.status == "self-review" and not report.eligible
+    assert report.head_authors == ("opencode-go+hy4-flash-free",)
+    assert not report.author_unresolved
     assert any("different model" in action for action in report.actions)
 
 
@@ -142,6 +177,7 @@ def test_earlier_head_author_may_review_and_the_head_author_is_shown() -> None:
     )  # fmt: skip
     report = review.inspect(github, 7)
     assert report.eligible and report.head_authors == ("zai+glm-4.6",)
+    assert not report.author_unresolved
     assert review.authorship_lines(report) == [
         "Head author: zai+glm-4.6 (its controller record)",
         "Excluded from reviewing this head: zai+glm-4.6",

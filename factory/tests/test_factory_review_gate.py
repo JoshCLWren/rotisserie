@@ -2898,7 +2898,7 @@ def test_reconcile_provenance_fails_closed_without_mutation(
 ) -> None:
     """Mismatched authors, moved heads, and foreign commits never get attested.
 
-    An unattestable head is released to review with nothing invented, and the gate fails closed on it as unattributable (issue #544) until trusted evidence attests its author.
+    An unattestable head is released to review with nothing invented; the author stays unknown (warning only, 2026-12-15).
     """
     module = load_review_controller()
     sent, transitions = reconcile_harness(

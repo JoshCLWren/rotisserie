@@ -790,9 +790,12 @@ excluded every model that authored any head.
   are one model; `glm-4.6` and `glm-4.5` are different models.
 - A head resolved to a human author (a `human` controller record or trailer,
   attested from trusted GitHub identities): any model may review. A head with
-  no author evidence at all is *unattributable* and fails closed: every
-  recorded author is excluded and no approval counts until the author is
-  attested, because independence from an unknown author cannot be proven.
+  no author evidence at all is *unattributable*: the author stays honestly
+  unknown and the gate warns instead of blocking (owner ruling 2026-12-15).
+  No model is proven to have authored the head, so no model is excluded and
+  any recorded approval counts, subject to the reviewer attesting they
+  authored no head commit. `baste review` reports this as
+  `author_unresolved: true` with `head_author_source: "unattributable"`.
   The shared reader still finds a `Model:` line in legacy split-paragraph
   shapes in merged history; new commits must carry one contiguous final
   trailer block (`Model:` last), enforced by

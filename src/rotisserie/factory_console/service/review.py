@@ -1,7 +1,10 @@
 """Why a pull request's review does or does not count, and safe recovery.
 
 The owner's rule (2026-11-24): the model that authored the current head must
-not approve it. A model that authored only an earlier head may. This service
+not approve it. A model that authored only an earlier head may. An
+unattributable head author is a warning only (owner ruling 2026-12-15): any
+recorded approval counts, subject to the reviewer attesting they authored no
+head commit. This service
 explains, for one PR, who authored the current head (following a sync merge to
 the commit it carries), which models approved that head, whether that is known
 self-review or merely missing metadata,
@@ -50,7 +53,8 @@ class ReviewReport:
     head_author_source: str  # marker | trailer | a FAIL_CLOSED key | ""
     approvers: tuple[str, ...]  # trusted approval markers on the current head
     reviewer_models: tuple[str, ...]  # executed models recorded for those approvals
-    # eligible | self-review | reviewer-model-unrecorded | author-unattributable | no-approval
+    # eligible | self-review | reviewer-model-unrecorded | no-approval
+    # ("author-unattributable" retired 2026-12-15: warning via author_unresolved)
     status: str
     eligible: bool
     reason: str
@@ -59,6 +63,9 @@ class ReviewReport:
     block_head: str  # the head that note was written against ("" if unknown)
     actions: tuple[str, ...] = field(default=())
     self_review_allowed_by: str = ""  # person whose allow-self-review label lifts the rule
+    # True only for an unattributable head author: no proven author model is
+    # excluded, so recorded approvals count by reviewer attestation instead.
+    author_unresolved: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -177,6 +184,7 @@ def inspect(
     exclusion = _exclusion().resolve(
         github.repo_api, pr=number, head=head, base_branch=base, comments=model_bodies, pull=raw
     )
+    unresolved = exclusion.source == "unattributable" and not exclusion.allowed_by
     verdict = _exclusion().allowance.noted(
         policy.evaluate_review_eligibility(
             model_bodies,
@@ -184,7 +192,7 @@ def inspect(
             head=head,
             approvers=approvers,
             excluded=exclusion.excluded,
-            author_unresolved=(exclusion.source == "unattributable" and not exclusion.allowed_by),
+            author_unresolved=unresolved,
         ),
         exclusion.allowed_by,
     )
@@ -208,7 +216,7 @@ def inspect(
         owner=owner,
         author_models=tuple(exclusion.earlier_authors),
         head_attributed=attributed,
-        head_authors=tuple(exclusion.excluded or exclusion.lifted),
+        head_authors=() if unresolved else tuple(exclusion.excluded or exclusion.lifted),
         head_author_commit=exclusion.author_commit,
         head_author_source=exclusion.source,
         approvers=tuple(approvers),
@@ -221,15 +229,24 @@ def inspect(
         block_head=note_head,
         actions=tuple(actions),
         self_review_allowed_by=str(exclusion.allowed_by),
+        author_unresolved=unresolved,
     )
 
 
 def authorship_lines(report: ReviewReport) -> list[str]:
-    """Who authored the current head, which models that excludes, and who may review."""
+    """Who authored the current head, which models that excludes, and who may review.
+
+    A line starting with ``"! "`` is a warning; renderers use the warn style.
+    """
     names = ", ".join(report.head_authors)
     commit = report.head_author_commit[:10]
     fail_closed = _exclusion().FAIL_CLOSED
-    if report.head_author_source in fail_closed:
+    if report.head_author_source == "unattributable":
+        lines = [
+            f"! Head author: unknown ({fail_closed['unattributable']}); any recorded "
+            "approval counts subject to the reviewer attesting they authored no head commit."
+        ]
+    elif report.head_author_source in fail_closed:
         lines = [f"Head author: unknown ({fail_closed[report.head_author_source]})."]
     elif not report.head_author_commit:
         lines = ["Head author: none recorded (a human or outside push); no model is excluded."]
