@@ -170,9 +170,7 @@ def park_record(repo: str, number: int) -> ParkRecord:
             continue
         kind = row.get("kind")
         if kind not in (loop.PARK_KIND, loop.RELEASE_KIND):
-            raise StoreParkUnknown(
-                f"PR #{number}: a store park row has an unknown kind {kind!r}"
-            )
+            raise StoreParkUnknown(f"PR #{number}: a store park row has an unknown kind {kind!r}")
         if row.get("created_at") is None:
             raise StoreParkUnknown(f"PR #{number}: a store park row has no time")
         if kind == loop.PARK_KIND and not str(row.get("head") or ""):
@@ -221,8 +219,7 @@ def _loop_payload_valid(payload: Any) -> bool:
     return all(
         isinstance(payload.get(name), list)
         and all(
-            isinstance(row, dict) and type(row.get("created_at")) is int
-            for row in payload[name]
+            isinstance(row, dict) and type(row.get("created_at")) is int for row in payload[name]
         )
         for name in ("runs", "parks")
     )
@@ -285,6 +282,46 @@ def held(
 
 def parked_heads(park: Mapping[str, Any]) -> set[str]:
     return {head for head, _ in park["at_heads"] if head}
+
+
+def latest_roster_pass(repo: str) -> dict[str, Any] | None:
+    """The newest roster-pass telemetry event, or None when unavailable.
+
+    Recorded by ``factory_roster_cache.record_pass`` as a self-heal event
+    with kind ``roster_pass``; duration and per-source fetch counts live in
+    its detail. Returns None when the store is disabled or no pass has been
+    recorded yet; store errors propagate to the caller.
+    """
+    import factory_turso_core as core
+
+    if not core.enabled():
+        return None
+    rows = core.store().read(
+        "SELECT created_at, detail FROM factory_state_events"
+        " WHERE repo = :repo AND event_type = 'factory_self_heal'"
+        " AND detail ->> 'kind' = 'roster_pass'"
+        " ORDER BY created_at DESC LIMIT 1",
+        {"repo": repo},
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    detail = row.get("detail")
+    if isinstance(detail, str):
+        import json
+
+        try:
+            detail = json.loads(detail)
+        except ValueError:
+            return None
+    if not isinstance(detail, dict):
+        return None
+    reads = detail.get("reads")
+    return {
+        "at": row.get("created_at"),
+        "duration_seconds": detail.get("duration_seconds"),
+        "reads": reads if isinstance(reads, dict) else {},
+    }
 
 
 def evidence(

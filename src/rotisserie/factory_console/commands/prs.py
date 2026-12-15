@@ -272,9 +272,7 @@ def cmd_checks(context: Context, arguments: argparse.Namespace) -> Outcome:
     if kind != "pr":
         raise UsageError("checks takes pr:N, main or branch:NAME")
     console = context.console
-    head = checks.pr_head(context.github, number)
-    failing = checks.failing_checks_at(context.github, head)
-    pending = checks.pending_checks_at(context.github, head)
+    failing, pending = checks.pr_checks(context.github, number)
     shared = baseline.analyze(context.github, {number: failing}) if failing else baseline.Report()
     origins = {item.check: item for item in shared.for_pr(number)}
     if not failing and pending:
