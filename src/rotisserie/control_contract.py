@@ -92,7 +92,7 @@ _READ_PARAMETERS = {
     "estimate": {"target", "sample", "run"},
     "follow": {"target"},
     "report": {"since"},
-    "prs": {"since"},
+    "prs": {"since", "ready"},
     "recap": {"since"},
     "scorecard": {"since"},
     "heal": {"since"},
@@ -207,6 +207,10 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
         default = {**defaults, "splits": "3d"}.get(name, "12h")
         since = _string(query, "since") or default
         args.extend(("--since", _match(since, re.compile(r"^[0-9]{1,3}[hd]$"), "since")))
+        if name == "prs" and _string(query, "ready"):
+            if _string(query, "ready") not in ("true", "1"):
+                raise InvalidRequest("Invalid ready")
+            args.append("--ready")
     elif name == "outcomes":
         args.extend(("--since", "2h", "--limit", "40"))
     elif name == "stats":
