@@ -7,7 +7,7 @@ import binascii
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
@@ -117,7 +117,210 @@ def via_parts(labels: set[str]) -> tuple[str, str]:
     return "", ""
 
 
+_OPEN_NODES = "number title updatedAt url labels(first: 100) { nodes { name } }"
+_SNAPSHOT_ALIAS = (
+    '    snapshot: ref(qualifiedName: "refs/heads/factory-status-live") {\n'
+    '      target { ... on Commit { file(path: "factory-status-snapshot.json") { text } } }\n'
+    "    }\n"
+)
+_MIN_WHEN = datetime.min.replace(tzinfo=UTC)
+
+
+def _open_items_query(*, snapshot: bool) -> str:
+    fields = (
+        "query($owner: String!, $name: String!, $issuesAfter: String, $pullsAfter: String) {\n"
+        "  repository(owner: $owner, name: $name) {\n"
+        "    issues(first: 100, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}, "
+        "after: $issuesAfter) {\n"
+        f"      pageInfo {{ hasNextPage endCursor }}\n      nodes {{ {_OPEN_NODES} }}\n    }}\n"
+        "    pullRequests(first: 100, states: OPEN, "
+        "orderBy: {field: UPDATED_AT, direction: DESC}, after: $pullsAfter) {\n"
+        f"      pageInfo {{ hasNextPage endCursor }}\n      nodes {{ {_OPEN_NODES} }}\n    }}\n"
+    )
+    return fields + (_SNAPSHOT_ALIAS if snapshot else "") + "  }\n}\n"
+
+
+def _models_from_payload(payload: object) -> dict[str, tuple[str, str]]:
+    """Worker runtime pairs from a decoded status-snapshot payload."""
+    workers = payload.get("workers") if isinstance(payload, dict) else None
+    if not isinstance(workers, list):
+        return {}
+    found: dict[str, tuple[str, str]] = {}
+    for worker in workers:
+        if not isinstance(worker, dict):
+            continue
+        identity = str(worker.get("worker") or "")
+        source = str(worker.get("runtime_source") or "")
+        if identity and source:
+            found[identity] = (source, str(worker.get("runtime_model") or ""))
+    return found
+
+
+def _snapshot_models(repository: Obj) -> dict[str, tuple[str, str]] | None:
+    """Snapshot models from the aliased GraphQL file read.
+
+    ``None`` when the alias is absent from the reply (the caller then makes
+    the REST snapshot read as before); an answered-but-empty or unreadable
+    file degrades to ``{}``, exactly like the REST read.
+    """
+    ref = repository.get("snapshot")
+    if not isinstance(ref, dict):
+        return None
+    text = string(obj(obj(ref.get("target")).get("file")), "text")
+    if not text:
+        return {}
+    try:
+        return _models_from_payload(json.loads(text))
+    except ValueError:
+        return {}
+
+
+def _graphql_open_page(
+    github: GitHub, *, issues_after: str, pulls_after: str, snapshot: bool
+) -> Obj | None:
+    """One batched open-items page, or ``None`` when GraphQL cannot answer it."""
+    owner, name = github.repo.split("/", 1)
+    fields = [
+        f"query={_open_items_query(snapshot=snapshot)}",
+        f"owner={owner}",
+        f"name={name}",
+    ]
+    if issues_after:
+        fields.append(f"issuesAfter={issues_after}")
+    if pulls_after:
+        fields.append(f"pullsAfter={pulls_after}")
+    args = ["api", "graphql"] + [item for field in fields for item in ("-f", field)]
+    try:
+        raw = github.gh(*args)
+        data = obj(obj(json.loads(raw) if raw.strip() else {}).get("data"))
+    except GitHubError, ValueError:
+        return None
+    repository = data.get("repository")
+    return repository if isinstance(repository, dict) else None
+
+
+def _connection_page(repository: Obj, key: str) -> tuple[list[Obj], bool, str] | None:
+    connection = repository.get(key)
+    if not isinstance(connection, dict):
+        return None
+    page_info = connection.get("pageInfo")
+    if not isinstance(page_info, dict):
+        return None
+    has_next = page_info.get("hasNextPage")
+    cursor = page_info.get("endCursor")
+    if not isinstance(has_next, bool):
+        return None
+    if has_next and not (isinstance(cursor, str) and cursor):
+        return None
+    return items(connection.get("nodes")), has_next, cursor if isinstance(cursor, str) else ""
+
+
+def _graphql_item(row: Obj, kind: str) -> Item | None:
+    number = integer(row, "number")
+    if number is None:
+        return None
+    labels = {
+        name
+        for name in (
+            string(node, "name") for node in items(obj(row.get("labels")).get("nodes"))
+        )
+        if name
+    }
+    return Item(
+        kind=kind,
+        number=number,
+        title=string(row, "title").replace("\n", " "),
+        labels=labels,
+        updated=timestamp(row, "updatedAt"),
+        url=string(row, "url"),
+        owner=owner_of(labels),
+    )
+
+
+def _when(item: Item) -> datetime:
+    return item.updated or _MIN_WHEN
+
+
+def _open_items_batched(
+    github: GitHub, *, limit: int
+) -> tuple[list[Item], dict[str, tuple[str, str]] | None] | None:
+    """Open issues and pull requests from batched GraphQL pages, newest first.
+
+    Both connections ride every request, so each round costs one GraphQL
+    call instead of two REST pages, and the published-status snapshot file
+    rides the first round as ``snapshot: ref(...)``. Fetching stops only
+    once each connection is exhausted or its tail is strictly older than
+    the ``limit``-th newest fetched item, so the merged top-``limit``
+    (the REST read's ``sort=updated`` window) is preserved exactly.
+    Returns ``(items, snapshot_models)``; ``snapshot_models`` is ``None``
+    when the reply omitted the alias. ``None`` overall means GraphQL
+    could not answer and the caller falls back to the REST read.
+    """
+    if limit <= 0:
+        return [], None
+    fetched: list[Item] = []
+    tails: dict[str, datetime | None] = {"issue": None, "pr": None}
+    counts: dict[str, int] = {"issue": 0, "pr": 0}
+    cursors: dict[str, str] = {"issue": "", "pr": ""}
+    exhausted: dict[str, bool] = {"issue": False, "pr": False}
+    snapshot: dict[str, tuple[str, str]] | None = None
+    snapshot_done = False
+    while not all(exhausted.values()):
+        before = (cursors["issue"], cursors["pr"], len(fetched))
+        repository = _graphql_open_page(
+            github,
+            issues_after=cursors["issue"],
+            pulls_after=cursors["pr"],
+            snapshot=not snapshot_done,
+        )
+        if repository is None:
+            return None
+        if not snapshot_done:
+            snapshot_done = True
+            snapshot = _snapshot_models(repository)
+        for kind, key in (("issue", "issues"), ("pr", "pullRequests")):
+            page = _connection_page(repository, key)
+            if page is None:
+                return None
+            rows, has_next, cursor = page
+            for row in rows:
+                item = _graphql_item(row, kind)
+                if item is not None:
+                    fetched.append(item)
+                    tails[kind] = item.updated
+                    counts[kind] += 1
+            if has_next:
+                cursors[kind] = cursor
+            else:
+                exhausted[kind] = True
+        if (cursors["issue"], cursors["pr"], len(fetched)) == before:
+            return None
+        if len(fetched) >= limit:
+            ordered = sorted(fetched, key=_when, reverse=True)
+            threshold = _when(ordered[limit - 1])
+            if all(
+                exhausted[kind]
+                or (counts[kind] > 0 and (tails[kind] or _MIN_WHEN) < threshold)
+                for kind in ("issue", "pr")
+            ):
+                break
+    return sorted(fetched, key=_when, reverse=True)[:limit], snapshot
+
+
 def open_items(github: GitHub, *, limit: int = 300) -> list[Item]:
+    """Open issues and pull requests, newest first, capped at ``limit``.
+
+    One aliased GraphQL request per page round (both kinds together) when
+    GraphQL answers; the paged REST read otherwise, with identical
+    ordering and limit semantics (see :func:`_open_items_batched`).
+    """
+    batched = _open_items_batched(github, limit=limit)
+    if batched is not None:
+        return batched[0]
+    return _open_items_rest(github, limit=limit)
+
+
+def _open_items_rest(github: GitHub, *, limit: int = 300) -> list[Item]:
     found: list[Item] = []
     page = 1
     while len(found) < limit:
@@ -192,25 +395,26 @@ def published_worker_models(github: GitHub) -> dict[str, tuple[str, str]]:
         payload = json.loads(base64.b64decode(encoded))
     except GitHubError, ValueError, binascii.Error, json.JSONDecodeError:
         return {}
-    workers = payload.get("workers") if isinstance(payload, dict) else None
-    if not isinstance(workers, list):
-        return {}
-    found: dict[str, tuple[str, str]] = {}
-    for worker in workers:
-        if not isinstance(worker, dict):
-            continue
-        identity = str(worker.get("worker") or "")
-        source = str(worker.get("runtime_source") or "")
-        if identity and source:
-            found[identity] = (source, str(worker.get("runtime_model") or ""))
-    return found
+    return _models_from_payload(payload)
 
 
 def current_work(github: GitHub, *, with_session: bool = True) -> list[Item]:
-    """Every open item a worker holds, with its live worker run when there is one."""
-    held = [item for item in open_items(github) if item.owner]
+    """Every open item a worker holds, with its live worker run when there is one.
+
+    The batched open-items read carries the published snapshot in its first
+    round, so the REST snapshot read runs only when that alias was absent
+    (or GraphQL could not answer at all) — the degrade-to-``{}`` semantics
+    of :func:`published_worker_models` are unchanged either way.
+    """
+    batched = _open_items_batched(github, limit=300)
+    if batched is None:
+        items_found: list[Item] = _open_items_rest(github, limit=300)
+        reported = published_worker_models(github)
+    else:
+        items_found, snapshot = batched
+        reported = published_worker_models(github) if snapshot is None else snapshot
+    held = [item for item in items_found if item.owner]
     runs = active_worker_runs(github)
-    reported = published_worker_models(github)
     tracker = Tracker(github)
     for item in held:
         item.run = runs.get(item.owner)
