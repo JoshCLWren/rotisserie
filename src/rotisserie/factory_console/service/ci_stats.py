@@ -344,8 +344,11 @@ def compute_stats(
         jobs = fetch_jobs(github, run.id)
         timed = [job for job in jobs if job.duration_seconds is not None] if jobs else []
         created = moment(run.created_at)
-        starts = [moment(job.started_at) for job in timed]
-        starts = [start for start in starts if start is not None]
+        starts: list[datetime] = []
+        for job in timed:
+            started = moment(job.started_at)
+            if started is not None:
+                starts.append(started)
         if not timed or created is None or not starts:
             excluded += 1
             continue
