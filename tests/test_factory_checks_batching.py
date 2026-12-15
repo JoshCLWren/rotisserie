@@ -46,7 +46,7 @@ class Fake:
             return ""
         if "graphql" in argv:
             fields = {
-                item.split("=", 1)[0]: item.split("=", 1)[1]
+                argv[index + 1].split("=", 1)[0]: argv[index + 1].split("=", 1)[1]
                 for index, item in enumerate(argv)
                 if item == "-f" and index + 1 < len(argv)
             }
