@@ -473,8 +473,14 @@ most 60 seconds and only within the same UTC day. That count is advisory
 pacing for the budget filters; the claim batch recounts today's
 assignments live in its guard SQL.
 
+The trusted dispatch/recovery steps also share the runtime view's raw
+latest-per-worker event rows for at most 60 seconds. The projection and the
+candidate-health read recompute per call, and a snapshot is abandoned the
+moment any cached row crosses the seven-day window boundary.
+
 Use the dispatch job’s per-statement metrics to check review-abort joins,
-stage-retry reads, loop-evidence reads, model-exclusion reads and daily
-assignment counts per roster, then compare 24-hour reads and writes
-alongside assignments and completed work. A lower statement count in a
-local fixture is not a billed-row measurement.
+stage-retry reads, loop-evidence reads, model-exclusion reads,
+worker-metrics reads, daily assignment counts and runtime-view reads per
+roster, then compare 24-hour reads and writes alongside assignments and
+completed work. A lower statement count in a local fixture is not a
+billed-row measurement.

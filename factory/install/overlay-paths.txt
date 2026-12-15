@@ -197,6 +197,7 @@
 .github/scripts/factory_turso_claims.py
 .github/scripts/factory_turso_core.py
 .github/scripts/factory_turso_cursors.py
+.github/scripts/factory_roster_view.py
 .github/scripts/factory_turso_events.py
 .github/scripts/factory_roster_exclusions.py
 .github/scripts/factory_turso_exports.py
@@ -206,6 +207,7 @@
 .github/scripts/factory_turso_model_reservations.py
 .github/scripts/factory_turso_model_reset.py
 .github/scripts/factory_roster_daily.py
+.github/scripts/factory_roster_metrics.py
 .github/scripts/factory_turso_operations.py
 .github/scripts/factory_urgent_intake.py
 .github/scripts/factory_turso_runtime.py
