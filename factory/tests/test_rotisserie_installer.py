@@ -268,6 +268,55 @@ def test_overlay_is_invisible_to_git_and_exports_runtime_paths(tmp_path: Path) -
     assert f"ROTISSERIE_CONFIG={repo / '.rotisserie/config.toml'}" in exported
 
 
+def test_overlay_ships_new_dummy_script_without_registry_edit(tmp_path: Path) -> None:
+    """A new script under .github/scripts/ overlays with no list edit."""
+    repo = _adopter(tmp_path)
+    dummy = repo / ".rotisserie/runtime/factory/.github/scripts/factory_dummy_overlay.py"
+    dummy.write_text("# dummy overlay script\n", encoding="utf-8")
+    env_file = tmp_path / "github_env"
+    subprocess.run(
+        ["bash", ".rotisserie/runtime/factory/install/overlay.sh", "."],
+        cwd=repo,
+        check=True,
+        env={
+            **os.environ,
+            "GITHUB_ENV": str(env_file),
+            "CARGO_TARGET_DIR": str(FACTORY / "native" / "target"),
+        },
+    )
+    assert (repo / ".github/scripts/factory_dummy_overlay.py").is_file()
+
+
+def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
+    """Stray files and a missing scripts directory fail the overlay loudly."""
+    repo = _adopter(tmp_path)
+    stray = repo / ".rotisserie/runtime/factory/.github/scripts/stray-fixture.bak"
+    stray.write_text("not a shipped shape\n", encoding="utf-8")
+    result = subprocess.run(
+        ["bash", ".rotisserie/runtime/factory/install/overlay.sh", "."],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert result.returncode != 0
+    assert "stray-fixture.bak" in result.stderr
+
+    second = tmp_path / "second"
+    second.mkdir()
+    repo2 = _adopter(second)
+    shutil.rmtree(repo2 / ".rotisserie/runtime/factory/.github/scripts")
+    result = subprocess.run(
+        ["bash", ".rotisserie/runtime/factory/install/overlay.sh", "."],
+        cwd=repo2,
+        text=True,
+        capture_output=True,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert result.returncode != 0
+    assert "missing scripts directory" in result.stderr
+
+
 def test_overlay_refuses_an_adopter_that_still_tracks_factory_code(tmp_path: Path) -> None:
     repo = _adopter(tmp_path)
     tracked = repo / ".github" / "scripts" / "factory_checkpoint_handoff.py"

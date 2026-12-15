@@ -28,35 +28,56 @@ if git -C "$adopter" ls-files --error-unmatch -- "$native_script" >/dev/null 2>&
   exit 1
 fi
 
-# The .github/scripts/ entry expands to every non-test file in that
-# directory at install time, so adding a script there needs no registry edit.
-# The test_* files below shipped historically and keep shipping; all other
-# test files stay out of the adopter tree.
+# The .github/scripts/ entry expands by walking that directory at install
+# time, so adding a script there needs no registry edit. Expansion is
+# fail-loud: a missing directory aborts, and any file whose shape is not a
+# shipped script (unknown extension, nested path) aborts naming it, so new
+# stray files cannot ship unnoticed. The test_* files below shipped
+# historically and keep shipping; all other test files stay out.
 expanded_paths() {
+  local scripts_dir="$factory_root/.github/scripts"
+  if [[ ! -d "$scripts_dir" ]]; then
+    echo "overlay: missing scripts directory: $scripts_dir" >&2
+    return 1
+  fi
+  local rejected=()
   while IFS= read -r entry; do
     if [[ "$entry" == ".github/scripts/" ]]; then
-      (cd "$factory_root/.github/scripts" \
-        && find . -type f ! -name 'test_*.py' ! -name '*.test.cjs' -print \
-        | sed 's|^\./|.github/scripts/|')
-      for shipped_test in \
-        test_classify_fixed_model_run.py \
-        test_classify_fixed_model_run_provider.py \
-        test_factory_merge_linkage.py \
-        test_factory_post_merge_closure_acceptance.py \
-        test_factory_post_merge_closure_dependencies.py \
-        test_factory_post_merge_closure_person_reopen.py \
-        test_factory_post_merge_closure_policy.py \
-        test_factory_post_merge_closure_reopen.py \
-        test_factory_post_merge_closure_sweep.py; do
-        if [[ -f "$factory_root/.github/scripts/$shipped_test" ]]; then
-          printf '.github/scripts/%s\n' "$shipped_test"
-        fi
-      done
+      local found
+      while IFS= read -r found; do
+        local base="${found##*/}"
+        case "$base" in
+          test_*.py|*.test.cjs)
+            case "$base" in
+              test_classify_fixed_model_run.py|test_classify_fixed_model_run_provider.py|test_factory_merge_linkage.py|test_factory_post_merge_closure_acceptance.py|test_factory_post_merge_closure_dependencies.py|test_factory_post_merge_closure_person_reopen.py|test_factory_post_merge_closure_policy.py|test_factory_post_merge_closure_reopen.py|test_factory_post_merge_closure_sweep.py) ;;
+              *) continue ;;
+            esac
+            ;;
+        esac
+        case "$found" in
+          *.py|*.sh|*.cjs|*.mjs)
+            if [[ "$found" == */* ]]; then
+              rejected+=(".github/scripts/$found")
+            else
+              printf '.github/scripts/%s\n' "$found"
+            fi
+            ;;
+          *) rejected+=(".github/scripts/$found") ;;
+        esac
+      done < <(cd "$scripts_dir" && find . -mindepth 1 -not -path './__pycache__*' -print | sed 's|^\./||' | sort)
     else
       printf '%s\n' "$entry"
     fi
   done < "$paths_file"
+  if ((${#rejected[@]})); then
+    echo "overlay: refusing to ship unexpected files under .github/scripts/:" >&2
+    printf '  %s\n' "${rejected[@]}" >&2
+    return 1
+  fi
 }
+
+expanded_file="$(mktemp)"
+expanded_paths > "$expanded_file"
 
 conflicts=()
 while IFS= read -r path; do
@@ -70,7 +91,8 @@ while IFS= read -r path; do
   rm -rf "${adopter:?}/$relative"
   cp -R "$factory_root/$relative" "$adopter/$relative"
   grep -qxF "/$relative" "$exclude_file" || printf '/%s\n' "$relative" >> "$exclude_file"
-done < <(expanded_paths)
+done < "$expanded_file"
+rm -f "$expanded_file"
 
 if ((${#conflicts[@]})); then
   # A tracked copy means the adopter still carries the pre-cutover factory.
