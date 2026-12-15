@@ -146,7 +146,7 @@ def stub_work(
     fake.routes[r"runs\?status=queued"] = {"workflow_runs": []}
 
 
-WORKERS = [(f"worker-{index}", 100 + index, 101 + index) for index in range(4)]
+WORKERS = [(f"{9100 + index}", 100 + index, 101 + index) for index in range(4)]
 
 
 def by_number(work: list[Item]) -> dict[int, Item]:
@@ -189,7 +189,7 @@ def test_one_runs_jobs_error_is_isolated_like_the_sequential_read(fake: Fake) ->
 
 
 def test_worker_bound_is_enforced_and_the_pool_actually_overlaps(fake: Fake) -> None:
-    workers = [(f"worker-{index}", 200 + index, 201 + index) for index in range(8)]
+    workers = [(f"{9100 + index}", 200 + index, 201 + index) for index in range(8)]
     stub_work(fake, workers)
     fake.jobs_delay = {run_id: 0.25 for _w, _n, run_id in workers}
 
@@ -206,7 +206,7 @@ def test_a_shared_run_is_fetched_once_and_the_fetch_set_is_unchanged(fake: Fake)
         "number": 301,
         "title": "The shared run's pull request",
         "pull_request": {},
-        "labels": [{"name": "factory:worker-0"}],
+        "labels": [{"name": "factory:9100"}],
         "updated_at": stamp(0),
         "html_url": f"https://github.com/{REPO}/pull/301",
     }
