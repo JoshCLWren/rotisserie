@@ -15,10 +15,11 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
 
-from rotisserie.factory_console.github import JSON, GitHub, GitHubError
+from rotisserie.factory_console.github import JSON, GitHub, GitHubError, Obj
 from rotisserie.factory_console.work import (
     _connection_page,
     _graphql_open_page,
@@ -87,24 +88,26 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
     return found
 
 
-def node(number: int, labels: Sequence[str], *, hours: int) -> dict[str, object]:
+def node(number: int, labels: Sequence[str], *, hours: int) -> Obj:
+    label_nodes: list[JSON] = [cast(JSON, {"name": name}) for name in labels]
+    labels_field: Obj = {"nodes": label_nodes}
     return {
         "number": number,
         "title": f"Item {number}",
         "updatedAt": (BASE + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "url": f"https://github.com/{REPO}/issues/{number}",
-        "labels": {"nodes": [{"name": name} for name in labels]},
+        "labels": labels_field,
     }
 
 
-def page(rows: list[dict[str, object]], *, cursor: str = "") -> dict[str, object]:
+def page(rows: list[Obj], *, cursor: str = "") -> Obj:
     return {
         "pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor or None},
-        "nodes": rows,
+        "nodes": cast(list[JSON], rows),
     }
 
 
-def snapshot_alias(text: str) -> dict[str, object]:
+def snapshot_alias(text: str) -> Obj:
     return {"target": {"file": {"text": text}}}
 
 
@@ -290,7 +293,7 @@ def test_graphql_errors_with_null_nodes_falls_back_to_the_rest_reads(fake: Fake)
         # A partial-data reply: top-level errors with both connections
         # present but their nodes null. Reading that as two empty,
         # exhausted connections would silently lose every item.
-        empty_page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": None}
+        empty_page: Obj = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": None}
         return {
             "data": {
                 "repository": {
