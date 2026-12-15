@@ -231,11 +231,17 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
     producer = next(iter(producers))
     contributors, _ = policy.head_contributor_provenance(trusted, pr=pr, head=head, producer=producer)
     found = exclusion.resolve(api, pr=pr, head=head, base_branch="main", comments=models)
-    if found.source in exclusion.FAIL_CLOSED:
+    # Owner ruling 2026-12-15: an unresolved author (unattributable or
+    # unrecorded-worker) is a warning, not an author-source failure; the
+    # approval-evidence checks below still decide. Other fail-closed
+    # sources (unprovable merge structure) keep failing closed here.
+    unresolved = found.source in ("unattributable", "unrecorded-worker")
+    if found.source in exclusion.FAIL_CLOSED and not unresolved:
         return False
     surviving_models = policy.controller_comment_bodies(rows[reset:])
     gate = policy.evaluate_review_eligibility(
-        surviving_models, pr=pr, head=head, approvers=approvers, excluded=found.excluded)
+        surviving_models, pr=pr, head=head, approvers=approvers, excluded=found.excluded,
+        author_unresolved=unresolved)
     if found.excluded:
         # A surviving semantic approval and its eligible runtime model must
         # name the same approver. Unrelated attestations cannot clear it.
