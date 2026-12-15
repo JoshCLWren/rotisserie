@@ -169,6 +169,14 @@ def test_shared_failures_reuses_the_board_head_sha(monkeypatch: pytest.MonkeyPat
     )
 
     class StubGitHub:
+        calls = 0
+
+        def _remaining(self) -> None:
+            return None
+
+        def clone(self) -> StubGitHub:
+            return self
+
         def repo_api(self, route: str) -> object:
             raise AssertionError(f"unexpected repo_api read: {route}")
 

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import sqlite3
 from pathlib import Path
 
 import pytest
+
+libsql = importlib.import_module("factory_libsql")
 
 SCHEMA = Path(__file__).resolve().parents[1] / ".github" / "factory-state.sqlite.sql"
 TABLES = {
@@ -48,7 +51,7 @@ def test_schema_is_idempotent_strict_and_versioned() -> None:
     assert set(found) == TABLES
     assert all(found.values())
     assert conn.execute("SELECT version FROM _schema_version").fetchall() == [
-        (version,) for version in range(1, 10)
+        (version,) for version in range(1, libsql.SCHEMA_VERSION + 1)
     ]
 
 

@@ -31,7 +31,7 @@ from factory_review_policy import known_author_models, recorded_pr_contributors,
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
 from factory_attempt_history import read_comment_history
-from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, canonical_target, closed_issue_rows, discover, issue_inventory, update_labels
+from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, canonical_target, closed_issue_rows, discover, hydrate, issue_inventory, update_labels
 from factory_state_ledger import acquire_lease, forced_refusal, leased_issue_numbers, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
@@ -107,8 +107,7 @@ def list_prs() -> list[dict[str, Any]]:
         number = int(hint.split(':')[1])
         return discover(REPO, 'pr', lambda: [canonical_target('pr', live_pr_state(number))])
     return discover(REPO, 'pr', lambda: fill_merge_state(cast(list[dict[str, Any]], gh_json([
-        'pr', 'list', '--repo', REPO, '--state', 'open', '--limit', str(PR_SCAN_LIMIT),
-        '--json', 'number,title,body,labels,headRefName,headRefOid,createdAt,updatedAt,isDraft,mergeable,mergeStateStatus,isCrossRepository',
+        'pr', 'list', '--repo', REPO, '--state', 'open', '--limit', str(PR_SCAN_LIMIT), '--json', 'number,title,body,labels,headRefName,headRefOid,createdAt,updatedAt,isDraft,mergeable,mergeStateStatus,isCrossRepository',
     ])), live_pr_state), PR_SCAN_LIMIT)
 
 
@@ -2611,13 +2610,14 @@ def main() -> int:
         released = reconcile_stale_leases()
         repaired = reconcile_contradictory_labels()
         try:
-            # Leases read inside this call, after the snapshot; a later claim races (see #364 PR).
-            links = factory_deps.reconcile(REPO, [*list_issues(), *closed_issue_rows(REPO, gh_json)], leased_numbers=leased_issue_numbers(REPO)) if ledger_enabled() else {}
+            rows = [*list_issues(), *closed_issue_rows(REPO, gh_json)] if ledger_enabled() else []  # leases read inside reconcile, after snapshot; later claim races (#364 PR)
+            hydrate(REPO, 'issue', [r for r in rows if str(r.get('state') or 'OPEN').upper() == 'OPEN'], [int(r['number']) for r in rows if 'factory:blocked' in labels_of(r)])  # blocked rows skip inventory hydration; hydrate OPEN rows only so closed rows never enter the snapshot (#364 PR)
+            links, blocked = (factory_deps.reconcile(REPO, rows, leased_numbers=leased_issue_numbers(REPO)) if ledger_enabled() else {}), (claim_labels.reconcile_blocked_labels(REPO, list_issues(), factory_deps.graph(rows, factory_deps.read_links(REPO)), refresh=refresh_discovery_after_label_change) if ledger_enabled() else {'released': [], 'applied': []})
         except factory_gh_budget.GitHubBudgetRefused:
             raise  # a budget refusal is the pass's state, never a dependency error
         except Exception as exc:
-            links = {'error': type(exc).__name__}
-        print(json.dumps({'released': released, 'contradictions_repaired': repaired, 'dependencies': links}))
+            links, blocked = {'error': type(exc).__name__}, {'released': [], 'applied': []}
+        print(json.dumps({'released': released, 'contradictions_repaired': repaired, 'dependencies': links, 'blocked_labels': blocked}))
         return 0
     if args.command == 'ready':
         print(json.dumps(factory_ready.report(REPO, ready_inputs, args.limit, args.publish and ledger_enabled())))

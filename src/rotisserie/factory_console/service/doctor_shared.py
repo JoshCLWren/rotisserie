@@ -14,6 +14,7 @@ from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, integer, obj, string
 from rotisserie.factory_console.service import baseline, checks, outcomes, providers, queue
 from rotisserie.factory_console.service.doctor_published import Finding
+from rotisserie.factory_console.service.doctor_run import parallel_reads
 
 # A gate rejecting this share of recent finished workers (and at least this many)
 # is a factory problem, not a model problem.
@@ -63,16 +64,17 @@ def shared_failures(github: GitHub, now: datetime) -> Finding:
     heads = {
         number: string(row, "headRefOid")
         for row in board.prs
-        if (number := integer(row, "number")) is not None
+        if isinstance(row, dict) and (number := integer(row, "number")) is not None
     }
 
-    def failing_for(item: runtime.BacklogPR) -> list[checks.FailingCheck]:
+    def failing_for(live: GitHub, item: runtime.BacklogPR) -> list[checks.FailingCheck]:
         head = heads.get(item.number, "")
         if head:
-            return checks.failing_checks_at(github, head)
-        return checks.failing_checks(github, item.number)
+            return checks.failing_checks_at(live, head)
+        return checks.failing_checks(live, item.number)
 
-    red = {item.number: failing_for(item) for item in backlog}
+    numbers = [item.number for item in backlog]
+    red = dict(zip(numbers, parallel_reads(github, backlog, failing_for), strict=True))
     report = baseline.analyze(github, {number: found for number, found in red.items() if found})
     broken = [item for item in report.incidents if item.state == "broken"]
     if broken:
