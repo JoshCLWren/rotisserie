@@ -330,7 +330,8 @@ def shared_failures(github: GitHub, now: datetime) -> Finding:
     # Conflicting PRs get merge-conflict work, which merges main; update-branch cannot.
     free = {item.number for item in backlog if item.free and not item.conflicted}
     pending = [number for number in sorted(red) if report.needs_sync(number)]
-    heads = dict(zip(pending, parallel_reads(github, pending, checks.pr_head), strict=True))
+    fetch = [number for number in pending if number in free]  # held PRs are never fetched
+    heads = dict(zip(fetch, parallel_reads(github, fetch, checks.pr_head), strict=True))
     syncs: list[str] = []
     waiting: list[str] = []
     for number in pending:
