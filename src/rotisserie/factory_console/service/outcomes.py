@@ -44,6 +44,7 @@ GOALS = {
     "ci-repair": "the pull request left the failing-checks stage",
     "review-findings": "the pull request left the changes-requested stage",
     "review": "the pull request has a review decision (ready or changes requested)",
+    "verify": "trusted evidence verified the issue, or routed a defect to implementation",
     "implement": "a pull request was delivered",
     "advance": "the item moved forward",
 }
@@ -90,6 +91,16 @@ def judge(action: str, kind: str, pr: Obj, worker: WorkerOutcome | None) -> tupl
     goal = GOALS.get(action, "the item moved forward")
     if worker is not None and worker.result is Result.NO_CAPACITY:
         return "not-met", f"{worker.message}; the item stays queued"
+    if kind == "issue" and action == "verify":
+        # Evidence-only completion is its own outcome: a verified issue needs
+        # no PR, and a decisive defect finding routes it to implementation.
+        if worker is None:
+            return "pending", goal
+        if worker.result is Result.VERIFIED:
+            return "met", "evidence-only verification verified the issue; no pull request expected"
+        if worker.result is Result.COMPLETED:
+            return "met", "verification completed and routed the issue to implementation"
+        return "not-met", f"verification did not complete ({worker.result}: {worker.message})"
     if kind == "issue":
         if worker is not None and worker.result is Result.DELIVERED:
             return "met", f"pull request #{worker.pr} was delivered"
@@ -181,7 +192,10 @@ def routine_assignments(log: str, at: datetime | None) -> list[Assignment]:
         if not isinstance(number, int):
             continue
         stage = str(data.get("stage") or "")
-        action = STAGE_ACTIONS.get(stage, "implement" if data["kind"] == "issue" else "advance")
+        if data.get("action") == "verify":
+            action = "verify"
+        else:
+            action = STAGE_ACTIONS.get(stage, "implement" if data["kind"] == "issue" else "advance")
         found.append(
             Assignment(
                 str(data["kind"]), number, match.group("worker"), action, "", "",
