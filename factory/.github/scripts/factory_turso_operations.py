@@ -15,6 +15,7 @@ import factory_roster_cache as roster_cache
 import factory_turso_core as core
 from factory_health_cooldown import end_sql
 from factory_libsql import placeholders
+from factory_roster_metrics import metrics_rows, rank_scores, stats_workers
 from factory_state_operations_backoff import MODEL_RETRY_CLASSES, worker_backoff_reason
 from factory_turso_backoff import record
 from factory_turso_core import HEAD_RE
@@ -393,14 +394,7 @@ def rank_workers(repo: str, workers: list[str]) -> list[str]:
     if not core.enabled():
         return workers
     names = roster()
-    marks, params = placeholders("w", sorted(set(workers)))
-    rows = core.store().read(
-        "SELECT worker, sum(attempts) AS attempts, sum(productive) AS productive"
-        " FROM factory_worker_metrics WHERE repo = :repo"
-        f" AND worker IN ({marks or 'NULL'}) GROUP BY worker",
-        {**params, "repo": repo},
-    )
-    scores = {str(r["worker"]): (int(r["productive"]), int(r["attempts"])) for r in rows}
+    scores = rank_scores(metrics_rows(core.store(), repo), workers)
     groups: dict[str, list[tuple[int, str]]] = {}
     for index, worker in enumerate(workers):
         groups.setdefault(names.get(worker, ("unknown", ""))[0], []).append((index, worker))
@@ -423,23 +417,14 @@ def rank_workers(repo: str, workers: list[str]) -> list[str]:
 
 
 def stats(repo: str) -> dict[str, Any]:
-    workers, cooling = core.store().reads(
-        [
-            (
-                "SELECT worker, source, model, attempts, productive, completed, failures"
-                " FROM factory_worker_metrics WHERE repo = :repo"
-                " ORDER BY productive DESC, attempts DESC LIMIT 100",
-                {"repo": repo},
-            ),
-            (
-                f"SELECT source, model, status, {end_sql()} AS cooldown_until"
-                " FROM factory_model_health INDEXED BY idx_factory_model_health_blocking"
-                " WHERE repo = :repo AND status IN ('retired', 'unavailable', 'cooling')"
-                " AND factory_model_health.cooldown_until > unixepoch()"
-                f" AND {end_sql()} > unixepoch() ORDER BY 4",
-                {"repo": repo},
-            ),
-        ]
+    workers = stats_workers(metrics_rows(core.store(), repo))
+    cooling = core.store().read(
+        f"SELECT source, model, status, {end_sql()} AS cooldown_until"
+        " FROM factory_model_health INDEXED BY idx_factory_model_health_blocking"
+        " WHERE repo = :repo AND status IN ('retired', 'unavailable', 'cooling')"
+        " AND factory_model_health.cooldown_until > unixepoch()"
+        f" AND {end_sql()} > unixepoch() ORDER BY 4",
+        {"repo": repo},
     )
     for row in cooling:
         row["cooldown_until"] = _when(row["cooldown_until"])

@@ -129,9 +129,7 @@ def _age(path: Path, seconds: float) -> None:
 
 
 def _entries(cache_dir: Path) -> list[Path]:
-    return sorted(
-        p for p in cache_dir.rglob("*") if p.is_file() and ENTRY_NAME.match(p.name)
-    )
+    return sorted(p for p in cache_dir.rglob("*") if p.is_file() and ENTRY_NAME.match(p.name))
 
 
 def _header(entry: Path) -> dict[str, str]:
@@ -295,32 +293,50 @@ def test_concurrent_writers_never_pair_a_body_with_another_validator(
     entry = cache_dir / ("0" * 40)
     violations = tmp_path / "violations.txt"
     seen = tmp_path / "seen.txt"
+    ready_v1 = tmp_path / "ready-v1"
+    ready_legacy = tmp_path / "ready-legacy"
+    stop = tmp_path / "stop"
     harness = tmp_path / "race.sh"
+    # Event-synchronized, never count/sleep-based: writers store at
+    # least once, publish a ready flag, then keep swapping the entry
+    # until the reader's stop flag appears; the reader waits for both
+    # ready flags before its first snapshot and stops only after it
+    # has observed BOTH formats. (The previous fixed-iteration loops
+    # flaked under load: the reader could burn all 400 cheap
+    # file-missing iterations before either writer was scheduled, or
+    # observe only the final format after both writers finished.)
     harness.write_text(
         f"""#!/usr/bin/env bash
 set -Eeuo pipefail
 source {HELPER_SCRIPT}
 writer_v1() {{
-  local n tmp
-  for n in $(seq 1 80); do
+  local n=0 tmp
+  while [[ ! -f "{stop}" ]]; do
+    n=$((n + 1))
     tmp="{entry}.bodyA.$n"
     printf '%s\\n' "body-A" > "$tmp"
     factory_gh_locked_store "{entry}" "auth-A" 'etag-A' "$tmp"
     rm -f "$tmp"
+    [[ -f "{ready_v1}" ]] || : > "{ready_v1}"
   done
 }}
 writer_legacy() {{
-  local n tmp
-  for n in $(seq 1 80); do
+  local n=0 tmp
+  while [[ ! -f "{stop}" ]]; do
+    n=$((n + 1))
     tmp="{entry}.legacy.$n"
     printf '%s\\n' "body-legacy" > "$tmp"
     mv "$tmp" "{entry}"
+    [[ -f "{ready_legacy}" ]] || : > "{ready_legacy}"
   done
 }}
 reader() {{
-  local n snapshot etag served
-  for n in $(seq 1 400); do
-    [[ -f "{entry}" ]] || continue
+  local snapshot etag served seen_v1=0 seen_legacy=0 iterations=0
+  while [[ ! -f "{ready_v1}" || ! -f "{ready_legacy}" ]]; do
+    :
+  done
+  while (( iterations < 200000 )); do
+    iterations=$((iterations + 1))
     snapshot="$(cat "{entry}")"
     etag="$(factory_gh_snapshot_header_value "$snapshot" etag)"
     if ! factory_gh_snapshot_auth_allows "$snapshot" "auth-A"; then
@@ -330,18 +346,28 @@ reader() {{
     served="$(factory_gh_snapshot_serve "$snapshot")"
     case "$etag" in
       'etag-A')
-        [[ "$served" == "body-A" ]] || printf 'etag=%s served=%s\\n' "$etag" "$served" >> "{violations}"
+        [[ "$served" == "body-A" ]] || \\
+          printf 'etag=%s served=%s\\n' "$etag" "$served" >> "{violations}"
         printf 'v1\\n' >> "{seen}"
+        seen_v1=1
         ;;
       '')
         [[ "$served" == "body-legacy" ]] || printf 'legacy served=%s\\n' "$served" >> "{violations}"
         printf 'legacy\\n' >> "{seen}"
+        seen_legacy=1
         ;;
       *)
         printf 'unexpected etag=%s served=%s\\n' "$etag" "$served" >> "{violations}"
         ;;
     esac
+    if (( seen_v1 && seen_legacy )); then
+      : > "{stop}"
+      return 0
+    fi
   done
+  printf 'reader never observed both formats\\n' >> "{violations}"
+  : > "{stop}"
+  return 1
 }}
 writer_v1 &
 writer_legacy &

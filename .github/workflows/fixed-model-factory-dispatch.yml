@@ -517,8 +517,11 @@ jobs:
           FACTORY_OMNIROUTE_ENABLED: ${{ vars.FACTORY_OMNIROUTE_ENABLED || 'off' }}
         run: |
           set -Eeuo pipefail
+          # Latest-per-worker view rows may be shared within this job for at
+          # most 60 seconds (raw rows; projection and health stay per call).
           mkdir -p "$RUNNER_TEMP/factory-roster-cache"
           export FACTORY_ROSTER_CAPACITY_CACHE="$RUNNER_TEMP/factory-roster-cache/capacity-cooldowns.json"
+          export FACTORY_ROSTER_VIEW_CACHE="$RUNNER_TEMP/factory-roster-cache/runtime-view.json"
           # The self-heal sweep asks for a split run as target split:N; the
           # caller's action choice has no split value, so the target carries it.
           if [[ "$TARGET" =~ ^split:([1-9][0-9]*)$ ]]; then
@@ -732,6 +735,10 @@ jobs:
           jq '.issues' "$RUNNER_TEMP/factory-discovery.json" > "$issues"
           jq '.prs' "$RUNNER_TEMP/factory-discovery.json" > "$prs"
           health="$RUNNER_TEMP/jev-factory-health.json"
+          # Worker-metrics rows are shared with the dispatch step below for
+          # at most 60 seconds (raw rows; ranking/stats recomputed per call).
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_METRICS_CACHE="$RUNNER_TEMP/factory-roster-cache/worker-metrics.json"
           if [[ -n "${FACTORY_TURSO_TOKEN_FILE:-}" ]]; then
             python3 .github/scripts/factory_state_operations.py stats \
               --repo "$GITHUB_REPOSITORY" > "$health" || rm -f "$health"
@@ -797,10 +804,10 @@ jobs:
         run: |
           set -Eeuo pipefail
           controller='.github/scripts/factory-work-controller.py'
-          # Only advisory retry/loop history, model-exclusion rows and
-          # capacity-cooldown rows are shared (raw rows for at most 60
-          # seconds; exact head/stage, deadlines and exemptions are
-          # recomputed per worker). Each
+          # Only advisory retry/loop history, model-exclusion rows,
+          # capacity-cooldown rows, worker-metrics rows and runtime-view rows
+          # are shared (raw rows for at most 60 seconds; exact head/stage,
+          # deadlines, exemptions and ranking recomputed per worker). Each
           # assignment still refreshes live claims/heads and changed
           # comments before selecting its lease, and eligibility, budgets,
           # WIP and leases always read live.
@@ -811,6 +818,9 @@ jobs:
           export FACTORY_ROSTER_LOOP_CACHE="$history_cache_dir/loop-holds.json"
           export FACTORY_ROSTER_CAPACITY_CACHE="$history_cache_dir/capacity-cooldowns.json"
           export FACTORY_ROSTER_EXCLUSIONS_CACHE="$history_cache_dir/model-exclusions.json"
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_VIEW_CACHE="$RUNNER_TEMP/factory-roster-cache/runtime-view.json"
+          export FACTORY_ROSTER_METRICS_CACHE="$RUNNER_TEMP/factory-roster-cache/worker-metrics.json"
           dispatch_assigned_worker() {
             local worker="$1"
             local assignment kind reason detail attempt=1
