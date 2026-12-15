@@ -62,7 +62,11 @@ state and the existing completion wakeup, not a special release mechanism.
 The terminal run event records action kind verify, with no model, saved
 source, PR, merge, or deployment credit; only the verification outcome
 records whether the issue contract was satisfied. No workflow permission
-or scheduler is added.
+or scheduler is added. The controller also prints the canonical
+`[factory-outcome]` / `[factory-outcome-class]` terminal lines (kind
+`verify`, classes mirroring the store execution classes) so log readers
+distinguish a verified or held evidence-only run from an unreadable worker
+outcome; those lines carry no delivery credit either.
 
 GitHub issue/branch state and the store are different systems: the controller
 re-reads the live issue, lease, dependency and revision immediately before

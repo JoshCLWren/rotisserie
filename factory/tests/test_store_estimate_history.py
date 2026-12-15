@@ -101,6 +101,83 @@ def test_the_query_collapses_refusals_and_reads_only_this_repository(env) -> Non
         support.cleanup(db, other)
 
 
+def test_verify_terminals_cross_the_query_but_never_count_as_attempts(env) -> None:
+    # The verify terminal recorded by the verification controller carries
+    # action_kind="verify" with no source/model: history_rows must plumb the
+    # kind through so summarize does not read its success class as a
+    # reached-model implementation attempt (#367 remainder of #593).
+    db, repo = env
+    statements = [
+        _event(
+            repo,
+            "worker_completed",
+            3,
+            0,
+            run_id="80",
+            selected_number="5",
+            outcome_class="success",
+            action_kind="verify",
+            verification_outcome="verified",
+            source=None,
+            model=None,
+        ),
+        _event(
+            repo,
+            "worker_failed",
+            3,
+            1,
+            run_id="81",
+            selected_number="5",
+            outcome_class="environment_failure",
+            action_kind="verify",
+            verification_outcome="capability-blocked",
+            source=None,
+            model=None,
+        ),
+        _event(
+            repo,
+            "worker_failed",
+            3,
+            2,
+            run_id="82",
+            selected_number="5",
+            outcome_class="work_failure",
+            action_kind="verify",
+            verification_outcome="unverified",
+            source=None,
+            model=None,
+        ),
+        # An implement-kind success terminal on the same issue still counts.
+        _event(
+            repo,
+            "worker_completed",
+            3,
+            3,
+            run_id="83",
+            selected_number="5",
+            outcome_class="success",
+            action_kind="implement",
+        ),
+    ]
+    try:
+        db.batch(statements)
+        data = _history(repo, 100)
+        entry = data["numbers"]["5"]  # type: ignore[index]
+        runs = {run["run_id"]: run for run in entry["runs"]}
+        assert runs["80"]["action_kind"] == "verify"
+        assert runs["80"]["reached_model"] is False
+        assert runs["81"]["reached_model"] is False
+        assert runs["82"]["reached_model"] is False
+        assert runs["83"]["reached_model"] is True
+        assert entry["terminal_classes"] == {
+            "success": 2,
+            "environment_failure": 1,
+            "work_failure": 1,
+        }
+    finally:
+        support.cleanup(db, repo)
+
+
 def test_the_row_cap_marks_the_history_truncated(env) -> None:
     db, repo = env
     db.batch(

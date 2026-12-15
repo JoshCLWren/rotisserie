@@ -28,6 +28,9 @@ fi
 # these repetitive status reads are cached, for a short TTL, filed under the
 # resource they describe (pr-N, wf-NAME, run-N). A write drops only the
 # resources it can change; a write whose target is unknown drops them all.
+# The cache implementation (ETag revalidation + credential fingerprinting,
+# so a cache restored across Actions runs revalidates with If-None-Match
+# instead of refetching) lives in factory-gh-read-cache.sh, sourced below.
 eval "$(declare -f factory_gh_real | sed '1s/factory_gh_real/factory_gh_live/')"
 FACTORY_GH_READ_CACHE="${FACTORY_GH_READ_CACHE_DIR:-${FACTORY_DISCOVERY_DIR:+$FACTORY_DISCOVERY_DIR/gh-read-cache}}"
 factory_gh_api_path() {
@@ -111,37 +114,25 @@ factory_gh_invalidate() {
     rm -rf "${FACTORY_GH_READ_CACHE:?}/$tag"
   done < <(factory_gh_write_tags "$@")
 }
-factory_gh_real() {
-  local key file tag now age status=0
-  if [[ -z "$FACTORY_GH_READ_CACHE" ]] || ! tag="$(factory_gh_cache_tag "$@")"; then
-    if [[ -n "$FACTORY_GH_READ_CACHE" ]] && ! factory_gh_is_read "$@"; then
-      factory_gh_invalidate "$@"
-    fi
-    factory_gh_live "$@"
-    return
+# The shim is copied alone into a PATH dir, so its cache helper is located
+# via the workspace scripts dir (installed overlay) first, then beside this
+# script (in-place/local runs). Without it, reads pass through uncached
+# rather than failing (stale adopter installs degrade to the old behavior).
+factory_gh_read_cache_helper=''
+for factory_gh_helper_candidate in \
+  "${GITHUB_WORKSPACE:-.}/.github/scripts/factory-gh-read-cache.sh" \
+  "$(dirname "${BASH_SOURCE[0]}")/factory-gh-read-cache.sh"; do
+  if [[ -f "$factory_gh_helper_candidate" ]]; then
+    factory_gh_read_cache_helper="$factory_gh_helper_candidate"
+    break
   fi
-  key="$(printf '%s\0' "$@" | sha256sum | cut -c1-40)"
-  file="$FACTORY_GH_READ_CACHE/$tag/$key"
-  now="$(date +%s)"
-  if [[ -f "$file" ]]; then
-    age=$(( now - $(stat -c %Y "$file") ))
-    if (( age >= 0 && age < ${FACTORY_GH_READ_CACHE_TTL:-45} )); then
-      # Usage reports subtract hits: the meter logged this invocation already.
-      [[ -z "${FACTORY_GH_CALL_LOG:-}" ]] || printf '%s\tcache-hit\n' "$now" >> "$FACTORY_GH_CALL_LOG"
-      cat "$file"
-      return 0
-    fi
-  fi
-  mkdir -p "$FACTORY_GH_READ_CACHE/$tag"
-  factory_gh_live "$@" > "$file.$$" || status=$?
-  cat "$file.$$"
-  if (( status == 0 )); then
-    mv "$file.$$" "$file"
-  else
-    rm -f "$file.$$"
-  fi
-  return "$status"
-}
+done
+if [[ -n "$factory_gh_read_cache_helper" ]]; then
+  # shellcheck source=/dev/null
+  source "$factory_gh_read_cache_helper"
+else
+  factory_gh_real() { factory_gh_live "$@"; }
+fi
 
 original=("$@")
 command_group="${1:-}"

@@ -23,6 +23,7 @@ class Result(StrEnum):
     STARTED = "started"  # the model is working (default stopping point)
     DELIVERED = "delivered"  # a verified PR was handed off
     COMPLETED = "completed"  # finished without needing a PR (e.g. a review)
+    VERIFIED = "verified"  # evidence-only verification passed; no PR expected
     IDLE = "idle"  # nothing useful to do
     NO_WORK = "no_work"  # nothing was assigned
     NO_CAPACITY = "no_capacity"  # no eligible model was free to take the work
@@ -37,6 +38,7 @@ EXIT_CODES = {
     Result.STARTED: 0,
     Result.DELIVERED: 0,
     Result.COMPLETED: 0,
+    Result.VERIFIED: 0,
     Result.IDLE: 0,
     Result.NO_WORK: 3,
     Result.NO_CAPACITY: 3,
@@ -73,6 +75,7 @@ class WorkerOutcome:
 VERDICTS = {
     "code_delivered": Result.DELIVERED,
     "work_completed": Result.COMPLETED,
+    "evidence_verified": Result.VERIFIED,
     "idle": Result.IDLE,
     "no_capacity": Result.NO_CAPACITY,
     "failed": Result.FAILED,
@@ -98,6 +101,7 @@ def parse_outcome(log: str) -> WorkerOutcome | None:
 LEGACY_CLASSES = {
     "code_delivered": "success",
     "work_completed": "success",
+    "evidence_verified": "success",
     "idle": "no_work",
     "no_capacity": "no_capacity",
 }

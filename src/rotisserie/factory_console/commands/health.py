@@ -306,6 +306,10 @@ def _show_rate_limits(
                 f"({bucket.used:,} used){share}; resets {limits.local_deadline(reset)} "
                 f"(in {limits.countdown(reset, now)})"
             )
+        console.line(
+            f"  conditional: {report.conditional_hits:,} of {report.conditional_requests:,} "
+            "revalidations answered 304 (cached body served)"
+        )
     result: dict[str, object] = {
         "rate_limits": report.to_dict(now) if report is not None else None,
     }
