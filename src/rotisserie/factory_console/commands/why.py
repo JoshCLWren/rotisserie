@@ -277,10 +277,28 @@ def cmd_next(context: Context, arguments: argparse.Namespace) -> Outcome:
     except bridge.BridgeError as exc:
         return _bridge_failed(context, exc, "The work list could not be read")
     console = context.console
-    console.heading("Next meaningful factory work (read-only)")
+    store_checked = data.get("store_checked") is True
+    retry = ready_service.retry_command(context.repo, "next")
+    data = {
+        **data,
+        "store_checked": store_checked,
+        "retry_command": None if store_checked else retry,
+    }
+    heading = "Next meaningful factory work (read-only)"
+    if not store_checked:
+        heading = (
+            "Next meaningful factory work (read-only, labels alone — "
+            "factory store not read locally)"
+        )
+    console.heading(heading)
+    if not store_checked:
+        console.line(f"Retry with the store's view: {retry}")
     offers = data.get("offers")
     # A direct capture keeps offers as a tuple; a workflow's JSON has a list.
-    _show_offers(console, offers if isinstance(offers, (list, tuple)) else [])
+    offer_rows = offers if isinstance(offers, (list, tuple)) else []
+    _show_offers(console, offer_rows)
+    if not offer_rows and not store_checked:
+        console.line("Nothing claimable from labels alone — factory store not read locally.")
     if data.get("authoritative_claim_available") is not True:
         console.warn("Lease authority is unavailable; all candidates are held.")
         console.line(str(data.get("authority_note") or ""))

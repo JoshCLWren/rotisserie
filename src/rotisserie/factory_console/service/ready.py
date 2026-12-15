@@ -25,6 +25,13 @@ NO_STORE = (
 )
 
 
+def retry_command(repository: object, command: str = "ready") -> str:
+    """The exact command that re-reads the list with the factory store's view."""
+    if isinstance(repository, str) and repository:
+        return f"baste --repo {repository} {command} --via github"
+    return f"baste {command} --via github"
+
+
 @dataclass
 class StoreInputs:
     links: list[Any] = field(default_factory=list)
@@ -102,6 +109,8 @@ def project(snapshot: Mapping[str, object], limit: int = 20) -> dict[str, object
         "repository": snapshot.get("repository"),
         "generated_at": snapshot.get("generated_at"),
         "authoritative": store_checked,
+        "store_checked": store_checked,
+        "retry_command": None if store_checked else retry_command(snapshot.get("repository")),
         "notes": notes,
         "ready": [
             {

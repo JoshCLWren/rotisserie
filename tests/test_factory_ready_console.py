@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from test_factory_console import FakeGitHub, fake, invoke  # type: ignore[import-not-found]
+from test_factory_console import (  # type: ignore[import-not-found]
+    FakeGitHub,
+    bridge_routes,
+    fake,
+    frontier_snapshot,
+    invoke,
+    offer,
+)
 
 from rotisserie import control_contract as contract
 from rotisserie.control_parity import CONTROLS
@@ -73,6 +81,8 @@ def test_ready_lists_the_pool_in_the_dispatchers_order(monkeypatch: pytest.Monke
     assert any(reason.startswith("in a dependency cycle") for reason in held["issue:4"])
     assert data["cycles"] == [[4, 5]]
     assert data["authoritative"] is False and ready_service.NO_STORE in data["notes"]
+    assert data["store_checked"] is False
+    assert data["retry_command"] == f"baste --repo {REPO} ready --via github"
     assert [row["stage"] for row in data["ready"]] == ["new", "new", "new"]
     assert {row["action"] for row in data["ready"]} == {"implement"}
 
@@ -94,11 +104,131 @@ def test_baste_ready_prints_the_list_and_the_cycle(
     monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
     code, out = invoke(["ready"])
     assert code == 0
-    assert "Ready work (3)" in out and "issue:3" in out
+    retry = f"baste --repo {REPO} ready --via github"
+    assert "Ready work (3, labels alone — factory store not read locally)" in out
+    assert "issue:3" in out and retry in out
+    assert out.index(retry) < out.index("issue:3")
     assert "Dependency cycle: #4 -> #5 -> #4" in out
     code, out = invoke(["ready", "--json"])
     data = json.loads(out)
     assert [row["rank"] for row in data["ready"]] == [1, 2, 3]
+    assert data["authoritative"] is False and data["store_checked"] is False
+    assert data["retry_command"] == retry
+
+
+def test_ready_project_names_the_store_retry_only_when_unchecked() -> None:
+    base: dict[str, object] = {
+        "repository": REPO,
+        "offers": [],
+        "holds": [],
+        "notes": [],
+        "cycles": [],
+    }
+    checked = cast(dict[str, Any], ready_service.project({**base, "store_checked": True}))
+    assert checked["authoritative"] is True and checked["store_checked"] is True
+    assert checked["retry_command"] is None
+    unchecked = cast(
+        dict[str, Any],
+        ready_service.project({**base, "repository": None, "store_checked": False}),
+    )
+    assert unchecked["authoritative"] is False and unchecked["store_checked"] is False
+    assert unchecked["retry_command"] == "baste ready --via github"
+
+
+def test_baste_ready_empty_without_store_does_not_claim_nothing(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = replace(capture(monkeypatch), offers=(), holds=())
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    code, out = invoke(["ready"])
+    assert code == 0
+    retry = f"baste --repo {REPO} ready --via github"
+    assert "Nothing claimable from labels alone — factory store not read locally" in out
+    assert "Nothing is claimable right now" not in out
+    assert retry in out
+    assert out.index(retry) < out.index(ready_service.NO_STORE[:40])
+    code, out = invoke(["ready", "--json"])
+    data = json.loads(out)
+    assert data["ready"] == [] and data["ready_count"] == 0
+    assert data["authoritative"] is False and data["store_checked"] is False
+    assert data["retry_command"] == retry
+
+
+def test_baste_ready_with_store_read_is_unchanged(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = replace(capture(monkeypatch), store_checked=True, notes=())
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    code, out = invoke(["ready"])
+    assert code == 0
+    assert "Ready work (3)" in out and "labels alone" not in out
+    assert "ready --via github" not in out
+    code, out = invoke(["ready", "--json"])
+    data = json.loads(out)
+    assert data["authoritative"] is True and data["store_checked"] is True
+    assert data["retry_command"] is None
+    empty = replace(snapshot, offers=(), holds=())
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: empty)
+    code, out = invoke(["ready"])
+    assert code == 0
+    assert "Ready work (0)" in out
+    assert "Nothing is claimable right now. Ask why: baste why" in out
+    assert "--via github" not in out
+
+
+def test_baste_next_without_store_qualifies_the_headline(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = capture(monkeypatch)
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    code, out = invoke(["next"])
+    assert code == 0
+    retry = f"baste --repo {REPO} next --via github"
+    qualified = "labels alone — factory store not read locally"
+    assert "Next meaningful factory work (read-only, labels alone" in out
+    assert qualified in out and retry in out
+    assert out.index(retry) < out.index("This list never reserves work")
+    code, out = invoke(["next", "--json"])
+    data = json.loads(out)
+    assert data["store_checked"] is False and data["retry_command"] == retry
+
+
+def test_baste_next_empty_without_store_says_so(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = replace(capture(monkeypatch), offers=(), holds=())
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    code, out = invoke(["next"])
+    assert code == 0
+    assert "Nothing claimable from labels alone — factory store not read locally." in out
+    assert f"baste --repo {REPO} next --via github" in out
+
+
+def test_baste_next_with_store_read_is_unchanged(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = replace(capture(monkeypatch), store_checked=True, notes=())
+    monkeypatch.setattr(frontier, "capture", lambda *_a, **_k: snapshot)
+    code, out = invoke(["next"])
+    assert code == 0
+    assert "Next meaningful factory work (read-only)" in out
+    assert "labels alone" not in out and "next --via github" not in out
+    code, out = invoke(["next", "--json"])
+    data = json.loads(out)
+    assert data["store_checked"] is True and data["retry_command"] is None
+
+
+def test_baste_next_via_github_with_store_read_is_unchanged(fake: FakeGitHub) -> None:
+    bridge_routes(fake)
+    fake.artifacts["rotisserie-work-frontier-900"] = {
+        **frontier_snapshot(offer("pr:44", "merge-conflict")),
+        "store_checked": True,
+    }
+    code, out = invoke(["next", "--via", "github"])
+    assert code == 0, out
+    assert "pr:44 · merge-conflict · candidate" in out
+    assert "Next meaningful factory work (read-only)" in out
+    assert "labels alone" not in out and "next --via github" not in out
 
 
 def test_why_names_the_links_and_their_source(monkeypatch: pytest.MonkeyPatch) -> None:

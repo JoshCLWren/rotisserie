@@ -54,7 +54,21 @@ def cmd_ready(context: Context, arguments: argparse.Namespace) -> Outcome:
     data = ready_service.project(snapshot, limit=arguments.limit)
     console = context.console
     rows = data["ready"] if isinstance(data["ready"], list) else []
-    console.heading(f"Ready work ({data['ready_count']})")
+    authoritative = data.get("authoritative") is True
+    repository = data.get("repository")
+    retry = ready_service.retry_command(
+        repository if isinstance(repository, str) and repository else context.repo
+    )
+    if not authoritative:
+        data["retry_command"] = retry
+    heading = f"Ready work ({data['ready_count']})"
+    if not authoritative:
+        heading = (
+            f"Ready work ({data['ready_count']}, labels alone — factory store not read locally)"
+        )
+    console.heading(heading)
+    if not authoritative:
+        console.line(f"Retry with the store's view: {retry}")
     if rows:
         console.table(
             ["#", "Item", "Stage", "Next action", "Title"],
@@ -69,8 +83,13 @@ def cmd_ready(context: Context, arguments: argparse.Namespace) -> Outcome:
                 for row in rows
             ],
         )
-    else:
+    elif authoritative:
         console.line("Nothing is claimable right now. Ask why: baste why")
+    else:
+        console.line(
+            "Nothing claimable from labels alone — factory store not read locally. "
+            "Ask why: baste why"
+        )
     cycles = data["cycles"] if isinstance(data["cycles"], list) else []
     for cycle in cycles:
         loop = " -> ".join(f"#{n}" for n in [*cycle, cycle[0]])
