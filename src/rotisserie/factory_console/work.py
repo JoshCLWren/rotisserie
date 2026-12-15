@@ -6,6 +6,8 @@ import base64
 import binascii
 import json
 import re
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -206,20 +208,52 @@ def published_worker_models(github: GitHub) -> dict[str, tuple[str, str]]:
     return found
 
 
+SESSION_JOBS_WORKERS = 6
+
+
+def _session_starts(github: GitHub, run_ids: Sequence[int]) -> dict[int, datetime | None]:
+    """When each run's model session began, fetched in parallel, bounded.
+
+    One jobs read per distinct run id, on per-task client clones (doctor's
+    pattern): each clone carries the parent's deadline and its own call
+    count, summed back into the parent when the pool drains. Results are
+    gathered in ``run_ids`` order regardless of completion order, and a
+    run whose jobs read fails with :class:`GitHubError` keeps ``None`` —
+    exactly the per-item isolation the sequential loop had.
+    """
+    if not run_ids:
+        return {}
+    clones = [github.clone() for _ in run_ids]
+    for clone in clones:
+        clone.deadline = github.deadline
+
+    def read(run_id: int, client: GitHub) -> datetime | None:
+        try:
+            return session_started(Tracker(client).jobs(run_id))
+        except GitHubError:
+            return None
+
+    workers = min(SESSION_JOBS_WORKERS, len(run_ids))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        starts = list(pool.map(read, run_ids, clones))
+    github.calls += sum(clone.calls for clone in clones)
+    return dict(zip(run_ids, starts, strict=True))
+
+
 def current_work(github: GitHub, *, with_session: bool = True) -> list[Item]:
     """Every open item a worker holds, with its live worker run when there is one."""
     held = [item for item in open_items(github) if item.owner]
     runs = active_worker_runs(github)
     reported = published_worker_models(github)
-    tracker = Tracker(github)
     for item in held:
         item.run = runs.get(item.owner)
         item.runtime_source, item.runtime_model = reported.get(item.owner, ("", ""))
-        if item.run is not None and with_session:
-            try:
-                item.run.coding_since = session_started(tracker.jobs(item.run.run_id))
-            except GitHubError:
-                pass
+    if with_session:
+        run_ids = list(dict.fromkeys(item.run.run_id for item in held if item.run is not None))
+        starts = _session_starts(github, run_ids)
+        for item in held:
+            if item.run is not None:
+                item.run.coding_since = starts.get(item.run.run_id)
     return sorted(
         held, key=lambda item: item.run.started.timestamp() if item.run and item.run.started else 0
     )
