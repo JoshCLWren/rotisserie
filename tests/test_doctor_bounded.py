@@ -47,10 +47,24 @@ def test_doctor_reports_a_slow_check_as_timed_out(
     monkeypatch.setattr(doctor, "CHECK_TIMEOUT", 0.3)
     monkeypatch.setattr(doctor, "DOCTOR_TIMEOUT", 5.0)
 
-    def slow() -> JSON:
+    # A read no earlier check in this run has memoized: the worker-runs list
+    # is slow, so the jobs read it triggers starts past the check's budget.
+    # (The shared commits/HEAD read cannot play this role any more: the
+    # per-invocation memo legitimately answers later checks from it.)
+    def slow_runs() -> JSON:
         time.sleep(0.6)
-        return {"sha": "a" * 40}
+        return {
+            "workflow_runs": [
+                {
+                    "id": 42,
+                    "conclusion": "failure",
+                    "updated_at": "2026-11-21T22:30:00Z",
+                }
+            ]
+        }
 
-    fake.routes[r"commits/HEAD$"] = slow
+    fake.routes[r"free-model-factory-entry\.yml/runs\?status=completed"] = slow_runs
+    fake.routes[r"actions/runs/42/jobs"] = {"jobs": []}
     _, out = invoke(["doctor"])
-    assert "timed out; not checked" in out
+    assert "model availability" in out and "timed out; not checked" in out
+    assert "scheduler:" in out  # siblings still report

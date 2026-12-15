@@ -12,6 +12,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
@@ -143,6 +144,17 @@ def describe_request(args: Sequence[str]) -> str:
     return " ".join(words)
 
 
+class _MemoEntry:
+    """One finished or in-flight memoized read; ``value`` is set before ``done``."""
+
+    __slots__ = ("done", "generation", "value")
+
+    def __init__(self, generation: str) -> None:
+        self.done = threading.Event()
+        self.generation = generation
+        self.value: str | None = None
+
+
 class GitHub:
     """Repository-scoped GitHub access through ``gh``."""
 
@@ -164,6 +176,16 @@ class GitHub:
         # Set only when GitHub says GraphQL is not available at all, so later
         # list reads skip it. A single transient refusal never sets this.
         self._graphql_unavailable = False
+        # Per-invocation memo of read answers, keyed by the exact ``gh`` argv
+        # (plus ``final``). One doctor run used to fetch the variable list
+        # four times and the open-issue/PR lists three times each; the memo
+        # makes the second identical read free. It is only consulted while
+        # ``cached_reads`` allows serving cached data, a write clears it, and
+        # a changed on-disk generation (a write by another process) orphans
+        # it. Clones made with ``copy.copy`` share the dict and lock, so
+        # concurrent checks coalesce onto one in-flight fetch per key.
+        self._memo: dict[tuple[str, tuple[str, ...]], _MemoEntry] = {}
+        self._memo_lock = threading.Lock()
 
     def use_cache(self, cache: ReadCache, *, reads: bool) -> None:
         """Writes always invalidate ``cache``; only a pure read may be served from it."""
@@ -195,6 +217,60 @@ class GitHub:
         if remaining is not None and remaining <= 0:
             raise GitHubTimeoutError("GitHub did not answer in time. Check your connection.")
 
+    def clear_memo(self) -> None:
+        """Forget every memoized read. Writes do this; pollers may too."""
+        with self._memo_lock:
+            self._memo.clear()
+
+    def _memoized(self, args: Sequence[str], *, final: str = "") -> str:
+        """Answer a cacheable read from this invocation, fetching once per key.
+
+        Concurrent callers for the same key wait for the one in-flight fetch
+        (bounded by their own deadline) instead of each asking GitHub. A
+        failed fetch is never memoized: its waiters retry as the next
+        fetcher, so each caller still sees the error itself.
+        """
+        key = (final, tuple(args))
+        while True:
+            generation = "" if final or self.cache is None else self.cache.generation()
+            fetcher = True
+            with self._memo_lock:
+                entry = self._memo.get(key)
+                if entry is not None and entry.value is not None:
+                    if final or entry.generation == generation:
+                        return entry.value
+                elif entry is not None and not entry.done.is_set():
+                    fetcher = False
+                if fetcher:
+                    entry = _MemoEntry(generation)
+                    self._memo[key] = entry
+            assert entry is not None  # the in-flight entry, or the one just made
+            if fetcher:
+                try:
+                    self._check_deadline()
+                    value = self._fetch(args, final=final)
+                except BaseException:
+                    with self._memo_lock:
+                        if self._memo.get(key) is entry:
+                            del self._memo[key]
+                    entry.done.set()
+                    raise
+                entry.value = value
+                entry.done.set()
+                return value
+            if not entry.done.wait(timeout=self._remaining()):
+                raise GitHubTimeoutError("GitHub did not answer in time. Check your connection.")
+
+    def _fetch(self, args: Sequence[str], *, final: str = "") -> str:
+        """The unmemoized read: through the shared disk cache when one serves."""
+        cache = self.cache
+        if cache is None:
+            return self._run(args)
+        key = json.dumps([self.repo, final, *args])
+        return cache.read_through(
+            key, lambda: self._run(args), final=bool(final), wait=self._remaining()
+        )
+
     def _call(
         self,
         args: Sequence[str],
@@ -203,11 +279,15 @@ class GitHub:
         allow_exit_one: bool = False,
         final: str = "",
     ) -> str:
+        kind = classify(args)
+        if kind == "write":
+            self.clear_memo()
+        if kind == "cache" and self.cached_reads and stdin is None and not allow_exit_one:
+            return self._memoized(args, final=final)
         self._check_deadline()
         cache = self.cache
         if cache is None:
             return self._raw(args, stdin, allow_exit_one)
-        kind = classify(args)
         if kind == "write":
             self.cached_reads = False
             cache.invalidate()
@@ -215,6 +295,7 @@ class GitHub:
                 return self._raw(args, stdin, allow_exit_one)
             finally:
                 cache.invalidate()
+                self.clear_memo()
         if kind != "cache" or not self.cached_reads or stdin is not None or allow_exit_one:
             return self._raw(args, stdin, allow_exit_one)
         key = json.dumps([self.repo, final, *args])

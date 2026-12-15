@@ -115,7 +115,11 @@ def failing_checks_at(
             for job in items(github.repo_api(f"actions/runs/{run_id}/jobs?per_page=100"), "jobs")
         ]
     else:
-        runs = items(github.repo_api(f"commits/{head}/check-runs?per_page=100"), "check_runs")
+        # The same paged read `pending_checks_at` makes, newest run per name:
+        # one fetch serves both, and a superseded attempt cannot fail a head
+        # its newest run passed.
+
+        runs = latest_runs(github, head)
     found = []
     seen: set[str] = set()
     for run in runs:
