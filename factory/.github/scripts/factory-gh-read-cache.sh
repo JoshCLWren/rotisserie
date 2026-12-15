@@ -4,31 +4,38 @@
 # factory_gh_is_read, factory_gh_cache_tag and factory_gh_invalidate);
 # defines the caching factory_gh_real on top of them.
 #
-# The shim's original run-local cache served a body only inside a short
-# TTL and then refetched it in full. Entries now also store the response
-# ETag (sidecar `<body>.meta`) next to the presenting credential's
-# fingerprint (truncated SHA-256 of the env token, else of the gh hosts
-# file — mirroring baste's `_auth_fingerprint`; the raw secret is hashed
-# in memory and never stored). Once an entry is past its TTL, `gh api`
-# reads revalidate it with `If-None-Match`: on 304 (which GitHub does
-# not count against the primary rate limit) the cached body is served
-# and its freshness window restarts; on 200 the body and ETag are
-# replaced. An entry is served or replayed only to the credential
-# fingerprint that stored it (legacy entries without one serve as
-# before, matching baste's read cache). `pr checks` is not an `api`
-# read and cannot conditional-request, so it keeps TTL-only behavior:
-# persisted across runs it simply expires by age and refetches live.
+# Each entry is ONE record file: a `#factory-gh-cache-v1` header block
+# (ETag validator + presenting credential fingerprint) followed by a
+# blank line and the exact response body. Body and validator are
+# written together to a temp file and renamed into place under a
+# per-key exclusive flock, so no reader can ever observe one fetch's
+# body paired with another fetch's ETag (the baste read-cache
+# discipline from #580). Legacy body-only files (pre-header caches
+# restored by actions/cache) still serve as bodies with no validator.
 #
-# Persisting FACTORY_GH_READ_CACHE_DIR across workflow runs (the
-# dispatcher and merge-drain workflows do, via actions/cache) is what
-# makes a restored entry valuable: its first read in a new run costs
-# one conditional request instead of a full response. Entries older
-# than a week are pruned on store so a persisted cache cannot grow
-# without bound.
+# The fingerprint is a truncated SHA-256 of the exact credential this
+# invocation will send: FACTORY_READ_TOKEN when the meter's token swap
+# applies to this call (factory_gh_uses_read_token — pure reads swap
+# GH_TOKEN to the read-only App token), else the ambient env token,
+# else the gh hosts file (mirroring baste's `_auth_fingerprint`). The
+# raw secret is hashed in memory and never stored. An entry is served
+# or replayed only to the fingerprint that stored it (legacy entries
+# without one serve as before, matching baste).
+#
+# Adaptation: `pr checks` is not an `api` read and cannot
+# conditional-request, so it keeps TTL-only behavior: persisted across
+# runs it simply expires by age and refetches live, never serving a
+# stale gate verdict. Week-old files are pruned on store so a cache
+# persisted across Actions runs cannot grow without bound.
 
 factory_gh_fingerprint() {
   local material='' hosts=''
-  material="${GH_TOKEN:-${GITHUB_TOKEN:-${GH_ENTERPRISE_TOKEN:-}}}"
+  if declare -F factory_gh_uses_read_token >/dev/null 2>&1 \
+    && factory_gh_uses_read_token "$@"; then
+    material="${FACTORY_READ_TOKEN:-}"
+  else
+    material="${GH_TOKEN:-${GITHUB_TOKEN:-${GH_ENTERPRISE_TOKEN:-}}}"
+  fi
   if [[ -z "$material" ]]; then
     local candidates=()
     if [[ -n "${GH_CONFIG_DIR:-}" ]]; then
@@ -53,45 +60,74 @@ factory_gh_fingerprint() {
   printf '%s' "$material" | sha256sum | cut -c1-16
 }
 
-factory_gh_meta_value() {
-  local meta="$1.meta"
-  [[ -f "$meta" ]] || return 0
-  sed -n "s/^$2=//p" "$meta" | head -n 1
+factory_gh_entry_header_value() {
+  local file="$1" key="$2"
+  [[ -f "$file" ]] || return 0
+  head -n 1 "$file" 2>/dev/null | grep -qx '#factory-gh-cache-v1' || return 0
+  sed -n "2,3s/^${key}=//p" "$file" | head -n 1
 }
 
-# True when the entry may be served to (or replayed for) this credential:
-# a missing sidecar (legacy entry) or one without an auth line (stored
-# with no credential material available) serves as before; a
-# fingerprinted entry serves only to its own fingerprint.
+# True when the entry may be served to (or replayed for) this
+# credential: a legacy body-only file, or a header without an auth
+# line (stored with no credential material available), serves as
+# before; a fingerprinted entry serves only to its own fingerprint.
 factory_gh_auth_allows() {
-  local meta="$1.meta" stored=''
-  [[ -f "$meta" ]] || return 0
-  stored="$(sed -n 's/^auth=//p' "$meta" | head -n 1)"
+  local stored=''
+  [[ -f "$1" ]] || return 0
+  head -n 1 "$1" 2>/dev/null | grep -qx '#factory-gh-cache-v1' || return 0
+  stored="$(factory_gh_entry_header_value "$1" auth)"
   if [[ -z "$stored" ]]; then
     return 0
   fi
   [[ -n "$2" && "$stored" == "$2" ]]
 }
 
-factory_gh_write_meta() {
-  local meta_tmp="$1.meta.$$"
+factory_gh_serve_entry() {
+  if head -n 1 "$1" 2>/dev/null | grep -qx '#factory-gh-cache-v1'; then
+    tail -n +5 "$1"
+  else
+    cat "$1"
+  fi
+}
+
+factory_gh_store_entry() {
+  local tmp="$1.tmp.$$"
   {
-    if [[ -n "$2" ]]; then
-      printf 'auth=%s\n' "$2"
-    fi
-    if [[ -n "$3" ]]; then
-      printf 'etag=%s\n' "$3"
-    fi
-  } > "$meta_tmp"
-  mv "$meta_tmp" "$1.meta"
+    printf '#factory-gh-cache-v1\netag=%s\nauth=%s\n\n' "$3" "$2"
+    cat "$4"
+  } > "$tmp"
+  mv "$tmp" "$1"
+}
+
+# Store one complete record under the per-key exclusive lock. The
+# rename is atomic, so readers (lock-free) only ever see a whole old
+# or whole new record; the lock serializes writers. A failed store
+# never fails the read it belongs to (the body is served from the
+# caller's temp copy regardless).
+factory_gh_locked_store() {
+  local rc=0
+  if ! command -v flock >/dev/null 2>&1; then
+    factory_gh_store_entry "$@" || true
+    return 0
+  fi
+  exec 9>"$1.lock"
+  if ! flock -x 9; then
+    exec 9>&-
+    factory_gh_store_entry "$@" || true
+    return 0
+  fi
+  factory_gh_store_entry "$@" || rc=$?
+  flock -u 9
+  exec 9>&-
+  return 0
 }
 
 factory_gh_prune_cache() {
   [[ -n "$FACTORY_GH_READ_CACHE" && -d "$FACTORY_GH_READ_CACHE" ]] || return 0
-  local meta
-  while IFS= read -r meta; do
-    rm -f "$meta" "${meta%.meta}"
-  done < <(find "$FACTORY_GH_READ_CACHE" -name '*.meta' -mtime +7 2>/dev/null || true)
+  # The cache directory holds only entries, their locks, and transient
+  # store temps; anything a week old is dead weight (holds are
+  # instant, so no live lock is ever that old).
+  find "$FACTORY_GH_READ_CACHE" -type f -mtime +7 -delete 2>/dev/null || true
 }
 
 # Only a plain `gh api` GET can carry If-None-Match and be split back
@@ -110,7 +146,7 @@ factory_gh_can_revalidate() {
 }
 
 factory_gh_real() {
-  local key file meta tag now age status=0 fingerprint='' stored_etag=''
+  local key file tag now age status=0 fingerprint='' stored_etag=''
   local raw='' body='' etag='' code=''
   if [[ -z "$FACTORY_GH_READ_CACHE" ]] || ! tag="$(factory_gh_cache_tag "$@")"; then
     if [[ -n "$FACTORY_GH_READ_CACHE" ]] && ! factory_gh_is_read "$@"; then
@@ -119,10 +155,9 @@ factory_gh_real() {
     factory_gh_live "$@"
     return
   fi
-  fingerprint="$(factory_gh_fingerprint || true)"
+  fingerprint="$(factory_gh_fingerprint "$@" || true)"
   key="$(printf '%s\0' "$@" | sha256sum | cut -c1-40)"
   file="$FACTORY_GH_READ_CACHE/$tag/$key"
-  meta="$file.meta"
   now="$(date +%s)"
   if [[ -f "$file" ]]; then
     age=$(( now - $(stat -c %Y "$file") ))
@@ -130,16 +165,16 @@ factory_gh_real() {
       && factory_gh_auth_allows "$file" "$fingerprint"; then
       # Usage reports subtract hits: the meter logged this invocation already.
       [[ -z "${FACTORY_GH_CALL_LOG:-}" ]] || printf '%s\tcache-hit\n' "$now" >> "$FACTORY_GH_CALL_LOG"
-      cat "$file"
+      factory_gh_serve_entry "$file"
       return 0
     fi
   fi
   mkdir -p "$FACTORY_GH_READ_CACHE/$tag"
   factory_gh_prune_cache
   if [[ "${1:-}" == api ]] && factory_gh_can_revalidate "$@"; then
-    if [[ -f "$file" && -f "$meta" && -n "$fingerprint" ]] \
+    if [[ -f "$file" && -n "$fingerprint" ]] \
       && factory_gh_auth_allows "$file" "$fingerprint"; then
-      stored_etag="$(factory_gh_meta_value "$file" etag)"
+      stored_etag="$(factory_gh_entry_header_value "$file" etag)"
     fi
     if [[ -n "$stored_etag" ]]; then
       raw="$(factory_gh_live api --include -H "If-None-Match: $stored_etag" "${@:2}")" || status=$?
@@ -150,16 +185,20 @@ factory_gh_real() {
       code="$(head -n 1 <<< "$raw" | awk '{print $2}')"
       body="$(awk 'body { print } !body && ($0 == "" || $0 == "\r") { body = 1 }' <<< "$raw")"
       if [[ "$code" == 304 && -n "$stored_etag" ]]; then
-        touch "$file" "$meta"
+        touch "$file"
         [[ -z "${FACTORY_GH_CALL_LOG:-}" ]] || printf '%s\tcache-hit\n' "$now" >> "$FACTORY_GH_CALL_LOG"
-        cat "$file"
+        factory_gh_serve_entry "$file"
         return 0
       fi
       etag="$(grep -i '^etag:' <<< "$raw" | head -n 1 | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r' || true)"
-      if (( status == 0 )) && ! grep -qi '^cache-control:.*no-store' <<< "$raw"; then
-        printf '%s\n' "$body" > "$file.$$"
-        mv "$file.$$" "$file"
-        factory_gh_write_meta "$file" "$fingerprint" "$etag"
+      if (( status == 0 )); then
+        if grep -qi '^cache-control:.*no-store' <<< "$raw"; then
+          rm -f "$file"
+        else
+          printf '%s\n' "$body" > "$file.$$"
+          factory_gh_locked_store "$file" "$fingerprint" "$etag" "$file.$$"
+          rm -f "$file.$$"
+        fi
       fi
       printf '%s\n' "$body"
       return "$status"
@@ -168,8 +207,8 @@ factory_gh_real() {
     # keep the legacy behavior of caching the body as-is.
     if (( status == 0 )); then
       printf '%s\n' "$raw" > "$file.$$"
-      mv "$file.$$" "$file"
-      factory_gh_write_meta "$file" "$fingerprint" ''
+      factory_gh_locked_store "$file" "$fingerprint" '' "$file.$$"
+      rm -f "$file.$$"
     fi
     if [[ -n "$raw" ]]; then
       printf '%s\n' "$raw"
@@ -179,10 +218,8 @@ factory_gh_real() {
   factory_gh_live "$@" > "$file.$$" || status=$?
   cat "$file.$$"
   if (( status == 0 )); then
-    mv "$file.$$" "$file"
-    factory_gh_write_meta "$file" "$fingerprint" ''
-  else
-    rm -f "$file.$$"
+    factory_gh_locked_store "$file" "$fingerprint" '' "$file.$$"
   fi
+  rm -f "$file.$$"
   return "$status"
 }
