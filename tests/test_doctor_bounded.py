@@ -11,13 +11,14 @@ from typing import cast
 import pytest
 from test_factory_console import FakeGitHub, fake, invoke  # type: ignore[import-not-found]
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
     JSON,
     GitHub,
     GitHubRateLimitError,
     GitHubTimeoutError,
 )
-from rotisserie.factory_console.service import checks, doctor
+from rotisserie.factory_console.service import baseline, checks, doctor, providers, queue
 
 __all__ = ["fake"]
 
@@ -139,14 +140,14 @@ def test_shared_failures_reuses_the_board_head_sha(monkeypatch: pytest.MonkeyPat
     """
     head = "a" * 40
     board_row = {"number": 7, "title": "Seven", "headRefOid": head}
-    monkeypatch.setattr(doctor.providers, "repository_variables", lambda github: {})
+    monkeypatch.setattr(providers, "repository_variables", lambda github: {})
     monkeypatch.setattr(
-        doctor.queue,
+        queue,
         "summarize_queue",
         lambda github, now, variables: SimpleNamespace(board=SimpleNamespace(prs=[board_row])),
     )
     monkeypatch.setattr(
-        doctor.runtime,
+        runtime,
         "completion_backlog",
         lambda prs: [SimpleNamespace(number=7, free=True, conflicted=False)],
     )
@@ -159,10 +160,10 @@ def test_shared_failures_reuses_the_board_head_sha(monkeypatch: pytest.MonkeyPat
     def failing_by_number(github: object, number: int) -> list[checks.FailingCheck]:
         raise AssertionError(f"failing_checks re-read pulls/{number} head")
 
-    monkeypatch.setattr(doctor.checks, "failing_checks_at", failing_at)
-    monkeypatch.setattr(doctor.checks, "failing_checks", failing_by_number)
+    monkeypatch.setattr(checks, "failing_checks_at", failing_at)
+    monkeypatch.setattr(checks, "failing_checks", failing_by_number)
     monkeypatch.setattr(
-        doctor.baseline,
+        baseline,
         "analyze",
         lambda github, red: SimpleNamespace(incidents=[], needs_sync=lambda number: True),
     )

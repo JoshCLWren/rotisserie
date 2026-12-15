@@ -928,7 +928,7 @@ def factory_pr(number: int, issue: int, *labels: str) -> Obj:
         "body": "",
         "labels": [{"name": label} for label in labels],
         "headRefName": f"factory/12-{issue}-change",
-        "headRefOid": "d" * 40,
+        "headRefOid": f"{number:040d}",
         "createdAt": "2026-11-10T00:00:00Z",
         "updatedAt": "2026-11-20T00:00:00Z",
         "isDraft": False,
@@ -2354,7 +2354,7 @@ def test_sync_all_stale_plans_from_the_shared_evidence(fake: FakeGitHub) -> None
     baseline_routes(fake, {301: "src/a.rs", 305: "src/e.rs"}, changed_at="2026-11-22T13:00:00Z")
     code, out = invoke(["--json", "sync", "--all-stale", "--dry-run"])
     data = json.loads(out)
-    assert [(item["pr"], item["head"]) for item in data["candidates"]] == [(301, "d" * 40)]
+    assert [(item["pr"], item["head"]) for item in data["candidates"]] == [(301, f"{301:040d}")]
     assert [item["pr"] for item in data["held"]] == [305]
     assert not label_posts(fake)
     assert not any("update-branch" in " ".join(call) for call in fake.calls)
