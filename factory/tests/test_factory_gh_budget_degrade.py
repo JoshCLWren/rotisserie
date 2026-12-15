@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -165,12 +166,12 @@ def test_every_sibling_transport_uses_the_shared_helper():
         assert "rate limit exceeded" not in source.lower(), f"{module} must not re-implement detection"
 
 
-def _record_concurrently(guard: budget.Guard, per_thread_counts: list[int]) -> list[budget.Guard]:
+def _record_concurrently(guard: Any, per_thread_counts: list[int]) -> list[Any]:
     """Record through one shallow clone per thread, released together."""
     clones = [copy.copy(guard) for _ in per_thread_counts]
     barrier = threading.Barrier(len(clones))
 
-    def record_many(clone: budget.Guard, count: int) -> None:
+    def record_many(clone: Any, count: int) -> None:
         barrier.wait()
         for _ in range(count):
             clone.record(["pr", "view", "1"])

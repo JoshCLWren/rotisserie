@@ -105,7 +105,7 @@ def _rate_limit(run: Callable[..., object] | None = None) -> dict[str, Any] | No
                 body = json.loads(getattr(proc, "stdout", "") or "{}")
                 found = body.get("resources") if isinstance(body, dict) else None
                 resources = found if isinstance(found, dict) else None
-        except OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError:
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
             resources = None
         _QUOTA.append(resources if resources is not None else False)
         return resources
