@@ -8,6 +8,7 @@ from dataclasses import asdict
 
 from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
 from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands.prs_ready import cmd_prs_ready
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
@@ -414,10 +415,19 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     parser.add_argument(
         "--since", default="24h", help="window for the opened and merged counts (24h)"
     )
+    parser.add_argument(
+        "--ready",
+        action="store_true",
+        help="classify every open PR by merge readiness instead: base main, not draft, "
+        "mergeable, and every check on its head passed including CI Summary; counts "
+        "the rest as pending, failed, conflicting, draft or stacked. Read-only.",
+    )
     _common(parser)
 
 
 def cmd_prs(context: Context, arguments: argparse.Namespace) -> Outcome:
+    if arguments.ready:
+        return cmd_prs_ready(context)
     now = context.clock.now()
     start = parse_since(arguments.since, now)
     console = context.console

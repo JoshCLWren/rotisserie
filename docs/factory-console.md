@@ -925,6 +925,35 @@ run) or **mixed** (fails in the PR's own files and in main's).
   makes the same syncs. PRs a worker holds are left alone.
 - If a PR's changed files cannot be read, its failures count as its own.
 
+## Which pull requests are ready to merge?
+
+`baste prs` groups open PRs by the factory's own blocker labels. A
+coordinator who merges by hand needs a different cut: which PRs GitHub itself
+would let merge into `main` right now. `baste prs --ready` answers that in one
+bounded read:
+
+- **ready** -- base is `main`, not a draft, GitHub calls it mergeable, and
+  every check run on its exact current head completed (at least one passing,
+  none failing or pending) with a successful `CI Summary` conclusion. The
+  ready rows show the head SHA (short), the pass/fail/pending counts and the
+  CI Summary conclusion.
+- **pending** -- checks are still running, none has passed yet, GitHub has
+  not computed mergeability, or the detailed check read could not verify
+  this head (a green status rollup alone is never claimed ready).
+- **failed** -- a check run failed, or the CI Summary conclusion is a failure.
+- **conflicting**, **draft** and **stacked** (base other than `main`, which is
+  therefore never ready for a `main` merge) -- counted honestly, never
+  fetched for detail.
+
+The read is one GraphQL enumeration of the first 100 open PRs plus aliased
+batches of ten PRs each for the candidates' head-commit check runs, so 100
+open PRs cost at most eleven GraphQL requests; a failed batch falls back to
+the per-PR check-runs read at the enumerated head. Detail read against a head
+that moved between the two reads is discarded. `--json` prints the same
+classification as one document (`ready`, `by_class`, and every pull with its
+class, base, head, mergeable state, counts and CI Summary conclusion).
+Read-only: it merges, cancels and changes nothing.
+
 ## Syncing branches with main
 
 `baste sync pr:N [pr:N ...]` or `baste sync --all-stale`
