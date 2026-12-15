@@ -7,22 +7,31 @@ first job start), critical-path execution, residual ready-gaps
 (``wall - queue - critical``), and runner-minutes (sum of job durations).
 Medians and p90s are reported per metric with their sample sizes.
 
-Critical path is a longest-path DP over each job's ``needs`` edges *as
-returned by the jobs API*. The REST jobs payload currently carries no
-``needs`` field (verified against live ci.yml runs: job objects expose
-id/name/timestamps/steps only), so jobs without needs data are treated as
-roots and the critical path degenerates to the longest single job. That
-approximation is stated here, in the command output, and in tests; parsing
-workflow YAML to invent edges is deliberately out of scope. If the API
-starts returning ``needs`` (ids or names), the DP uses them unchanged.
-Every payload carries ``critical_path_basis`` (``longest_single_job`` when
-no sampled job had needs edges, else ``needs_graph``) so the approximation
-cannot be misread from JSON or the web UI either.
+Critical path is a longest-path DP over each job's ``needs`` edges. The
+REST jobs payload carries no ``needs`` field (verified against live ci.yml
+runs: job objects expose id/name/timestamps/steps only), so edges come
+from the workflow file fetched at each run's ``head_sha`` (contents API,
+one fetch per distinct ``(workflow, head_sha)``, see
+``service.ci_workflow_graph``). A run uses basis ``needs_graph`` only when
+that graph parses, every timed job maps to a graph job, and no mapped job
+is a reusable-workflow caller (``uses:`` jobs expose only their aggregate
+duration in the jobs API, so their internal path cannot be priced — those
+runs fall back whole, limitation stated). Every other run uses basis
+``longest_single_job``. Aggregates are split by basis
+(``critical_path_needs_graph`` / ``critical_path_longest_single_job``)
+and every payload carries the prevailing ``critical_path_basis``
+(``needs_graph``, ``longest_single_job``, or ``mixed``) so a fallback can
+never be misread from text, JSON, or the web UI either. Residuals are
+per-run honest under either basis; their aggregate mixes bases and the
+text output footnotes that when mixed.
 
 Request bounds: the runs list is paginated at 100 rows for at most
-``MAX_RUN_PAGES`` pages, and each sampled run costs one jobs call per page
-(``MAX_JOB_PAGES`` pages of 100). A run whose jobs cannot be fetched within
-those bounds is excluded from decomposition and counted, never fabricated.
+``MAX_RUN_PAGES`` pages, each sampled run costs one jobs call per page
+(``MAX_JOB_PAGES`` pages of 100), and workflow-file fetches are capped at
+``MAX_WORKFLOW_FILES`` distinct ``(workflow, head_sha)`` pairs. A run whose
+jobs cannot be fetched within those bounds is excluded from decomposition
+and counted, never fabricated; a workflow file that cannot be fetched or
+parsed simply leaves its runs on the fallback basis.
 """
 
 from __future__ import annotations
@@ -31,6 +40,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from rotisserie.factory_console.github import GitHub, Obj, integer, items, string, timestamp
+from rotisserie.factory_console.service.ci_workflow_graph import (
+    WorkflowGraph,
+    fetch_workflow_graph,
+)
 from rotisserie.factory_console.service.workflow_runs import WorkflowRun, moment, parse_run
 
 MIN_LIMIT = 1
@@ -38,6 +51,9 @@ MAX_LIMIT = 100
 DEFAULT_LIMIT = 50
 MAX_RUN_PAGES = 10
 MAX_JOB_PAGES = 3
+# Hard cap on distinct (workflow, head_sha) contents fetches per sample;
+# equals MAX_LIMIT, so the cap binds only when runs repeat workflows.
+MAX_WORKFLOW_FILES = 100
 RUNS_PER_PAGE = 100
 
 
@@ -92,11 +108,13 @@ class CiStats:
     run_ids: tuple[int, ...]
     wall: MetricSummary
     queue: MetricSummary
-    critical_path: MetricSummary
+    critical_path_needs_graph: MetricSummary
+    critical_path_longest_single_job: MetricSummary
     residual: MetricSummary
     runner_minutes: MetricSummary
     concurrent_median: float | None
-    critical_path_basis: str  # "longest_single_job" | "needs_graph"
+    # "needs_graph" | "longest_single_job" | "mixed" over decomposed runs.
+    critical_path_basis: str
 
     def to_dict(self) -> dict[str, object]:
         """Plain-data view for the command's JSON output."""
@@ -111,7 +129,8 @@ class CiStats:
             "run_ids": list(self.run_ids),
             "wall": self.wall.to_dict(),
             "queue": self.queue.to_dict(),
-            "critical_path": self.critical_path.to_dict(),
+            "critical_path_needs_graph": self.critical_path_needs_graph.to_dict(),
+            "critical_path_longest_single_job": self.critical_path_longest_single_job.to_dict(),
             "critical_path_basis": self.critical_path_basis,
             "residual": self.residual.to_dict(),
             "runner_minutes": {
@@ -211,6 +230,39 @@ def critical_path_seconds(jobs: list[CiJob]) -> float:
         return memo[job.id]
 
     return max((longest(job, frozenset()) for job in timed), default=0.0)
+
+
+def graph_jobs(timed: list[CiJob], graph: WorkflowGraph | None) -> list[CiJob] | None:
+    """Timed jobs re-keyed onto workflow-file job ids, or None to fall back.
+
+    A job maps by API name to a graph job id or its stated display name.
+    Fallback (None) when the graph is missing, any timed job is unmapped
+    or ambiguously mapped, or any mapped job calls a reusable workflow.
+    """
+    if graph is None:
+        return None
+    by_display: dict[str, str] = {}
+    for job_id, display in graph.names.items():
+        if display in by_display and by_display[display] != job_id:
+            return None
+        by_display[display] = job_id
+    mapped: list[CiJob] = []
+    seen: set[str] = set()
+    for job in timed:
+        graph_id = job.name if job.name in graph.needs else by_display.get(job.name)
+        if graph_id is None or graph_id in seen or graph_id in graph.reusable:
+            return None
+        seen.add(graph_id)
+        mapped.append(
+            CiJob(
+                id=job.id,
+                name=graph_id,
+                started_at=job.started_at,
+                duration_seconds=job.duration_seconds,
+                needs=graph.needs.get(graph_id, ()),
+            )
+        )
+    return mapped
 
 
 def _stamp(since: datetime) -> str:
@@ -331,11 +383,12 @@ def compute_stats(
     runs = sample_runs(github, workflow=workflow, limit=limit, since=since)
     walls: list[float] = []
     queues: list[float] = []
-    criticals: list[float] = []
+    criticals_graph: list[float] = []
+    criticals_fallback: list[float] = []
     residuals: list[float] = []
     runner_seconds: list[float] = []
     excluded = 0
-    saw_needs = False
+    graphs: dict[tuple[str, str], WorkflowGraph | None] = {}
     for run in runs:
         wall = run.duration_seconds
         if wall is None:
@@ -353,10 +406,25 @@ def compute_stats(
             excluded += 1
             continue
         queue = max(0.0, (min(starts) - created).total_seconds())
-        saw_needs = saw_needs or any(job.needs for job in timed)
-        critical = critical_path_seconds(timed)
+        key = (workflow, run.head_sha)
+        if key not in graphs:
+            graphs[key] = (
+                fetch_workflow_graph(github, workflow, run.head_sha)
+                if run.head_sha and len(graphs) < MAX_WORKFLOW_FILES
+                else None
+            )
+        mapped = graph_jobs(timed, graphs[key])
+        if mapped is not None:
+            critical = critical_path_seconds(mapped)
+            criticals_graph.append(critical)
+        else:
+            critical = critical_path_seconds(timed)
+            if any(job.needs for job in timed):
+                # Jobs-API needs (possible future payloads) still price the DAG.
+                criticals_graph.append(critical)
+            else:
+                criticals_fallback.append(critical)
         queues.append(queue)
-        criticals.append(critical)
         residuals.append(max(0.0, float(wall) - queue - critical))
         runner_seconds.append(sum(job.duration_seconds or 0.0 for job in timed))
     created_values = [run.created_at for run in runs]
@@ -371,9 +439,16 @@ def compute_stats(
         run_ids=tuple(run.id for run in runs),
         wall=summarize(walls),
         queue=summarize(queues),
-        critical_path=summarize(criticals),
+        critical_path_needs_graph=summarize(criticals_graph),
+        critical_path_longest_single_job=summarize(criticals_fallback),
         residual=summarize(residuals),
         runner_minutes=summarize(runner_seconds),
         concurrent_median=_concurrent_median(runs),
-        critical_path_basis="needs_graph" if saw_needs else "longest_single_job",
+        critical_path_basis=(
+            "mixed"
+            if criticals_graph and criticals_fallback
+            else "needs_graph"
+            if criticals_graph
+            else "longest_single_job"
+        ),
     )

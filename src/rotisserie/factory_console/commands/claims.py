@@ -221,20 +221,24 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
                 f"p90 {runner.p90_seconds / 60:.1f}m (n={runner.n})"
             )
         )
-        console.fields(
-            [
-                ("Wall (created to updated)", _metric_text(stats.wall)),
-                ("Queue to first job", _metric_text(stats.queue)),
+        rows: list[tuple[str, str]] = [
+            ("Wall (created to updated)", _metric_text(stats.wall)),
+            ("Queue to first job", _metric_text(stats.queue)),
+        ]
+        if stats.critical_path_needs_graph.n:
+            rows.append(
+                ("Critical path (needs graph)", _metric_text(stats.critical_path_needs_graph))
+            )
+        if stats.critical_path_longest_single_job.n:
+            rows.append(
                 (
-                    "Critical path (longest job)"
-                    if stats.critical_path_basis == "longest_single_job"
-                    else "Critical path (needs graph)",
-                    _metric_text(stats.critical_path),
-                ),
-                ("Residual ready-gaps", _metric_text(stats.residual)),
-                ("Runner-minutes (sum of jobs)", runner_text),
-            ]
-        )
+                    "Critical path (longest job)",
+                    _metric_text(stats.critical_path_longest_single_job),
+                )
+            )
+        rows.append(("Residual ready-gaps", _metric_text(stats.residual)))
+        rows.append(("Runner-minutes (sum of jobs)", runner_text))
+        console.fields(rows)
         console.line()
         console.line(
             f"  Sample window: {local_time(workflow_runs.moment(stats.window_start))} to "
@@ -250,10 +254,23 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
                 f"{stats.excluded_from_decomposition} run(s) excluded from decomposition "
                 "(missing or unfetchable jobs)"
             )
-        console.note(
-            "Critical path uses jobs-API needs edges when present; the jobs API returns "
-            "none today, so it is the longest single job."
-        )
+        if stats.critical_path_basis == "mixed":
+            console.note(
+                "Critical path is split by basis: needs-graph runs use the workflow "
+                "file's needs fetched at each run's head SHA; longest-job runs fell "
+                "back (no parsed graph). Residual mixes both bases."
+            )
+        elif stats.critical_path_basis == "needs_graph":
+            console.note(
+                "Critical path uses the needs graph parsed from each run's workflow "
+                "file at its head SHA."
+            )
+        else:
+            console.note(
+                "Critical path is the longest single job: no needs graph could be "
+                "fetched or parsed for these runs (the jobs API returns no needs; "
+                "reusable-workflow caller jobs also fall back)."
+            )
     data: dict[str, object] = {
         "workflow": workflow,
         "limit": limit,
