@@ -80,11 +80,20 @@ def parallel_reads[ItemT, ResultT](
     """
     if not items:
         return []
-    remaining = github._remaining()
+    remaining_fn = getattr(github, "_remaining", None)
+    remaining = remaining_fn() if callable(remaining_fn) else None
     deadline = None if remaining is None else time.monotonic() + remaining
 
     def run(item: ItemT) -> tuple[ResultT | None, Exception | None, int]:
-        clone = github.clone()
+        # Cloneless clients (test doubles) are shared as-is; their calls
+        # already land on the base counter, so only real clones sum back.
+        factory = getattr(github, "clone", None)
+        clone = factory() if callable(factory) else github
+        counted = (
+            clone
+            if clone is not github and isinstance(getattr(clone, "calls", None), int)
+            else None
+        )
         try:
             if deadline is None:
                 value = fetch(clone, item)
@@ -92,8 +101,8 @@ def parallel_reads[ItemT, ResultT](
                 with clone.bounded(max(0.0, deadline - time.monotonic())):
                     value = fetch(clone, item)
         except Exception as exc:
-            return None, exc, clone.calls
-        return value, None, clone.calls
+            return None, exc, counted.calls if counted is not None else 0
+        return value, None, counted.calls if counted is not None else 0
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="baste-doctor-reads") as pool:
         futures = [pool.submit(run, item) for item in items]
@@ -106,7 +115,8 @@ def parallel_reads[ItemT, ResultT](
             values.append(value)
             if exc is not None:
                 errors[index] = exc
-    github.calls += total_calls
+    if isinstance(getattr(github, "calls", None), int):
+        github.calls += total_calls
     if errors:
         raise errors[min(errors)]
     return cast(list[ResultT], values)
