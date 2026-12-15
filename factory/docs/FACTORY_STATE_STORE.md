@@ -473,8 +473,13 @@ seconds. Each worker recomputes the cooldown/backoff deadlines from the raw
 rows; the exact-model override pair read and lease acquisition always read
 live. Provider/pool capacity-cooldown reads are not served by this cache.
 
+The trusted dispatch/recovery steps also share the runtime view's raw
+latest-per-worker event rows for at most 60 seconds. The projection and the
+candidate-health read recompute per call, and a snapshot is abandoned the
+moment any cached row crosses the seven-day window boundary.
+
 Use the dispatch job’s per-statement metrics to check review-abort joins,
-stage-retry reads, loop-evidence reads and model-exclusion and worker-metrics reads per
-roster, then compare 24-hour reads and writes alongside assignments and
-completed work. A lower statement count in a local fixture is not a
-billed-row measurement.
+stage-retry reads, loop-evidence reads, model-exclusion reads,
+worker-metrics reads and runtime-view reads per roster, then compare
+24-hour reads and writes alongside assignments and completed work. A lower
+statement count in a local fixture is not a billed-row measurement.

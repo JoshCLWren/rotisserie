@@ -60,6 +60,8 @@ jobs:
           set -Eeuo pipefail
 
           # The factory store is the durable, trusted runtime view.
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_VIEW_CACHE="$RUNNER_TEMP/factory-roster-cache/runtime-view.json"
           report="$RUNNER_TEMP/factory-heartbeat-report.md"
           refresh_health() {
             python3 -c 'import json, sys; sys.path.insert(0, ".github/scripts"); from factory_runtime_view import export_view; print(json.dumps(export_view(sys.argv[1])))' "$GITHUB_REPOSITORY" \
