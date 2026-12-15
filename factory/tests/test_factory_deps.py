@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +18,13 @@ def store(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Mo
         yield db, repo
 
 
-def issue(number: int, body: str = "") -> dict[str, Any]:
-    return {"number": number, "state": "OPEN", "body": body}
+def issue(
+    number: int, body: str = "", *, state: str = "OPEN", labels: list[Any] | None = None
+) -> dict[str, Any]:
+    row: dict[str, Any] = {"number": number, "state": state, "body": body}
+    if labels is not None:
+        row["labels"] = labels
+    return row
 
 
 def test_anchored_body_lines_declare_blockers_and_casual_mentions_do_not() -> None:
@@ -141,6 +147,99 @@ def test_reconcile_keeps_body_links_of_rows_without_a_hydrated_body(store: Any) 
     removed = deps.reconcile(repo, [issue(1, ""), issue(2, "No longer blocked")])
     assert (removed["added"], removed["removed"]) == (0, 1)
     assert deps.blockers(repo, 2, open_numbers={1, 2}) == []
+
+
+def _split_siblings(repo: str) -> None:
+    """Parent 10 with children 11/12; the factory holds 12 behind sibling 11."""
+    deps.add(repo, 10, 11, "parent-child")
+    deps.add(repo, 10, 12, "parent-child")
+    deps.add(repo, 11, 12, "blocks")
+
+
+def test_reconcile_releases_factory_sibling_block_when_the_body_edge_is_removed(
+    store: Any,
+) -> None:
+    """#364: removing the anchored edge from a split child releases its factory sibling link."""
+    db, repo = store
+    _split_siblings(repo)
+    live = deps.reconcile(repo, [issue(11), issue(12, "Blocked by #11")])
+    assert live["released"] == 0
+    assert deps.blockers(repo, 12, open_numbers={11, 12}) == [11]
+
+    removed = deps.reconcile(
+        repo,
+        [issue(11), issue(12, "No technical dependency on #11.")],
+    )
+    assert removed["released"] == 1
+    assert removed["released_links"] == [
+        {"src": 11, "dst": 12, "kind": "blocks", "origin": "factory",
+         "reason": "sibling-body-removed"}
+    ]
+    assert deps.blockers(repo, 12, open_numbers={11, 12}) == []
+    events = db.read(
+        "SELECT detail FROM factory_state_events WHERE repo = :repo"
+        " AND event_type = 'dependency_released'",
+        {"repo": repo},
+    )
+    assert len(events) == 1
+    assert json.loads(events[0]["detail"])["reason"] == "sibling-body-removed"
+
+
+def test_reconcile_keeps_factory_sibling_block_while_it_is_live_or_unknown(store: Any) -> None:
+    """A live body edge keeps the factory link; a body-free row proves nothing."""
+    _db, repo = store
+    _split_siblings(repo)
+    live = deps.reconcile(repo, [issue(11), issue(12, "Blocked by:\n- #11")])
+    assert live["released"] == 0
+    unknown = deps.reconcile(repo, [issue(11), {"number": 12, "state": "OPEN"}])
+    assert unknown["released"] == 0
+    assert deps.blockers(repo, 12, open_numbers={11, 12}) == [11]
+
+
+def test_reconcile_releases_a_mixed_factory_edge_only_when_every_origin_is_satisfied(
+    store: Any,
+) -> None:
+    """Body removal alone does not release an independent factory link; closure does."""
+    _db, repo = store
+    deps.add(repo, 1, 2, "blocks")  # factory origin; the body below adds the body origin.
+    live = deps.reconcile(repo, [issue(1), issue(2, "Blocked by #1")])
+    assert live["released"] == 0
+
+    body_gone = deps.reconcile(repo, [issue(1), issue(2, "No longer blocked")])
+    assert body_gone["released"] == 0
+    assert deps.blockers(repo, 2, open_numbers={1, 2}) == [1]
+
+    satisfied = deps.reconcile(
+        repo, [issue(1, state="CLOSED"), issue(2, "No longer blocked")]
+    )
+    assert satisfied["released"] == 1
+    assert satisfied["released_links"][0]["reason"] == "prerequisite-closed"
+    assert deps.blockers(repo, 2, open_numbers={2}) == []
+
+
+def test_reconcile_leaves_a_leased_dependent_untouched(store: Any) -> None:
+    """A live lease (explicit or by owner label) defers the release to a later pass."""
+    db, repo = store
+    _split_siblings(repo)
+    by_number = deps.reconcile(
+        repo, [issue(11), issue(12, "No longer blocked")], leased_numbers={12}
+    )
+    assert by_number["released"] == 0
+    by_label = deps.reconcile(
+        repo,
+        [issue(11), issue(12, "No longer blocked", labels=[{"name": "factory:7"}])],
+    )
+    assert by_label["released"] == 0
+    assert deps.blockers(repo, 12, open_numbers={11, 12}) == [11]
+    gone = deps.reconcile(repo, [issue(11), issue(12, "No longer blocked")])
+    assert gone["released"] == 1
+    # The deferred releases above recorded no audit event; the real one records exactly one.
+    assert support.count(
+        db,
+        "SELECT COUNT(*) AS n FROM factory_state_events WHERE repo = :repo"
+        " AND event_type = 'dependency_released'",
+        repo=repo,
+    ) == 1
 
 
 def test_stored_holds_nothing_when_the_store_is_off(monkeypatch: pytest.MonkeyPatch) -> None:

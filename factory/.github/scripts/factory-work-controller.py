@@ -31,8 +31,8 @@ from factory_review_policy import known_author_models, recorded_pr_contributors,
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
 from factory_attempt_history import read_comment_history
-from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, canonical_target, discover, issue_inventory, update_labels
-from factory_state_ledger import acquire_lease, forced_refusal, release_lease, worker_claim, external_wip_count
+from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, canonical_target, closed_issue_rows, discover, issue_inventory, update_labels
+from factory_state_ledger import acquire_lease, forced_refusal, leased_issue_numbers, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
 import factory_claim_label_write as claim_labels
@@ -96,8 +96,7 @@ def list_issues(*, bodies: bool = True) -> list[dict[str, Any]]:
         number = linked_issue_from_pr(list_prs()[0])
         return [canonical_target('issue', target_json(number))] if number is not None else []
     return issue_inventory(REPO, lambda: cast(list[dict[str, Any]], gh_json([
-        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', str(ISSUE_SCAN_LIMIT),
-        '--json', 'number,title,labels,createdAt,updatedAt',
+        'issue', 'list', '--repo', REPO, '--state', 'open', '--limit', str(ISSUE_SCAN_LIMIT), '--json', 'number,state,title,labels,createdAt,updatedAt',
     ])), bodies=bodies)
 
 
@@ -2505,13 +2504,13 @@ def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') ->
             continue
         if candidate is None:
             continue
-        selected = 'implement' if candidate.kind == 'issue' else completion_action_for(
-            candidate.stage, candidate.conflicted)
         try:
             manual_assignment = assignment_context(candidate, worker)
         except AssignmentSkipped as exc:
             last_defer_reason = str(exc)
             continue
+        selected = str(manual_assignment.get('action') or 'implement') if candidate.kind == 'issue' else completion_action_for(
+            candidate.stage, candidate.conflicted)
         try:
             dispatch_args = [
                 'workflow', 'run', 'free-model-factory-entry.yml', '--repo', REPO,
@@ -2612,7 +2611,8 @@ def main() -> int:
         released = reconcile_stale_leases()
         repaired = reconcile_contradictory_labels()
         try:
-            links = factory_deps.reconcile(REPO, list_issues()) if ledger_enabled() else {}
+            # Leases read inside this call, after the snapshot; a later claim races (see #364 PR).
+            links = factory_deps.reconcile(REPO, [*list_issues(), *closed_issue_rows(REPO, gh_json)], leased_numbers=leased_issue_numbers(REPO)) if ledger_enabled() else {}
         except factory_gh_budget.GitHubBudgetRefused:
             raise  # a budget refusal is the pass's state, never a dependency error
         except Exception as exc:

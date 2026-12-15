@@ -333,6 +333,26 @@ def list_leases(repo: str) -> list[dict[str, Any]]:
     return [core.lease_row(row) for row in rows if str(row["lease_key"]).startswith(LEASE_PREFIX)]
 
 
+def leased_issue_numbers(repo: str) -> set[int]:
+    """Issue numbers under an active lease row for ``repo`` (the store lease source).
+
+    Worker and target lease rows both carry their issue numbers in
+    ``targets``; expired rows (``active`` false) do not protect a
+    dependent. Returns an empty set only when the store is not enabled;
+    a failed lease read propagates so callers fail closed instead of
+    acting on an unknown lease set.
+    """
+    if not core.enabled():
+        return set()
+    numbers: set[int] = set()
+    for lease in list_leases(repo):
+        if not lease.get("active"):
+            continue
+        for target in lease.get("targets") or []:
+            numbers.add(int(target))
+    return numbers
+
+
 def release_expired_leases(repo: str) -> int:
     """Delete factory rows expired over an hour ago; external claims are never purged."""
     if not core.enabled():

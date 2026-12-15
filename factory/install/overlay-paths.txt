@@ -149,6 +149,7 @@
 .github/scripts/factory_review_policy.py
 .github/scripts/factory_model_trailer.py
 .github/scripts/check-model-trailer.py
+.github/scripts/factory_roster_cache.py
 .github/scripts/factory_rotisserie_adopter.py
 .github/scripts/factory_rotisserie_capture.py
 .github/scripts/factory_rotisserie_control.py
