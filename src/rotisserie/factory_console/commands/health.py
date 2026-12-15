@@ -376,8 +376,11 @@ def _show_roster_pass(context: Context) -> dict[str, object] | None:
     reads = reads_raw if isinstance(reads_raw, dict) else {}
     detail = ", ".join(f"{source}={count}" for source, count in sorted(reads.items())) or "no reads"
     console.line(f"  {took} · reads: {detail}")
-    if when is not None:
-        console.line(f"  Recorded at {when}")
+    # Text renders the epoch through the same helpers as the sibling
+    # factory-usage `at` and the rate-limit reset times; the JSON payload
+    # keeps `at` as the stored epoch number, unchanged for consumers.
+    if (recorded := gh_usage.moment(when)) is not None:
+        console.line(f"  Recorded at {limits.local_deadline(recorded)}")
     return latest
 
 

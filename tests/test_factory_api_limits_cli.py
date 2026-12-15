@@ -331,12 +331,28 @@ def test_limits_shows_latest_roster_pass_telemetry(monkeypatch: pytest.MonkeyPat
     assert "Latest roster pass (store telemetry)" in out
     assert "3m 11s" in out
     assert "exclusions=1" in out and "loop=2" in out
+    # The epoch renders human-readable in text (1700000000 = Nov 14, 2023),
+    # never as the raw integer every sibling time field avoids.
+    assert "1700000000" not in out
+    assert "Recorded at" in out and "Nov 14" in out
 
     code, out, _ = invoke(monkeypatch, ["limits", "--json"])
     assert code == 0
     result = json.loads(out)
     assert result["roster_pass"]["duration_seconds"] == 191
     assert result["roster_pass"]["reads"] == {"exclusions": 1, "loop": 2}
+    # JSON keeps the stored epoch numeric; only the text rendering formats it.
+    assert result["roster_pass"]["at"] == 1700000000
+
+    # A malformed epoch renders no fabricated timestamp line.
+    monkeypatch.setattr(
+        loops_service,
+        "latest_roster_pass",
+        lambda github: {"at": 0, "duration_seconds": 1, "reads": {}},
+    )
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "Recorded at" not in out
 
 
 def test_limits_roster_pass_zero_state_is_honest(monkeypatch: pytest.MonkeyPatch) -> None:
