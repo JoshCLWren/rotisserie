@@ -310,7 +310,22 @@ def shared_failures(github: GitHub, now: datetime) -> Finding:
     variables = providers.repository_variables(github)
     board = queue.summarize_queue(github, now=int(now.timestamp()), variables=variables).board
     backlog = runtime.completion_backlog(list(board.prs))
-    red = {item.number: checks.failing_checks(github, item.number) for item in backlog}
+    # The board rows already carry each PR's head sha (gh pr list fields):
+    # reuse it instead of re-reading pulls/{n} per backlog PR, here and in
+    # the sync loop below. A row without a head falls back to that read.
+    heads = {
+        number: string(row, "headRefOid")
+        for row in board.prs
+        if (number := integer(row, "number")) is not None
+    }
+
+    def failing_for(item: runtime.BacklogPR) -> list[checks.FailingCheck]:
+        head = heads.get(item.number, "")
+        if head:
+            return checks.failing_checks_at(github, head)
+        return checks.failing_checks(github, item.number)
+
+    red = {item.number: failing_for(item) for item in backlog}
     report = baseline.analyze(github, {number: found for number, found in red.items() if found})
     broken = [item for item in report.incidents if item.state == "broken"]
     if broken:
@@ -333,7 +348,9 @@ def shared_failures(github: GitHub, now: datetime) -> Finding:
         if number not in free:
             waiting.append(f"#{number}")
             continue
-        head = string(obj(obj(github.repo_api(f"pulls/{number}")).get("head")), "sha")
+        head = heads.get(number) or string(
+            obj(obj(github.repo_api(f"pulls/{number}")).get("head")), "sha"
+        )
         if head:
             syncs.append(f"pr:{number}@{head}")
     held = (
