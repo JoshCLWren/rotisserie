@@ -461,6 +461,10 @@ head, stage, lookback, cooldown deadline, window and exemptions against the
 raw rows. Other jobs and standalone calls read the store directly. Claims,
 budgets, WIP, eligibility, lease acquisition and park release are never
 served by these caches. Backlog stamping queries loop and park evidence only.
+The same ≤60-second roster-step sharing serves today's assignment rows for
+daily-usage counts (`FACTORY_ROSTER_DAILY_USAGE_CACHE`): counts are recomputed
+per call against the caller's UTC day, and the atomic claim batch still
+revalidates daily caps live.
 
 The roster job likewise shares raw `factory_model_health` rows and active
 provider backoffs for at most 60 seconds across its Jev stats steps,
