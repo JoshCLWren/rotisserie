@@ -270,7 +270,8 @@ CREATE INDEX IF NOT EXISTS idx_factory_crash_group
 
 -- Dependency links between items (factory_deps.py). src blocks dst, or src is
 -- the parent of dst; related, duplicates and supersedes never hold work.
--- origin body rows mirror issue bodies each dispatcher pass; factory rows stay.
+-- origin body rows mirror issue bodies each dispatcher pass; factory rows
+-- stay unless reconcile releases a superseded blocks link (audited).
 CREATE TABLE IF NOT EXISTS factory_dep (
     repo TEXT NOT NULL,
     src INTEGER NOT NULL CHECK (src > 0),
