@@ -797,8 +797,10 @@ excluded every model that authored any head.
   cases the model author stays honestly unknown (for `unrecorded-worker`
   the contributor is recorded, the model is not) and the gate warns instead
   of blocking (owner ruling 2026-12-15). No model is proven to have authored
-  the head, so no model is excluded and any recorded approval counts,
-  subject to the reviewer attesting they authored no head commit. `baste
+  the head, so no model is excluded and a model-attested approval counts
+  (a reviewer-model record, or a recognized `external-`/`local-` bridge
+  identity attesting the reviewer authored no head commit); a bare marker
+  with neither does not count, exactly as on a resolved head. `baste
   review` reports this as `author_unresolved: true` with
   `head_author_source` naming the source; recorded PR authors remain
   visible informationally in `author_models`.

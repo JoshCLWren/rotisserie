@@ -896,14 +896,13 @@ def evaluate_review_eligibility(
     """Apply the owner's review rule (2026-11-24) to one exact head.
 
     Only the current head's author models may not approve it; see :func:`head_author_record`.
-    ``excluded`` replaces that lookup with an already resolved set (``factory_review_exclusion``
-    follows sync merges). The reviewer's model comes only from the controller's record. Any
-    other model's approval counts, even in the same family; a human head may be approved by
-    any model. An unresolved author is only a warning (owner ruling 2026-12-15): no model is
-    proven the author, so any recorded approval counts by reviewer attestation (they authored
-    no head commit). Resolver callers pass ``author_unresolved``; comment-only callers infer it
-    from absent evidence. Known self-review, or an unrecorded reviewer model while the head
-    has an author, goes back to review.
+    ``excluded`` replaces that lookup with an already resolved set. The reviewer's model comes
+    only from the controller's record. Any other model's approval counts, even in the same
+    family; a human head may be approved by any model. An unresolved author is only a warning
+    (owner ruling 2026-12-15): no model is proven the author, so a model-attested approval
+    counts by attestation; a bare marker with neither a model record nor a recognized bridge
+    identity (``external-``/``local-``) does not. Resolver callers pass ``author_unresolved``;
+    comment-only callers infer it from absent evidence or an unrecorded worker.
     """
     rows = [str(body or "") for body in comments]
     approving = sorted({str(item) for item in approvers})
@@ -941,7 +940,8 @@ def evaluate_review_eligibility(
             + (f" {warning}" if warning else ""),
             **common,
         )
-    if not authors and (records or approving):
+    human_identity = any(t.startswith(("external-", "local-")) for t in approving)
+    if not authors and (records or approving) and (not unresolved or records or human_identity):
         return ReviewEligibility(
             eligible=True,
             status="eligible",
@@ -973,9 +973,10 @@ def evaluate_review_eligibility(
             qualifying=(),
             cleared_agents=(),
             reason=(
-                f"The current head has author models ({authors_text}) but no record of which "
-                "model executed the approval, so self-review cannot be ruled out. "
-                "It needs a review whose model the runtime records."
+                ("No record of which model executed the approval, so it cannot count. " if unresolved
+                 else f"The current head has author models ({authors_text}) but no record of which "
+                 "model executed the approval, so self-review cannot be ruled out. ")
+                + "It needs a review whose model the runtime records."
             ),
             **common,
         )

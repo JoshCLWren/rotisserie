@@ -138,6 +138,8 @@ def test_live_evidence_is_rechecked_before_attestation(
     monkeypatch.setattr(module.controller, "pr_json", pr_snapshot)
     monkeypatch.setattr(module.controller, "target_json", issue_snapshot)
     monkeypatch.setattr(module.controller, "reconcile_provenance", lambda **kwargs: {"status": "attested"})
+    monkeypatch.setattr(module.controller._review_exclusion, "resolve",
+                        lambda *a, **k: SimpleNamespace(source="marker", excluded=(), allowed_by=""))
     monkeypatch.setattr(module.controller, "review_comment_bodies", lambda *args: [])
     monkeypatch.setattr(module.controller, "model_comment_bodies", lambda *args: [])
     monkeypatch.setattr(module.controller, "linked_issue_mode_for_pr", lambda *args: (456, False))
@@ -158,5 +160,65 @@ def test_live_evidence_is_rechecked_before_attestation(
         assert writes and writes[-1] == (123, "factory:unowned", "factory:ci")
     else:
         with pytest.raises(RuntimeError):
+            module.main()
+        assert not writes
+
+
+@pytest.mark.parametrize(("source", "status", "accepted"), [
+    ("unattributable", "released-unattested", True),
+    ("unrecorded-worker", "released-unattested", True),
+    ("marker", "released-unattested", False),
+    ("marker", "attested", True),
+])
+def test_released_unattested_only_for_unresolved_authors(
+    monkeypatch: pytest.MonkeyPatch, source: str, status: str, accepted: bool,
+) -> None:
+    """Owner ruling 2026-12-15 (repair on #573): released-unattested
+    provenance ingests only when the head author is unresolved; a resolved
+    head still requires exact-head attestation."""
+    import json
+    from types import SimpleNamespace
+
+    module = importer()
+    head = "a" * 40
+    payload = evidence()
+    payload.update(pr=123, issue=456, head=head, contributors=["local-author-session"],
+                   acceptance_reviewer="local-codex-session", acceptance={})
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_RUN_ID", "42")
+    monkeypatch.setenv("LOCAL_REVIEW_EVIDENCE", json.dumps(payload))
+    monkeypatch.setattr(module.controller, "gh_json", lambda *args, **kwargs: {
+        "event": "workflow_dispatch", "head_branch": "main",
+        "actor": {"login": "acme"}, "path": ".github/workflows/factory-local-review.yml"})
+    monkeypatch.setattr(module.controller, "pr_json", lambda *a: {
+        "headRefOid": head, "state": "OPEN", "isDraft": False,
+        "headRefName": "local-repair", "baseRefName": "main",
+        "labels": [{"name": "factory:unowned"}]})
+    monkeypatch.setattr(module.controller, "target_json", lambda *a: {"body": "original"})
+    monkeypatch.setattr(module.controller, "reconcile_provenance",
+                        lambda **kwargs: {"status": status})
+    monkeypatch.setattr(module.controller._review_exclusion, "resolve",
+                        lambda *a, **k: SimpleNamespace(source=source, excluded=(), allowed_by=""))
+    monkeypatch.setattr(module.controller, "review_comment_bodies", lambda *args: [])
+    monkeypatch.setattr(module.controller, "model_comment_bodies", lambda *args: [])
+    monkeypatch.setattr(module.controller, "linked_issue_mode_for_pr", lambda *args: (456, False))
+    monkeypatch.setattr(module.controller.issue_acceptance, "validate", lambda *args, **kwargs: [])
+    monkeypatch.setattr(module.controller, "implementation_delivery_gate",
+                        lambda *args: {"decision": "pass"})
+    writes: list[object] = []
+
+    def gh_call(args: list[str]) -> SimpleNamespace:
+        if args[:2] == ["issue", "comment"]:
+            writes.append(args)
+        return SimpleNamespace(stdout="changed.py\n")
+
+    monkeypatch.setattr(module.controller, "run_gh", gh_call)
+    monkeypatch.setattr(module.controller, "replace_factory_labels",
+                        lambda *args: writes.append(args))
+    if accepted:
+        module.main()
+        assert writes and writes[-1] == (123, "factory:unowned", "factory:ci")
+    else:
+        with pytest.raises(RuntimeError, match="exact-head authorship unavailable"):
             module.main()
         assert not writes

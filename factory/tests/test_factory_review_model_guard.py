@@ -72,17 +72,24 @@ def test_head_author_is_excluded_and_another_model_counts() -> None:
 
 
 def test_human_and_unattributable_heads_may_be_reviewed_by_any_model() -> None:
-    """A ``human`` marker resolves the author, so any model may review. No
-    evidence at all is unattributable: a warning only (owner ruling
-    2026-12-15), so any recorded approval counts by attestation -- but the
-    two stay distinguishable via ``author_unresolved``."""
+    """A ``human`` marker resolves the author, so any bare approval counts.
+    No evidence at all is unattributable: a warning only (owner ruling
+    2026-12-15), but an unattested bare marker still does not count exactly
+    as on a resolved head -- a model record or a recognized bridge identity
+    (``external-``/``local-``) is the attestation. The two heads stay
+    distinguishable via ``author_unresolved``."""
     human = policy.agent_model_author_marker(pr=7, head=HEAD, model="human", agent="interactive-o")
     verdict = policy.evaluate_review_eligibility([human], pr=7, head=HEAD, approvers={"17"})
     assert verdict.eligible and not verdict.author_unresolved
     assert verdict.author_models == ()
     unattributable = policy.evaluate_review_eligibility([], pr=7, head=HEAD, approvers={"17"})
-    assert unattributable.eligible and unattributable.status == "eligible"
+    assert not unattributable.eligible
+    assert unattributable.status == "reviewer-model-unrecorded"
     assert unattributable.author_unresolved and unattributable.author_models == ()
+    assert "cannot count" in unattributable.reason
+    for identity in ("external-alice", "local-codex-session"):
+        bridged = policy.evaluate_review_eligibility([], pr=7, head=HEAD, approvers={identity})
+        assert bridged.eligible and bridged.status == "eligible" and bridged.author_unresolved
 
 
 def test_known_author_with_unrecorded_reviewer_goes_back_to_review() -> None:

@@ -90,8 +90,22 @@ def main() -> None:
     labels = {label["name"] for label in pr.get("labels", [])}
     if controller.active_factory_owner(labels) is not None:
         raise RuntimeError("active factory owns the PR; release completed review lease first")
+    exclusion = controller._review_exclusion.resolve(
+        controller.repo_fetch,
+        pr=pr_number,
+        head=head,
+        base_branch=str(pr.get("baseRefName") or ""),
+        comments=controller.model_comment_bodies(pr_number),
+        pull=pr,
+    )
+    # Owner ruling 2026-12-15: an unresolved author (unattributable or
+    # unrecorded-worker) may be released unattested; resolved heads still
+    # require exact-head attestation, mirroring factory_external_review.
+    unresolved = exclusion.source in ("unattributable", "unrecorded-worker")
     provenance = controller.reconcile_provenance(pr_number=pr_number, expected_head=head)
-    if provenance.get("status") not in {"attested", "already-attested"}:
+    if provenance.get("status") not in {"attested", "already-attested"} and not (
+        unresolved and provenance.get("status") == "released-unattested"
+    ):
         raise RuntimeError("exact-head authorship unavailable")
     comments = controller.review_comment_bodies(pr_number)
     contributors, _ = controller.head_contributor_provenance(comments, pr=pr_number, head=head)

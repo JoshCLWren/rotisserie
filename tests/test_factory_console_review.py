@@ -109,9 +109,15 @@ def test_sync_head_blocked_by_the_old_gate_is_requeued_without_inventing_authors
 
 
 def test_unknown_author_approval_counts_by_attestation() -> None:
-    """Owner ruling 2026-12-15: an unattributable author warns, never blocks."""
+    """Owner ruling 2026-12-15: an unattributable author warns, never blocks
+    a model-attested approval."""
+    reviewer = bot(
+        policy.reviewer_model_marker(
+            pr=7, head=HEAD, reviewer_model="zai/glm-4.6", reviewer_agent="17"
+        )
+    )
     github = FakeGitHub(
-        routes(pull(["factory", "factory:unowned", "factory:review"]), [approval()])
+        routes(pull(["factory", "factory:unowned", "factory:review"]), [approval(), reviewer])
     )
     report = review.inspect(github, 7)
     assert report.eligible and report.status == "eligible"
@@ -121,6 +127,32 @@ def test_unknown_author_approval_counts_by_attestation() -> None:
     lines = review.authorship_lines(report)
     assert lines[0].startswith("! Head author: unknown")
     assert "any recorded approval counts" in lines[0]
+
+
+def test_unknown_author_bare_approval_without_attestation_does_not_count() -> None:
+    """A bare worker approval marker with no reviewer-model record and no
+    recognized bridge identity is unattested, exactly as on a resolved head
+    (repair on #573): not eligible, never an author block."""
+    github = FakeGitHub(
+        routes(pull(["factory", "factory:unowned", "factory:review"]), [approval()])
+    )
+    report = review.inspect(github, 7)
+    assert not report.eligible and report.status == "reviewer-model-unrecorded"
+    assert report.author_unresolved and report.head_author_source == "unattributable"
+    assert "cannot count" in report.reason
+
+
+def test_unknown_author_bridge_identity_approval_counts() -> None:
+    """Recognized ``external-`` claimant identity is attributable review
+    evidence even without a separate reviewer-model record."""
+    marker = bot(
+        policy.review_marker(
+            pr=7, head=HEAD, reviewer="external-alice", producer=None, verdict="approve"
+        )
+    )
+    github = FakeGitHub(routes(pull(["factory", "factory:unowned", "factory:review"]), [marker]))
+    report = review.inspect(github, 7)
+    assert report.eligible and report.status == "eligible" and report.author_unresolved
 
 
 def test_unknown_author_without_approval_is_no_approval_not_blocked() -> None:
