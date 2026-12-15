@@ -399,24 +399,15 @@ def rank_workers(repo: str, workers: list[str]) -> list[str]:
 
 
 def stats(repo: str) -> dict[str, Any]:
-    workers, cooling = core.store().reads(
-        [
-            (
-                "SELECT worker, source, model, attempts, productive, completed, failures"
-                " FROM factory_worker_metrics WHERE repo = :repo"
-                " ORDER BY productive DESC, attempts DESC LIMIT 100",
-                {"repo": repo},
-            ),
-            (
-                f"SELECT source, model, status, {end_sql()} AS cooldown_until"
-                " FROM factory_model_health INDEXED BY idx_factory_model_health_blocking"
-                " WHERE repo = :repo AND status IN ('retired', 'unavailable', 'cooling')"
-                " AND factory_model_health.cooldown_until > unixepoch()"
-                f" AND {end_sql()} > unixepoch() ORDER BY 4",
-                {"repo": repo},
-            ),
-        ]
+    from factory_roster_health import cooling_rows
+
+    workers = core.store().read(
+        "SELECT worker, source, model, attempts, productive, completed, failures"
+        " FROM factory_worker_metrics WHERE repo = :repo"
+        " ORDER BY productive DESC, attempts DESC LIMIT 100",
+        {"repo": repo},
     )
+    cooling = cooling_rows(core.store(), repo)
     for row in cooling:
         row["cooldown_until"] = _when(row["cooldown_until"])
     return {"workers": workers, "cooling": cooling}

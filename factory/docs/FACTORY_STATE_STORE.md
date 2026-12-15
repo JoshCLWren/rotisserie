@@ -459,6 +459,13 @@ head, stage, lookback and cooldown deadline. Other jobs and standalone calls
 read the store directly. Claims, budgets, WIP, parks and stage-retry reads are
 not served by this cache. Backlog stamping queries loop and park evidence only.
 
+The roster job likewise shares raw `factory_model_health` rows and active
+provider backoffs for at most 60 seconds across its Jev stats steps,
+targeted dispatch candidate evidence and the recovery view. Candidate
+health and the stats cooling list recompute their deadline filters from
+the shared rows per call; eligibility and lease acquisition read health
+live per pair.
+
 Use the dispatch job’s per-statement metrics to check review-abort joins per
 roster, then compare 24-hour reads and writes alongside assignments and completed
 work. A lower statement count in a local fixture is not a billed-row measurement.

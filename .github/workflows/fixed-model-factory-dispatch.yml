@@ -501,6 +501,8 @@ jobs:
           FACTORY_OMNIROUTE_ENABLED: ${{ vars.FACTORY_OMNIROUTE_ENABLED || 'off' }}
         run: |
           set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
           # The self-heal sweep asks for a split run as target split:N; the
           # caller's action choice has no split value, so the target carries it.
           if [[ "$TARGET" =~ ^split:([1-9][0-9]*)$ ]]; then
@@ -714,6 +716,8 @@ jobs:
           jq '.issues' "$RUNNER_TEMP/factory-discovery.json" > "$issues"
           jq '.prs' "$RUNNER_TEMP/factory-discovery.json" > "$prs"
           health="$RUNNER_TEMP/jev-factory-health.json"
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
           if [[ -n "${FACTORY_TURSO_TOKEN_FILE:-}" ]]; then
             python3 .github/scripts/factory_state_operations.py stats \
               --repo "$GITHUB_REPOSITORY" > "$health" || rm -f "$health"
@@ -784,6 +788,8 @@ jobs:
           history_cache_dir="$(mktemp -d "$RUNNER_TEMP/factory-attempt-history.XXXXXX")"
           export FACTORY_ATTEMPT_HISTORY_CACHE="$history_cache_dir/comments.json"
           export FACTORY_ROSTER_REVIEW_ABORT_CACHE="$history_cache_dir/review-aborts.json"
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
           dispatch_assigned_worker() {
             local worker="$1"
             local assignment kind reason detail attempt=1
