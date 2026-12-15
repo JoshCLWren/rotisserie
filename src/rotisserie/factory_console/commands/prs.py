@@ -11,7 +11,7 @@ from rotisserie.factory_console.commands.parser_insight import _common
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
-from rotisserie.factory_console.github import Obj, integer
+from rotisserie.factory_console.github import Obj, integer, string
 from rotisserie.factory_console.service import (
     baseline,
     bridge,
@@ -176,32 +176,93 @@ def _show_leases(console: Console, data: dict[str, object]) -> None:
     _show_bridge(console, data)
 
 
-def _branch_checks(context: Context, branch: str) -> Outcome:
-    head = checks.branch_head(context.github, branch)
-    latest: dict[str, int] = {}
-    names = main_health.workflows(context.github)
-    for name, listing in zip(names, main_health.fetch_runs(context.github, head, names)):
+def _workflow_run_urls(listings: Sequence[object]) -> dict[int, str]:
+    """Run id to ``html_url`` from already-fetched workflow-run listings."""
+    urls: dict[int, str] = {}
+    for listing in listings:
         runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
-        if isinstance(runs, list) and runs and isinstance(runs[0], dict):
-            latest[name] = int(str(runs[0].get("id")))
-    if not latest:
-        context.console.warn(f"{branch} ({head[:8]}): product CI has not run on this commit")
-        return Outcome(Result.UNKNOWN, EXIT_OK, {"branch": branch, "head": head, "failing": []})
-    failing = checks.failing_checks_at(context.github, head, run_ids=list(latest.values()))
-    console = context.console
-    if not failing:
-        console.ok(f"{branch} ({head[:8]}): no failing checks")
-    else:
-        console.fail(f"{branch} ({head[:8]}): {len(failing)} failing check(s)")
-        for item in failing:
-            console.line(f"  {console.dot} {item.name} ({item.kind}): {item.summary}")
-            console.link("    Log", item.url)
-    data: dict[str, object] = {
+        if not isinstance(runs, list):
+            continue
+        for run in runs:
+            if isinstance(run, dict):
+                run_id = integer(run, "id")
+                url = string(run, "html_url")
+                if run_id is not None and url:
+                    urls[run_id] = url
+    return urls
+
+
+def _branch_data(
+    branch: str,
+    head: str,
+    health: main_health.MainHealth,
+    failing: Sequence[checks.FailingCheck],
+    urls: dict[int, str],
+) -> dict[str, object]:
+    runs = [{**asdict(run), "url": urls.get(run.id, "")} for run in health.runs]
+    return {
         "branch": branch,
         "head": head,
         "failing": [item.__dict__ for item in failing],
+        "state": health.state,
+        "explanation": health.explanation,
+        "pending": [run for run in runs if run["status"] != "completed"],
+        "missing": list(health.missing),
+        "counts": {
+            "runs": len(health.runs),
+            "pending": len(health.pending),
+            "failing": len(health.failing),
+            "missing": len(health.missing),
+        },
+        "runs": runs,
     }
-    return Outcome(Result.COMPLETED if not failing else Result.FAILED, EXIT_OK, data)
+
+
+def _branch_checks(context: Context, branch: str) -> Outcome:
+    head = checks.branch_head(context.github, branch)
+    names = main_health.workflows(context.github)
+    listings = main_health.fetch_runs(context.github, head, names)
+    # The same classification `doctor` reports: green, pending, red or
+    # unverified for this exact commit. A queued run is pending, never green.
+    health = main_health.assess(context.github, sha=head, runs=listings, names=names)
+    urls = _workflow_run_urls(listings)
+    console = context.console
+    if health.state == "pending":
+        console.warn(
+            f"{branch} ({head[:8]}): still running — "
+            f"{len(health.pending)} product CI run(s) pending: {', '.join(health.pending)}"
+        )
+        for run in health.runs:
+            if run.status != "completed":
+                console.link("    Run", urls.get(run.id, ""))
+        return Outcome(Result.PENDING, EXIT_OK, _branch_data(branch, head, health, (), urls))
+    if health.state == "unverified":
+        if health.runs:
+            console.warn(
+                f"{branch} ({head[:8]}): product CI has not run for "
+                f"{', '.join(health.missing)} on this commit"
+            )
+        else:
+            console.warn(f"{branch} ({head[:8]}): product CI has not run on this commit")
+        return Outcome(Result.UNKNOWN, EXIT_OK, _branch_data(branch, head, health, (), urls))
+    if health.state == "red":
+        failing = checks.failing_checks_at(
+            context.github, head, run_ids=[run.id for run in health.runs]
+        )
+        shown = failing or health.failing
+        console.fail(f"{branch} ({head[:8]}): {len(shown)} failing check(s)")
+        for item in failing:
+            console.line(f"  {console.dot} {item.name} ({item.kind}): {item.summary}")
+            console.link("    Log", item.url)
+        if not failing:
+            for name in health.failing:
+                console.line(f"  {console.dot} {name}")
+        pending = [run for run in health.runs if run.status != "completed"]
+        if pending:
+            console.line(f"  {len(pending)} check(s) still running on this commit too.")
+        return Outcome(Result.FAILED, EXIT_OK, _branch_data(branch, head, health, failing, urls))
+    console.ok(f"{branch} ({head[:8]}): no failing checks")
+    return Outcome(Result.COMPLETED, EXIT_OK, _branch_data(branch, head, health, (), urls))
 
 
 def cmd_checks(context: Context, arguments: argparse.Namespace) -> Outcome:
@@ -211,10 +272,19 @@ def cmd_checks(context: Context, arguments: argparse.Namespace) -> Outcome:
     if kind != "pr":
         raise UsageError("checks takes pr:N, main or branch:NAME")
     console = context.console
-    failing = checks.failing_checks(context.github, number)
+    head = checks.pr_head(context.github, number)
+    failing = checks.failing_checks_at(context.github, head)
+    pending = checks.pending_checks_at(context.github, head)
     shared = baseline.analyze(context.github, {number: failing}) if failing else baseline.Report()
     origins = {item.check: item for item in shared.for_pr(number)}
-    if not failing:
+    if not failing and pending:
+        console.warn(
+            f"PR #{number}: still running — {len(pending)} check(s) still running "
+            f"on its current head: {', '.join(item.name for item in pending)}"
+        )
+        for pending_check in pending:
+            console.link("    Check", pending_check.url)
+    elif not failing:
         console.ok(f"PR #{number}: no failing checks on its current head")
     else:
         console.fail(f"PR #{number}: {len(failing)} failing check(s)")
@@ -227,6 +297,11 @@ def cmd_checks(context: Context, arguments: argparse.Namespace) -> Outcome:
         for incident in shared.incidents:
             if incident.cause:
                 console.line(f"  Likely cause on main: {incident.cause}")
+        if pending:
+            console.line(
+                f"  {len(pending)} check(s) still running on this head too: "
+                f"{', '.join(item.name for item in pending)}"
+            )
         console.line()
         own = shared.own_failures(number, failing)
         if own:
@@ -237,10 +312,16 @@ def cmd_checks(context: Context, arguments: argparse.Namespace) -> Outcome:
             console.line("Main has moved past these failures: sync the branch with main.")
         else:
             console.line("Nothing here is the PR's to repair: fix main once, then sync.")
+    result = Result.PENDING if pending and not failing else Result.COMPLETED
     return Outcome(
-        Result.COMPLETED,
+        result,
         EXIT_OK,
-        {"pr": number, "failing": [i.to_dict() for i in failing], "origins": shared.to_dict()},
+        {
+            "pr": number,
+            "failing": [i.to_dict() for i in failing],
+            "pending": [i.to_dict() for i in pending],
+            "origins": shared.to_dict(),
+        },
     )
 
 
