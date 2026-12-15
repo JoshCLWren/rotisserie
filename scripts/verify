@@ -8,36 +8,59 @@
 # script. The exit status is the first failing stage's status in stage
 # order, or 0 when every stage passes. Unlike the serial script, a failure
 # no longer stops later stages from running, so their output is shown too.
+#
+# Signals: background children without job control inherit SIGINT as
+# ignored, so Ctrl-C alone would orphan every stage. INT/TERM/HUP are
+# therefore trapped: the handler terminates each tracked stage pid
+# (already-exited stages are harmless no-ops), waits for them, removes
+# the temp dir, and exits 128+signo. Killing the `uv run` wrapper is
+# enough because uv forwards termination to the stage it spawned.
+#
+# Caches: the two ruff stages run --no-cache so concurrent stages never
+# write the shared .ruff_cache. The other stages use disjoint caches
+# (.mypy_cache, .pytest_cache), import only stdlib/prebuilt modules, or
+# serialize on `uv run`'s own environment lock.
 set -u
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' 0
 
-uv run --locked ruff format --check . >"$tmp/1.out" 2>&1 &
-pid_1=$!
-uv run --locked ruff check . >"$tmp/2.out" 2>&1 &
-pid_2=$!
-uv run --locked python scripts/check_file_size.py >"$tmp/3.out" 2>&1 &
-pid_3=$!
-uv run --locked mypy >"$tmp/4.out" 2>&1 &
-pid_4=$!
-uv run --locked pytest -q >"$tmp/5.out" 2>&1 &
-pid_5=$!
+pids=""
+terminate() {
+  trap '' INT TERM HUP
+  for pid in $pids; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  for pid in $pids; do
+    wait "$pid" 2>/dev/null || true
+  done
+  rm -rf "$tmp"
+  exit $((128 + $1))
+}
+trap 'terminate 2' INT
+trap 'terminate 15' TERM
+trap 'terminate 1' HUP
 
-wait "$pid_1"
-code_1=$?
-wait "$pid_2"
-code_2=$?
-wait "$pid_3"
-code_3=$?
-wait "$pid_4"
-code_4=$?
-wait "$pid_5"
-code_5=$?
+uv run --locked ruff format --check --no-cache . >"$tmp/1.out" 2>&1 &
+pids="$pids $!"
+uv run --locked ruff check --no-cache . >"$tmp/2.out" 2>&1 &
+pids="$pids $!"
+uv run --locked python scripts/check_file_size.py >"$tmp/3.out" 2>&1 &
+pids="$pids $!"
+uv run --locked mypy >"$tmp/4.out" 2>&1 &
+pids="$pids $!"
+uv run --locked pytest -q >"$tmp/5.out" 2>&1 &
+pids="$pids $!"
+
+codes=""
+for pid in $pids; do
+  wait "$pid"
+  codes="$codes $?"
+done
 
 cat "$tmp/1.out" "$tmp/2.out" "$tmp/3.out" "$tmp/4.out" "$tmp/5.out"
 
-for code in "$code_1" "$code_2" "$code_3" "$code_4" "$code_5"; do
+for code in $codes; do
   if [ "$code" -ne 0 ]; then
     exit "$code"
   fi
