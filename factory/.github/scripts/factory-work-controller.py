@@ -51,7 +51,7 @@ import factory_deps
 import factory_dispatch_holds
 import factory_ready, factory_verification_controller
 import factory_issue_intake_guard
-from factory_pr_merge_state import fill_merge_state, ready_conflict_is_live
+from factory_pr_merge_state import fill_merge_state, graphql_merge_state_reader, ready_conflict_is_live
 from factory_assignment_scope import AssignmentSkipped, assignment_skip, attest_or_skip, live_pr_stage, owned_assignment
 REPO = repository()
 GH_TIMEOUT_SECONDS = env_positive_int("FACTORY_GH_TIMEOUT_SECONDS", 120)
@@ -108,7 +108,7 @@ def list_prs() -> list[dict[str, Any]]:
         return discover(REPO, 'pr', lambda: [canonical_target('pr', live_pr_state(number))])
     return discover(REPO, 'pr', lambda: fill_merge_state(cast(list[dict[str, Any]], gh_json([
         'pr', 'list', '--repo', REPO, '--state', 'open', '--limit', str(PR_SCAN_LIMIT), '--json', 'number,title,body,labels,headRefName,headRefOid,createdAt,updatedAt,isDraft,mergeable,mergeStateStatus,isCrossRepository',
-    ])), live_pr_state), PR_SCAN_LIMIT)
+    ])), live_pr_state, graphql_merge_state_reader(REPO)), PR_SCAN_LIMIT)
 
 
 def rotisserie_issue_intake(issues: list[dict[str, Any]], prs: list[dict[str, Any]], *, operator_force: bool = False) -> set[int] | None:
@@ -2604,7 +2604,7 @@ def main() -> int:
     subparsers.add_parser('signal-roster')
     args = parser.parse_args()
     if args.command == 'snapshot':
-        print(json.dumps(factory_gh_budget.inventory(list_issues, list_prs)))
+        print(json.dumps(factory_gh_budget.inventory(list_issues, list_prs, parallel=not re.fullmatch(r'pr:[1-9][0-9]*', os.environ.get('FACTORY_DISCOVERY_TARGET', '')))))
         return 0
     if args.command == 'reconcile':
         released = reconcile_stale_leases()
