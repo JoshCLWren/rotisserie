@@ -501,6 +501,8 @@ jobs:
           FACTORY_OMNIROUTE_ENABLED: ${{ vars.FACTORY_OMNIROUTE_ENABLED || 'off' }}
         run: |
           set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_CAPACITY_CACHE="$RUNNER_TEMP/factory-roster-cache/capacity-cooldowns.json"
           # The self-heal sweep asks for a split run as target split:N; the
           # caller's action choice has no split value, so the target carries it.
           if [[ "$TARGET" =~ ^split:([1-9][0-9]*)$ ]]; then
@@ -789,6 +791,7 @@ jobs:
           export FACTORY_ROSTER_REVIEW_ABORT_CACHE="$history_cache_dir/review-aborts.json"
           export FACTORY_ROSTER_STAGE_RETRY_CACHE="$history_cache_dir/stage-retry.json"
           export FACTORY_ROSTER_LOOP_CACHE="$history_cache_dir/loop-holds.json"
+          export FACTORY_ROSTER_CAPACITY_CACHE="$history_cache_dir/capacity-cooldowns.json"
           dispatch_assigned_worker() {
             local worker="$1"
             local assignment kind reason detail attempt=1
