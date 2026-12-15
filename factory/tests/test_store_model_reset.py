@@ -15,6 +15,37 @@ reset = importlib.import_module("factory_turso_model_reset")
 FACTORY = Path(__file__).resolve().parents[1]
 ROOT = FACTORY.parent
 
+# Test files overlay.sh ships from .github/scripts/ despite the test_*.py
+# exclusion (historical shipped set; keep in sync with overlay.sh).
+_SHIPPED_TESTS = {
+    "test_classify_fixed_model_run.py",
+    "test_classify_fixed_model_run_provider.py",
+    "test_factory_merge_linkage.py",
+    "test_factory_post_merge_closure_acceptance.py",
+    "test_factory_post_merge_closure_dependencies.py",
+    "test_factory_post_merge_closure_person_reopen.py",
+    "test_factory_post_merge_closure_policy.py",
+    "test_factory_post_merge_closure_reopen.py",
+    "test_factory_post_merge_closure_sweep.py",
+}
+
+
+def _expanded_overlay_paths() -> set[str]:
+    """Overlay entries expanded the way overlay.sh expands them at install."""
+    listed = set((FACTORY / "install/overlay-paths.txt").read_text(encoding="utf-8").split())
+    if ".github/scripts/" not in listed:
+        return listed
+    scripts = FACTORY / ".github/scripts"
+    for path in scripts.iterdir():
+        if not path.is_file():
+            continue
+        if path.name.startswith("test_") and path.name not in _SHIPPED_TESTS:
+            continue
+        if path.name.endswith(".test.cjs"):
+            continue
+        listed.add(f".github/scripts/{path.name}")
+    return listed
+
 
 @pytest.fixture(params=support.kinds())
 def env(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -111,5 +142,4 @@ def test_the_workflow_checks_one_model_before_any_full_reset() -> None:
     )
     assert caller["jobs"]["rotisserie"]["with"]["model"] == "${{ inputs.model }}"
     assert caller[True]["workflow_dispatch"]["inputs"]["model"]["default"] == ""
-    overlay = (FACTORY / "install/overlay-paths.txt").read_text().split()
-    assert ".github/scripts/factory_turso_model_reset.py" in overlay
+    assert ".github/scripts/factory_turso_model_reset.py" in _expanded_overlay_paths()
