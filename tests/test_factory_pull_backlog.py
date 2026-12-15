@@ -63,9 +63,20 @@ def node(
     checks: str = "SUCCESS",
     age_hours: float = 3,
     decision: str | None = None,
-    reviews: Sequence[tuple[str, str]] = (),
+    reviews: Sequence[tuple[str, str] | tuple[str, str, str | None]] = (),
+    reviews_truncated: bool = False,
 ) -> Obj:
     created = (NOW - timedelta(hours=age_hours)).isoformat().replace("+00:00", "Z")
+
+    def review_row(entry: tuple[str, str] | tuple[str, str, str | None]) -> Obj:
+        state, oid, *rest = entry
+        author = rest[0] if rest else "reviewer"
+        return {
+            "state": state,
+            "commit": {"oid": oid},
+            "author": {"login": author} if author is not None else None,
+        }
+
     return {
         "number": number,
         "title": f"Pull request {number}",
@@ -76,14 +87,8 @@ def node(
         "headRefOid": HEAD,
         "reviewDecision": decision,
         "reviews": {
-            "nodes": [
-                {
-                    "state": state,
-                    "commit": {"oid": oid},
-                    "author": {"login": "reviewer"},
-                }
-                for state, oid in reviews
-            ]
+            "pageInfo": {"hasPreviousPage": reviews_truncated},
+            "nodes": [review_row(entry) for entry in reviews],
         },
         "labels": {"nodes": [{"name": name} for name in labels]},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]},
@@ -268,6 +273,33 @@ def test_approval_state_is_proven_against_the_current_head() -> None:
                 decision="APPROVED",
                 reviews=[("APPROVED", HEAD), ("APPROVED", OLD_HEAD)],
             ),
+            # Ghost (unattributable) authors share one supersession key: the
+            # later ghost DISMISSED supersedes the earlier ghost approval.
+            node(
+                6,
+                ["factory:ready"],
+                decision="APPROVED",
+                reviews=[("APPROVED", HEAD, None), ("DISMISSED", HEAD, None)],
+            ),
+            # A truncated window can hide an older changes-requested review,
+            # so an in-window approval at head proves nothing: "" (unknown).
+            node(
+                7,
+                ["factory:ready"],
+                decision="APPROVED",
+                reviews=[("APPROVED", HEAD)],
+                reviews_truncated=True,
+            ),
+            # ...but a CHANGES_REQUESTED decision still short-circuits.
+            node(
+                8,
+                ["factory:changes-requested"],
+                decision="CHANGES_REQUESTED",
+                reviews=[("CHANGES_REQUESTED", HEAD)],
+                reviews_truncated=True,
+            ),
+            # APPROVED decision with no fetched review nodes proves nothing.
+            node(9, ["factory:ready"], decision="APPROVED"),
         ],
         now=NOW,
     )
@@ -278,6 +310,10 @@ def test_approval_state_is_proven_against_the_current_head() -> None:
         3: "none-at-head",
         4: "changes-requested",
         5: "none-at-head",
+        6: "none-at-head",
+        7: "",
+        8: "changes-requested",
+        9: "",
     }
     # The additive JSON field carries the same values per pull.
     data = {row["number"]: row["approval_state"] for row in (pull.to_dict() for pull in pulls)}
@@ -285,9 +321,16 @@ def test_approval_state_is_proven_against_the_current_head() -> None:
 
 
 def test_approval_state_does_not_claim_a_head_without_review_commits() -> None:
-    """An APPROVED decision alone cannot prove approval at the current head."""
+    """An APPROVED decision alone cannot prove approval at the current head.
+
+    Both shapes stay "": no ``reviews`` mapping at all, and a mapping whose
+    ``nodes`` are missing/empty (the empty-nodes case is also row 9 above).
+    """
     row = node(1, ["factory:ready"], decision="APPROVED")
     del row["reviews"]
+    assert pull_backlog.approval_state(row, HEAD) == ""
+    row = node(1, ["factory:ready"], decision="APPROVED")
+    row["reviews"] = {"pageInfo": {"hasPreviousPage": False}}
     assert pull_backlog.approval_state(row, HEAD) == ""
 
 

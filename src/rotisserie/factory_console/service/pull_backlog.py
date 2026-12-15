@@ -41,7 +41,10 @@ query($owner: String!, $name: String!) {
       pageInfo { hasNextPage }
       nodes {
         number title url isDraft createdAt mergeable headRefOid reviewDecision
-        reviews(last: 50) { nodes { state commit { oid } author { login } } }
+        reviews(last: 50) {
+          pageInfo { hasPreviousPage }
+          nodes { state commit { oid } author { login } }
+        }
         labels(first: 50) { nodes { name } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
@@ -217,9 +220,14 @@ def approval_state(row: Obj, head: str) -> str:
 
     ``yes`` requires GitHub's APPROVED decision and the author's latest
     APPROVED review (the latest-per-author rule ``refresh`` uses) sitting on
-    the current head. An APPROVED decision in a row with no fetched review
-    commits proves nothing about the head, so it stays "" rather than
-    claiming an exact-head approval.
+    the current head. Anything short of proof stays conservative:
+
+    - a truncated reviews window (``hasPreviousPage``) cannot prove an
+      exact-head approval, because an older changes-requested review may sit
+      outside the window, so it yields "" (unknown) for every decision except
+      CHANGES_REQUESTED, which short-circuits above;
+    - an APPROVED decision with no fetched review nodes (or no ``reviews``
+      mapping at all) proves nothing about the head, so it stays "".
     """
     decision = string(row, "reviewDecision")
     if decision == "CHANGES_REQUESTED":
@@ -227,16 +235,24 @@ def approval_state(row: Obj, head: str) -> str:
     fetched = row.get("reviews")
     if not isinstance(fetched, Mapping):
         return "" if decision == "APPROVED" else "none-at-head"
+    if obj(fetched.get("pageInfo")).get("hasPreviousPage") is True:
+        return ""
     if decision != "APPROVED" or not head:
         return "none-at-head"
+    nodes = items(obj(fetched).get("nodes"))
+    if not nodes:
+        return ""
     latest: dict[str, tuple[str, str]] = {}
-    for index, node in enumerate(items(obj(fetched).get("nodes"))):
+    for node in nodes:
         state = string(node, "state")
         if state not in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             continue
         author = string(obj(node.get("author")), "login")
         oid = string(obj(node.get("commit")), "oid").lower()
-        latest[author or f"review-{index}"] = (state, oid)
+        # Reviews with no attributable author (deleted/ghost accounts) share
+        # the "" key, so a later ghost review supersedes an earlier ghost
+        # approval instead of leaving a stale approval standing.
+        latest[author] = (state, oid)
     if any(state == "CHANGES_REQUESTED" for state, _ in latest.values()):
         return "changes-requested"
     if any(state == "APPROVED" and oid == head for state, oid in latest.values()):
