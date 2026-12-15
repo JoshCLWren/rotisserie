@@ -146,11 +146,7 @@ def test_used_above_limit_clamps_to_100_percent(
 ) -> None:
     # Internally inconsistent payload (used > limit): the share clamps to
     # 100.0 in both text and JSON instead of exceeding the window.
-    quota = {
-        "resources": {
-            "core": {"limit": 5000, "remaining": 0, "used": 6000, "reset": RESET}
-        }
-    }
+    quota = {"resources": {"core": {"limit": 5000, "remaining": 0, "used": 6000, "reset": RESET}}}
     code, out, _ = invoke(monkeypatch, ["limits", "--json"], quota=quota)
     assert code == 0
     assert json.loads(out)["rate_limits"]["core"]["used_percent"] == 100.0
