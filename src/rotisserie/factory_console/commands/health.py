@@ -291,7 +291,7 @@ def _show_rate_limits(
     now = context.clock.now()
     report: limits.RateLimits | None
     try:
-        report = limits.read(context.github)
+        report = limits.read(context.github, now)
     except GitHubError as exc:
         report = None
         console.warn(f"Cannot read GitHub API quota: {exc}")
@@ -310,6 +310,25 @@ def _show_rate_limits(
             f"  conditional: {report.conditional_hits:,} of {report.conditional_requests:,} "
             "revalidations answered 304 (cached body served)"
         )
+        figures = report.conditional_figures(now)
+        if figures["current_hour"] is None:
+            console.line(
+                "  conditional hourly: no hourly history recorded yet "
+                "(cumulative counters carry no timestamps)"
+            )
+        else:
+            current_hour = figures["current_hour"]
+            trailing = figures["trailing_24h"]
+            assert isinstance(current_hour, dict) and isinstance(trailing, dict)
+            cur_requests, cur_hits = current_hour["requests"], current_hour["hits"]
+            day_requests, day_hits = trailing["requests"], trailing["hits"]
+            assert isinstance(cur_requests, int) and isinstance(cur_hits, int)
+            assert isinstance(day_requests, int) and isinstance(day_hits, int)
+            console.line(
+                f"  conditional hourly: {cur_hits:,} of {cur_requests:,} answered 304 "
+                f"this hour; {day_hits:,} of {day_requests:,} in the last 24h "
+                f"(buckets since {figures['hourly_since']})"
+            )
     result: dict[str, object] = {
         "rate_limits": report.to_dict(now) if report is not None else None,
     }

@@ -32,6 +32,7 @@ import os
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from rotisserie.factory_console.conditional import (
@@ -357,6 +358,7 @@ class ReadCache:
             hits=hits,
             lock=lambda: self._lock("conditional-counters"),
             atomic=self._atomic,
+            now=datetime.fromtimestamp(self.clock(), UTC),
         )
 
     def conditional(
