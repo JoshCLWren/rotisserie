@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections import Counter
 from datetime import timedelta
 from typing import Any
 
@@ -349,6 +350,56 @@ def scripted(monkeypatch: pytest.MonkeyPatch, states: list[turning.Evidence]) ->
 
     monkeypatch.setattr(turning, "gather", gather)
     return seen
+
+
+def capped_evidence(count: int, cooling: list[str] | None = None) -> turning.Evidence:
+    filtered = Counter({f"provider-{i:02d} is turned off": 1 for i in range(count)})
+    found = DispatcherPass(eligible=4, assigned=1, filtered=filtered)
+    providers = {"read": True, "sources": 9, "cooling": cooling or [], "all_paused": False}
+    return evidence(passes=[found], providers=providers)
+
+
+def _line(out: str, needle: str) -> str:
+    return next(line for line in out.splitlines() if needle in line)
+
+
+def test_capped_or_off_text_shows_first_five_and_json_keeps_all(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scripted(monkeypatch, [capped_evidence(7)])
+    _, out = invoke(["turning"])
+    line = _line(out, "Capped or off")
+    assert line.endswith("provider-04 is turned off (+2 more — full list in --json)")
+    assert "provider-05" not in line and "provider-06" not in line
+    _, raw = invoke(["turning", "--json"])
+    filtered = json.loads(raw)["evidence"]["dispatcher_passes"][0]["filtered"]
+    assert set(filtered) == {f"provider-{i:02d} is turned off" for i in range(7)}
+
+
+@pytest.mark.parametrize(
+    ("count", "suffix"),
+    [(0, ""), (5, ""), (6, " (+1 more — full list in --json)")],
+)
+def test_capped_or_off_edge_counts(
+    monkeypatch: pytest.MonkeyPatch, count: int, suffix: str
+) -> None:
+    scripted(monkeypatch, [capped_evidence(count)])
+    _, out = invoke(["turning"])
+    if count == 0:
+        assert "Capped or off" not in out
+    else:
+        shown = f"provider-{min(count, 5) - 1:02d} is turned off{suffix}"
+        assert _line(out, "Capped or off").endswith(shown)
+
+
+def test_cooling_providers_stay_fully_visible(monkeypatch: pytest.MonkeyPatch) -> None:
+    cooling = [f"cooling-{i:02d}" for i in range(7)]
+    scripted(monkeypatch, [capped_evidence(7, cooling)])
+    _, out = invoke(["turning"])
+    cooling_line = _line(out, "Providers cooling")
+    assert cooling_line.endswith(f"({', '.join(cooling)})")
+    assert "more — full list" not in cooling_line
+    assert _line(out, "Capped or off").endswith("(+2 more — full list in --json)")
 
 
 @pytest.mark.parametrize(
