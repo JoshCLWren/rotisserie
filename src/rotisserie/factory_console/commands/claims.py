@@ -14,6 +14,7 @@ from rotisserie.factory_console.github import GitHubError
 from rotisserie.factory_console.service import (
     assign,
     bridge,
+    ci_stats,
     claimops,
     labelclaims,
     labels,
@@ -165,6 +166,94 @@ def _cmd_workflow_runs(context: Context, arguments: argparse.Namespace) -> Outco
         "limit": limit,
         "count": len(rows),
         "runs": [row.to_dict() for row in rows],
+    }
+    return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def _metric_text(summary: ci_stats.MetricSummary) -> str:
+    """One metric as ``median X · p90 Y (n=Z)``, or ``n/a`` when unsampled."""
+    if summary.median_seconds is None or summary.p90_seconds is None:
+        return f"n/a (n={summary.n})"
+    return (
+        f"median {duration(summary.median_seconds)} · "
+        f"p90 {duration(summary.p90_seconds)} (n={summary.n})"
+    )
+
+
+def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
+    """``baste ci-stats``: timing statistics over recent successful runs (read-only)."""
+    console = context.console
+    now = context.clock.now()
+    since_raw = getattr(arguments, "since", None) or None
+    since = None
+    if since_raw:
+        try:
+            since = parse_since(str(since_raw), now)
+        except UsageError:
+            raise UsageError("--since takes 24h, 3d, 90m or a date like 2026-11-21T22:00") from None
+        if since > now:
+            raise UsageError("--since must start before now")
+    limit = (
+        ci_stats.DEFAULT_LIMIT
+        if getattr(arguments, "limit", None) is None
+        else int(arguments.limit)
+    )
+    workflow = getattr(arguments, "workflow", None) or "ci.yml"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", workflow):
+        raise UsageError("--workflow takes a workflow file or id, e.g. ci.yml")
+    try:
+        stats = ci_stats.compute_stats(context.github, workflow=workflow, limit=limit, since=since)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    console.heading(
+        f"CI timing stats for {workflow} in {context.repo}: {stats.sampled} successful runs"
+    )
+    if not stats.sampled:
+        console.line("  No successful first-attempt runs matched this sample.")
+        console.line("  👉 Next: baste ci-stats --limit 100")
+    else:
+        runner = stats.runner_minutes
+        runner_text = (
+            "n/a"
+            if runner.median_seconds is None or runner.p90_seconds is None
+            else (
+                f"median {runner.median_seconds / 60:.1f}m · "
+                f"p90 {runner.p90_seconds / 60:.1f}m (n={runner.n})"
+            )
+        )
+        console.fields(
+            [
+                ("Wall (created to updated)", _metric_text(stats.wall)),
+                ("Queue to first job", _metric_text(stats.queue)),
+                ("Critical path", _metric_text(stats.critical_path)),
+                ("Residual ready-gaps", _metric_text(stats.residual)),
+                ("Runner-minutes (sum of jobs)", runner_text),
+            ]
+        )
+        console.line()
+        console.line(
+            f"  Sample window: {local_time(workflow_runs.moment(stats.window_start))} to "
+            f"{local_time(workflow_runs.moment(stats.window_end))} "
+            f"(run ids {stats.run_ids[-1]}..{stats.run_ids[0]})"
+        )
+        if stats.concurrent_median is not None:
+            console.line(
+                f"  Concurrent sampled runs at creation (median): {stats.concurrent_median:.0f}"
+            )
+        if stats.excluded_from_decomposition:
+            console.warn(
+                f"{stats.excluded_from_decomposition} run(s) excluded from decomposition "
+                "(missing or unfetchable jobs)"
+            )
+        console.note(
+            "Critical path uses jobs-API needs edges when present; the jobs API returns "
+            "none today, so it is the longest single job."
+        )
+    data: dict[str, object] = {
+        "workflow": workflow,
+        "limit": limit,
+        "since": since.isoformat() if since else None,
+        **stats.to_dict(),
     }
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 

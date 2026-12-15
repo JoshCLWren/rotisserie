@@ -60,6 +60,7 @@ READ_ONLY = frozenset(
         "conflicts",
         "unstick",
         "runs",
+        "ci-stats",
         "follow",
         "history",
         "estimate",
@@ -127,6 +128,7 @@ _READ_PARAMETERS = {
     "review": {"target"},
     "conflicts": {"target"},
     "runs": {"target", "since", "status", "limit", "workflow"},
+    "ci-stats": {"since", "limit", "workflow"},
     "history": {"target"},
     "estimate": {"target", "sample", "run"},
     "follow": {"target"},
@@ -223,6 +225,18 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
                 if key == "workflow":
                     value = _match(value, PROVIDER, key)
                 args.extend((f"--{key}", value))
+    elif name == "ci-stats":
+        since = _string(query, "since")
+        if since:
+            args.extend(("--since", _match(since, re.compile(r"^[0-9]{1,3}[hdm]$"), "since")))
+        limit = _string(query, "limit")
+        if limit:
+            if not 1 <= int(_match(limit, INTEGER, "limit")) <= 100:
+                raise InvalidRequest("Invalid limit")
+            args.extend(("--limit", limit))
+        workflow = _string(query, "workflow")
+        if workflow:
+            args.extend(("--workflow", _match(workflow, PROVIDER, "workflow")))
     elif name == "estimate":
         args.append(_match(_string(query, "target", required=True), TARGET, "target"))
         sample = _string(query, "sample")

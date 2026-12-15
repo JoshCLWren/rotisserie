@@ -20,6 +20,7 @@ from rotisserie.factory_console.commands.attempts import cmd_attempts, cmd_split
 from rotisserie.factory_console.commands.backoffs import cmd_backoffs
 from rotisserie.factory_console.commands.cache_trim import cmd_cache_trim
 from rotisserie.factory_console.commands.claims import (
+    cmd_ci_stats,
     cmd_claim,
     cmd_finish,
     cmd_follow,
@@ -302,6 +303,7 @@ HANDLERS = {
     "claim": cmd_claim,
     "finish": cmd_finish,
     "runs": cmd_runs,
+    "ci-stats": cmd_ci_stats,
     "history": cmd_history,
     "estimate": cmd_estimate,
     "estimate-history": cmd_estimate_history,
