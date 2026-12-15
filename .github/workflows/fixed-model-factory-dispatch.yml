@@ -306,6 +306,21 @@ jobs:
           "$gh_dir/gh" pr checks --help | grep -- '--json' >/dev/null
           echo "$gh_dir" >> "$GITHUB_PATH"
 
+      # Persist the shim's ETag read cache across dispatcher runs: a
+      # restored entry revalidates with If-None-Match (304s are not
+      # rate-limit counted) instead of being refetched in full. The
+      # cache is scoped to this repository/branch by actions/cache,
+      # and the shim additionally binds each entry to the credential
+      # fingerprint that stored it, so validators are never replayed
+      # to a different credential.
+      - name: Restore factory GitHub read cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/factory-gh-read-cache
+          key: factory-gh-read-cache-${{ runner.os }}-dispatch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            factory-gh-read-cache-${{ runner.os }}-dispatch-
+
       - name: Install REST-backed factory GitHub reads
         shell: bash
         run: |
@@ -317,6 +332,7 @@ jobs:
           chmod +x "$shim_dir/gh"
           echo "FACTORY_REAL_GH=$real_gh" >> "$GITHUB_ENV"
           echo "FACTORY_GH_CALL_LOG=$RUNNER_TEMP/factory-gh-calls.log" >> "$GITHUB_ENV"
+          echo "FACTORY_GH_READ_CACHE_DIR=$RUNNER_TEMP/factory-gh-read-cache" >> "$GITHUB_ENV"
           echo "$shim_dir" >> "$GITHUB_PATH"
 
       # Optional read-only factory App (owner-provisioned secrets
