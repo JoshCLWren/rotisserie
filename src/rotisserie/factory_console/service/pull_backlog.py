@@ -1,11 +1,12 @@
 """Why factory pull requests are still open: blocker, age and rejected approvals.
 
 One GraphQL read of every open pull request brings its labels, mergeability and
-check state together. Blockers come from the factory's own state labels, so the
-console never invents a stage. For a PR the acceptance gate rejected, the newest
-rejection at its current head is read from the comment marker and quoted, because
-that reason (not the code) is usually what keeps the PR in review. Opened and
-merged counts for a window show whether the backlog is growing.
+check state together, with the window counts aliased into the same request.
+Blockers come from the factory's own state labels, so the console never invents
+a stage. For PRs the acceptance gate rejected, the newest rejection at its
+current head is read from the comment markers in batched aliased GraphQL reads
+(REST per PR when a batch fails) and quoted, because that reason (not the code)
+is usually what keeps the PR in review.
 
 Read-only. Callers render the result; nothing here writes.
 """
@@ -15,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from urllib.parse import quote
@@ -33,25 +34,31 @@ from rotisserie.factory_console.github import (
 )
 from rotisserie.factory_console.service import providers
 
-OPEN_PULLS = """
-query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(first: 100, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
-      totalCount
-      pageInfo { hasNextPage }
-      nodes {
-        number title url isDraft createdAt mergeable headRefOid reviewDecision
-        reviews(last: 50) {
-          pageInfo { hasPreviousPage }
-          nodes { state commit { oid } author { login } }
-        }
-        labels(first: 50) { nodes { name } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-      }
-    }
-  }
-}
-"""
+_PULLS_FIELD = (
+    "pullRequests(first: 100, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {\n"
+    "  totalCount pageInfo { hasNextPage }\n"
+    "  nodes { number title url isDraft createdAt mergeable headRefOid reviewDecision\n"
+    "    reviews(last: 50) { pageInfo { hasPreviousPage }\n"
+    "      nodes { state commit { oid } author { login } } }\n"
+    "    labels(first: 50) { nodes { name } }\n"
+    "    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }\n"
+)
+OPEN_PULLS = (
+    "query($owner: String!, $name: String!) {\n"
+    "  repository(owner: $owner, name: $name) {\n" + _PULLS_FIELD + "  }\n}\n"
+)
+# Window counts ride the same request as three aliased ``issueCount`` searches.
+OPEN_PULLS_WITH_COUNTS = (
+    "query($owner: String!, $name: String!, $created: String!, "
+    "$merged: String!, $closed: String!) {\n"
+    "  repository(owner: $owner, name: $name) {\n" + _PULLS_FIELD + "  }\n"
+    "  created: search(query: $created, type: ISSUE, first: 1) { issueCount }\n"
+    "  merged: search(query: $merged, type: ISSUE, first: 1) { issueCount }\n"
+    "  closed: search(query: $closed, type: ISSUE, first: 1) { issueCount }\n}\n"
+)
+# Gate-rejected PRs per batched comment read; bounds one response's comment
+# bodies while still replacing one REST read per PR with one GraphQL read.
+GATE_COMMENTS_PER_REQUEST = 10
 APPROVAL = re.compile(r"(?m)^Approval rejected:\s*(?P<text>.+?)\s*$")
 LIMIT_NAMES = (
     ("FACTORY_PR_WIP_LIMIT", "open pull request"),
@@ -260,13 +267,7 @@ def approval_state(row: Obj, head: str) -> str:
     return "none-at-head"
 
 
-def gate_reason(github: GitHub, number: int, head: str) -> tuple[str, int]:
-    """The newest acceptance-gate rejection at this head, and how many there were."""
-    try:
-        comments = items(github.repo_api(f"issues/{number}/comments?per_page=100"))
-    except GitHubError:
-        return "", 0
-    bodies = [string(row, "body") for row in comments]
+def _gate_reason_from_bodies(bodies: list[str], number: int, head: str) -> tuple[str, int]:
     escalation = runtime.module("factory_acceptance_escalation")
     count = int(escalation.prior(bodies, pr=number, head=head))
     reason = ""
@@ -280,25 +281,96 @@ def gate_reason(github: GitHub, number: int, head: str) -> tuple[str, int]:
     return reason, count
 
 
-def open_pulls(github: GitHub) -> tuple[list[Obj], bool]:
-    """Every open pull request, and whether GitHub has more than the first page."""
-    owner, name = github.repo.split("/", 1)
-    raw = json.loads(
-        github.gh(
-            "api",
-            "graphql",
-            "-f",
-            f"query={OPEN_PULLS}",
-            "-f",
-            f"owner={owner}",
-            "-f",
-            f"name={name}",
-        )
+def gate_reason(github: GitHub, number: int, head: str) -> tuple[str, int]:
+    """The newest acceptance-gate rejection at this head, and how many there were."""
+    try:
+        comments = items(github.repo_api(f"issues/{number}/comments?per_page=100"))
+    except GitHubError:
+        return "", 0
+    bodies = [string(row, "body") for row in comments]
+    return _gate_reason_from_bodies(bodies, number, head)
+
+
+def _gate_comments_query(numbers: Sequence[int]) -> str:
+    aliases = "".join(
+        f"    pr{number}: pullRequest(number: {number}) "
+        f"{{ comments(first: 100) {{ nodes {{ body }} }} }}\n"
+        for number in numbers
     )
-    repository = obj(obj(obj(raw).get("data")).get("repository"))
+    head = "query($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n"
+    return head + aliases + "  }\n}\n"
+
+
+def _graphql(github: GitHub, query: str, **variables: str) -> Obj:
+    """One GraphQL request's ``data`` object, with the repo split for it."""
+    owner, name = github.repo.split("/", 1)
+    fields = [f"query={query}", f"owner={owner}", f"name={name}"]
+    fields += [f"{key}={value}" for key, value in variables.items()]
+    args = ["api", "graphql"] + [item for field in fields for item in ("-f", field)]
+    return obj(obj(json.loads(github.gh(*args))).get("data"))
+
+
+def gate_reasons(github: GitHub, targets: Sequence[tuple[int, str]]) -> dict[int, tuple[str, int]]:
+    """Gate reasons for many PRs from batched aliased GraphQL comment reads.
+
+    ``comments(first: 100)`` is the same first-page window (and order) the
+    per-PR REST read has always seen, so bodies, reason and count are
+    unchanged. A failed batch, or a reply lacking a PR's comments, falls back
+    to that PR's REST read, exactly as :func:`gate_reason` behaves today.
+    """
+    found: dict[int, tuple[str, int]] = {}
+    unique = list(dict.fromkeys(targets))
+    for start in range(0, len(unique), GATE_COMMENTS_PER_REQUEST):
+        chunk = unique[start : start + GATE_COMMENTS_PER_REQUEST]
+        try:
+            query = _gate_comments_query([number for number, _ in chunk])
+            repository = obj(_graphql(github, query).get("repository"))
+        except GitHubError, ValueError:
+            repository = {}
+        for number, head in chunk:
+            comments = obj(repository.get(f"pr{number}")).get("comments")
+            if not isinstance(comments, Mapping):
+                found[number] = gate_reason(github, number, head)
+                continue
+            bodies = [string(row, "body") for row in items(obj(comments).get("nodes"))]
+            found[number] = _gate_reason_from_bodies(bodies, number, head)
+    return found
+
+
+def _pulls_from(repository: Obj) -> tuple[list[Obj], bool]:
     connection = obj(repository.get("pullRequests"))
     truncated = obj(connection.get("pageInfo")).get("hasNextPage") is True
     return items(connection.get("nodes")), truncated
+
+
+def open_pulls(github: GitHub) -> tuple[list[Obj], bool]:
+    """Every open pull request, and whether GitHub has more than the first page."""
+    return _pulls_from(obj(_graphql(github, OPEN_PULLS).get("repository")))
+
+
+def open_pulls_and_counts(
+    github: GitHub, queries: tuple[str, str, str]
+) -> tuple[list[Obj], bool, tuple[int, int, int]]:
+    """Open pull requests and the created, merged and closed window counts.
+
+    One GraphQL request: the open list plus three aliased searches. A count
+    GitHub does not report reads as 0, like :func:`count` without a total.
+    """
+    created_query, merged_query, closed_query = queries
+    data = _graphql(
+        github,
+        OPEN_PULLS_WITH_COUNTS,
+        created=created_query,
+        merged=merged_query,
+        closed=closed_query,
+    )
+    rows, truncated = _pulls_from(obj(data.get("repository")))
+    counts = (
+        integer(obj(data.get("created")), "issueCount") or 0,
+        integer(obj(data.get("merged")), "issueCount") or 0,
+        integer(obj(data.get("closed")), "issueCount") or 0,
+    )
+    return rows, truncated, counts
 
 
 def count(github: GitHub, query: str) -> int:
@@ -343,12 +415,17 @@ def notes_for(
 
 
 def classify_rows(
-    rows: Iterable[Obj], *, now: datetime, github: GitHub | None = None
+    rows: Iterable[Obj],
+    *,
+    now: datetime,
+    github: GitHub | None = None,
+    gate: Mapping[int, tuple[str, int]] | None = None,
 ) -> tuple[Pull, ...]:
     """Classify open-PR nodes by blocker, oldest first within each blocker.
 
-    Pass ``github`` to also read the acceptance-gate rejection at each rejected
-    PR's current head; without it ``gate_reason`` stays empty, so a caller that
+    Pass ``github`` to read each rejected PR's gate rejection per PR, or
+    ``gate`` -- the reasons :func:`gate_reasons` already batched -- to add no
+    reads at all. With neither, the gate reason stays empty, so a caller that
     only needs the grouping (``baste refill``) adds no per-PR comment reads.
     """
     found: list[Pull] = []
@@ -359,11 +436,12 @@ def classify_rows(
         checks = _checks(row)
         blocker = blocker_of(labels, mergeable, checks)
         head = _head(row)
-        reason, rejections = (
-            gate_reason(github, number, head)
-            if github is not None and blocker == "gate-rejected"
-            else ("", 0)
-        )
+        if blocker == "gate-rejected" and gate is not None:
+            reason, rejections = gate.get(number, ("", 0))
+        elif github is not None and blocker == "gate-rejected":
+            reason, rejections = gate_reason(github, number, head)
+        else:
+            reason, rejections = "", 0
         at = timestamp(row, "createdAt")
         age = round((now - at).total_seconds() / 3600, 1) if at else 0.0
         found.append(
@@ -389,15 +467,25 @@ def classify_rows(
 
 
 def read(github: GitHub, *, now: datetime, since: datetime) -> Backlog:
-    """Read the whole open-PR backlog and the window's opened and merged counts."""
-    rows, truncated = open_pulls(github)
+    """The whole backlog in three reads: open list with window counts, one
+    batched gate-comment read (none when no PR is gate-rejected), variables."""
     hours = max(1, round((now - since).total_seconds() / 3600))
     iso = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    created = count(github, f"repo:{github.repo} is:pr created:>={iso}")
-    merged = count(github, f"repo:{github.repo} is:pr is:merged merged:>={iso}")
-    closed = count(github, f"repo:{github.repo} is:pr is:closed is:unmerged closed:>={iso}")
+    rows, truncated, (created, merged, closed) = open_pulls_and_counts(
+        github,
+        (
+            f"repo:{github.repo} is:pr created:>={iso}",
+            f"repo:{github.repo} is:pr is:merged merged:>={iso}",
+            f"repo:{github.repo} is:pr is:closed is:unmerged closed:>={iso}",
+        ),
+    )
     limits_now = limits(github)
-    found = list(classify_rows(rows, now=now, github=github))
+    targets = [
+        (integer(row, "number") or 0, _head(row))
+        for row in rows
+        if blocker_of(_labels(row), string(row, "mergeable"), _checks(row)) == "gate-rejected"
+    ]
+    found = list(classify_rows(rows, now=now, gate=gate_reasons(github, targets)))
     return Backlog(
         pulls=tuple(found),
         window_hours=hours,

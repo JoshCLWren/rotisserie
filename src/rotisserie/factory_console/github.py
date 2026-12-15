@@ -8,6 +8,7 @@ what went wrong instead of printing raw ``gh`` output.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import re
 import shutil
@@ -207,6 +208,17 @@ class GitHub:
             yield
         finally:
             self.deadline = previous
+
+    def clone(self) -> GitHub:
+        """A copy with its own deadline and call count, sharing the caches and memo.
+
+        Concurrent callers (baste doctor's parallel checks) each get one, so
+        a bounded block on one cannot move another's deadline.
+        """
+        other = copy.copy(self)
+        other.deadline = None
+        other.calls = 0
+        return other
 
     def _remaining(self) -> float | None:
         """Seconds left in the enclosing bounded block, or None when unbounded."""

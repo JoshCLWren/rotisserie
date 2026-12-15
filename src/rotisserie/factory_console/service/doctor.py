@@ -60,6 +60,7 @@ from rotisserie.factory_console.service.doctor_published import (
 from rotisserie.factory_console.service.doctor_published import (
     Finding as Finding,
 )
+from rotisserie.factory_console.service.doctor_run import run_live_checks, timed_out_finding
 from rotisserie.factory_console.service.failures import WORKER_JOB, first_failed_step
 from rotisserie.factory_console.tracker import (
     DISPATCH_WORKFLOW,
@@ -72,11 +73,15 @@ from rotisserie.factory_console.tracker import (
 )
 
 SCHEDULER_STALE = timedelta(minutes=20)
-# GitHub reads are serial and each one can wait on the network. A check that
-# runs past its share is reported as timed out instead of holding the report.
+# GitHub reads can each wait on the network (5-15s under load). The live
+# checks run concurrently, each with this budget of GitHub calls, so a check
+# that runs past its budget is reported as timed out on its own row instead
+# of starving the checks after it.
 CHECK_TIMEOUT = 15.0
-# Even when every check is slow, the whole scan answers within this long.
-DOCTOR_TIMEOUT = 25.0
+# Whole-scan bound: the published snapshot read (<= CHECK_TIMEOUT) plus the
+# concurrent live checks (<= CHECK_TIMEOUT), plus a short join grace. Slow,
+# not skipped: slowness never removes a check's row any more.
+DOCTOR_TIMEOUT = 30.0
 # A gate rejecting this share of recent finished workers (and at least this many)
 # is a factory problem, not a model problem.
 SYSTEMIC_SHARE = 0.5
@@ -375,80 +380,77 @@ def review_deadlocks(github: GitHub, pulls: list[Obj] | None = None) -> Finding:
 
 
 def run_checks(github: GitHub, *, now: datetime, clock: Clock | None = None) -> list[Finding]:
-    """Every health check; a check that cannot read GitHub reports that instead of failing."""
-    tracker = Tracker(github, clock)
+    """Every health check; a check that cannot read GitHub reports that instead of failing.
+
+    The published-snapshot checks run first, sequentially, under one budget
+    for their shared read. The live GitHub checks then run concurrently,
+    each on its own clone under its own budget (see ``doctor_run``), so one
+    slow read cannot starve the rest: the whole scan answers within about
+    ``DOCTOR_TIMEOUT`` and a timed-out check degrades on its own row.
+    """
     found: list[Finding] = []
+    started = time.monotonic()
     stats = functools.cache(lambda: reliability.load_stats(github))
 
-    def rejections() -> Finding:
+    def rejections(live: GitHub) -> Finding:
         recent = outcomes.request_outcomes(
-            github, since=now - timedelta(hours=2), clock=clock, targeted_only=False
+            live, since=now - timedelta(hours=2), clock=clock, targeted_only=False
         )
         return systemic_rejection(recent)
 
-    checks: list[tuple[str, Callable[[], Finding]]] = [
-        *published_checks(stats, now),
-        ("dashboard publisher", lambda: _dashboard(github, tracker)),
-        ("scheduler", lambda: _scheduler(github, now)),
-        (turning.CHECK, lambda: Finding(turning.CHECK, *turning.health(github, now, clock))),
-        ("main verification", lambda: main_verification(github)),
-        ("rotisserie intake", lambda: _intake(github, now)),
+    live_checks: list[tuple[str, Callable[[GitHub], Finding]]] = [
+        ("dashboard publisher", lambda live: _dashboard(live, Tracker(live, clock))),
+        ("scheduler", lambda live: _scheduler(live, now)),
+        (turning.CHECK, lambda live: Finding(turning.CHECK, *turning.health(live, now, clock))),
+        ("main verification", main_verification),
+        ("rotisserie intake", lambda live: _intake(live, now)),
         ("worker rejections", rejections),
-        ("model availability", lambda: model_availability(github, now, tracker)),
-        ("shared failures", lambda: shared_failures(github, now)),
-        ("review deadlocks", lambda: review_deadlocks(github)),
+        (
+            "model availability",
+            lambda live: model_availability(live, now, Tracker(live, clock)),
+        ),
+        ("shared failures", lambda live: shared_failures(live, now)),
+        ("review deadlocks", lambda live: review_deadlocks(live)),
     ]
-    deadline = time.monotonic() + DOCTOR_TIMEOUT
-    for index, (name, check) in enumerate(checks):
-        left = deadline - time.monotonic()
-        if left <= 0:
-            skipped = [label for label, _ in checks[index:]]
-            found.append(
-                Finding(
-                    "checks skipped",
-                    "warn",
-                    f"{len(skipped)} checks not run after {DOCTOR_TIMEOUT:g}s: "
-                    + ", ".join(skipped),
-                )
-            )
-            break
-        try:
-            with github.bounded(min(CHECK_TIMEOUT, left)):
+    published = published_checks(stats, now)
+    rate_limited = False
+    with github.bounded(min(CHECK_TIMEOUT, DOCTOR_TIMEOUT)):
+        for index, (name, check) in enumerate(published):
+            try:
                 found.append(check())
-        except GitHubTimeoutError:
-            found.append(
-                Finding(
-                    name,
-                    "warn",
-                    "timed out; not checked (GitHub did not answer in time)",
-                    "baste doctor again later; if it keeps timing out, check GitHub "
-                    "status and your connection",
-                )
-            )
-        except GitHubRateLimitError as exc:
-            found.append(Finding(name, "warn", "not checked: GitHub API is rate limited"))
-            found.append(
-                Finding(
-                    "GitHub API",
-                    "fail",
-                    str(exc),
-                    secondary_limit=exc.secondary,
-                    retry_after_seconds=exc.retry_after_seconds,
-                )
-            )
-            skipped = [label for label, _ in checks[index + 1 :]]
-            if skipped:
+            except GitHubTimeoutError:
+                found.append(timed_out_finding(name))
+            except GitHubRateLimitError as exc:
+                rate_limited = True
+                found.append(Finding(name, "warn", "not checked: GitHub API is rate limited"))
                 found.append(
                     Finding(
-                        "checks skipped",
-                        "warn",
-                        f"{len(skipped)} checks not run because GitHub is rate limited: "
-                        + ", ".join(skipped),
+                        "GitHub API",
+                        "fail",
+                        str(exc),
+                        secondary_limit=exc.secondary,
+                        retry_after_seconds=exc.retry_after_seconds,
                     )
                 )
-            break  # Do not continue hammering a throttled GitHub API.
-        except GitHubError as exc:
-            found.append(Finding(name, "warn", f"could not check: {exc}"))
+                skipped = [label for label, _ in published[index + 1 :]] + [
+                    label for label, _ in live_checks
+                ]
+                if skipped:
+                    found.append(
+                        Finding(
+                            "checks skipped",
+                            "warn",
+                            f"{len(skipped)} checks not run because GitHub is rate limited: "
+                            + ", ".join(skipped),
+                        )
+                    )
+                break  # Do not continue hammering a throttled GitHub API.
+            except GitHubError as exc:
+                found.append(Finding(name, "warn", f"could not check: {exc}"))
+    if not rate_limited:
+        elapsed = time.monotonic() - started
+        budget = max(0.0, min(CHECK_TIMEOUT, DOCTOR_TIMEOUT - elapsed))
+        found.extend(run_live_checks(github, live_checks, budget))
     # Local, so it still answers when GitHub is rate limited or down.
     found.append(install_provenance.check(provenance.load(), now))
     return found
