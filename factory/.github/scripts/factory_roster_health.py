@@ -79,11 +79,12 @@ def cooling_rows(
             "cooldown_until": row["cooldown_end"],
         }
         for row in models
+        # Exact old stats predicates for every status (no retired exception:
+        # that lives in the candidate-health SQL, a different consumer):
+        # cooldown_until > now AND end_sql() > now; NULL on either excludes.
         if row["status"] in ("retired", "unavailable", "cooling")
-        and (
-            row["status"] == "retired"
-            or (_after(row.get("cooldown_until"), moment) and _after(row.get("cooldown_end"), moment))
-        )
+        and _after(row.get("cooldown_until"), moment)
+        and _after(row.get("cooldown_end"), moment)
     ]
     # ORDER BY the clamped end ascending, SQLite NULLs first, stable within ties.
     return sorted(

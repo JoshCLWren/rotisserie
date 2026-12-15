@@ -89,17 +89,22 @@ def test_cooling_rows_subset_order_and_projection(tmp_path, monkeypatch):
     monkeypatch.setenv("FACTORY_ROSTER_HEALTH_CACHE", str(tmp_path / "health.json"))
     db = seeded()
     db.models.append(model_row("late", "unavailable", NOW + 9000, NOW + 9000))
+    db.models.append(model_row("gone", "retired", NOW + 60, NOW + 60))
+    db.models.append(model_row("nullcool", "cooling", None, None))
     cooling = roster_health.cooling_rows(db, REPO, NOW)
-    # Retired with no clamped end sorts first (SQLite ORDER BY, NULLs first),
-    # then by end ascending; expired cooling and healthy rows are excluded.
+    # Old stats predicates for ALL statuses: cooldown_until > now AND
+    # end > now. Retired NULL-end ("old", retirement writes until=NULL) and
+    # non-retired NULL-end ("nullcool") are both excluded, exactly as the
+    # SQL NULL comparisons behaved; a retired row with a future end ("gone")
+    # is included. Then by end ascending.
     assert [(row["model"], row["cooldown_until"]) for row in cooling] == [
-        ("old", None),
         ("kimi", NOW + 30),
+        ("gone", NOW + 60),
         ("late", NOW + 9000),
     ]
     # At a later caller clock inside the TTL the deadlines are recomputed.
     cooling = roster_health.cooling_rows(db, REPO, NOW + 31)
-    assert [row["model"] for row in cooling] == ["old", "late"]
+    assert [row["model"] for row in cooling] == ["gone", "late"]
     assert db.calls == 1
 
 
