@@ -112,14 +112,14 @@ def fill_merge_state(
         row = rows[index]
         try:
             number = int(row["number"])
-        except KeyError, TypeError, ValueError:
+        except (KeyError, TypeError, ValueError):
             number = None
         answer = answers.get(number) if number is not None else None
         if answer is not None:
             return {**row, "mergeable": answer[0], "mergeStateStatus": answer[1]}
         try:
             live = canonical_target("pr", read_pr(int(row["number"])))
-        except RuntimeError, KeyError, TypeError, ValueError:
+        except (RuntimeError, KeyError, TypeError, ValueError):
             live = {"mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}
         return {
             **row,
