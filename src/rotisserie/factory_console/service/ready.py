@@ -8,6 +8,7 @@ store the answer says so and is not authoritative.
 
 from __future__ import annotations
 
+import shlex
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -23,6 +24,52 @@ NO_STORE = (
     "factory-written dependency links were not checked; the dispatcher may hold more. "
     "Ask through GitHub (--via github) for the store's view."
 )
+
+
+def retry_command(repository: object, command: str = "ready") -> str:
+    """The exact command that re-reads the list with the factory store's view.
+
+    Interpolated parts are shell-quoted: the repository can arrive from an
+    explicit ``--repo``/``FACTORY_REPO`` that bypassed name validation, so a
+    metacharacter must never become shell syntax when the hint is pasted.
+    Safe ``owner/name`` values stay unquoted and human-readable.
+    """
+    quoted = shlex.quote(command)
+    if isinstance(repository, str) and repository:
+        return f"baste --repo {shlex.quote(repository)} {quoted} --via github"
+    return f"baste {quoted} --via github"
+
+
+def store_view(
+    snapshot: Mapping[str, object],
+    *,
+    repository: object = None,
+    command: str = "ready",
+    via: str = "direct",
+    caller_dispatchable: bool = False,
+) -> dict[str, object]:
+    """The one source for store authority, resolved repository and retry hint.
+
+    ``retry_command`` is set only when the store was not checked, the caller
+    did not just run this through GitHub, and a dispatchable frontier caller
+    was confirmed in the repository — otherwise suggesting that exact
+    command would be a command that just ran, or one GitHub rejects.
+    ``repository`` is the same resolved value the retry is built from.
+    """
+    store_checked = snapshot.get("store_checked") is True
+    resolved = (
+        repository if isinstance(repository, str) and repository else snapshot.get("repository")
+    )
+    resolved_name = resolved if isinstance(resolved, str) and resolved else None
+    retry = None
+    if not store_checked and via != "github" and caller_dispatchable:
+        retry = retry_command(resolved_name, command)
+    return {
+        "repository": resolved_name,
+        "authoritative": store_checked,
+        "store_checked": store_checked,
+        "retry_command": retry,
+    }
 
 
 @dataclass
@@ -83,7 +130,14 @@ def _items(value: object) -> list[Mapping[str, object]]:
     return [item for item in value if isinstance(item, Mapping)]
 
 
-def project(snapshot: Mapping[str, object], limit: int = 20) -> dict[str, object]:
+def project(
+    snapshot: Mapping[str, object],
+    limit: int = 20,
+    *,
+    repository: object = None,
+    via: str = "direct",
+    caller_dispatchable: bool = False,
+) -> dict[str, object]:
     """The ready items of one work frontier, in the dispatcher's order."""
     offers = _items(snapshot.get("offers"))
     ready = [offer for offer in offers if offer.get("ready") is True]
@@ -97,11 +151,15 @@ def project(snapshot: Mapping[str, object], limit: int = 20) -> dict[str, object
         for hold in _items(snapshot.get("holds"))
     ]
     notes = [str(note) for note in _items_text(snapshot.get("notes"))]
-    store_checked = snapshot.get("store_checked") is True
+    view = store_view(
+        snapshot, repository=repository, via=via, caller_dispatchable=caller_dispatchable
+    )
     return {
-        "repository": snapshot.get("repository"),
+        "repository": view["repository"],
         "generated_at": snapshot.get("generated_at"),
-        "authoritative": store_checked,
+        "authoritative": view["authoritative"],
+        "store_checked": view["store_checked"],
+        "retry_command": view["retry_command"],
         "notes": notes,
         "ready": [
             {
