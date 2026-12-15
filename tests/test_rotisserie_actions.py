@@ -100,3 +100,36 @@ def test_canary_required_checks_match_ci_matrix() -> None:
     assert CanaryScope("repository", 9, "branch").required_checks == {
         f"Python {version}" for version in versions
     }
+
+
+def test_factory_runtime_shards_cover_the_python_suite_once() -> None:
+    """Factory pytest is sharded by alternating test files over two legs.
+
+    The union of the legs must be exactly the suite the unsharded job ran
+    (the three configured testpaths in factory/pyproject.toml), each leg
+    keeps pytest-xdist, and the one-shot JS/shell suites run on shard 0
+    only so no check runs twice or is dropped.
+    """
+    workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    factory = workflow.split("\n  factory-runtime:", 1)[1].split("\n  model-trailer:", 1)[0]
+    assert "shard: [0, 1]" in factory
+    assert factory.count("fail-fast: false") == 1
+    assert "find tests .github/scripts scripts/tests -name 'test_*.py' | sort" in factory
+    assert "i % 2 == ${{ matrix.shard }}" in factory
+    assert 'pytest -q -n auto "${shard_files[@]}"' in factory
+    assert factory.count("if: matrix.shard == 0") == 2
+    assert (
+        "node --test .github/scripts/*.test.cjs scripts/local-factory-acp-review.test.mjs"
+        in factory
+    )
+    assert "shellcheck --severity=error" in factory
+
+
+def test_factory_shell_dependencies_install_only_missing_tools() -> None:
+    """Apt runs only for tools absent from the runner image, never dropping one."""
+    workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    factory = workflow.split("\n  factory-runtime:", 1)[1].split("\n  model-trailer:", 1)[0]
+    for tool, package in (("rg", "ripgrep"), ("shellcheck", "shellcheck"), ("jq", "jq")):
+        assert f"command -v {tool}" in factory
+        assert f"missing+=({package})" in factory
+    assert 'sudo apt-get install -y -qq "${missing[@]}"' in factory

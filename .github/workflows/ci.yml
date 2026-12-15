@@ -56,9 +56,13 @@ jobs:
           uv run --no-project --with "${wheel[0]}" baste --help
 
   factory-runtime:
-    name: Factory runtime
+    name: Factory runtime ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     defaults:
       run:
         working-directory: factory
@@ -72,21 +76,46 @@ jobs:
 
       - name: Install shell test dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ripgrep shellcheck jq
+          # GitHub ubuntu images preinstall jq and ripgrep; install only
+          # what is missing so the common case skips apt entirely.
+          missing=()
+          command -v rg >/dev/null 2>&1 || missing+=(ripgrep)
+          command -v shellcheck >/dev/null 2>&1 || missing+=(shellcheck)
+          command -v jq >/dev/null 2>&1 || missing+=(jq)
+          if ((${#missing[@]})); then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "${missing[@]}"
+          fi
           git config --global user.name "Rotisserie CI"
           git config --global user.email "rotisserie-ci@users.noreply.github.com"
 
       - name: Install locked factory environment
         run: uv sync --locked --python 3.14
 
+      # Shard the factory Python suite by test file: alternating files of
+      # the sorted union of the configured testpaths (factory/pyproject.toml)
+      # over the two matrix legs. Each leg still runs pytest-xdist -n auto
+      # over its half; the union of both legs is the full suite unchanged.
       - name: Factory Python tests
-        run: uv run --locked --python 3.14 pytest -q -n auto
+        run: |
+          mapfile -t all_files < <(find tests .github/scripts scripts/tests -name 'test_*.py' | sort)
+          shard_files=()
+          for i in "${!all_files[@]}"; do
+            if (( i % 2 == ${{ matrix.shard }} )); then
+              shard_files+=("${all_files[i]}")
+            fi
+          done
+          echo "Shard ${{ matrix.shard }}: ${#shard_files[@]}/${#all_files[@]} factory test files"
+          uv run --locked --python 3.14 pytest -q -n auto "${shard_files[@]}"
 
+      # One-shot suites run on shard 0 only, so they stay off shard 1's
+      # critical path without running twice.
       - name: Factory JavaScript tests
+        if: matrix.shard == 0
         run: uv run --locked --python 3.14 node --test .github/scripts/*.test.cjs scripts/local-factory-acp-review.test.mjs
 
       - name: Factory shell scripts
+        if: matrix.shard == 0
         run: |
           find .github/scripts scripts -type f -name '*.sh' -print0 | xargs -0 -r -n 1 bash -n
           find .github/scripts scripts -type f -name '*.sh' -print0 | xargs -0 -r shellcheck --severity=error
