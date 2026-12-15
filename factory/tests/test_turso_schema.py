@@ -169,6 +169,41 @@ def test_a_version_6_store_gains_the_worker_view_indexes(tmp_path: Path) -> None
     ]
 
 
+def test_a_version_9_store_gains_the_operator_origin_and_keeps_its_links(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _sql(
+        tmp_path / "store.db",
+        "DROP TABLE factory_dep",
+        "CREATE TABLE factory_dep ("
+        " repo TEXT NOT NULL,"
+        " src INTEGER NOT NULL CHECK (src > 0),"
+        " dst INTEGER NOT NULL CHECK (dst > 0 AND dst <> src),"
+        " kind TEXT NOT NULL CHECK (kind IN ('blocks', 'parent-child', 'related',"
+        " 'duplicates', 'supersedes')),"
+        " origin TEXT NOT NULL CHECK (origin IN ('body', 'factory')),"
+        " created_at INTEGER NOT NULL,"
+        " PRIMARY KEY (repo, src, dst, kind)) STRICT",
+        "INSERT INTO factory_dep (repo, src, dst, kind, origin, created_at) VALUES"
+        " ('o/r', 1, 2, 'blocks', 'body', 100), ('o/r', 7, 2, 'blocks', 'factory', 101)",
+        "DELETE FROM _schema_version WHERE version > 9",
+    )
+    assert schema.status(store)["stored_version"] == 9
+    assert libsql.ensure_schema(store) is True
+    after = schema.status(store)
+    assert after["status"] == "ok" and after["stored_version"] == 10
+    rows = store.read(
+        "SELECT src, dst, kind, origin FROM factory_dep WHERE repo = 'o/r' ORDER BY src", {})
+    assert [(r["src"], r["dst"], r["kind"], r["origin"]) for r in rows] == [
+        (1, 2, "blocks", "body"), (7, 2, "blocks", "factory")]
+    store.batch([
+        ("INSERT INTO factory_dep (repo, src, dst, kind, origin, created_at)"
+         " VALUES ('o/r', 3, 2, 'blocks', 'operator', 102)", {}),
+    ])
+    admitted = store.read(
+        "SELECT origin FROM factory_dep WHERE repo = 'o/r' AND src = 3", {})
+    assert admitted[0]["origin"] == "operator"
+
+
 class RefusesUpgrades(libsql.FileStore):
     """Refuses the schema batch, as a token without DDL rights would, but takes the record."""
 

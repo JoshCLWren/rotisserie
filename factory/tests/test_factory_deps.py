@@ -295,6 +295,56 @@ def test_operator_removal_is_explicit_and_audited(store: Any) -> None:
     assert detail["reason"] == "operator-removed" and detail["origin"] == "operator"
 
 
+def test_noop_operator_removal_writes_no_audit_event(store: Any) -> None:
+    """A removal that deletes nothing must not fabricate an operator audit event."""
+    db, repo = store
+    assert deps.remove(repo, 1, 2, "blocks", origin="operator") is False
+    deps.add(repo, 1, 2, "blocks")  # factory row: wrong-origin removal is also a no-op
+    assert deps.remove(repo, 1, 2, "blocks", origin="operator") is False
+    assert support.count(
+        db,
+        "SELECT COUNT(*) AS n FROM factory_state_events WHERE repo = :repo"
+        " AND event_type = 'dependency_released'",
+        repo=repo,
+    ) == 0
+
+
+def test_operator_removal_audit_survives_a_prior_reconcile_release_for_the_same_pair(
+    store: Any,
+) -> None:
+    """Operator-removal audit lives in its own event-id namespace (no collision)."""
+    db, repo = store
+    deps.add(repo, 10, 11, "parent-child")
+    deps.add(repo, 10, 12, "parent-child")
+    deps.add(repo, 11, 12, "blocks")
+    deps.reconcile(repo, [issue(11), issue(12, "Blocked by #11")])
+    released = deps.reconcile(repo, [issue(11), issue(12, "No longer blocked")])
+    assert released["released"] == 1  # reconcile-release audit for 11->12 now exists
+
+    deps.add(repo, 11, 12, "blocks", origin="operator")
+    assert deps.remove(repo, 11, 12, "blocks", origin="operator") is True
+    events = db.read(
+        "SELECT detail FROM factory_state_events WHERE repo = :repo"
+        " AND event_type = 'dependency_released' ORDER BY id",
+        {"repo": repo},
+    )
+    assert len(events) == 2
+    details = [json.loads(row["detail"]) for row in events]
+    assert {d["reason"] for d in details} == {"sibling-body-removed", "operator-removed"}
+    assert details[0]["event_id"].startswith("dep-release:")
+    assert details[1]["event_id"].startswith("dep-operator-remove:")
+
+
+def test_operator_upgrade_blocked_by_a_body_cycle_is_refused_explicitly(store: Any) -> None:
+    """A cycle-blocked operator upgrade raises instead of silently returning "exists"."""
+    _db, repo = store
+    deps.reconcile(repo, [issue(1, "Blocked by #2"), issue(2, "Blocked by #1")])
+    with pytest.raises(deps.DependencyCycle):
+        deps.add(repo, 1, 2, "blocks", origin="operator")
+    assert {(f.src, f.dst, f.origin) for f in deps.read_links(repo)} == {
+        (1, 2, "body"), (2, 1, "body")}
+
+
 def test_stored_holds_nothing_when_the_store_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
     monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
