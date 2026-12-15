@@ -1,10 +1,12 @@
 """Pure semantic review authorization policy for Rotisserie factories."""
+
 from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 from factory_adopter import MARKER_PREFIX
+
 # The trailer reader/validator lives in factory_model_trailer (importable
 # without adopter identity); re-exported here for existing consumers.
 from factory_model_trailer import MODEL_TRAILER_RE, model_trailer_models, validate_model_trailer
@@ -392,8 +394,8 @@ def head_has_authorized_approval(
 
     ``provenance_complete`` is accepted for compatibility and reported by
     callers as a diagnostic; this function decides worker-identity
-    independence only. Self-review and unattributable authorship are
-    enforced by :func:`evaluate_review_eligibility`, which promoters also pass.
+    independence only. Self-review is enforced by
+    :func:`evaluate_review_eligibility`, which promoters also pass.
     """
     del provenance_complete
     excluded = {str(worker) for worker in contributors}
@@ -779,7 +781,7 @@ def head_author_record(
     default-branch merge it sits on (a sync carries that parent's author). The
     first commit with evidence decides: every controller author marker for it
     (all of them when they disagree; ``human`` excludes no model), else, when a
-    worker recorded it but no model, every author on the PR (fail closed), else
+    worker recorded it but no model, every author on the PR (eligibility unresolved), else
     its ``Model:`` trailers. ``("", (), "")``: no evidence, nobody excluded.
     """
     rows = [str(body or "").strip() for body in comments]
@@ -821,9 +823,7 @@ def reviewer_model_marker(*, pr: int, head: str, reviewer_model: str, reviewer_a
     )
 
 
-def head_reviewer_models(
-    comments: Iterable[str], *, pr: int, head: str
-) -> list[tuple[str, str]]:
+def head_reviewer_models(comments: Iterable[str], *, pr: int, head: str) -> list[tuple[str, str]]:
     """``(reviewer model, reviewer agent)`` for each recorded approval of ``head``.
 
     Args:
@@ -852,7 +852,9 @@ def head_reviewer_models(
     return seen
 
 
-ReviewEligibilityStatus = Literal["eligible", "self-review", "reviewer-model-unrecorded", "author-unattributable", "no-approval"]
+ReviewEligibilityStatus = Literal[
+    "eligible", "self-review", "reviewer-model-unrecorded", "author-unattributable", "no-approval"
+]
 
 
 @dataclass(frozen=True)
@@ -868,6 +870,7 @@ class ReviewEligibility:
         cleared_agents: Reviewer agents whose approval counts by model, even if
             the same worker once contributed with another model.
         reason: Plain-English explanation.
+        author_unresolved: No proven head author (2026-12-15 warning, not a block).
 
     """
 
@@ -878,6 +881,7 @@ class ReviewEligibility:
     self_reviews: tuple[str, ...]
     cleared_agents: tuple[str, ...]
     reason: str
+    author_unresolved: bool = False
 
 
 def evaluate_review_eligibility(
@@ -886,70 +890,65 @@ def evaluate_review_eligibility(
     pr: int,
     head: str,
     approvers: Iterable[str] = (),
-    excluded: Sequence[str] | None = None, author_unresolved: bool = False,
+    excluded: Sequence[str] | None = None,
+    author_unresolved: bool = False,
 ) -> ReviewEligibility:
     """Apply the owner's review rule (2026-11-24) to one exact head.
 
-    Only the current head's author models may not approve it; see
-    :func:`head_author_record`. ``excluded`` replaces that lookup with an
-    already resolved set (``factory_review_exclusion`` follows sync merges). The reviewer's model comes only from the
-    controller's record of what the runtime executed. An approval by any other
-    model counts, even in the same family. A head resolved to a human (a
-    ``human`` marker or trailer) may be approved by any model. A head whose
-    author cannot be resolved fails closed: no approval counts until the author
-    is attested. Resolver callers pass ``author_unresolved``; comment-only
-    callers infer it from the absence of any author evidence for the head.
-    A known self-review, or an approval whose model was not recorded while the head has an author, goes back to review.
+    Only the current head's author models may not approve it; see :func:`head_author_record`.
+    ``excluded`` replaces that lookup with an already resolved set. The reviewer's model comes
+    only from the controller's record. Any other model's approval counts, even in the same
+    family; a human head may be approved by any model. An unresolved author is only a warning
+    (owner ruling 2026-12-15): no model is proven the author, so a model-attested approval
+    counts by attestation; a bare marker with neither a model record nor a recognized bridge
+    identity (``external-``/``local-``) does not. Resolver callers pass ``author_unresolved``;
+    comment-only callers infer it from absent evidence or an unrecorded worker.
     """
     rows = [str(body or "") for body in comments]
     approving = sorted({str(item) for item in approvers})
     if excluded is None:
-        decided, found, _source = head_author_record(rows, pr=pr, heads=(head,))
-        unresolved = author_unresolved or not decided
+        decided, found, source = head_author_record(rows, pr=pr, heads=(head,))
+        unresolved = author_unresolved or not decided or source == "unrecorded-worker"
     else:
         found = excluded
         unresolved = author_unresolved
-    authors = list(found)
+    # Unresolved: `found` is earlier authors, not a proven head author; exclude nobody.
+    authors = [] if unresolved else list(found)
     records = head_reviewer_models(rows, pr=pr, head=head)
     qualifying = [
-        (model, agent) for model, agent in records
+        (model, agent)
+        for model, agent in records
         if not any(same_actual_model(model, author) for author in authors)
     ]
     self_reviews = sorted({model for model, _agent in records} - {m for m, _a in qualifying})
     authors_text = ", ".join(f"`{model}`" for model in authors)
-    common = {
-        "author_models": tuple(authors),
-        "self_reviews": tuple(self_reviews),
-    }
-    if unresolved:
-        return ReviewEligibility(
-            eligible=False,
-            status="author-unattributable", qualifying=(), cleared_agents=(),
-            reason=(
-                "The current head's author cannot be resolved (no controller author record "
-                "and no 'Model:' trailer), so no reviewer can be proven independent of it. "
-                "Attest the author, or redeliver with a contiguous 'Model:' trailer block."
-            ),
-            **common,
-        )
+    warning = "Author unresolved; approvals count by attestation." if unresolved else ""
+    common = {"author_models": tuple(authors), "self_reviews": tuple(self_reviews),
+              "author_unresolved": unresolved}
     if qualifying:
         models = sorted({model for model, _agent in qualifying})
-        known = f"head author {authors_text}" if authors else "a human head author"
+        known = (
+            "an unresolved author" if unresolved
+            else f"head author {authors_text}" if authors else "a human head author"
+        )
         return ReviewEligibility(
             eligible=True,
             status="eligible",
             qualifying=tuple(models),
             cleared_agents=tuple(sorted({agent for _model, agent in qualifying})),
-            reason=f"Approved by {', '.join(f'`{m}`' for m in models)} ({known}).",
+            reason=f"Approved by {', '.join(f'`{m}`' for m in models)} ({known})."
+            + (f" {warning}" if warning else ""),
             **common,
         )
-    if not authors and (records or approving):
+    human_identity = any(t.startswith(("external-", "local-")) for t in approving)
+    if not authors and (records or approving) and (not unresolved or records or human_identity):
         return ReviewEligibility(
             eligible=True,
             status="eligible",
             qualifying=tuple(sorted({model for model, _agent in records})),
             cleared_agents=(),
             reason=(
+                f"Approved; {warning}" if unresolved else
                 "Approved; the head resolves to a human author, so any reviewer model is independent of it."
             ),
             **common,
@@ -974,9 +973,10 @@ def evaluate_review_eligibility(
             qualifying=(),
             cleared_agents=(),
             reason=(
-                f"The current head has author models ({authors_text}) but no record of which "
-                "model executed the approval, so self-review cannot be ruled out. "
-                "It needs a review whose model the runtime records."
+                ("No record of which model executed the approval, so it cannot count. " if unresolved
+                 else f"The current head has author models ({authors_text}) but no record of which "
+                 "model executed the approval, so self-review cannot be ruled out. ")
+                + "It needs a review whose model the runtime records."
             ),
             **common,
         )
@@ -985,7 +985,7 @@ def evaluate_review_eligibility(
         status="no-approval",
         qualifying=(),
         cleared_agents=(),
-        reason="No approval of this exact head yet.",
+        reason="No approval of this exact head yet." + (f" {warning}" if warning else ""),
         **common,
     )
 
@@ -1112,7 +1112,9 @@ def has_actionable_review_findings(excerpt: str) -> bool:
             continue
         if NON_FINDING_LINE.match(re.sub(r"^(?:[-*]|\d+[.)])\s+", "", line)):
             continue
-        if line.startswith(("diff --git ", "index ", "--- ", "+++ ", "@@ ", "#", "//", "/*", "{", "}")):
+        if line.startswith(
+            ("diff --git ", "index ", "--- ", "+++ ", "@@ ", "#", "//", "/*", "{", "}")
+        ):
             continue
         # OpenCode streams tool activity together with the model's final
         # explanation. A command transcript is evidence of inspection, not an
@@ -1123,9 +1125,7 @@ def has_actionable_review_findings(excerpt: str) -> bool:
             continue
         if re.match(r"^(?:commit |Author:|Date:|On branch |nothing to commit|working tree clean)", line, re.I):
             continue
-        if re.match(r"^\S+\s+\|\s+\d+\s", line) or re.match(
-            r"^\d+ files? changed(?:,|$)", line
-        ):
+        if re.match(r"^\S+\s+\|\s+\d+\s", line) or re.match(r"^\d+ files? changed(?:,|$)", line):
             continue
         # Unified diff additions/deletions and standalone source expressions
         # are not a model diagnosis, even when they contain English words.

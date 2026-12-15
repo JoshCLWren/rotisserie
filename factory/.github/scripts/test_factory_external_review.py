@@ -30,6 +30,13 @@ class Ctrl(types.SimpleNamespace):
         self.author_markers = author_markers or []
         self.posted: list[str] = []
         self.labels: list[tuple[int, str, str]] = []
+        self.provenance_status = "released-unattested"
+        self.issue_acceptance = types.SimpleNamespace(
+            report_from_text=lambda _body: object(),
+            validate=lambda *_a, **_k: [],
+            marker=lambda *_a: "<!-- acceptance -->",
+            deferred_note=lambda _body: "",
+        )
         self.repairs: list[dict[str, object]] = []
 
     def gh_json(self, args):
@@ -63,6 +70,30 @@ class Ctrl(types.SimpleNamespace):
 
     def persist_repair_handoff(self, **kwargs):
         self.repairs.append(kwargs)
+
+    def reconcile_provenance(self, **_kwargs):
+        return {"status": self.provenance_status}
+
+    def linked_issue_mode_for_pr(self, *_args):
+        return 3, False
+
+    def target_json(self, _number):
+        return {"body": "issue body"}
+
+    def implementation_delivery_gate(self, *_args):
+        return {"decision": "pass", "reason": ""}
+
+    def redact_review_text(self, text):
+        return text
+
+    def run_gh(self, args, **_kwargs):
+        if "diff" in args:
+            return types.SimpleNamespace(stdout="file.py\n")
+        self.posted.append(args[-1])
+        return types.SimpleNamespace(stdout="")
+
+    def replace_factory_labels(self, number, owner, stage):
+        self.labels.append((number, owner, stage))
 
 
 def review(state: str = "APPROVED", model: str = "claude-opus-5-5", actor: str = "alice") -> dict:
@@ -111,6 +142,33 @@ def test_an_earlier_head_author_may_review(ctrl) -> None:
         environment=ACTIONS,
     )
     assert result["verdict"] == "repair" and fake.repairs
+
+
+def test_unresolved_head_earlier_author_review_routes_to_repair(ctrl) -> None:
+    """No trailer and no head marker: the earlier recorded author is not a
+    proven head author, so its review is not refused (repair on #573)."""
+    older = policy.agent_model_author_marker(pr=4, head=OLDER, model="claude-opus-5-5", agent="9")
+    fake = ctrl(markers=[older])
+    result = fe.record(
+        pr_number=4,
+        head=HEAD,
+        actor="alice",
+        review=review("CHANGES_REQUESTED"),
+        environment=ACTIONS,
+    )
+    assert result["verdict"] == "repair" and fake.repairs
+
+
+def test_unresolved_head_approval_is_recorded(ctrl) -> None:
+    """An unattributable head with released-unattested provenance still
+    records an otherwise-valid outside approval under the owner ruling."""
+    older = policy.agent_model_author_marker(pr=4, head=OLDER, model="claude-opus-5-5", agent="9")
+    fake = ctrl(markers=[older])
+    result = fe.record(
+        pr_number=4, head=HEAD, actor="alice", review=review(), environment=ACTIONS
+    )
+    assert result == {"pr": 4, "head": HEAD, "verdict": "approve", "next": "factory:ci"}
+    assert len(fake.posted) == 3
 
 
 def test_independent_request_changes_routes_to_repair(ctrl) -> None:

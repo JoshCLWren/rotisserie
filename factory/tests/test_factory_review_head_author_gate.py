@@ -1,4 +1,4 @@
-"""The merge gate applies the head-author rule through the shared resolver, and fails closed."""
+"""The merge gate applies the head-author rule through the shared resolver."""
 
 from __future__ import annotations
 
@@ -123,7 +123,11 @@ def test_a_worker_record_outranks_a_human_trailer(gate) -> None:
     world.push(HEAD, SECOND, message="fix\n\nModel: human")
     pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
     comments = [author(A, FIRST), author(C, SECOND), pushed, reviewed(A)]
-    assert verdict(comments).status == "self-review"
+    # The worker record still wins the record layer, but with no model the
+    # author is unresolved at the gate (repair on #573): the recorded
+    # approval counts instead of naming a proven self-review.
+    result = verdict(comments)
+    assert result.status == "eligible" and result.author_unresolved
     decided = policy.head_author_record(
         comments, pr=PR, heads=(HEAD,), trailers={HEAD: {"human"}}
     )

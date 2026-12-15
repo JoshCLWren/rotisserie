@@ -49,18 +49,26 @@ def test_gate_rejects_the_current_head_author() -> None:
         [*history(), reviewed("zen/hy4-flash")], pr=PR, head=HEAD, approvers={"17"}
     )
     assert not verdict.eligible and verdict.status == "self-review"
+    assert not verdict.author_unresolved
     assert "authored the current head" in verdict.reason
 
 
-def test_head_without_an_author_record_is_unattributable() -> None:
-    """No author evidence for the head fails closed: an approval cannot count
-    until the author is attested (issue #544), even from a recorded reviewer."""
+def test_head_without_an_author_record_counts_any_recorded_approval() -> None:
+    """No author evidence for the head is a warning only (owner ruling
+    2026-12-15): no model is proven the author, so any recorded approval
+    counts by reviewer attestation, and the author stays honestly unknown."""
     comments = [author(A, FIRST, "40"), author(B, SECOND, "41"), reviewed(A)]
     verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
-    assert not verdict.eligible
-    assert verdict.status == "author-unattributable"
-    assert verdict.author_models == ()
-    assert "cannot be resolved" in verdict.reason
+    assert verdict.eligible and verdict.status == "eligible"
+    assert verdict.author_models == () and verdict.author_unresolved
+    assert "unresolved" in verdict.reason and "human" not in verdict.reason
+
+
+def test_head_without_author_record_or_approval_is_no_approval_not_blocked() -> None:
+    comments = [author(A, FIRST, "40"), author(B, SECOND, "41")]
+    verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD)
+    assert not verdict.eligible and verdict.status == "no-approval"
+    assert verdict.author_unresolved and "No approval" in verdict.reason
 
 
 def test_human_head_excludes_no_model() -> None:
@@ -79,7 +87,9 @@ def test_conflicting_head_markers_exclude_every_named_model() -> None:
     assert verdict.status == "self-review"
 
 
-def test_worker_push_without_a_model_excludes_every_recorded_author() -> None:
+def test_worker_push_without_a_model_carries_every_recorded_author_for_audit() -> None:
+    """The record layer still names every known author (audit/selection);
+    eligibility treats the unresolved model as excluding nobody (below)."""
     pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
     comments = [author(A, FIRST), author(B, SECOND), pushed]
     assert policy.head_author_record(comments, pr=PR, heads=(HEAD,)) == (
@@ -87,6 +97,26 @@ def test_worker_push_without_a_model_excludes_every_recorded_author() -> None:
         ("mistral+devstral-2", "zai+glm-4.6"),
         "unrecorded-worker",
     )
+
+
+def test_unrecorded_worker_head_counts_any_recorded_approval() -> None:
+    """Contributor recorded, model unresolved (repair on #573): any recorded
+    approval counts, even by a model recorded on an earlier head."""
+    pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
+    comments = [author(A, FIRST), author(B, SECOND), pushed, reviewed(A)]
+    verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
+    assert verdict.eligible and verdict.status == "eligible"
+    assert verdict.author_unresolved and verdict.author_models == ()
+    assert "unresolved" in verdict.reason
+
+
+def test_unrecorded_worker_head_without_approval_is_no_approval_not_blocked() -> None:
+    pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
+    verdict = policy.evaluate_review_eligibility(
+        [author(A, FIRST), pushed], pr=PR, head=HEAD
+    )
+    assert not verdict.eligible and verdict.status == "no-approval"
+    assert verdict.author_unresolved and "No approval" in verdict.reason
 
 
 class Hub:

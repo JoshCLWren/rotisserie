@@ -813,7 +813,7 @@ def reconcile_provenance(
         return {"pr": pr_number, "status": "already-attested", "head": head}
     identity = attest_exact_head_author(pr_number=pr_number, head=head, pr=pr)
     if identity is None:
-        # Nothing is invented; the gate fails closed on unattributable heads until attested.
+        # Nothing is invented; an unattributable head stays honestly unknown (warning only).
         replace_factory_labels(pr_number, "factory:unowned", "factory:review")
         return {
             "pr": pr_number,
@@ -822,8 +822,8 @@ def reconcile_provenance(
             "reason": (
                 "no trusted exact-head author identity (the pull-request author, "
                 "the head commit identity, or the Model trailer is untrusted); "
-                "released to review unattributable: the gate will not count any approval "
-                "until the author is attested or redelivered with a 'Model:' trailer"
+                "released to review unattributable: any recorded approval counts by "
+                "reviewer attestation; attesting the author or a 'Model:' trailer is preferred"
             ),
         }
     model, agent = identity
@@ -918,7 +918,7 @@ def review_eligibility(
     )
     verdict = evaluate_review_eligibility(
         comments, pr=pr_number, head=head, approvers=approvers, excluded=found.excluded,
-        author_unresolved=found.source == "unattributable" and not found.allowed_by)
+        author_unresolved=found.source in ("unattributable", "unrecorded-worker") and not found.allowed_by)
     return _review_exclusion.allowance.noted(verdict, found.allowed_by)
 
 
@@ -2301,9 +2301,9 @@ def handle_review(
         )
 
     # A semantic approval alone cannot make this head mergeable: the model that
-    # authored the current head must not approve it, and a head whose author
-    # cannot be resolved at all fails closed. A wrong reviewer never strands
-    # the PR: it returns to review so a different model is selected.
+    # authored the current head must not approve it. An unresolved author is
+    # only a warning (2026-12-15): recorded approvals count by attestation. A
+    # wrong reviewer never strands the PR; it returns to review for another model.
     review_gate = review_eligibility(
         pr_number,
         reviewed_head,

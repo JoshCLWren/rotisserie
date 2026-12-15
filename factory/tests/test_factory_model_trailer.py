@@ -160,7 +160,7 @@ def test_exclusion_reads_the_head_author_from_every_shape(message: str) -> None:
     assert other.eligible
 
 
-def test_exclusion_missing_trailer_is_unattributable_and_fails_closed() -> None:
+def test_exclusion_missing_trailer_is_unattributable_and_counts_any_approval() -> None:
     comments = [_author("zai/glm-4.6", FIRST)]
     found = exclusion.resolve(
         World("repair\n\nno trailer\n").fetch,
@@ -169,15 +169,17 @@ def test_exclusion_missing_trailer_is_unattributable_and_fails_closed() -> None:
     assert found.source == "unattributable"
     assert found.excluded == ("zai+glm-4.6",)
     assert "cannot be resolved" in found.describe()
-    # Neither the recorded earlier author nor a brand-new model may approve:
-    # independence from an unknown author cannot be proven (issue #544).
+    # Owner ruling 2026-12-15: the resolver still reports the earlier author
+    # for selection-time avoidance, but the gate counts any recorded approval
+    # by attestation -- neither model is proven the head author.
     for reviewer in ("zai/glm-4.6", "mistral/devstral-2"):
         verdict = policy.evaluate_review_eligibility(
             [*comments, _reviewed(reviewer)],
             pr=PR, head=HEAD, approvers={"17"},
             excluded=found.excluded, author_unresolved=True,
         )
-        assert verdict.status == "author-unattributable" and not verdict.eligible
+        assert verdict.status == "eligible" and verdict.eligible
+        assert verdict.author_unresolved and verdict.author_models == ()
 
 
 def test_writers_emit_a_model_trailer_on_every_advance_commit() -> None:

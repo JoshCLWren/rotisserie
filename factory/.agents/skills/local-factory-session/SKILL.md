@@ -77,7 +77,8 @@ remain; remote factory backpressure does not constrain locals.
    CI) fails a new commit without one. The shared reader
    (`factory_review_policy.model_trailer_models`) still finds legacy
    split-paragraph shapes in merged history, but a commit without any
-   `Model:` line makes its head unattributable and the review gate fails closed.
+   `Model:` line makes its head unattributable; the review gate warns but counts
+any recorded approval by reviewer attestation (owner ruling 2026-12-15).
 
 ## Verification gates (before every push)
 

@@ -401,3 +401,69 @@ def test_checkpoint_uses_historical_producer_not_current_pr_metadata(env, case, 
     result = execute(env, assign(env))
     assert result["status"] == ("verified" if verified else "unverified")
     assert host.close_calls == int(verified)
+
+
+REPLAY_HEAD = "a" * 40
+REPLAY_OLD = "b" * 40
+REPLAY_STAMP = "2026-01-01T00:00:00Z"
+REPLAY_ROW = {"merged_at": "2026-01-02T00:00:00Z"}
+
+
+def _replay_comment(body: str) -> dict:
+    return {"user": {"login": "github-actions[bot]"}, "created_at": REPLAY_STAMP,
+            "updated_at": REPLAY_STAMP, "body": body}
+
+
+class _Replay:
+    """Serves the exact-head comment pages and head commit `_authorized_head` reads."""
+
+    def __init__(self, comments: list[dict]) -> None:
+        self.comments = comments
+
+    def __call__(self, path: str):
+        if path.startswith(f"issues/{PR}/comments"):
+            page = int(path.split("&page=")[1])
+            return self.comments[(page - 1) * 100:page * 100]
+        if path == f"commits/{REPLAY_HEAD}":
+            return {"sha": REPLAY_HEAD, "parents": [{"sha": REPLAY_OLD}],
+                    "commit": {"message": "work"}}
+        return {}
+
+
+def _replay_bodies(*, reviewer_model: str = "provider-alt-model", approval: bool = True,
+                   head_author: bool = False, contributor: bool = False) -> list[dict]:
+    bodies = [policy.agent_model_author_marker(
+        pr=PR, head=REPLAY_HEAD if head_author else REPLAY_OLD,
+        model="provider-author-model", agent="17")]
+    if contributor:
+        bodies.append(policy.head_contributor_marker(pr=PR, head=REPLAY_HEAD, worker="43", epoch=1))
+    if approval:
+        bodies.append(policy.review_marker(
+            pr=PR, head=REPLAY_HEAD, reviewer="31", producer="17", verdict="approve"))
+        bodies.append(policy.reviewer_model_marker(
+            pr=PR, head=REPLAY_HEAD, reviewer_model=reviewer_model, reviewer_agent="31"))
+    return [_replay_comment(body) for body in bodies]
+
+
+def _authorized(comments: list[dict]) -> bool:
+    return checks._authorized_head(_Replay(comments), REPLAY_ROW, PR, REPLAY_HEAD)
+
+
+def test_unattributable_head_with_recorded_approval_authorizes_replay() -> None:
+    """Owner ruling 2026-12-15 (repair on #573): unresolved author passes the
+    source check; acceptance still needs the recorded approval evidence."""
+    assert _authorized(_replay_bodies(reviewer_model="provider-author-model"))
+
+
+def test_unrecorded_worker_head_with_recorded_approval_authorizes_replay() -> None:
+    assert _authorized(_replay_bodies(contributor=True))
+
+
+def test_resolved_head_self_review_still_fails_replay() -> None:
+    assert not _authorized(_replay_bodies(
+        reviewer_model="provider-author-model", head_author=True))
+
+
+def test_unresolved_head_without_approval_still_fails_replay() -> None:
+    assert not _authorized(_replay_bodies(approval=False))
+    assert not _authorized(_replay_bodies(approval=False, contributor=True))

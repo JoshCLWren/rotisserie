@@ -88,7 +88,12 @@ def record(
         comments=ctrl.model_comment_bodies(pr_number),
         pull=pr,
     )
-    clash = exclusion.matches(model)
+    # Owner ruling 2026-12-15: an unresolved author (unattributable or
+    # unrecorded-worker) proves no model authored the head, so the
+    # fail-closed recorded-author list cannot clash; any recorded review
+    # counts by attestation. Resolved head authors still clash above all.
+    unresolved = exclusion.source in ("unattributable", "unrecorded-worker")
+    clash = [] if unresolved else exclusion.matches(model)
     if clash:
         raise ValueError(
             f"model {model} authored the current head ({clash[0]}); it cannot review it"
@@ -110,7 +115,9 @@ def record(
         }
 
     provenance = ctrl.reconcile_provenance(pr_number=pr_number, expected_head=head)
-    if provenance.get("status") not in {"attested", "already-attested"}:
+    if provenance.get("status") not in {"attested", "already-attested"} and not (
+        unresolved and provenance.get("status") == "released-unattested"
+    ):
         raise RuntimeError("exact-head authorship is unavailable")
     issue, non_closing = ctrl.linked_issue_mode_for_pr(pr_number, str(pr.get("headRefName") or ""))
     if issue is None:

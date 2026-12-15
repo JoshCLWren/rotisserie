@@ -157,8 +157,7 @@ class Exclusion:
                 )
             return (
                 f"{FAIL_CLOSED[self.source]}; no model is recorded for any "
-                "head of this PR, so no reviewer can be proven independent "
-                "of its author."
+                "head of this PR; any recorded approval counts by attestation."
             )
         if not self.author_commit:
             return "The current head has no author record (a human or outside push); none excluded."
@@ -215,9 +214,9 @@ def _resolve(
     syncs, excludes every recorded author (fail closed). A head resolved to a
     human (a ``human`` marker or trailer) excludes no model. A head with no
     evidence at all -- no marker, no contributor record, no ``Model:``
-    trailer -- is ``unattributable``: it excludes every recorded author and
-    callers must fail its review gate closed instead of treating the unknown
-    author as nobody.
+    trailer -- is ``unattributable``: it excludes every recorded author for
+    selection-time avoidance, but the review gate warns only and counts any
+    recorded approval by reviewer attestation (owner ruling 2026-12-15).
     """
     rows = [str(body or "") for body in comments]
     earlier = tuple(policy.known_author_models(rows, pr=pr))
