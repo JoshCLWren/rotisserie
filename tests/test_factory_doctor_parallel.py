@@ -1,11 +1,12 @@
-"""Bounded-concurrency coverage for doctor's `shared failures` check.
+"""Bounded-concurrency coverage for doctor's parallel live checks.
 
-The per-PR reads (failing checks, then sync head reads) run on the
-bounded `parallel_reads` pool with per-task GitHub clones. These tests
-pin the contract the sequential loops had: identical fetch set and
-output order, earliest GitHubError surfaced in list order after the
-pool drains, clone call counts summed onto the base client, and the
-caller's deadline propagated into each clone.
+`shared failures` per-PR reads (failing checks, then sync head reads) and
+`worker rejections` per-scheduler-run follows run on the bounded
+`parallel_reads` pool with per-task GitHub clones. These tests pin the
+contract the sequential loops had: identical fetch set and output order,
+earliest error surfaced in list order after the pool drains, clone call
+counts summed onto the base client, and the caller's deadline propagated
+into each clone.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import pytest
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, GitHubTimeoutError
-from rotisserie.factory_console.service import baseline, doctor, providers, queue
+from rotisserie.factory_console.service import baseline, doctor, outcomes, providers, queue
 from rotisserie.factory_console.service.doctor_run import DEFAULT_WORKERS
 
 REPO = "acme/widgets"
@@ -256,3 +257,175 @@ def test_parent_deadline_is_propagated_into_clone_budgets(
     github = GitHub(REPO)
     with github.bounded(0.05), pytest.raises(GitHubTimeoutError):
         doctor.shared_failures(github, START)
+
+
+class OutcomesHub:
+    """Scripted transport for `request_outcomes` routine scheduler runs.
+
+    Each routine run has one dispatch job whose log names one assignment;
+    no worker run exists for it, so the PR read and judge decide the row.
+    """
+
+    def __init__(self) -> None:
+        self.routes: list[str] = []
+        self.lock = threading.Lock()
+        self.live = 0
+        self.peak = 0
+        self.delays: dict[tuple[str, int], float] = {}
+        self.fail_jobs_github: set[int] = set()
+        self.fail_jobs_value: set[int] = set()
+        self.starts: dict[int, str] = {}
+
+    def _enter(self, route: str) -> None:
+        with self.lock:
+            self.routes.append(route)
+            self.live += 1
+            self.peak = max(self.peak, self.live)
+
+    def _exit(self) -> None:
+        with self.lock:
+            self.live -= 1
+
+    def __call__(self, github: GitHub, args: list[str]) -> str:
+        remaining = github._remaining()
+        if remaining is not None and remaining <= 0:
+            raise GitHubTimeoutError("timed out")
+        github.calls += 1
+        path = next(
+            item
+            for index, item in enumerate(args[1:], start=1)
+            if not item.startswith("-") and args[index - 1] not in ("-f", "-F", "-X")
+        ).removeprefix(f"repos/{REPO}/")
+        self._enter(path)
+        try:
+            if path.startswith("actions/workflows/fixed-model-factory-dispatch.yml/runs"):
+                runs = [
+                    {
+                        "id": run_id,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "display_title": "Factory dispatch · roster pass",
+                        "created_at": self.starts[run_id],
+                    }
+                    for run_id in sorted(self.starts)
+                ]
+                return json.dumps({"workflow_runs": runs})
+            if path.startswith("actions/workflows/free-model-factory-entry.yml/runs"):
+                time.sleep(self.delays.get(("worker-runs", 0), 0.0))
+                return json.dumps({"workflow_runs": []})
+            if path.startswith("actions/runs/") and path.endswith("/jobs?per_page=100"):
+                run_id = int(path.split("/")[2])
+                time.sleep(self.delays.get(("jobs", run_id), 0.01))
+                if run_id in self.fail_jobs_github:
+                    raise GitHubError(f"jobs boom for run {run_id}")
+                if run_id in self.fail_jobs_value:
+                    raise ValueError(f"bad json for run {run_id}")
+                return json.dumps({"jobs": [{"name": "dispatch", "id": 9000 + run_id}]})
+            if path.startswith("actions/jobs/") and path.endswith("/logs"):
+                job_id = int(path.split("/")[2])
+                run_id = job_id - 9000
+                assignment = {
+                    "kind": "pr",
+                    "number": 500 + run_id,
+                    "stage": "factory:review",
+                    "action": "review",
+                }
+                return f"Factory 7 assignment: {json.dumps(assignment)}\n"
+            if path.startswith("pulls/"):
+                return json.dumps(
+                    {
+                        "state": "open",
+                        "merged": False,
+                        "mergeable": True,
+                        "mergeable_state": "clean",
+                        "labels": [],
+                    }
+                )
+            return json.dumps({})
+        finally:
+            self._exit()
+            remaining = github._remaining()
+            if remaining is not None and remaining <= 0:
+                raise GitHubTimeoutError("timed out")
+
+
+@pytest.fixture
+def outcomes_hub(monkeypatch: pytest.MonkeyPatch) -> OutcomesHub:
+    hub = OutcomesHub()
+    monkeypatch.setattr(
+        GitHub, "_run", lambda self, args, stdin=None, allow_exit_one=False: hub(self, list(args))
+    )
+    return hub
+
+
+def _routine_starts(run_ids: list[int]) -> dict[int, str]:
+    return {run_id: f"2026-12-15T{offset:02d}:00:00Z" for offset, run_id in enumerate(run_ids)}
+
+
+def test_worker_rejections_outcomes_overlap_bounded_ordered_counted(
+    outcomes_hub: OutcomesHub,
+) -> None:
+    run_ids = list(range(101, 109))
+    outcomes_hub.starts = _routine_starts(run_ids)
+    outcomes_hub.delays = {("jobs", run_id): 0.15 for run_id in run_ids}
+
+    github = GitHub(REPO)
+    found = outcomes.request_outcomes(github, since=START, targeted_only=False)
+    # Newest first, exactly the sequential order regardless of completion.
+    assert [item.target for item in found] == [f"pr:{500 + run_id}" for run_id in reversed(run_ids)]
+    assert all(item.goal == "met" for item in found)
+    assert 2 <= outcomes_hub.peak <= DEFAULT_WORKERS
+    assert github.calls == len(outcomes_hub.routes)
+    for run_id in run_ids:
+        assert outcomes_hub.routes.count(f"actions/runs/{run_id}/jobs?per_page=100") == 1
+        assert outcomes_hub.routes.count(f"actions/jobs/{9000 + run_id}/logs") == 1
+
+
+def test_worker_rejections_earliest_github_error_beats_later_value_error(
+    outcomes_hub: OutcomesHub,
+) -> None:
+    run_ids = [201, 202, 203]
+    outcomes_hub.starts = _routine_starts(run_ids)
+    outcomes_hub.fail_jobs_github = {202}
+    outcomes_hub.fail_jobs_value = {203}
+
+    github = GitHub(REPO)
+    with pytest.raises(GitHubError, match="jobs boom for run 202"):
+        outcomes.request_outcomes(github, since=START, targeted_only=False)
+    # The pool drained (run 203 was still fetched) and counters summed back.
+    assert "actions/runs/203/jobs?per_page=100" in outcomes_hub.routes
+    assert github.calls == len(outcomes_hub.routes)
+
+
+def test_worker_rejections_earliest_value_error_beats_later_github_error(
+    outcomes_hub: OutcomesHub,
+) -> None:
+    run_ids = [201, 202, 203]
+    outcomes_hub.starts = _routine_starts(run_ids)
+    outcomes_hub.fail_jobs_value = {202}
+    outcomes_hub.fail_jobs_github = {203}
+
+    github = GitHub(REPO)
+    with pytest.raises(ValueError, match="bad json for run 202"):
+        outcomes.request_outcomes(github, since=START, targeted_only=False)
+    assert "actions/runs/203/jobs?per_page=100" in outcomes_hub.routes
+    assert github.calls == len(outcomes_hub.routes)
+
+
+def test_worker_rejections_identical_reads_coalesce_across_clones(
+    outcomes_hub: OutcomesHub,
+) -> None:
+    # Same dispatch instant and worker for both assignments: the
+    # find_worker_run list read is byte-identical, so the shared memo
+    # must answer both clones with one transport fetch.
+    outcomes_hub.starts = {301: "2026-12-15T01:00:00Z", 302: "2026-12-15T01:00:00Z"}
+    outcomes_hub.delays = {("worker-runs", 0): 0.25, ("jobs", 301): 0.01, ("jobs", 302): 0.01}
+
+    github = GitHub(REPO)
+    github.cached_reads = True
+    found = outcomes.request_outcomes(github, since=START, targeted_only=False)
+    assert len(found) == 2
+    worker_run_reads = [
+        route for route in outcomes_hub.routes if route.startswith("actions/workflows/free-model")
+    ]
+    assert len(worker_run_reads) == 1

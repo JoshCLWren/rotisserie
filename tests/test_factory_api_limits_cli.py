@@ -20,6 +20,7 @@ from rotisserie.factory_console.github import (
     _classify,
 )
 from rotisserie.factory_console.service import limits as api_limits
+from rotisserie.factory_console.service import loops as loops_service
 from rotisserie.factory_console.tracker import Clock
 
 NOW = datetime(2026, 11, 23, 13, 40, tzinfo=UTC)
@@ -186,6 +187,8 @@ def test_limits_reports_persisted_conditional_counters(
     code, out, _ = invoke(monkeypatch, ["limits"])
     assert code == 0
     assert "conditional: 5 of 7 revalidations answered 304" in out
+    # Cumulative-only file: hourly history is absent, never fabricated.
+    assert "conditional hourly: no hourly history recorded yet" in out
 
 
 def test_limits_json_includes_persisted_conditional_counters(
@@ -196,7 +199,13 @@ def test_limits_json_includes_persisted_conditional_counters(
     code, out, _ = invoke(monkeypatch, ["limits", "--json"])
     assert code == 0
     result = json.loads(out)
-    assert result["rate_limits"]["conditional"] == {"requests": 7, "hits": 5}
+    assert result["rate_limits"]["conditional"] == {
+        "requests": 7,
+        "hits": 5,
+        "current_hour": None,
+        "trailing_24h": None,
+        "hourly_since": None,
+    }
 
 
 def test_limits_treats_absent_or_corrupt_conditional_counters_as_zero(
@@ -212,7 +221,45 @@ def test_limits_treats_absent_or_corrupt_conditional_counters_as_zero(
     code, out, _ = invoke(monkeypatch, ["limits", "--json"])
     assert code == 0
     result = json.loads(out)
-    assert result["rate_limits"]["conditional"] == {"requests": 0, "hits": 0}
+    assert result["rate_limits"]["conditional"] == {
+        "requests": 0,
+        "hits": 0,
+        "current_hour": None,
+        "trailing_24h": None,
+        "hourly_since": None,
+    }
+
+
+def test_limits_reports_hourly_conditional_buckets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ROTISSERIE_CACHE_DIR", str(tmp_path))
+    seed_counters(
+        tmp_path,
+        json.dumps(
+            {
+                "requests": 7,
+                "hits": 5,
+                "buckets": [
+                    {"hour": "2026-11-23T12:00:00Z", "requests": 3, "hits": 2},
+                    {"hour": "2026-11-23T13:00:00Z", "requests": 4, "hits": 3},
+                ],
+            }
+        ),
+    )
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert (
+        "conditional hourly: 3 of 4 answered 304 this hour; "
+        "5 of 7 in the last 24h (buckets since 2026-11-23T12:00:00Z)" in out
+    )
+
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    conditional = json.loads(out)["rate_limits"]["conditional"]
+    assert conditional["current_hour"] == {"requests": 4, "hits": 3}
+    assert conditional["trailing_24h"] == {"requests": 7, "hits": 5}
+    assert conditional["hourly_since"] == "2026-11-23T12:00:00Z"
 
 
 def test_doctor_rate_limit_stops_probing_and_reports_when_it_can_retry(
@@ -312,3 +359,54 @@ def test_other_command_failure_also_reports_retry(
     assert code == 5
     assert calls[-1] == "rate_limit"
     assert "Earliest known retry:" in out
+
+
+def test_limits_shows_latest_roster_pass_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Latest roster pass renders duration + per-source reads in text and JSON."""
+    monkeypatch.setattr(
+        loops_service,
+        "latest_roster_pass",
+        lambda github: {
+            "at": 1700000000,
+            "duration_seconds": 191,
+            "reads": {"exclusions": 1, "loop": 2},
+        },
+    )
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "Latest roster pass (store telemetry)" in out
+    assert "3m 11s" in out
+    assert "exclusions=1" in out and "loop=2" in out
+    # The epoch renders human-readable in text (1700000000 = Nov 14, 2023),
+    # never as the raw integer every sibling time field avoids.
+    assert "1700000000" not in out
+    assert "Recorded at" in out and "Nov 14" in out
+
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    result = json.loads(out)
+    assert result["roster_pass"]["duration_seconds"] == 191
+    assert result["roster_pass"]["reads"] == {"exclusions": 1, "loop": 2}
+    # JSON keeps the stored epoch numeric; only the text rendering formats it.
+    assert result["roster_pass"]["at"] == 1700000000
+
+    # A malformed epoch renders no fabricated timestamp line.
+    monkeypatch.setattr(
+        loops_service,
+        "latest_roster_pass",
+        lambda github: {"at": 0, "duration_seconds": 1, "reads": {}},
+    )
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "Recorded at" not in out
+
+
+def test_limits_roster_pass_zero_state_is_honest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No store/no recorded pass reads as an honest zero state, not a number."""
+    code, out, _ = invoke(monkeypatch, ["limits", "--json"])
+    assert code == 0
+    result = json.loads(out)
+    assert result["roster_pass"] is None
+    code, out, _ = invoke(monkeypatch, ["limits"])
+    assert code == 0
+    assert "No roster pass telemetry recorded yet" in out

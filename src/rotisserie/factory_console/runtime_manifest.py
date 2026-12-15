@@ -76,6 +76,7 @@ RUNTIME_DEPENDENCIES = (
     "factory_roster_health",
     "factory_roster_metrics",
     "factory_roster_cache",
+    "factory_roster_capacity",
     "factory_roster_exclusions",
     "factory_roster_view",
     "factory_model_reservation",

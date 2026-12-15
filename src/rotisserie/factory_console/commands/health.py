@@ -19,6 +19,7 @@ from rotisserie.factory_console.service import (
     doctor,
     gh_usage,
     limits,
+    loops,
     outcomes,
     preflight,
     turning,
@@ -26,7 +27,7 @@ from rotisserie.factory_console.service import (
     unstick_run,
 )
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
-from rotisserie.factory_console.ui import Console, local_time
+from rotisserie.factory_console.ui import Console, duration, local_time
 
 
 def cmd_unstick(context: Context, arguments: argparse.Namespace) -> Outcome:
@@ -291,7 +292,7 @@ def _show_rate_limits(
     now = context.clock.now()
     report: limits.RateLimits | None
     try:
-        report = limits.read(context.github)
+        report = limits.read(context.github, now)
     except GitHubError as exc:
         report = None
         console.warn(f"Cannot read GitHub API quota: {exc}")
@@ -310,6 +311,25 @@ def _show_rate_limits(
             f"  conditional: {report.conditional_hits:,} of {report.conditional_requests:,} "
             "revalidations answered 304 (cached body served)"
         )
+        figures = report.conditional_figures(now)
+        if figures["current_hour"] is None:
+            console.line(
+                "  conditional hourly: no hourly history recorded yet "
+                "(cumulative counters carry no timestamps)"
+            )
+        else:
+            current_hour = figures["current_hour"]
+            trailing = figures["trailing_24h"]
+            assert isinstance(current_hour, dict) and isinstance(trailing, dict)
+            cur_requests, cur_hits = current_hour["requests"], current_hour["hits"]
+            day_requests, day_hits = trailing["requests"], trailing["hits"]
+            assert isinstance(cur_requests, int) and isinstance(cur_hits, int)
+            assert isinstance(day_requests, int) and isinstance(day_hits, int)
+            console.line(
+                f"  conditional hourly: {cur_hits:,} of {cur_requests:,} answered 304 "
+                f"this hour; {day_hits:,} of {day_requests:,} in the last 24h "
+                f"(buckets since {figures['hourly_since']})"
+            )
     result: dict[str, object] = {
         "rate_limits": report.to_dict(now) if report is not None else None,
     }
@@ -354,6 +374,35 @@ def _show_factory_usage(context: Context) -> dict[str, object] | None:
     return report
 
 
+def _show_roster_pass(context: Context) -> dict[str, object] | None:
+    """Latest roster-pass telemetry (duration + per-source reads), fail-soft."""
+    console = context.console
+    console.heading("Latest roster pass (store telemetry)")
+    try:
+        latest = loops.latest_roster_pass(context.github)
+    except Exception as exc:  # noqa: BLE001 - telemetry display must never fail limits
+        console.warn(f"Roster pass telemetry unavailable: {exc}")
+        return None
+    if latest is None:
+        console.line(
+            "  No roster pass telemetry recorded yet (or the store is not configured here)."
+        )
+        return None
+    seconds = latest.get("duration_seconds")
+    when = latest.get("at")
+    took = duration(seconds) if isinstance(seconds, (int, float)) else "unknown duration"
+    reads_raw = latest.get("reads")
+    reads = reads_raw if isinstance(reads_raw, dict) else {}
+    detail = ", ".join(f"{source}={count}" for source, count in sorted(reads.items())) or "no reads"
+    console.line(f"  {took} · reads: {detail}")
+    # Text renders the epoch through the same helpers as the sibling
+    # factory-usage `at` and the rate-limit reset times; the JSON payload
+    # keeps `at` as the stored epoch number, unchanged for consumers.
+    if (recorded := gh_usage.moment(when)) is not None:
+        console.line(f"  Recorded at {limits.local_deadline(recorded)}")
+    return latest
+
+
 def cmd_limits(context: Context, arguments: argparse.Namespace) -> Outcome:
     data = _show_rate_limits(context)
     data["factory_app"] = show_app_budget(context, data.get("rate_limits"))
@@ -361,6 +410,7 @@ def cmd_limits(context: Context, arguments: argparse.Namespace) -> Outcome:
     core = buckets.get("core") if isinstance(buckets, dict) else None
     spent = isinstance(core, dict) and core.get("remaining") == 0
     data["factory_usage"] = None if spent else _show_factory_usage(context)
+    data["roster_pass"] = _show_roster_pass(context)
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 
 
