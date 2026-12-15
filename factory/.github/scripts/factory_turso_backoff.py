@@ -14,6 +14,7 @@ from typing import Any
 
 from factory_health_cooldown import end_sql
 from factory_quota_reset import OVERSIZE, resolve, scope
+from factory_roster_capacity import capacity_rows
 from factory_state_operations_backoff import fibonacci_worker_delay
 from factory_state_operations_quota import POOL_PREFIX, PROVIDER_PREFIX
 from factory_track_record_cooldown import outcome_cap
@@ -367,11 +368,7 @@ def record_availability(
 def active_capacity_cooldowns(db: Any, repo: str) -> dict[str, dict[str, dict[str, Any]]]:
     """Active account and pool cooldowns: {"account"|"pool": {source: state}}."""
     found: dict[str, dict[str, dict[str, Any]]] = {"account": {}, "pool": {}}
-    rows = db.read(
-        "SELECT * FROM factory_backoff WHERE repo = :repo AND kind IN ('provider', 'pool')"
-        " AND expires_at > unixepoch()",
-        {"repo": repo},
-    )
+    rows = capacity_rows(db, repo)
     for row in rows:
         bucket = "account" if row["kind"] == "provider" else "pool"
         found[bucket][str(row["source"])] = {**state(row), "until": _when(row["expires_at"])}
