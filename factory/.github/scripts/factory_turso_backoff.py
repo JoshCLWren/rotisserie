@@ -13,8 +13,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from factory_health_cooldown import end_sql
-from factory_roster_capacity import capacity_rows
 from factory_quota_reset import OVERSIZE, resolve, scope
+from factory_roster_capacity import capacity_rows
 from factory_state_operations_backoff import fibonacci_worker_delay
 from factory_state_operations_quota import POOL_PREFIX, PROVIDER_PREFIX
 from factory_track_record_cooldown import outcome_cap

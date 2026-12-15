@@ -461,6 +461,10 @@ head, stage, lookback, cooldown deadline, window and exemptions against the
 raw rows. Other jobs and standalone calls read the store directly. Claims,
 budgets, WIP, eligibility, lease acquisition and park release are never
 served by these caches. Backlog stamping queries loop and park evidence only.
+The same ≤60-second roster-step sharing serves today's assignment rows for
+daily-usage counts (`FACTORY_ROSTER_DAILY_USAGE_CACHE`): counts are recomputed
+per call against the caller's UTC day, and the atomic claim batch still
+revalidates daily caps live.
 
 The same roster step also shares raw provider/pool capacity-cooldown rows
 for at most 60 seconds; the bucket/state conversion and expiry recheck run

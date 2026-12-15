@@ -146,6 +146,7 @@ include = [
   "/factory/.github/scripts/factory_turso_model_reservations.py",
   "/factory/.github/scripts/factory_turso_model_reset.py",
   "/factory/.github/scripts/factory_turso_operations.py",
+  "/factory/.github/scripts/factory_roster_daily_usage.py",
   "/factory/.github/scripts/factory_turso_runtime.py",
   "/factory/.github/scripts/factory_turso_slots.py",
   "/factory/.github/scripts/factory_issue_intake_guard.py",
@@ -298,6 +299,7 @@ packages = ["src/rotisserie"]
 "factory/.github/scripts/factory_turso_model_reservations.py" = "rotisserie/factory_console/factory_runtime/factory_turso_model_reservations.py"
 "factory/.github/scripts/factory_turso_model_reset.py" = "rotisserie/factory_console/factory_runtime/factory_turso_model_reset.py"
 "factory/.github/scripts/factory_turso_operations.py" = "rotisserie/factory_console/factory_runtime/factory_turso_operations.py"
+"factory/.github/scripts/factory_roster_daily_usage.py" = "rotisserie/factory_console/factory_runtime/factory_roster_daily_usage.py"
 "factory/.github/scripts/factory_turso_runtime.py" = "rotisserie/factory_console/factory_runtime/factory_turso_runtime.py"
 "factory/.github/scripts/factory_turso_slots.py" = "rotisserie/factory_console/factory_runtime/factory_turso_slots.py"
 "factory/.github/scripts/factory_issue_intake_guard.py" = "rotisserie/factory_console/factory_runtime/factory_issue_intake_guard.py"

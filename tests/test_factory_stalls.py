@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import threading
+import time
 from typing import Any, cast
 
 import pytest
 
-from rotisserie.factory_console.github import GitHub, Obj
+from rotisserie.factory_console.github import GitHub, GitHubError, Obj
 from rotisserie.factory_console.service import doctor, stalls
 
 REPO = "acme/widgets"
@@ -328,3 +331,129 @@ def test_some_workers_without_a_model_is_a_warning() -> None:
 )
 def test_healthy_or_idle_fleets_are_ok(runs: list[tuple[str, str]]) -> None:
     assert availability(runs).status == "ok"
+
+
+class ParallelHub:
+    """Per-PR thread reads with controllable delay, failure and overlap."""
+
+    repo = REPO
+
+    def __init__(self, numbers: list[int]) -> None:
+        self.numbers = numbers
+        self.delays: dict[int, float] = {}
+        self.fail: set[int] = set()
+        self.fail_value: set[int] = set()
+        self.requests: list[int] = []
+        self.calls = 0
+        self.deadline: float | None = None
+        self._state = {"active": 0, "max_active": 0}
+        self._lock = threading.Lock()
+
+    @property
+    def max_active(self) -> int:
+        return self._state["max_active"]
+
+    def clone(self) -> ParallelHub:
+        other = copy.copy(self)
+        other.deadline = None
+        other.calls = 0
+        return other
+
+    def pull(self, number: int) -> Obj:
+        return {
+            "number": number,
+            "head": {"sha": HEAD},
+            "labels": [{"name": "factory"}, {"name": "factory:review"}],
+        }
+
+    def gh(self, *args: str) -> str:
+        raw = next(arg for arg in args if arg.startswith("number="))
+        number = int(raw.split("=", 1)[1])
+        with self._lock:
+            self.requests.append(number)
+            self.calls += 1
+            self._state["active"] += 1
+            self._state["max_active"] = max(self._state["max_active"], self._state["active"])
+        try:
+            delay = self.delays.get(number, 0.0)
+            if delay:
+                time.sleep(delay)
+            if number in self.fail_value:
+                raise ValueError(f"bad json for {number}")
+            if number in self.fail:
+                raise GitHubError(f"threads read failed for {number}")
+            answered = thread(
+                comment("greptile-apps", "P0: broken"),
+                comment(
+                    "github-actions",
+                    "**Fixed** in `" + HEAD + "` by Factory 100",
+                    url=f"r{number}",
+                ),
+            )
+            listing = {"pageInfo": {"hasNextPage": False}, "nodes": [answered]}
+            return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": listing}}}})
+        finally:
+            with self._lock:
+                self._state["active"] -= 1
+
+
+def test_scan_keeps_watched_order_under_staggered_completion() -> None:
+    hub = ParallelHub([1, 2, 3, 4, 5])
+    hub.delays = {number: 0.05 * (6 - number) for number in hub.numbers}
+
+    found = stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers])
+
+    assert [stall.pr for stall in found] == [1, 2, 3, 4, 5]
+    assert sorted(hub.requests) == [1, 2, 3, 4, 5]
+    assert hub.calls == 5  # clone counters summed back onto the base client
+
+
+def test_scan_propagates_the_first_failing_prs_error_as_sequential() -> None:
+    hub = ParallelHub([1, 2, 3])
+    hub.fail = {2}
+
+    with pytest.raises(GitHubError, match="threads read failed for 2"):
+        stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers])
+
+
+def test_scan_reraises_earliest_github_error_over_a_later_value_error() -> None:
+    hub = ParallelHub([1, 2, 3])
+    hub.fail = {2}
+    hub.fail_value = {3}
+    hub.delays = {2: 0.2, 3: 0.0}  # the later error lands first chronologically
+
+    with pytest.raises(GitHubError, match="threads read failed for 2"):
+        stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers])
+    # Counters are summed back even though the error is re-raised.
+    assert hub.calls == 3
+
+
+def test_scan_reraises_earliest_value_error_over_a_later_github_error() -> None:
+    hub = ParallelHub([1, 2, 3])
+    hub.fail_value = {2}
+    hub.fail = {3}
+    hub.delays = {2: 0.2, 3: 0.0}  # the later error lands first chronologically
+
+    with pytest.raises(ValueError, match="bad json for 2"):
+        stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers])
+    assert hub.calls == 3
+
+
+def test_scan_worker_bound_is_enforced_and_fetches_stay_per_pr() -> None:
+    hub = ParallelHub(list(range(1, 9)))
+    hub.delays = {number: 0.25 for number in hub.numbers}
+    unwatched: Obj = {
+        "number": 99,
+        "head": {"sha": HEAD},
+        "labels": [{"name": "factory"}, {"name": "factory:building"}],
+    }
+
+    found = stalls.scan(cast(GitHub, hub), [hub.pull(n) for n in hub.numbers] + [unwatched])
+
+    assert [stall.pr for stall in found] == list(range(1, 9))
+    assert hub.max_active <= stalls.STALL_SCAN_WORKERS
+    assert hub.max_active >= 2
+    # Fetch set unchanged: exactly one threads read per watched PR, none
+    # for the unwatched row.
+    assert sorted(hub.requests) == list(range(1, 9))
+    assert hub.calls == 8
