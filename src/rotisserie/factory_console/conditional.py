@@ -145,7 +145,7 @@ def read_counters(directory: Path) -> dict[str, int]:
     """
     try:
         raw = json.loads((directory / COUNTERS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {"requests": 0, "hits": 0}
     if not isinstance(raw, dict):
         return {"requests": 0, "hits": 0}
