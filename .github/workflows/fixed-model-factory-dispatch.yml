@@ -738,6 +738,10 @@ jobs:
           jq '.issues' "$RUNNER_TEMP/factory-discovery.json" > "$issues"
           jq '.prs' "$RUNNER_TEMP/factory-discovery.json" > "$prs"
           health="$RUNNER_TEMP/jev-factory-health.json"
+          # Worker-metrics rows are shared with the dispatch step below for
+          # at most 60 seconds (raw rows; ranking/stats recomputed per call).
+          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
+          export FACTORY_ROSTER_METRICS_CACHE="$RUNNER_TEMP/factory-roster-cache/worker-metrics.json"
           if [[ -n "${FACTORY_TURSO_TOKEN_FILE:-}" ]]; then
             python3 .github/scripts/factory_state_operations.py stats \
               --repo "$GITHUB_REPOSITORY" > "$health" || rm -f "$health"
