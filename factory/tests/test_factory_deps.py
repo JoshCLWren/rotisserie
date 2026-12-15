@@ -242,6 +242,59 @@ def test_reconcile_leaves_a_leased_dependent_untouched(store: Any) -> None:
     ) == 1
 
 
+def test_operator_edge_survives_body_removal_and_prerequisite_closure(store: Any) -> None:
+    """An explicit operator edge is never auto-released by reconciliation."""
+    _db, repo = store
+    assert deps.add(repo, 1, 2, "blocks", origin="operator") == "added"
+    live = deps.reconcile(repo, [issue(1), issue(2, "Blocked by #1")])
+    assert live["released"] == 0
+    body_gone = deps.reconcile(repo, [issue(1), issue(2, "No longer blocked")])
+    assert body_gone["released"] == 0
+    assert deps.blockers(repo, 2, open_numbers={1, 2}) == [1]
+    closed = deps.reconcile(repo, [issue(1, state="CLOSED"), issue(2, "No longer blocked")])
+    assert closed["released"] == 0
+    # A closed prerequisite holds nothing, but the operator row itself remains.
+    assert deps.blockers(repo, 2, open_numbers={2}) == []
+    assert {(f.src, f.dst, f.kind, f.origin) for f in deps.read_links(repo)} == {
+        (1, 2, "blocks", "operator")}
+
+
+def test_mixed_body_and_operator_edge_is_held_by_the_operator_origin_alone(store: Any) -> None:
+    """Operator supersedes body/factory for the same edge; body removal then changes nothing."""
+    _db, repo = store
+    deps.add(repo, 1, 2, "blocks")
+    deps.reconcile(repo, [issue(1), issue(2, "Blocked by #1")])
+    deps.add(repo, 1, 2, "blocks", origin="operator")
+    assert {(f.src, f.dst, f.kind, f.origin) for f in deps.read_links(repo)} == {
+        (1, 2, "blocks", "operator")}
+    removed = deps.reconcile(repo, [issue(1), issue(2, "No longer blocked")])
+    assert removed["released"] == 0 and removed["removed"] == 0
+    assert deps.blockers(repo, 2, open_numbers={1, 2}) == [1]
+    # A factory write afterwards must not downgrade the operator decision.
+    assert deps.add(repo, 1, 2, "blocks") == "exists"
+    assert deps.read_links(repo)[0].origin == "operator"
+
+
+def test_operator_removal_is_explicit_and_audited(store: Any) -> None:
+    db, repo = store
+    deps.add(repo, 1, 2, "blocks", origin="operator")
+    with pytest.raises(deps.DependencyCycle):
+        deps.add(repo, 2, 1, "blocks", origin="operator")
+    assert deps.remove(repo, 1, 2, "blocks") is False  # unqualified remove spares operator rows
+    assert deps.remove(repo, 1, 2, "blocks", origin="body") is False
+    assert deps.blockers(repo, 2, open_numbers={1, 2}) == [1]
+    assert deps.remove(repo, 1, 2, "blocks", origin="operator") is True
+    assert deps.remove(repo, 1, 2, "blocks", origin="operator") is False
+    events = db.read(
+        "SELECT detail FROM factory_state_events WHERE repo = :repo"
+        " AND event_type = 'dependency_released'",
+        {"repo": repo},
+    )
+    assert len(events) == 1
+    detail = json.loads(events[0]["detail"])
+    assert detail["reason"] == "operator-removed" and detail["origin"] == "operator"
+
+
 def test_stored_holds_nothing_when_the_store_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
     monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)

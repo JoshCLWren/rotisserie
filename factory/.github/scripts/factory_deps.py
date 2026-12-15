@@ -14,11 +14,14 @@ A link is ``(src, dst, kind)`` on issue or PR numbers of one repository:
 - ``related``, ``duplicates`` (``src`` duplicates ``dst``) and ``supersedes``
   (``src`` replaces ``dst``) are annotations and never hold work.
 
-Links come from two places. ``Blocked by #N`` and ``Depends on #N`` lines in
+Links come from three places. ``Blocked by #N`` and ``Depends on #N`` lines in
 open issue bodies are reconciled into the store once per dispatcher pass
 (origin ``body``). The factory writes its own links with ``add`` (origin
 ``factory``); a body reconcile never deletes a factory link merely because a
-body does not repeat it. ``reconcile`` releases a factory ``blocks`` link only
+body does not repeat it. An explicit operator decision (origin
+``operator``, via ``add(..., origin="operator")``) is never released or
+downgraded by reconcile; only an audited operator removal deletes it.
+``reconcile`` releases a factory ``blocks`` link only
 when the waiting issue's hydrated body no longer declares the edge *and* the
 factory obligation is itself superseded or satisfied: the edge is a sibling
 link (both items share a stored parent, so the factory link mirrors the split
@@ -34,7 +37,9 @@ held until a person removes one link.
 Public API, for other factory code::
 
     factory_deps.add(repo, src, dst, kind)      # "added" or "exists"; DependencyCycle
-    factory_deps.remove(repo, src, dst, kind)   # True when a row was deleted
+    factory_deps.add(repo, src, dst, kind, origin="operator")  # explicit operator edge
+    factory_deps.remove(repo, src, dst, kind)   # True when a non-operator row was deleted
+    factory_deps.remove(repo, src, dst, kind, origin="operator")  # audited operator release
     factory_deps.read_links(repo)               # every stored Link
     factory_deps.blockers(repo, item, open_numbers=...)  # open blocker numbers
 """
@@ -50,7 +55,7 @@ from factory_work_policy_base import eligibility, labels_of, owner_of
 
 KINDS = ("blocks", "parent-child", "related", "duplicates", "supersedes")
 GATING = frozenset({"blocks", "parent-child"})
-ORIGINS = ("body", "factory")
+ORIGINS = ("body", "factory", "operator")
 MAX_LINKS = 5000
 MAX_RECONCILE_WRITES = 200
 
@@ -256,21 +261,35 @@ _REACH = (
 )
 
 
-def add(repo: str, src: int | str, dst: int | str, kind: str) -> str:
-    """Store one factory link in one batch; the cycle check is part of the write."""
-    found = link(src, dst, kind)
+def add(
+    repo: str, src: int | str, dst: int | str, kind: str, *, origin: str = "factory"
+) -> str:
+    """Store one factory/operator link in one batch; the cycle check is part of the write.
+
+    Provenance is never downgraded: operator supersedes body/factory for the
+    same edge, a factory write leaves an operator link untouched, and
+    ``body`` links are written only by ``reconcile``.
+    """
+    if origin not in ("factory", "operator"):
+        raise ValueError("add records factory or operator links, not body links")
+    found = link(src, dst, kind, origin)
     params = {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind}
     waiter, waited = (found.dst, found.src) if kind == "blocks" else (found.src, found.dst)
+    upgrade = (
+        "WHERE factory_dep.origin IN ('body', 'factory')"
+        if origin == "operator"
+        else "WHERE factory_dep.origin = 'body'"
+    )
     inserted, present = _store().batch(
         [
             (
                 f"{_REACH} INSERT INTO factory_dep (repo, src, dst, kind, origin, created_at)"
-                " SELECT :repo, :src, :dst, :kind, 'factory', unixepoch()"
+                " SELECT :repo, :src, :dst, :kind, :origin, unixepoch()"
                 " WHERE :kind NOT IN ('blocks', 'parent-child')"
                 " OR NOT EXISTS (SELECT 1 FROM reach WHERE n = :waiter)"
-                " ON CONFLICT (repo, src, dst, kind) DO UPDATE SET origin = 'factory'"
-                " WHERE factory_dep.origin = 'body' RETURNING src",
-                {**params, "waiter": waiter, "waited": waited},
+                " ON CONFLICT (repo, src, dst, kind) DO UPDATE SET origin = :origin"
+                f" {upgrade} RETURNING src",
+                {**params, "origin": origin, "waiter": waiter, "waited": waited},
             ),
             (
                 "SELECT origin FROM factory_dep WHERE repo = :repo AND src = :src"
@@ -286,18 +305,36 @@ def add(repo: str, src: int | str, dst: int | str, kind: str) -> str:
     raise DependencyCycle(f"#{waited} already waits on #{waiter}; {kind} would close a cycle")
 
 
-def remove(repo: str, src: int | str, dst: int | str, kind: str) -> bool:
+def remove(
+    repo: str, src: int | str, dst: int | str, kind: str, *, origin: str | None = None
+) -> bool:
+    """Delete one link; operator links require the explicit operator action.
+
+    Without ``origin`` only body/factory rows are deleted. With
+    ``origin="operator"`` the deletion is audited with a
+    ``dependency_released`` event (reason ``operator-removed``) in the batch.
+    """
+    if origin is not None and origin not in ORIGINS:
+        raise ValueError(f"unknown dependency origin {origin!r}")
     found = link(src, dst, kind)
-    (rows,) = _store().batch(
-        [
-            (
-                "DELETE FROM factory_dep WHERE repo = :repo AND src = :src AND dst = :dst"
-                " AND kind = :kind RETURNING src",
-                {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind},
-            )
-        ]
-    )
-    return bool(rows)
+    guard = "AND origin <> 'operator'" if origin is None else "AND origin = :origin"
+    params: dict[str, Any] = {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind}
+    if origin is not None:
+        params["origin"] = origin
+    statements: list[tuple[str, dict[str, Any]]] = [
+        (
+            "DELETE FROM factory_dep WHERE repo = :repo AND src = :src AND dst = :dst"
+            f" AND kind = :kind {guard} RETURNING src",
+            params,
+        )
+    ]
+    if origin == "operator":
+        statements.append(
+            _release_event(
+                repo, Link(found.src, found.dst, found.kind, "operator"), "operator-removed")
+        )
+    results = _store().batch(statements)
+    return bool(results and results[0])
 
 
 def read_links(repo: str) -> list[Link]:
