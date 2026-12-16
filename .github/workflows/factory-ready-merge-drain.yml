@@ -362,8 +362,9 @@ jobs:
           echo "state=$state" >> "$GITHUB_OUTPUT"
 
       - name: Drain exact-head ready factory PRs
-        # Green main merges normally; red main admits only the main-repair lane
-        # (main-breakage PRs). Pending or unverified main waits for its CI.
+        # Green main merges normally; red main admits main-breakage PRs, and
+        # otherwise preview-validates an authorized ready candidate's merged tree
+        # before landing it as a main repair. Pending/unverified main waits.
         if: steps.main_health.outputs.state == 'green' || steps.main_health.outputs.state == 'red'
         shell: bash
         env:
@@ -573,9 +574,6 @@ jobs:
           for candidate in "${ready_prs[@]}"; do
             IFS=$'\t' read -r pr expected_head labels <<< "$candidate"
             [[ -n "$pr" && -n "$expected_head" ]] || continue
-            if [[ "${MAIN_STATE:-}" == red &&",${labels}," != *",main-breakage,"* ]]; then
-              continue
-            fi
             check_ready_candidate "$pr" "$expected_head" || continue
             if ! factory_prepare_merge_message "$pr" "$expected_head"; then
               echo "PR #${pr} lacks a descriptive title or current-head metadata; leaving it open" >&2
@@ -588,10 +586,81 @@ jobs:
             echo 'No authorized factory:ready PRs to drain'
             exit 0
           fi
+          batch_script='.github/scripts/factory_merge_batch.py'
+
+          # Red main repair fallback: when main is red and no ready PR carries
+          # main-breakage, validate authorized ready candidates by merging each
+          # into the current red main and running product CI on that synthetic
+          # tree. A green preview proves the candidate repairs main, so it may
+          # land even without the label; a non-green preview releases the claim
+          # and tries the next candidate. Nothing lands without a green merged
+          # tree, and an eligible main-breakage PR still gets the direct lane.
+          if [[ "${MAIN_STATE:-}" == red ]] && ! awk -F'\t' '$3 ~ /(^|,)main-breakage(,|$)/ { found=1 } END { exit !found }' "$eligible_file"; then
+            repair_batch="$RUNNER_TEMP/factory-drain-repair-batch.json"
+            repair_results="$RUNNER_TEMP/factory-drain-repair-results.json"
+            while IFS=$'\t' read -r pr expected_head labels; do
+              [[ -n "$pr" && -n "$expected_head" ]] || continue
+              echo "Main is red; checking PR #${pr} as a main-repair candidate with a merged-tree preview"
+              serial="$(python3 "$main_health" gate --repo "$GITHUB_REPOSITORY" --pr "$pr" \
+                --labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json" \
+                --repair-preview)" || {
+                echo "Unable to evaluate the main-repair gate for PR #${pr}; no merge this run" >&2
+                exit 0
+              }
+              if [[ "$(jq -r '.allow' <<< "$serial")" != 'true' ]]; then
+                echo "PR #${pr} waits: $(jq -r '.reason' <<< "$serial")"
+                exit 0
+              fi
+              main_before="$(jq -r '.main.sha' <<< "$serial")"
+              printf '[{"pr": %s, "head": "%s", "labels": []}]\n' "$pr" "$expected_head" > "$repair_batch"
+              printf '[]\n' > "$repair_results"
+              python3 "$batch_script" probe --repo "$GITHUB_REPOSITORY" --dir . \
+                --base "$main_before" --candidates "$repair_batch" --prefix-len 1 \
+                --claim-sha "$main_before" --claim-pr "$pr" \
+                --run-id "${GITHUB_RUN_ID:-manual}-repair-${pr}" \
+                --timeout "${FACTORY_DRAIN_BATCH_TIMEOUT_SECONDS:-3600}" \
+                --interval "${FACTORY_DRAIN_BATCH_POLL_SECONDS:-30}" \
+                --results "$repair_results"
+              preview="$(jq -r '.[-1].state // "error"' "$repair_results")"
+              if [[ "$preview" != 'green' ]]; then
+                echo "PR #${pr} repair preview onto red main ${main_before:0:12} is ${preview}; trying next candidate"
+                python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+                continue
+              fi
+              if ! check_ready_candidate "$pr" "$expected_head" ||
+                 ! factory_prepare_merge_message "$pr" "$expected_head"; then
+                python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+                continue
+              fi
+              FACTORY_MERGE_CONTEXT="onto red main ${main_before} (main-repair preview lane)"
+              if ! factory_reconcile_auto_merge "$pr" "$expected_head"; then
+                reason="${FACTORY_AUTO_MERGE_REASON:-could not reconcile the attached auto-merge request}"
+                echo "PR #${pr} cannot merge yet: ${reason}" >&2
+                record_auto_merge_blocker "$pr" "$expected_head" "$reason"
+                python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+                exit 1
+              fi
+              if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
+                echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
+              fi
+              if ! recheck_holds_before_merge "$pr"; then
+                python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+                continue
+              fi
+              if attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
+                finish_merge "$pr" "$main_before"
+                exit 0
+              fi
+              python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+              echo "Unable to merge repair candidate PR #${pr} at ${expected_head}; this drain run is not a success" >&2
+              exit 1
+            done < "$eligible_file"
+            echo 'No main-repair candidate passed a green merged-tree preview'
+            exit 0
+          fi
 
           # Oldest-first bounded batch (the planner also re-applies the
           # red-main lane rule; candidates past the bound stay ready).
-          batch_script='.github/scripts/factory_merge_batch.py'
           batch_file="$RUNNER_TEMP/factory-drain-batch.json"
           python3 "$batch_script" plan --candidates "$eligible_file" \
             --main-state "${MAIN_STATE:-unverified}" \

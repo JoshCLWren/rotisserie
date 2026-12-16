@@ -10,8 +10,9 @@ resulting ``main`` commit is verified before the next merge:
   never green: factory merges use ``GITHUB_TOKEN``, which fires no push event,
   so a merged ``main`` has no CI until something dispatches it.
 * ``merge_decision`` admits a merge only onto a verified green ``main``. A red
-  ``main`` admits only the main-repair lane (a PR labelled ``main-breakage``), so
-  a broken ``main`` cannot deadlock the merge system.
+  ``main`` admits main-breakage repairs, or an unlabeled repair candidate when
+  the caller will prove its merged tree green first, so a broken ``main`` cannot
+  deadlock the merge system.
 * ``claim`` takes an atomic, exclusive merge claim on the exact ``main`` SHA (an
   annotated tag ref; GitHub refuses a second create), so two merge actors that
   both saw the same green ``main`` cannot both merge onto it.
@@ -221,7 +222,7 @@ def summarize(payload: object, sha: str) -> dict[str, object]:
     return {"failing": len(failures), "failing_names": ", ".join(failures), "total": len(relevant)}
 
 
-def merge_decision(health: Health, labels: Iterable[str]) -> Decision:
+def merge_decision(health: Health, labels: Iterable[str], *, preview: bool = False) -> Decision:
     """Whether a merge may land onto ``main`` in this health state."""
     repair = REPAIR_LABEL in set(labels)
     short = health["sha"][:12]
@@ -229,9 +230,9 @@ def merge_decision(health: Health, labels: Iterable[str]) -> Decision:
         return Decision(allow=True, lane="main-repair" if repair else "normal",
                         reason=f"main {short} is verified green")
     if health["state"] == "red":
-        if repair:
-            return Decision(allow=True, lane="main-repair",
-                            reason=f"main {short} is red; {REPAIR_LABEL} PRs may repair it")
+        if repair or preview:
+            why = f"{REPAIR_LABEL} PRs may repair it" if repair else "preview required"
+            return Decision(allow=True, lane="main-repair", reason=f"main {short} is red; {why}")
         return Decision(allow=False, lane="none",
                         reason=f"main {short} is red; only {REPAIR_LABEL} PRs may merge")
     if health["state"] == "pending":
@@ -400,6 +401,7 @@ def gate(
     *,
     labels: Sequence[str] | None = None,
     health: Health | None = None,
+    preview: bool = False,
 ) -> dict[str, object]:
     """Evaluate ``main`` for one candidate PR and claim the merge if admitted.
 
@@ -411,7 +413,8 @@ def gate(
     current = main_sha(repo)
     if health is None or health["sha"] != current:
         health = evaluate(repo, current)
-    decision = merge_decision(health, labels if labels is not None else pr_labels(repo, pr))
+    labels = labels if labels is not None else pr_labels(repo, pr)
+    decision = merge_decision(health, labels, preview=preview)
     dispatched = dispatch_verification(repo, health)
     result: dict[str, object] = {**decision, "main": health, "dispatched": dispatched, "claimed": False}
     if not decision["allow"]:
@@ -445,6 +448,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     cmd.add_argument("--pr", type=int, required=True)
     cmd.add_argument("--labels", help="comma list from the caller's PR listing (skips a fetch)")
     cmd.add_argument("--health-file", type=Path, help="this run's evaluate/ensure-verification JSON")
+    cmd.add_argument("--repair-preview", action="store_true", help="require green preview")
     cmd = sub.add_parser("after-merge")
     cmd.add_argument("--repo", required=True)
     cmd.add_argument("--previous", required=True)
@@ -474,7 +478,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.health_file is not None:
                 loaded = json.loads(args.health_file.read_text(encoding="utf-8"))
                 snapshot = loaded.get("main", loaded) if isinstance(loaded, dict) else None
-            out = gate(args.repo, args.pr, labels=labels, health=snapshot)
+            out = gate(args.repo, args.pr, labels=labels, health=snapshot,
+                       preview=args.repair_preview)
         elif args.command == "after-merge":
             out = after_merge(args.repo, args.previous)
         else:

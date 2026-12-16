@@ -128,9 +128,13 @@ def test_merge_decision_lanes() -> None:
     assert decide(health("red"), [])["allow"] is False
     repair = decide(health("red"), ["main-breakage"])
     assert repair["allow"] is True and repair["lane"] == "main-repair"
+    preview = decide(health("red"), [], preview=True)
+    assert preview["allow"] is True and preview["lane"] == "main-repair"
+    assert "preview" in preview["reason"]
     for state in ("pending", "unverified"):
         for labels in ([], ["main-breakage"]):
             assert decide(health(state), labels)["allow"] is False
+            assert decide(health(state), labels, preview=True)["allow"] is False
 
 
 def test_claim_staleness() -> None:
@@ -240,6 +244,14 @@ def test_red_main_admits_only_main_repair(fake: FakeGitHub) -> None:
     assert repair["allow"] is True and repair["lane"] == "main-repair"
 
 
+def test_red_main_repair_candidate_claims_for_preview_validation(fake: FakeGitHub) -> None:
+    fake.runs = [run(1, conclusion="failure")]
+    preview = MODULE.gate("o/r", 10, preview=True)
+    assert preview["allow"] is True and preview["claimed"] is True
+    assert preview["lane"] == "main-repair"
+    assert "preview" in str(preview["reason"])
+
+
 def test_stale_claim_from_a_crashed_actor_is_reclaimed(fake: FakeGitHub) -> None:
     assert MODULE.acquire_claim("o/r", SHA, 10, now=1_000.0) is True
     assert MODULE.acquire_claim("o/r", SHA, 11, now=1_000.0 + 60) is False
@@ -276,6 +288,25 @@ def test_only_the_serialized_drain_merges_ready_prs() -> None:
     assert "sort=created&direction=asc" in drain
     assert "sort_by(.createdAt, .number)" in drain
     assert "FACTORY_MAIN_CI_WORKFLOWS: ${{ vars.FACTORY_MAIN_CI_WORKFLOWS }}" in drain
+
+
+def test_red_main_without_label_previews_authorized_repair_candidates() -> None:
+    """A green fix PR must not deadlock behind the main-breakage label."""
+    drain = adopter_view("factory-ready-merge-drain.yml")
+    fallback = drain[
+        drain.index("Red main repair fallback:") : drain.index("Oldest-first bounded batch")
+    ]
+    assert "--repair-preview" in fallback
+    assert '"$batch_script" probe' in fallback
+    assert "if [[ \"$preview\" != 'green' ]]" in fallback
+    assert fallback.index('"$batch_script" probe') < fallback.index(
+        'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
+    )
+    assert fallback.index('"$main_health" release --repo') < fallback.index(
+        'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
+    )
+    # Red main no longer drops unlabeled ready candidates before eligibility.
+    assert '[[ "${MAIN_STATE:-}" == red &&",${labels}," != *",main-breakage,"* ]]' not in drain
 
 
 def test_canonical_worker_route_uses_the_same_serialized_gate() -> None:

@@ -1650,9 +1650,11 @@ Workers build and review concurrently, but merges are serialized:
    deleted after the merge.
 4. After a merge, the route dispatches product CI on the new main. The next
    merge waits for that verdict.
-5. A `red` main admits only the main-repair lane: ready PRs labelled
+5. A `red` main admits the main-repair lane: ready PRs labelled
    `main-breakage`, still under every normal authorization and exact-head
-   gate. A broken main can't deadlock merging.
+   gate. When no labelled repair is ready, an authorized ready candidate may
+   still repair main by passing a synthetic merged-tree CI preview; only a
+   green preview is landed. A broken main can't deadlock merging.
 
 Product CI defaults to `ci.yml`. Set `FACTORY_MAIN_CI_WORKFLOWS` (comma list
 of workflow files) to require more. Each must accept `workflow_dispatch`. A

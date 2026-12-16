@@ -34,6 +34,12 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- A red `main` no longer deadlocks the merge drain when an authorized fix PR is
+  ready but not labelled `main-breakage`. With no labelled repair present, the
+  drain now validates each ready candidate by merging it into the red `main` in
+  a synthetic tree and running product CI; only a green merged-tree preview is
+  landed. The labelled main-repair lane keeps priority, and pending or
+  unverified main still waits.
 - `baste doctor` no longer appears to hang on a large factory: each check runs
   under a GitHub time budget and the whole scan has its own, so a slow read
   reports `timed out; not checked` and later checks are listed as skipped
