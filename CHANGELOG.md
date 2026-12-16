@@ -40,6 +40,11 @@ such change must be called out here and in its release notes.
   a synthetic tree and running product CI; only a green merged-tree preview is
   landed. The labelled main-repair lane keeps priority, and pending or
   unverified main still waits.
+- The red-`main` repair-preview fallback now probes at most
+  `FACTORY_DRAIN_REPAIR_PROBE_LIMIT` non-green candidates per drain run
+  (default 3, clamped 1-10). Each non-green preview releases its claim and logs
+  the remaining candidates, then the drain exits cleanly so the rest retry on
+  later runs instead of a long queue of non-fixing PRs holding the drain.
 - `baste doctor` no longer appears to hang on a large factory: each check runs
   under a GitHub time budget and the whole scan has its own, so a slow read
   reports `timed out; not checked` and later checks are listed as skipped

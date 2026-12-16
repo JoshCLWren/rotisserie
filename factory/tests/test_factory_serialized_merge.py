@@ -309,6 +309,29 @@ def test_red_main_without_label_previews_authorized_repair_candidates() -> None:
     assert '[[ "${MAIN_STATE:-}" == red &&",${labels}," != *",main-breakage,"* ]]' not in drain
 
 
+def test_red_main_repair_probe_fallback_is_bounded_per_run() -> None:
+    """A queue of non-fixing PRs cannot hold the drain for hours."""
+    drain = adopter_view("factory-ready-merge-drain.yml")
+    assert "FACTORY_DRAIN_REPAIR_PROBE_LIMIT: ${{ vars.FACTORY_DRAIN_REPAIR_PROBE_LIMIT }}" in drain
+    fallback = drain[
+        drain.index("Red main repair fallback:") : drain.index("Oldest-first bounded batch")
+    ]
+    assert '"$batch_script" repair-probe-limit' in fallback
+    assert "repair_probes >= repair_probe_limit" in fallback
+    assert "leaving ${repair_remaining} candidate(s) for the next drain" in fallback
+    assert "probing at most ${repair_probe_limit} non-green preview(s)" in fallback
+    non_green = fallback.index("if [[ \"$preview\" != 'green' ]]")
+    release = fallback.index('"$main_health" release --repo', non_green)
+    increment = fallback.index('repair_probes=$((repair_probes + 1))', non_green)
+    bounded_exit = fallback.index("exit 0", increment)
+    assert non_green < release < increment < bounded_exit
+    # A green preview still falls through to the exact-head merge path.
+    merge_attempt = fallback.index(
+        'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
+    )
+    assert non_green < merge_attempt
+
+
 def test_canonical_worker_route_uses_the_same_serialized_gate() -> None:
     route = (REPO_ROOT / ".github" / "scripts" / "factory-canonical-merge-route.sh").read_text(
         encoding="utf-8"
@@ -323,7 +346,15 @@ def test_canonical_worker_route_uses_the_same_serialized_gate() -> None:
         "nvidia-factory-worker.sh",
     ):
         text = (REPO_ROOT / ".github" / "scripts" / name).read_text(encoding="utf-8")
-        assert 'cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py"' in text
+        assert (
+            'cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py"'
+            in text
+        )
+        assert (
+            'cp .github/scripts/factory_main_health_policy.py '
+            '"$trusted_dir/factory_main_health_policy.py"'
+            in text
+        )
 
 
 def test_cli_prints_classification(tmp_path: Path) -> None:

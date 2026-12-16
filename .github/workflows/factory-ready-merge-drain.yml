@@ -375,6 +375,7 @@ jobs:
           FACTORY_DRAIN_BATCH_SIZE: ${{ vars.FACTORY_DRAIN_BATCH_SIZE }}
           FACTORY_DRAIN_BATCH_TIMEOUT_SECONDS: ${{ vars.FACTORY_DRAIN_BATCH_TIMEOUT_SECONDS }}
           FACTORY_DRAIN_BATCH_POLL_SECONDS: ${{ vars.FACTORY_DRAIN_BATCH_POLL_SECONDS }}
+          FACTORY_DRAIN_REPAIR_PROBE_LIMIT: ${{ vars.FACTORY_DRAIN_REPAIR_PROBE_LIMIT }}
           MAIN_STATE: ${{ steps.main_health.outputs.state }}
         run: |
           set -Eeuo pipefail
@@ -593,14 +594,29 @@ jobs:
           # into the current red main and running product CI on that synthetic
           # tree. A green preview proves the candidate repairs main, so it may
           # land even without the label; a non-green preview releases the claim
-          # and tries the next candidate. Nothing lands without a green merged
-          # tree, and an eligible main-breakage PR still gets the direct lane.
+          # and tries the next candidate, up to a per-run bound so a queue of
+          # non-fixing PRs cannot hold the drain for hours. Nothing lands without
+          # a green merged tree, and an eligible main-breakage PR still gets the
+          # direct lane.
           if [[ "${MAIN_STATE:-}" == red ]] && ! awk -F'\t' '$3 ~ /(^|,)main-breakage(,|$)/ { found=1 } END { exit !found }' "$eligible_file"; then
             repair_batch="$RUNNER_TEMP/factory-drain-repair-batch.json"
             repair_results="$RUNNER_TEMP/factory-drain-repair-results.json"
-            while IFS=$'\t' read -r pr expected_head labels; do
+            repair_probe_limit="$(python3 "$batch_script" repair-probe-limit \
+              --value "${FACTORY_DRAIN_REPAIR_PROBE_LIMIT:-}" | jq -r '.limit')"
+            mapfile -t repair_candidates < "$eligible_file"
+            repair_total=${#repair_candidates[@]}
+            repair_probes=0
+            repair_index=0
+            echo "Red-main repair fallback: probing at most ${repair_probe_limit} non-green preview(s) across ${repair_total} authorized candidate(s)"
+            for candidate in "${repair_candidates[@]}"; do
+              repair_index=$((repair_index + 1))
+              IFS=$'\t' read -r pr expected_head labels <<< "$candidate"
               [[ -n "$pr" && -n "$expected_head" ]] || continue
-              echo "Main is red; checking PR #${pr} as a main-repair candidate with a merged-tree preview"
+              if (( repair_probes >= repair_probe_limit )); then
+                echo "Reached FACTORY_DRAIN_REPAIR_PROBE_LIMIT=${repair_probe_limit}; leaving $((repair_total - repair_index + 1)) candidate(s) for the next drain"
+                exit 0
+              fi
+              echo "Main is red; checking PR #${pr} as a main-repair candidate with a merged-tree preview (${repair_probes}/${repair_probe_limit} non-green probes used)"
               serial="$(python3 "$main_health" gate --repo "$GITHUB_REPOSITORY" --pr "$pr" \
                 --labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json" \
                 --repair-preview)" || {
@@ -623,8 +639,14 @@ jobs:
                 --results "$repair_results"
               preview="$(jq -r '.[-1].state // "error"' "$repair_results")"
               if [[ "$preview" != 'green' ]]; then
-                echo "PR #${pr} repair preview onto red main ${main_before:0:12} is ${preview}; trying next candidate"
                 python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
+                repair_probes=$((repair_probes + 1))
+                repair_remaining=$((repair_total - repair_index))
+                echo "PR #${pr} repair preview onto red main ${main_before:0:12} is ${preview} (${repair_probes}/${repair_probe_limit} non-green probes); ${repair_remaining} candidate(s) remaining"
+                if (( repair_probes >= repair_probe_limit )); then
+                  echo "Reached FACTORY_DRAIN_REPAIR_PROBE_LIMIT=${repair_probe_limit}; leaving ${repair_remaining} candidate(s) for the next drain"
+                  exit 0
+                fi
                 continue
               fi
               if ! check_ready_candidate "$pr" "$expected_head" ||
@@ -654,7 +676,7 @@ jobs:
               python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
               echo "Unable to merge repair candidate PR #${pr} at ${expected_head}; this drain run is not a success" >&2
               exit 1
-            done < "$eligible_file"
+            done
             echo 'No main-repair candidate passed a green merged-tree preview'
             exit 0
           fi

@@ -1654,7 +1654,11 @@ Workers build and review concurrently, but merges are serialized:
    `main-breakage`, still under every normal authorization and exact-head
    gate. When no labelled repair is ready, an authorized ready candidate may
    still repair main by passing a synthetic merged-tree CI preview; only a
-   green preview is landed. A broken main can't deadlock merging.
+   green preview is landed. Each drain probes at most
+   `FACTORY_DRAIN_REPAIR_PROBE_LIMIT` non-green repair previews (default 3,
+   clamped 1-10), releases each claim, logs the remaining candidates and
+   leaves the rest for later runs, so a queue of non-fixing PRs cannot hold
+   the drain for hours. A broken main can't deadlock merging.
 
 Product CI defaults to `ci.yml`. Set `FACTORY_MAIN_CI_WORKFLOWS` (comma list
 of workflow files) to require more. Each must accept `workflow_dispatch`. A
