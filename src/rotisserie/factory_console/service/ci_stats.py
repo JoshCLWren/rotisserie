@@ -4,6 +4,8 @@ Methodology mirrors the W4 CI audit so numbers stay comparable: sample the
 newest successful first-attempt (``run_attempt == 1``) runs of one workflow,
 then per run compute wall/queue/critical-path/residual/runner-minutes, plus a
 per-job breakdown ranking job names by median duration (``service.ci_job_stats``).
+Sampled-run concurrency is reconstructed over time by
+``service.ci_concurrency`` from the same fetched intervals.
 Medians and p90s are reported per metric with their sample sizes. Optional
 event/head-branch filters narrow the sample first (any-of within a dimension,
 intersecting across), so PR-head runs measure separately from push-to-main.
@@ -41,6 +43,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from rotisserie.factory_console.github import GitHub, Obj, integer, items, string, timestamp
+from rotisserie.factory_console.service.ci_concurrency import (
+    ConcurrencyHistogram,
+    build_concurrency_histogram,
+    concurrent_median,
+)
 from rotisserie.factory_console.service.ci_job_stats import JobTiming, build_job_stats
 from rotisserie.factory_console.service.ci_workflow_graph import (
     WorkflowGraph,
@@ -120,6 +127,7 @@ class CiStats:
     events: tuple[str, ...] = ()
     branches: tuple[str, ...] = ()
     jobs: tuple[JobTiming, ...] = ()
+    concurrency: ConcurrencyHistogram | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Plain-data view; filter keys appear only when a filter was applied."""
@@ -153,6 +161,7 @@ class CiStats:
             },
             "concurrent_median": self.concurrent_median,
             "jobs": [job.to_dict() for job in self.jobs],
+            "concurrency": self.concurrency.to_dict() if self.concurrency else None,
         }
         if self.events:
             payload["events"] = list(self.events)
@@ -372,28 +381,6 @@ def fetch_jobs(github: GitHub, run_id: int) -> list[CiJob] | None:
     return None
 
 
-def _concurrent_median(runs: list[WorkflowRun]) -> float | None:
-    """Median count of other sampled runs alive at each run's creation.
-
-    Computed only from the already-fetched sample intervals (successful
-    first-attempt runs), so it needs no extra calls; it is a lower bound
-    on true CI concurrency, which also includes filtered-out runs.
-    """
-    intervals: list[tuple[datetime, datetime]] = []
-    for run in runs:
-        created = moment(run.created_at)
-        updated = moment(run.updated_at)
-        if created is not None and updated is not None:
-            intervals.append((created, updated))
-    if len(intervals) < 2:
-        return None
-    counts = [
-        sum(1 for start, end in intervals if start <= created <= end) - 1
-        for created, _updated in intervals
-    ]
-    return percentile([float(count) for count in counts], 0.5)
-
-
 def compute_stats(
     github: GitHub,
     *,
@@ -485,7 +472,7 @@ def compute_stats(
         critical_path_longest_single_job=summarize(criticals_fallback),
         residual=summarize(residuals),
         runner_minutes=summarize(runner_seconds),
-        concurrent_median=_concurrent_median(runs),
+        concurrent_median=concurrent_median(runs),
         critical_path_basis=(
             "mixed"
             if criticals_graph and criticals_fallback
@@ -496,4 +483,5 @@ def compute_stats(
         events=event_filter,
         branches=branch_filter,
         jobs=build_job_stats(job_samples, decomposed=len(queues)),
+        concurrency=build_concurrency_histogram(runs),
     )
