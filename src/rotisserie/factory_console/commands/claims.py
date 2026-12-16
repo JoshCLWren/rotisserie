@@ -14,6 +14,7 @@ from rotisserie.factory_console.github import GitHubError
 from rotisserie.factory_console.service import (
     assign,
     bridge,
+    ci_job_stats,
     ci_stats,
     claimops,
     labelclaims,
@@ -255,6 +256,13 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
         rows.append(("Residual ready-gaps", _metric_text(stats.residual)))
         rows.append(("Runner-minutes (sum of jobs)", runner_text))
         console.fields(rows)
+        if stats.jobs:
+            console.line("  Longest jobs by median duration:")
+            for job in stats.jobs[: ci_job_stats.TOP_JOB_COUNT]:
+                console.line(
+                    f"    {job.name}: median {duration(job.median_seconds)} · "
+                    f"in {job.runs}/{stats.decomposed} runs ({job.share:.0%})"
+                )
         console.line()
         console.line(
             f"  Sample window: {local_time(workflow_runs.moment(stats.window_start))} to "
