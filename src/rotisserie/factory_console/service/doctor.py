@@ -259,7 +259,7 @@ def main_verification(github: GitHub, health: main_health.MainHealth | None = No
             "fail",
             health.explanation,
             "label a main-repair PR main-breakage for the direct fast lane; unlabeled ready"
-            " PRs need a green synthetic merged-tree CI preview",
+            " PRs may be preview-validated with a synthetic merged-tree CI run",
         )
     return Finding(
         "main verification",

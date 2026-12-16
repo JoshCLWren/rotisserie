@@ -22,13 +22,13 @@ main history.
 
 ## Red-main repairs
 
-A red default branch admits ready PRs labelled `main-breakage` on the direct
+A red default branch admits ready PRs carrying `main-breakage` on the direct
 main-repair fast lane, still under every normal authorization, exact-head and
-hold gate. When no labelled repair is ready, an authorized unlabeled ready
-candidate is preview-validated with a synthetic merged-tree CI run and only a
-green preview is landed. When opening or updating a PR intended to repair red
-main, add `main-breakage` so it gets the direct fast lane and priority instead
-of preview validation.
+hold gate. When no ready PR carries the label, an authorized ready candidate
+without it may be preview-validated with a synthetic merged-tree CI run, and
+only a green preview is landed. When opening or updating a PR intended to
+repair red main, add `main-breakage` so it gets the direct fast lane and
+priority instead of preview validation.
 
 ## Repository settings
 

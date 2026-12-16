@@ -343,8 +343,8 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "Main is broken; on a PR, the fix for red main.",
         "Whoever files or triages the issue, or opens the main-fix PR.",
         "A person.",
-        "First pick-up lane on issues; on a PR, the direct main-repair fast lane on red main. "
-        "Unlabeled ready PRs need a merged-tree CI preview.",
+        "First pick-up lane on issues by default; on a PR, the direct main-repair fast lane "
+        "on red main, where unlabeled ready PRs may need a merged-tree CI preview.",
     ),
     (
         "deploy-fix",

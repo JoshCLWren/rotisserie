@@ -236,11 +236,17 @@ def dispatch(
     return tuple(found)
 
 
-def ready_without_breakage(pulls: Iterable[pull_backlog.Pull]) -> int:
-    """Open ready-to-merge PRs that lack the main-breakage fast-lane label."""
-    return sum(
-        1 for pull in pulls if pull.blocker == "ready" and "main-breakage" not in pull.labels
-    )
+def ready_breakage_counts(pulls: Iterable[pull_backlog.Pull]) -> tuple[int, int]:
+    """Ready-to-merge PRs as (carrying main-breakage, without it)."""
+    labeled = unlabeled = 0
+    for pull in pulls:
+        if pull.blocker != "ready":
+            continue
+        if "main-breakage" in pull.labels:
+            labeled += 1
+        else:
+            unlabeled += 1
+    return labeled, unlabeled
 
 
 def main_caution(
@@ -248,6 +254,7 @@ def main_caution(
     *,
     ready: int,
     main_breakage: int = 0,
+    labeled_ready: int = 0,
     unlabeled_ready: int = 0,
 ) -> str:
     """One line about what main's state means for the queue that is waiting."""
@@ -259,10 +266,10 @@ def main_caution(
             else " No main-breakage PR is waiting."
         )
         preview = (
-            f" {unlabeled_ready} unlabeled ready PR(s) are preview-validated with a synthetic"
-            " merged-tree CI run when no labelled repair is ready; add main-breakage to a"
-            " main-repair PR for the fast lane."
-            if unlabeled_ready
+            f" {unlabeled_ready} unlabeled ready PR(s) may be preview-validated with a"
+            " synthetic merged-tree CI run; add main-breakage to a main-repair PR for the"
+            " fast lane."
+            if unlabeled_ready and not labeled_ready
             else ""
         )
         return (

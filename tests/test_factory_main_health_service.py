@@ -104,7 +104,8 @@ def test_red_main_doctor_hint_names_fast_lane_and_preview(fake: Fake) -> None:
     assert finding.status == "fail"
     assert "main-breakage" in finding.hint
     assert "direct fast lane" in finding.hint
-    assert "synthetic merged-tree CI preview" in finding.hint
+    assert "may be preview-validated" in finding.hint
+    assert "synthetic merged-tree CI run" in finding.hint
 
 
 def test_malformed_runs_surface_as_a_github_error(fake: Fake) -> None:

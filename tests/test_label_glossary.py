@@ -95,6 +95,7 @@ def test_main_breakage_glossary_mentions_pr_fast_lane_and_preview() -> None:
     assert entry is not None
     assert "PR" in entry.meaning
     assert "fast lane" in entry.effect
+    assert "on red main" in entry.effect
     assert "preview" in entry.effect
 
 

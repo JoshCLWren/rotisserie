@@ -124,8 +124,8 @@ do not steal it back.
 
    When opening or updating a PR intended to repair red `main`, add `main-breakage` to its
    PR label set (and keep it when setting review ownership). That label gets the direct
-   main-repair fast lane and priority; an unlabeled ready candidate on red `main` needs a
-   full synthetic merged-tree CI preview before it may merge.
+   main-repair fast lane and priority; an unlabeled ready candidate on red `main` may be
+   preview-validated with a synthetic merged-tree CI run before it may merge.
 
    `via:local/<model>` is required on every issue and PR this session works on. `<model>` is
    the short name of the model running this session (for example `via:local/claude-opus-5-5`),

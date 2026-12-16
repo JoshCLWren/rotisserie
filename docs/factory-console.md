@@ -425,10 +425,10 @@ bounded read that answers:
   check the worker, then release the claim;
 - one main-verification caution line when main is red, pending or unverified,
   so ready merges are not dispatched into a serialized merge gate that will
-  not move. On red main it names the `main-breakage` fast lane and, when open
-  ready PRs lack that label, warns that they are preview-validated with a
-  synthetic merged-tree CI run and that adding `main-breakage` to a main-repair
-  PR uses the fast lane.
+  not move. On red main it names the `main-breakage` fast lane and, when no
+  ready PR carries that label, warns that unlabeled ready PRs may be
+  preview-validated with a synthetic merged-tree CI run and that adding
+  `main-breakage` to a main-repair PR uses the fast lane.
 
 Every GitHub read is bounded and a read that fails prints `unknown` for that
 field instead of hanging the command. `--json` prints one document.
@@ -1653,11 +1653,11 @@ Workers build and review concurrently, but merges are serialized:
    deleted after the merge.
 4. After a merge, the route dispatches product CI on the new main. The next
    merge waits for that verdict.
-5. A `red` main admits the main-repair fast lane: ready PRs labelled
+5. A `red` main admits the main-repair fast lane: ready PRs carrying
    `main-breakage`, still under every normal authorization and exact-head
-   gate. When no labelled repair is ready, an authorized ready candidate may
-   still repair main by passing a synthetic merged-tree CI preview; only a
-   green preview is landed. Each drain probes at most
+   gate. When no ready PR carries the label, an authorized ready candidate
+   without it may be preview-validated with a synthetic merged-tree CI run;
+   only a green preview is landed. Each drain probes at most
    `FACTORY_DRAIN_REPAIR_PROBE_LIMIT` non-green repair previews (default 3,
    clamped 1-10), releases each claim, logs the remaining candidates and
    leaves the rest for later runs. The probe order rotates by run (an offset
