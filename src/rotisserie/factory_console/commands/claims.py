@@ -273,6 +273,17 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
             console.line(
                 f"  Concurrent sampled runs at creation (median): {stats.concurrent_median:.0f}"
             )
+        if stats.concurrency is not None:
+            hist = stats.concurrency
+            shares = " / ".join(f"{share:.1f}%" for share in hist.time_share_percent)
+            console.line(f"  Concurrency over sampled runs (max {hist.max_concurrent} active):")
+            console.line(f"    Time at 0/1/2/3/4/5/6+ active: {shares}")
+            console.line(f"    Starts while ≥6 already active: {hist.starts_at_or_above_cap}")
+            if hist.censored_runs:
+                console.note(
+                    f"{hist.censored_runs} in-flight sampled run(s) censored at the latest "
+                    "sampled timestamp; late-window concurrency is a floor."
+                )
         if stats.excluded_from_decomposition:
             console.warn(
                 f"{stats.excluded_from_decomposition} run(s) excluded from decomposition "
