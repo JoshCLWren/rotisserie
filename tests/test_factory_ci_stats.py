@@ -345,6 +345,7 @@ def test_ci_stats_text_and_json(monkeypatch: pytest.MonkeyPatch) -> None:
         (["ci-stats", "--limit", "0"], "--limit must be between 1 and 100"),
         (["ci-stats", "--since", "bogus"], "--since takes"),
         (["ci-stats", "--workflow", "../evil"], "--workflow takes"),
+        (["ci-stats", "--event", ""], "--event must not be empty"),
     ],
 )
 def test_ci_stats_refuses_bad_arguments_before_any_read(
@@ -374,6 +375,8 @@ def test_parser_defaults_to_the_ci_yml_sample() -> None:
     assert arguments.workflow == "ci.yml"
     assert arguments.limit is None
     assert arguments.since is None
+    assert arguments.event is None
+    assert arguments.branch is None
 
 
 def test_the_control_contract_builds_the_ci_stats_read() -> None:
@@ -392,5 +395,10 @@ def test_both_control_rooms_have_a_ci_stats_control() -> None:
     page = (ROOT / "src" / "rotisserie" / "web_ui.html").read_text(encoding="utf-8")
     script = (ROOT / "src" / "rotisserie" / "web_ui.js").read_text(encoding="utf-8")
     assert 'id="ci-stats-read"' in page
-    assert 'get("ci-stats",{limit:"50"})' in script
+    assert 'id="ci-stats-event"' in page
+    assert 'id="ci-stats-branch"' in page
+    assert 'el("ci-stats-event").value' in script
+    assert 'el("ci-stats-branch").value' in script
+    assert 'get("ci-stats",p)' in script
+    assert "d.events" in script
     assert "critical_path_basis" in script

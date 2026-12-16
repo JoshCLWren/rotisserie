@@ -5,7 +5,9 @@ newest successful first-attempt (``run_attempt == 1``) runs of one workflow,
 then per run compute wall time (created to updated), queue time (created to
 first job start), critical-path execution, residual ready-gaps
 (``wall - queue - critical``), and runner-minutes (sum of job durations).
-Medians and p90s are reported per metric with their sample sizes.
+Medians and p90s are reported per metric with their sample sizes. Optional
+event/head-branch filters narrow the sample first (any-of within a dimension,
+intersecting across), so PR-head runs measure separately from push-to-main.
 
 Critical path is a longest-path DP over each job's ``needs`` edges. The
 REST jobs payload carries no ``needs`` field (verified against live ci.yml
@@ -115,10 +117,12 @@ class CiStats:
     concurrent_median: float | None
     # "needs_graph" | "longest_single_job" | "mixed" over decomposed runs.
     critical_path_basis: str
+    events: tuple[str, ...] = ()
+    branches: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        """Plain-data view for the command's JSON output."""
-        return {
+        """Plain-data view; filter keys appear only when a filter was applied."""
+        payload: dict[str, object] = {
             "workflow": self.workflow,
             "limit": self.limit,
             "sampled": self.sampled,
@@ -148,6 +152,11 @@ class CiStats:
             },
             "concurrent_median": self.concurrent_median,
         }
+        if self.events:
+            payload["events"] = list(self.events)
+        if self.branches:
+            payload["branches"] = list(self.branches)
+        return payload
 
 
 def percentile(values: list[float], q: float) -> float | None:
@@ -270,21 +279,37 @@ def _stamp(since: datetime) -> str:
     return since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _normalize_filter(values: tuple[str, ...], label: str) -> tuple[str, ...]:
+    """Trim and dedupe one filter dimension, refusing empty values."""
+    normalized = tuple(dict.fromkeys(value.strip() for value in values))
+    if any(not value for value in normalized):
+        raise ValueError(f"--{label} must not be empty")
+    return normalized
+
+
 def sample_runs(
     github: GitHub,
     *,
     workflow: str,
     limit: int,
     since: datetime | None,
+    events: tuple[str, ...] = (),
+    branches: tuple[str, ...] = (),
 ) -> list[WorkflowRun]:
     """Newest successful first-attempt runs of ``workflow``, at most ``limit``.
 
     Server-side ``status=success`` plus client-side rechecks (conclusion,
-    attempt, window), newest first, at most ``MAX_RUN_PAGES`` pages of 100.
-    Returns ``WorkflowRun`` rows from ``service.workflow_runs.parse_run``.
+    attempt, window, and the optional ``events``/``branches`` filters),
+    newest first, at most ``MAX_RUN_PAGES`` pages of 100. A filter keeps a
+    run when its event (resp. head branch) is among the given values; the
+    two dimensions intersect. Filtered-out runs do not count toward
+    ``limit``. Returns ``WorkflowRun`` rows from
+    ``service.workflow_runs.parse_run``.
     """
     if isinstance(limit, bool) or not MIN_LIMIT <= limit <= MAX_LIMIT:
         raise ValueError(f"--limit must be between {MIN_LIMIT} and {MAX_LIMIT}")
+    event_filter = _normalize_filter(events, "event")
+    branch_filter = _normalize_filter(branches, "branch")
     found: list[WorkflowRun] = []
     seen: set[int] = set()
     page = 1
@@ -301,6 +326,10 @@ def sample_runs(
                 continue
             seen.add(run.id)
             if run.status != "completed" or run.conclusion != "success" or run.run_attempt != 1:
+                continue
+            if event_filter and run.event not in event_filter:
+                continue
+            if branch_filter and run.branch not in branch_filter:
                 continue
             created = moment(run.created_at)
             if since is not None and (created is None or created < since):
@@ -373,14 +402,27 @@ def compute_stats(
     workflow: str = "ci.yml",
     limit: int = DEFAULT_LIMIT,
     since: datetime | None = None,
+    events: tuple[str, ...] = (),
+    branches: tuple[str, ...] = (),
 ) -> CiStats:
     """Timing statistics for the newest successful first-attempt runs.
 
+    ``events``/``branches`` filter the sample before any figure is
+    computed, so every reported metric describes only matching runs.
     Runs whose jobs are missing, unfetchable within the page cap, or all
     timestamp-less are excluded from decomposition and counted in
     ``excluded_from_decomposition``; wall time still uses every sampled run.
     """
-    runs = sample_runs(github, workflow=workflow, limit=limit, since=since)
+    event_filter = _normalize_filter(events, "event")
+    branch_filter = _normalize_filter(branches, "branch")
+    runs = sample_runs(
+        github,
+        workflow=workflow,
+        limit=limit,
+        since=since,
+        events=event_filter,
+        branches=branch_filter,
+    )
     walls: list[float] = []
     queues: list[float] = []
     criticals_graph: list[float] = []
@@ -451,4 +493,6 @@ def compute_stats(
             if criticals_graph
             else "longest_single_job"
         ),
+        events=event_filter,
+        branches=branch_filter,
     )
