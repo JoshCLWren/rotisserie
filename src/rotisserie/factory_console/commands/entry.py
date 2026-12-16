@@ -18,6 +18,7 @@ from rotisserie.factory_console.commands.approval import cmd_approve
 from rotisserie.factory_console.commands.assign import cmd_assign, cmd_assigned
 from rotisserie.factory_console.commands.attempts import cmd_attempts, cmd_splits
 from rotisserie.factory_console.commands.backoffs import cmd_backoffs
+from rotisserie.factory_console.commands.burndown import cmd_burndown
 from rotisserie.factory_console.commands.cache_trim import cmd_cache_trim
 from rotisserie.factory_console.commands.claims import (
     cmd_ci_stats,
@@ -188,6 +189,7 @@ def _help_text() -> str:
             "  baste recap         morning summary: the answer first, plain words",
             "  baste report        what merged, failed and is stuck",
             "  baste scorecard     collisions and stalls as leading indicators (--since 24h|7d)",
+            "  baste burndown      time to close the open issues at the current pace (--since 7d)",
             "  baste failures      failed worker runs by job and step",
             "  baste stats         reliable providers and models",
             "  baste settings      limits, worker counts, priorities",
@@ -269,6 +271,7 @@ HANDLERS = {
     "who": cmd_status,
     "cancel": cmd_cancel,
     "report": cmd_report,
+    "burndown": cmd_burndown,
     "failures": cmd_failures,
     "stats": cmd_stats,
     "settings": cmd_settings,

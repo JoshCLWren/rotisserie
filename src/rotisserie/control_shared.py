@@ -33,6 +33,7 @@ READ_ONLY = frozenset(
         "status",
         "recap",
         "scorecard",
+        "burndown",
         "turning",
         "heal",
         "alerts",

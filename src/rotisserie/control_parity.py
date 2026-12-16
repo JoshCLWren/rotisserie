@@ -16,6 +16,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "report": ("read:report",),
     "recap": ("read:recap",),
     "scorecard": ("read:scorecard",),
+    "burndown": ("read:burndown",),
     "turning": ("read:turning",),
     "heal": ("read:heal",),
     "alerts": ("read:alerts",),

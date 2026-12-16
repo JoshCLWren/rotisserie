@@ -11,6 +11,13 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste burndown` answers how long it takes to close every open issue at the
+  current pace. It counts only closures whose `via:` lane is active now
+  (provider set up and not switched off; model not switched off, excluded,
+  paused or retired), reports inactive and unattributed closures separately,
+  subtracts new issue intake for the net projection, and shows the
+  closure-only time to zero when no new issues arrive. The local control room
+  and hosted control room gain the matching `read:burndown` control.
 - File-size caps are now derived from the base ref at check time instead of
   a committed baseline registry (issue #526): `scripts/check_file_size.py`
   measures each tracked source file's line count in the merge-base tree

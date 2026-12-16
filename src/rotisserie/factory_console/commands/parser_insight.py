@@ -182,6 +182,10 @@ def add_insight_parsers(commands: argparse._SubParsersAction[argparse.ArgumentPa
     choose.add_argument("repository", nargs="?", help="owner/name to save as the default")
     _common(choose)
 
+    from rotisserie.factory_console.commands import burndown
+
+    burndown.add_parser(commands)
+
 
 def _via(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(

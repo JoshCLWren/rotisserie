@@ -185,6 +185,7 @@ baste drain       # arm every approved PR for auto-merge (dry run by default)
 baste unstick     # start the workers that clear the bottleneck
 baste outcomes    # did the requested work actually happen
 baste scorecard   # collisions and stalls as leading indicators, not delivery volume
+baste burndown    # how long to close the open issues at the active-lane pace
 baste close pr:N --reason TEXT  # close work that should not be done
 baste reopen pr:N --yes  # undo a factory closure: release the park, re-age it, reopen
 baste parks       # what the factory parked: each head and the reason
@@ -677,6 +678,31 @@ unavailable, three REST reads per sampled PR replace it. When the REST quota
 left to this credential cannot pay for them, the depth sample shrinks and the
 output says so. `--compare` is not implemented: it would need a stored previous
 snapshot, and the console keeps no new persistence for it.
+
+### Issue burn-down: how long at the current pace
+
+```bash
+baste burndown                  # the last 7 days' pace
+baste burndown --since 24h      # a shorter or longer window
+baste burndown --json           # one machine-readable document
+```
+
+`burndown` answers how long it takes to close every open issue at the current
+pace. It reads the open issue count, the issues closed in the window with their
+`via:` labels, and the issues opened in the window. A closure counts toward the
+pace only when its `via:<route>/<model>` lane is active now: the provider is
+set up and not turned off with the fleet switch, and the model is not turned
+off, excluded by the published worker exclusions, paused or retired. Local
+lanes (`via:local/...`) follow the same model rule without needing a cloud
+provider. Closures from inactive lanes and closures without a `via:` label are
+reported separately and left out of the pace.
+
+The headline projection is straight-line net burn: active-lane closures per day
+minus new issues per day, applied to the open count. When new intake outpaces
+active closures, it says the backlog never reaches zero at this pace; a second
+line shows the hypothetical closure-only time if no new issues arrive. It is a
+projection of the window's pace, not a promise about future intake or capacity.
+The Diagnostics page has Issue burn-down.
 
 ### What one worker run did
 

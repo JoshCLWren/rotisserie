@@ -92,6 +92,7 @@ _READ_PARAMETERS = {
     "estimate": {"target", "sample", "run"},
     "follow": {"target"},
     "report": {"since"},
+    "burndown": {"since"},
     "prs": {"since", "ready"},
     "recap": {"since"},
     "scorecard": {"since"},
@@ -208,6 +209,7 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
         "splits",
         "prs",
         "scorecard",
+        "burndown",
     ):
         defaults = {
             "failures": "10h",
@@ -216,6 +218,7 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
             "attempts": "24h",
             "prs": "24h",
             "scorecard": "24h",
+            "burndown": "7d",
         }
         default = {**defaults, "splits": "3d"}.get(name, "12h")
         since = _string(query, "since") or default
