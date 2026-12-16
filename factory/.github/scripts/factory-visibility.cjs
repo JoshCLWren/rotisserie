@@ -3,6 +3,7 @@ const {
   loadExpectedWorkerIds,
 } = require('./factory-expected-workers.cjs');
 const outsideVerdict = require('./factory-outside-verdict.cjs');
+const markers = require('./factory-visibility-markers.cjs');
 
 const {
   expectedWorkers: EXPECTED_WORKER_IDS,
@@ -616,19 +617,7 @@ async function livePullRequestHead(github, context, number) {
   return response?.data?.head?.sha || null;
 }
 
-function workerFrom(body) {
-  for (const pattern of [
-    new RegExp(String.raw`${MARKER_PREFIX}-factory-implement-(?:claim|progress)-v\d+:issue-\d+:([^:\s>]+):`),
-    new RegExp(String.raw`${MARKER_PREFIX}-factory-review-claim-v\d+:[^:\s>]+:([^:\s>]+):`),
-    new RegExp(String.raw`${MARKER_PREFIX}-factory-fix-(?:claim|progress)-v\d+:[^:\s>]+:([^:\s>]+):`),
-    new RegExp(String.raw`${MARKER_PREFIX}-factory-claim-released-v\d+:[^:\s>]+:([^:\s>]+):`),
-    new RegExp(String.raw`${MARKER_PREFIX}-factory-head-contributor-v\d+:[^:\s>]+:[^:\s>]+:worker-(\d+):`),
-  ]) {
-    const match = body.match(pattern);
-    if (match) return match[1];
-  }
-  return null;
-}
+const workerFrom = body => markers.workerFrom(MARKER_PREFIX, body);
 
 function ownerFor(worker) {
   if (worker == null || worker === '') return 'factory:unowned';
@@ -699,15 +688,7 @@ function preserveLiveLocalLease(
   return { ...requested, owner: LOCAL_OWNER_LABEL, stage };
 }
 
-function stageFrom(body) {
-  if (new RegExp(String.raw`${MARKER_PREFIX}-factory-needs-human-v\d+:`).test(body)) return 'factory:blocked';
-  if (new RegExp(String.raw`${MARKER_PREFIX}-factory-ready-v\d+:`).test(body)) return 'factory:ready';
-  if (new RegExp(String.raw`${MARKER_PREFIX}-factory-review-v\d+:[^:\s>]+:changes-required`).test(body)) return 'factory:changes-requested';
-  if (new RegExp(String.raw`${MARKER_PREFIX}-factory-review-v\d+:[^:\s>]+:pass`).test(body)) return 'factory:ci';
-  if (new RegExp(String.raw`${MARKER_PREFIX}-factory-review-claim-v\d+:`).test(body)) return 'factory:review';
-  if (new RegExp(String.raw`${MARKER_PREFIX}-factory-(?:implement|fix)-(?:claim|progress)-v\d+:`).test(body)) return 'factory:building';
-  return null;
-}
+const stageFrom = body => markers.stageFrom(MARKER_PREFIX, body);
 
 function rateLimitDelay(error, now = Date.now()) {
   const headers = error?.response?.headers || error?.headers || {};
@@ -930,7 +911,7 @@ async function ownerFromLinkedIssue(github, context, pullRequest) {
   for (const comment of comments) {
     if (!trusted(comment)) continue;
     const body = comment.body || '';
-    if (new RegExp(String.raw`${MARKER_PREFIX}-factory-claim-released-v\d+:`).test(body)) return 'factory:unowned';
+    if (markers.releasedIn(MARKER_PREFIX, body)) return 'factory:unowned';
     const worker = workerFrom(body);
     if (worker) return ownerFor(worker);
   }
@@ -1128,7 +1109,7 @@ async function reconcile({ github, context }) {
 
     const number = context.payload.issue.number;
     const current = await currentLabels(github, context, number);
-    const released = new RegExp(String.raw`${MARKER_PREFIX}-factory-claim-released-v\d+:`).test(body);
+    const released = markers.releasedIn(MARKER_PREFIX, body);
     const worker = workerFrom(body);
     const currentOwner = [...current].find(isOwnerLabel) || null;
     const currentStage = STAGE_LABELS.find(label => current.has(label));
@@ -1141,7 +1122,9 @@ async function reconcile({ github, context }) {
     const semanticVerdict = firstLine.match(
       new RegExp(String.raw`^<!-- ${MARKER_PREFIX}-factory-semantic-review-v1:pr-(\d+):head-([a-f0-9]{40}):reviewer-(\d+):producer-(\d+|unknown):verdict-(approve|repair|reject|obsolete|duplicate|superseded|delivered) -->$`),
     );
-    const legacyVerdict = body.match(new RegExp(String.raw`<!-- ${MARKER_PREFIX}-factory-review-v\d+:([a-f0-9]{40}):(pass|changes-required) -->`));
+    const legacyVerdict = markers.markerText(body).match(
+      new RegExp(String.raw`^\s*<!-- ${MARKER_PREFIX}-factory-review-v\d+:([a-f0-9]{40}):(pass|changes-required) -->\s*$`, 'm'),
+    );
     if (semanticVerdict || legacyVerdict) {
       if (!context.payload.issue.pull_request) return;
       if (semanticVerdict && Number(semanticVerdict[1]) !== number) return;
