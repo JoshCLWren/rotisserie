@@ -87,7 +87,7 @@ _READ_PARAMETERS = {
     "review": {"target"},
     "conflicts": {"target"},
     "runs": {"target", "since", "status", "limit", "workflow"},
-    "ci-stats": {"since", "limit", "workflow"},
+    "ci-stats": {"since", "limit", "workflow", "event", "branch"},
     "history": {"target"},
     "estimate": {"target", "sample", "run"},
     "follow": {"target"},
@@ -170,6 +170,19 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
         workflow = _string(query, "workflow")
         if workflow:
             args.extend(("--workflow", _match(workflow, PROVIDER, "workflow")))
+        event = _string(query, "event")
+        if event:
+            args.extend(("--event", _match(event, re.compile(r"^[a-z][a-z0-9_]{0,49}$"), "event")))
+        branch = _string(query, "branch")
+        if branch:
+            if ".." in branch:
+                raise InvalidRequest("Invalid branch")
+            args.extend(
+                (
+                    "--branch",
+                    _match(branch, re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$"), "branch"),
+                )
+            )
     elif name == "estimate":
         args.append(_match(_string(query, "target", required=True), TARGET, "target"))
         sample = _string(query, "sample")

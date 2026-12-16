@@ -58,7 +58,9 @@ def add_insight_parsers(commands: argparse._SubParsersAction[argparse.ArgumentPa
             "Median and p90 wall time, queue to first job, critical-path execution, "
             "residual ready-gaps and runner-minutes over the newest successful "
             "first-attempt runs of one workflow (50 by default, max 100) — the "
-            "numbers behind the 10-minute CI target. Critical path uses jobs-API "
+            "numbers behind the 10-minute CI target. --event/--branch narrow the "
+            "sample before every figure is computed, so PR-head runs can be "
+            "measured separately from push-to-main runs. Critical path uses jobs-API "
             "needs edges when present; the API returns none today, so it is the "
             "longest single job. Read-only: runs whose jobs are missing are "
             "excluded from decomposition and counted, never fabricated."
@@ -80,6 +82,20 @@ def add_insight_parsers(commands: argparse._SubParsersAction[argparse.ArgumentPa
         "--since",
         default=None,
         help="only runs created since: 24h, 3d, 90m, or a date (default all sampled)",
+    )
+    stats.add_argument(
+        "--event",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="only runs of this GitHub event, e.g. pull_request (repeatable; default all events)",
+    )
+    stats.add_argument(
+        "--branch",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="only runs whose head branch is this, e.g. main (repeatable; default all branches)",
     )
     _common(stats)
 

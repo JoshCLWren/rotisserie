@@ -201,12 +201,28 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
     workflow = getattr(arguments, "workflow", None) or "ci.yml"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", workflow):
         raise UsageError("--workflow takes a workflow file or id, e.g. ci.yml")
+    events = tuple(getattr(arguments, "event", None) or ())
+    branches = tuple(getattr(arguments, "branch", None) or ())
     try:
-        stats = ci_stats.compute_stats(context.github, workflow=workflow, limit=limit, since=since)
+        stats = ci_stats.compute_stats(
+            context.github,
+            workflow=workflow,
+            limit=limit,
+            since=since,
+            events=events,
+            branches=branches,
+        )
     except ValueError as exc:
         raise UsageError(str(exc)) from None
+    filter_parts: list[str] = []
+    if stats.events:
+        filter_parts.append(f"event={','.join(stats.events)}")
+    if stats.branches:
+        filter_parts.append(f"branch={','.join(stats.branches)}")
+    filter_text = f" ({'; '.join(filter_parts)})" if filter_parts else ""
     console.heading(
-        f"CI timing stats for {workflow} in {context.repo}: {stats.sampled} successful runs"
+        f"CI timing stats for {workflow} in {context.repo}: "
+        f"{stats.sampled} successful runs{filter_text}"
     )
     if not stats.sampled:
         console.line("  No successful first-attempt runs matched this sample.")
