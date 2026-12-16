@@ -595,9 +595,10 @@ jobs:
           # tree. A green preview proves the candidate repairs main, so it may
           # land even without the label; a non-green preview releases the claim
           # and tries the next candidate, up to a per-run bound so a queue of
-          # non-fixing PRs cannot hold the drain for hours. Nothing lands without
-          # a green merged tree, and an eligible main-breakage PR still gets the
-          # direct lane.
+          # non-fixing PRs cannot hold the drain for hours. The starting
+          # candidate rotates with each run, so the bound cannot starve the tail
+          # of the queue. Nothing lands without a green merged tree, and an
+          # eligible main-breakage PR still gets the direct lane.
           if [[ "${MAIN_STATE:-}" == red ]] && ! awk -F'\t' '$3 ~ /(^|,)main-breakage(,|$)/ { found=1 } END { exit !found }' "$eligible_file"; then
             repair_batch="$RUNNER_TEMP/factory-drain-repair-batch.json"
             repair_results="$RUNNER_TEMP/factory-drain-repair-results.json"
@@ -606,16 +607,17 @@ jobs:
             mapfile -t repair_candidates < "$eligible_file"
             repair_total=${#repair_candidates[@]}
             repair_probes=0
-            repair_index=0
-            echo "Red-main repair fallback: probing at most ${repair_probe_limit} non-green preview(s) across ${repair_total} authorized candidate(s)"
-            for candidate in "${repair_candidates[@]}"; do
-              repair_index=$((repair_index + 1))
+            # Rotate the starting candidate across drain runs so the per-run
+            # probe bound cannot starve the tail: the run id advances every run,
+            # and the modulo keeps the offset valid for any candidate count,
+            # including one.
+            repair_offset=$(( ${GITHUB_RUN_ID:-0} % repair_total ))
+            echo "Red-main repair fallback: probing at most ${repair_probe_limit} non-green preview(s) across ${repair_total} authorized candidate(s) from offset ${repair_offset}"
+            for (( repair_step = 0; repair_step < repair_total; repair_step++ )); do
+              repair_index=$(( (repair_offset + repair_step) % repair_total ))
+              candidate="${repair_candidates[$repair_index]}"
               IFS=$'\t' read -r pr expected_head labels <<< "$candidate"
               [[ -n "$pr" && -n "$expected_head" ]] || continue
-              if (( repair_probes >= repair_probe_limit )); then
-                echo "Reached FACTORY_DRAIN_REPAIR_PROBE_LIMIT=${repair_probe_limit}; leaving $((repair_total - repair_index + 1)) candidate(s) for the next drain"
-                exit 0
-              fi
               echo "Main is red; checking PR #${pr} as a main-repair candidate with a merged-tree preview (${repair_probes}/${repair_probe_limit} non-green probes used)"
               serial="$(python3 "$main_health" gate --repo "$GITHUB_REPOSITORY" --pr "$pr" \
                 --labels "$labels" --health-file "$RUNNER_TEMP/factory-main-health.json" \
@@ -641,10 +643,10 @@ jobs:
               if [[ "$preview" != 'green' ]]; then
                 python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
                 repair_probes=$((repair_probes + 1))
-                repair_remaining=$((repair_total - repair_index))
-                echo "PR #${pr} repair preview onto red main ${main_before:0:12} is ${preview} (${repair_probes}/${repair_probe_limit} non-green probes); ${repair_remaining} candidate(s) remaining"
+                repair_remaining=$((repair_total - repair_step - 1))
+                echo "PR #${pr} repair preview onto red main ${main_before:0:12} is ${preview} (${repair_probes}/${repair_probe_limit} non-green probes); ${repair_remaining} candidate(s) remaining in this rotated pass"
                 if (( repair_probes >= repair_probe_limit )); then
-                  echo "Reached FACTORY_DRAIN_REPAIR_PROBE_LIMIT=${repair_probe_limit}; leaving ${repair_remaining} candidate(s) for the next drain"
+                  echo "Reached FACTORY_DRAIN_REPAIR_PROBE_LIMIT=${repair_probe_limit}; leaving ${repair_remaining} candidate(s) for later drains"
                   exit 0
                 fi
                 continue

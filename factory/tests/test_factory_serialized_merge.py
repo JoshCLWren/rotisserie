@@ -317,8 +317,7 @@ def test_red_main_repair_probe_fallback_is_bounded_per_run() -> None:
         drain.index("Red main repair fallback:") : drain.index("Oldest-first bounded batch")
     ]
     assert '"$batch_script" repair-probe-limit' in fallback
-    assert "repair_probes >= repair_probe_limit" in fallback
-    assert "leaving ${repair_remaining} candidate(s) for the next drain" in fallback
+    assert "leaving ${repair_remaining} candidate(s) for later drains" in fallback
     assert "probing at most ${repair_probe_limit} non-green preview(s)" in fallback
     non_green = fallback.index("if [[ \"$preview\" != 'green' ]]")
     release = fallback.index('"$main_health" release --repo', non_green)
@@ -330,6 +329,14 @@ def test_red_main_repair_probe_fallback_is_bounded_per_run() -> None:
         'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
     )
     assert non_green < merge_attempt
+    # The start rotates by run so the bound cannot starve the tail; the modulo
+    # keeps the offset and index valid for any candidate count, including one.
+    assert "repair_offset=$(( ${GITHUB_RUN_ID:-0} % repair_total ))" in fallback
+    assert "for (( repair_step = 0; repair_step < repair_total; repair_step++ ))" in fallback
+    assert "repair_index=$(( (repair_offset + repair_step) % repair_total ))" in fallback
+    assert 'candidate="${repair_candidates[$repair_index]}"' in fallback
+    # Only the post-probe bound remains: the pre-probe check was unreachable.
+    assert fallback.count("repair_probes >= repair_probe_limit") == 1
 
 
 def test_canonical_worker_route_uses_the_same_serialized_gate() -> None:

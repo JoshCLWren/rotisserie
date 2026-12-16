@@ -43,8 +43,11 @@ such change must be called out here and in its release notes.
 - The red-`main` repair-preview fallback now probes at most
   `FACTORY_DRAIN_REPAIR_PROBE_LIMIT` non-green candidates per drain run
   (default 3, clamped 1-10). Each non-green preview releases its claim and logs
-  the remaining candidates, then the drain exits cleanly so the rest retry on
-  later runs instead of a long queue of non-fixing PRs holding the drain.
+  the remaining candidates, then the drain exits cleanly. The probe order
+  rotates with each run (an offset from the run id modulo the candidate count),
+  so candidates behind the bound get their turns on later runs instead of the
+  same first non-green ones being re-probed forever, while a long queue of
+  non-fixing PRs still cannot hold the drain.
 - `baste doctor` no longer appears to hang on a large factory: each check runs
   under a GitHub time budget and the whole scan has its own, so a slow read
   reports `timed out; not checked` and later checks are listed as skipped
