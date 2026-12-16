@@ -73,6 +73,8 @@ DEFAULT_TIMEOUT_SECONDS = 3600
 MIN_TIMEOUT_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 21600
 DEFAULT_POLL_SECONDS = 30
+DEFAULT_REPAIR_PROBE_LIMIT = 3
+MAX_REPAIR_PROBE_LIMIT = 10
 TRANSIENT_STATES = frozenset({"pending", "unverified", "timeout", "error"})
 VALID_STATES = TRANSIENT_STATES | {"green", "red", "conflict"}
 
@@ -117,6 +119,21 @@ def parse_timeout(raw: str | None) -> int:
     except ValueError:
         return DEFAULT_TIMEOUT_SECONDS
     return max(MIN_TIMEOUT_SECONDS, min(value, MAX_TIMEOUT_SECONDS))
+
+
+def parse_repair_probe_limit(raw: str | None) -> int:
+    """Per-run bound on non-green red-main repair preview probes.
+
+    Unset or invalid values fall back to the default; explicit values are
+    clamped so one run can never probe an unbounded ready queue.
+    """
+    if raw is None or not str(raw).strip():
+        return DEFAULT_REPAIR_PROBE_LIMIT
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return DEFAULT_REPAIR_PROBE_LIMIT
+    return max(1, min(value, MAX_REPAIR_PROBE_LIMIT))
 
 
 def form_batch(candidates: Sequence[Candidate], main_state: str, batch_size: int) -> BatchPlan:
@@ -282,6 +299,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     refresh = sub.add_parser("refresh")
     refresh.add_argument("--repo", "--sha", required=True)
     refresh.add_argument("--pr", type=int, required=True)
+    limit = sub.add_parser("repair-probe-limit")
+    limit.add_argument("--value", default=None)
     return parser.parse_args(argv)
 
 
@@ -330,6 +349,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = {"prefix_len": result.prefix_len, "state": result.state, "sha": result.sha}
         elif args.command == "step":
             out = batch_step(args.repo, args.claim_sha, args.expected_main, args.pr)
+        elif args.command == "repair-probe-limit":
+            out = {"limit": parse_repair_probe_limit(args.value)}
         else:
             out = {"refreshed": refresh_claim(args.repo, args.sha, args.pr)}
     except (json.JSONDecodeError, ValueError) as exc:
