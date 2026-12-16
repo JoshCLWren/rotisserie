@@ -2,9 +2,8 @@
 
 Methodology mirrors the W4 CI audit so numbers stay comparable: sample the
 newest successful first-attempt (``run_attempt == 1``) runs of one workflow,
-then per run compute wall time (created to updated), queue time (created to
-first job start), critical-path execution, residual ready-gaps
-(``wall - queue - critical``), and runner-minutes (sum of job durations).
+then per run compute wall/queue/critical-path/residual/runner-minutes, plus a
+per-job breakdown ranking job names by median duration (``service.ci_job_stats``).
 Medians and p90s are reported per metric with their sample sizes. Optional
 event/head-branch filters narrow the sample first (any-of within a dimension,
 intersecting across), so PR-head runs measure separately from push-to-main.
@@ -42,6 +41,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from rotisserie.factory_console.github import GitHub, Obj, integer, items, string, timestamp
+from rotisserie.factory_console.service.ci_job_stats import JobTiming, build_job_stats
 from rotisserie.factory_console.service.ci_workflow_graph import (
     WorkflowGraph,
     fetch_workflow_graph,
@@ -119,6 +119,7 @@ class CiStats:
     critical_path_basis: str
     events: tuple[str, ...] = ()
     branches: tuple[str, ...] = ()
+    jobs: tuple[JobTiming, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Plain-data view; filter keys appear only when a filter was applied."""
@@ -151,6 +152,7 @@ class CiStats:
                 "n": self.runner_minutes.n,
             },
             "concurrent_median": self.concurrent_median,
+            "jobs": [job.to_dict() for job in self.jobs],
         }
         if self.events:
             payload["events"] = list(self.events)
@@ -299,12 +301,8 @@ def sample_runs(
     """Newest successful first-attempt runs of ``workflow``, at most ``limit``.
 
     Server-side ``status=success`` plus client-side rechecks (conclusion,
-    attempt, window, and the optional ``events``/``branches`` filters),
-    newest first, at most ``MAX_RUN_PAGES`` pages of 100. A filter keeps a
-    run when its event (resp. head branch) is among the given values; the
-    two dimensions intersect. Filtered-out runs do not count toward
-    ``limit``. Returns ``WorkflowRun`` rows from
-    ``service.workflow_runs.parse_run``.
+    attempt, window, event/branch filters), newest first, at most
+    ``MAX_RUN_PAGES`` pages of 100; filtered-out runs skip ``limit``.
     """
     if isinstance(limit, bool) or not MIN_LIMIT <= limit <= MAX_LIMIT:
         raise ValueError(f"--limit must be between {MIN_LIMIT} and {MAX_LIMIT}")
@@ -429,6 +427,7 @@ def compute_stats(
     criticals_fallback: list[float] = []
     residuals: list[float] = []
     runner_seconds: list[float] = []
+    job_samples: list[tuple[int, tuple[CiJob, ...]]] = []
     excluded = 0
     graphs: dict[tuple[str, str], WorkflowGraph | None] = {}
     for run in runs:
@@ -467,6 +466,7 @@ def compute_stats(
             else:
                 criticals_fallback.append(critical)
         queues.append(queue)
+        job_samples.append((run.id, tuple(timed)))
         residuals.append(max(0.0, float(wall) - queue - critical))
         runner_seconds.append(sum(job.duration_seconds or 0.0 for job in timed))
     created_values = [run.created_at for run in runs]
@@ -495,4 +495,5 @@ def compute_stats(
         ),
         events=event_filter,
         branches=branch_filter,
+        jobs=build_job_stats(job_samples, decomposed=len(queues)),
     )
