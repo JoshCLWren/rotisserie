@@ -75,6 +75,7 @@ class CiJob:
     started_at: str
     duration_seconds: float | None  # None when either timestamp is missing
     needs: tuple[str, ...]  # raw needs tokens as returned (ids or names)
+    queue_wait_seconds: float | None = None  # started_at - created_at; None if either missing
 
     def to_dict(self) -> dict[str, object]:
         """Plain-data view for JSON output."""
@@ -83,6 +84,7 @@ class CiJob:
             "name": self.name,
             "duration_seconds": self.duration_seconds,
             "needs": list(self.needs),
+            "queue_wait_seconds": self.queue_wait_seconds,
         }
 
 
@@ -210,17 +212,22 @@ def _needs_tokens(raw: Obj) -> tuple[str, ...]:
 
 def parse_job(raw: Obj) -> CiJob:
     """One jobs-API entry as plain data; missing timestamps keep duration None."""
+    created = timestamp(raw, "created_at")
     started = timestamp(raw, "started_at")
     completed = timestamp(raw, "completed_at")
     duration_seconds = None
     if started is not None and completed is not None:
         duration_seconds = max(0.0, (completed - started).total_seconds())
+    queue_wait_seconds = None
+    if created is not None and started is not None:
+        queue_wait_seconds = max(0.0, (started - created).total_seconds())
     return CiJob(
         id=integer(raw, "id") or 0,
         name=string(raw, "name"),
         started_at=string(raw, "started_at"),
         duration_seconds=duration_seconds,
         needs=_needs_tokens(raw),
+        queue_wait_seconds=queue_wait_seconds,
     )
 
 
@@ -280,6 +287,7 @@ def graph_jobs(timed: list[CiJob], graph: WorkflowGraph | None) -> list[CiJob] |
                 started_at=job.started_at,
                 duration_seconds=job.duration_seconds,
                 needs=graph.needs.get(graph_id, ()),
+                queue_wait_seconds=job.queue_wait_seconds,
             )
         )
     return mapped

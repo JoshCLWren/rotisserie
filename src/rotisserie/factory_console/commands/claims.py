@@ -259,9 +259,14 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
         if stats.jobs:
             console.line("  Longest jobs by median duration:")
             for job in stats.jobs[: ci_job_stats.TOP_JOB_COUNT]:
+                queue_text = (
+                    f" · queue median {duration(job.queue_wait_median_seconds)}"
+                    if job.queue_wait_median_seconds is not None
+                    else ""
+                )
                 console.line(
                     f"    {job.name}: median {duration(job.median_seconds)} · "
-                    f"in {job.runs}/{stats.decomposed} runs ({job.share:.0%})"
+                    f"in {job.runs}/{stats.decomposed} runs ({job.share:.0%}){queue_text}"
                 )
         console.line()
         console.line(

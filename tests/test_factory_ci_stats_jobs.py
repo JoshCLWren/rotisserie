@@ -148,6 +148,8 @@ def test_job_breakdown_ranks_by_median_with_runs_and_share() -> None:
         "median_seconds": 5000.0,
         "runs": 1,
         "share": pytest.approx(1 / 3),
+        "queue_wait_median_seconds": None,
+        "queue_wait_n": 0,
     }
 
 
@@ -276,6 +278,8 @@ def test_cli_text_shows_top_eight_and_json_carries_the_full_ranking(
         "median_seconds": 1000.0,
         "runs": 1,
         "share": 1.0,
+        "queue_wait_median_seconds": None,
+        "queue_wait_n": 0,
     }
     assert data["jobs"][-1]["name"] == "job-00"
     # Existing figures ride along unchanged beside the new section.
