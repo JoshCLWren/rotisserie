@@ -48,6 +48,11 @@ such change must be called out here and in its release notes.
   so candidates behind the bound get their turns on later runs instead of the
   same first non-green ones being re-probed forever, while a long queue of
   non-fixing PRs still cannot hold the drain.
+- `baste refill` and `baste doctor` explain the red-main repair lanes: a ready
+  PR carrying `main-breakage` uses the direct fast lane, while unlabeled ready
+  PRs may be preview-validated with a synthetic merged-tree CI run only when no
+  ready PR carries the label. The label glossary and local-factory guidance say
+  when to add it (#633).
 - `baste doctor` no longer appears to hang on a large factory: each check runs
   under a GitHub time budget and the whole scan has its own, so a slow read
   reports `timed out; not checked` and later checks are listed as skipped

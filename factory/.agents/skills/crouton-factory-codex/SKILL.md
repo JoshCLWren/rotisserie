@@ -85,6 +85,12 @@ new head. Merge only under existing standing factory/user authorization after
 exact-head CI, independent review, feedback, ownership, conflict and objective
 gates pass; pin the expected head and never enable auto-merge.
 
+When opening or updating a PR intended to repair red `main`, include the
+`main-breakage` label in its complete PR label set and preserve it through
+review ownership changes: it gets the direct main-repair fast lane and priority,
+while an unlabeled ready candidate on red `main` may be preview-validated with a
+synthetic merged-tree CI run before it may merge.
+
 Track actual deployment and prove the intended successful real caller plus
 runtime/revision. Health, rejected login, READY metadata or URL versions alone
 do not prove a migrated product operation. Close only after relevant acceptance;

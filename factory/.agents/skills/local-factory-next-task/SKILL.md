@@ -190,5 +190,6 @@ When implementation and gates are done, follow `local-factory-session`: commit w
 `Model:` trailer, push, open a ready-for-review PR linked to the issue, post the
 verification comment (files, acceptance evidence, test commands + results), and reconcile
 the issue/PR to the fleet pickup state — `ralph-status:in-review` + `factory:review` +
-`factory:unowned` (issue) and `factory` + `factory:review` + `factory:unowned` (PR).
+`factory:unowned` (issue) and `factory` + `factory:review` + `factory:unowned` (PR),
+adding `main-breakage` to the PR when it repairs red main.
 Leave the issue open until the PR merges and acceptance criteria are verified.

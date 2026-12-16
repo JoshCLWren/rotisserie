@@ -236,7 +236,27 @@ def dispatch(
     return tuple(found)
 
 
-def main_caution(state: str, *, ready: int, main_breakage: int = 0) -> str:
+def ready_breakage_counts(pulls: Iterable[pull_backlog.Pull]) -> tuple[int, int]:
+    """Ready-to-merge PRs as (carrying main-breakage, without it)."""
+    labeled = unlabeled = 0
+    for pull in pulls:
+        if pull.blocker != "ready":
+            continue
+        if "main-breakage" in pull.labels:
+            labeled += 1
+        else:
+            unlabeled += 1
+    return labeled, unlabeled
+
+
+def main_caution(
+    state: str,
+    *,
+    ready: int,
+    main_breakage: int = 0,
+    labeled_ready: int = 0,
+    unlabeled_ready: int = 0,
+) -> str:
     """One line about what main's state means for the queue that is waiting."""
     waiting = f" {ready} ready merge(s) wait." if ready else ""
     if state == "red":
@@ -245,8 +265,16 @@ def main_caution(state: str, *, ready: int, main_breakage: int = 0) -> str:
             if main_breakage
             else " No main-breakage PR is waiting."
         )
+        preview = (
+            f" {unlabeled_ready} unlabeled ready PR(s) may be preview-validated with a"
+            " synthetic merged-tree CI run; add main-breakage to a main-repair PR for the"
+            " fast lane."
+            if unlabeled_ready and not labeled_ready
+            else ""
+        )
         return (
-            f"Main is red: only main-breakage PRs merge until main is repaired.{waiting}{allowed}"
+            "Main is red: main-breakage PRs use the direct fast lane until main is repaired."
+            f"{waiting}{allowed}{preview}"
         )
     if state == "pending":
         return f"Main product CI is still running; merges wait for it.{waiting}"

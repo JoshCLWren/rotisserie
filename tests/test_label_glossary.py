@@ -90,6 +90,15 @@ def test_every_factory_label_constant_has_a_glossary_entry() -> None:
     assert not missing, f"add glossary entries for {missing}"
 
 
+def test_main_breakage_glossary_mentions_pr_fast_lane_and_preview() -> None:
+    entry = label_glossary.lookup("main-breakage")
+    assert entry is not None
+    assert "PR" in entry.meaning
+    assert "fast lane" in entry.effect
+    assert "on red main" in entry.effect
+    assert "preview" in entry.effect
+
+
 def test_patterns_and_unknown_labels() -> None:
     assert label_glossary.lookup("factory:41") == label_glossary.BY_NAME["factory:<worker id>"]
     assert label_glossary.lookup("agent:claude-wexr") == label_glossary.BY_NAME["agent:*"]
