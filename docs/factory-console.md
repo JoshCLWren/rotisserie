@@ -425,7 +425,10 @@ bounded read that answers:
   check the worker, then release the claim;
 - one main-verification caution line when main is red, pending or unverified,
   so ready merges are not dispatched into a serialized merge gate that will
-  not move.
+  not move. On red main it names the `main-breakage` fast lane and, when open
+  ready PRs lack that label, warns that they are preview-validated with a
+  synthetic merged-tree CI run and that adding `main-breakage` to a main-repair
+  PR uses the fast lane.
 
 Every GitHub read is bounded and a read that fails prints `unknown` for that
 field instead of hanging the command. `--json` prints one document.
@@ -1650,7 +1653,7 @@ Workers build and review concurrently, but merges are serialized:
    deleted after the merge.
 4. After a merge, the route dispatches product CI on the new main. The next
    merge waits for that verdict.
-5. A `red` main admits the main-repair lane: ready PRs labelled
+5. A `red` main admits the main-repair fast lane: ready PRs labelled
    `main-breakage`, still under every normal authorization and exact-head
    gate. When no labelled repair is ready, an authorized ready candidate may
    still repair main by passing a synthetic merged-tree CI preview; only a
@@ -1660,7 +1663,9 @@ Workers build and review concurrently, but merges are serialized:
    leaves the rest for later runs. The probe order rotates by run (an offset
    from the run id modulo the candidate count), so every candidate gets its
    turn instead of the first non-green ones being re-probed forever, and a
-   queue of non-fixing PRs still cannot hold the drain for hours. A broken
+   queue of non-fixing PRs still cannot hold the drain for hours. When opening
+   or updating a PR intended to repair red main, add `main-breakage` so it gets
+   the direct fast lane and priority instead of preview validation. A broken
    main can't deadlock merging.
 
 Product CI defaults to `ci.yml`. Set `FACTORY_MAIN_CI_WORKFLOWS` (comma list

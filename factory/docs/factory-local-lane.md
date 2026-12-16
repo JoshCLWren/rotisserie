@@ -22,6 +22,9 @@ session. Work exactly one item, then stop.
    when Python tooling changed. Never skip, weaken, or disable tests.
 7. Commit with an imperative subject and the `Model:` trailer, push the branch,
    and open a ready-for-review PR that states the verification actually run.
+   If the PR repairs red `main`, add the `main-breakage` label: it gets the
+   direct main-repair fast lane and priority, while an unlabeled ready candidate
+   on red `main` requires a full synthetic merged-tree CI preview.
 8. Review the exact head yourself only if you did not author it. Reconcile the
    PR and issue labels for the truthful next action. Merge only when every
    exact-head gate is green and no actionable finding remains.

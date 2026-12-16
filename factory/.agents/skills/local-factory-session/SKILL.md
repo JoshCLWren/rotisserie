@@ -122,6 +122,11 @@ do not steal it back.
    | Issue | `ralph-status:in-review`, `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ priority/task/quality labels) |
    | PR | `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` |
 
+   When opening or updating a PR intended to repair red `main`, add `main-breakage` to its
+   PR label set (and keep it when setting review ownership). That label gets the direct
+   main-repair fast lane and priority; an unlabeled ready candidate on red `main` needs a
+   full synthetic merged-tree CI preview before it may merge.
+
    `via:local/<model>` is required on every issue and PR this session works on. `<model>` is
    the short name of the model running this session (for example `via:local/claude-opus-5-5`),
    cut to 50 characters. Keep exactly one `via:` label: drop the previous one in the same PUT.

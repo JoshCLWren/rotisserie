@@ -97,6 +97,16 @@ def test_doctor_reports_each_state(
     assert main_health.dispatch_verification(GitHub(REPO), health) == []
 
 
+def test_red_main_doctor_hint_names_fast_lane_and_preview(fake: Fake) -> None:
+    fake.runs = [run("failure")]
+    health = main_health.assess(GitHub(REPO))
+    finding = doctor.main_verification(GitHub(REPO), health)
+    assert finding.status == "fail"
+    assert "main-breakage" in finding.hint
+    assert "direct fast lane" in finding.hint
+    assert "synthetic merged-tree CI preview" in finding.hint
+
+
 def test_malformed_runs_surface_as_a_github_error(fake: Fake) -> None:
     with pytest.raises(GitHubError):
         main_health.assess(GitHub(REPO), sha=SHA, runs=[{"nope": 1}], variables={})

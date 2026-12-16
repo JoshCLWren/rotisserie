@@ -204,8 +204,28 @@ def test_main_caution_says_what_a_red_main_does_to_waiting_merges() -> None:
     red = refill.main_caution("red", ready=2, main_breakage=1)
     assert "Main is red" in red and "2 ready merge(s) wait" in red
     assert "1 main-breakage PR(s) may still merge" in red
+    assert "fast lane" in red and "unlabeled ready" not in red
     assert "Main is green" in refill.main_caution("green", ready=0)
     assert "merges may wait" in refill.main_caution("unknown", ready=3)
+
+
+def test_main_caution_guides_unlabeled_ready_prs_on_red_main() -> None:
+    red = refill.main_caution("red", ready=2, main_breakage=0, unlabeled_ready=2)
+    assert "No main-breakage PR is waiting" in red
+    assert "2 unlabeled ready PR(s) are preview-validated" in red
+    assert "synthetic merged-tree CI run" in red
+    assert "add main-breakage to a main-repair PR for the fast lane" in red
+
+
+def test_ready_without_breakage_counts_only_unlabeled_ready_pulls() -> None:
+    pulls = [
+        pull(1, "ready"),
+        pull(2, "ready", labels=("main-breakage",)),
+        pull(3, "review"),
+        pull(4, "checks-failing"),
+        pull(5, "ready", labels=("factory:ready",)),
+    ]
+    assert refill.ready_without_breakage(pulls) == 2
 
 
 # CLI smoke ------------------------------------------------------------------
@@ -310,6 +330,30 @@ def test_refill_red_main_surfaces_a_needs_review_breakage_fix_as_waiting(
     assert "No main-breakage PR is waiting" not in data["main"]["caution"]
     assert data["dispatch"][0]["target"] == "pr:1"
     assert data["dispatch"][0]["lane"] == "review"
+
+
+def test_refill_red_main_guides_unlabeled_ready_prs_to_fast_lane(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        main_health,
+        "assess",
+        lambda github: main_health.MainHealth(
+            sha="a" * 40, state="red", explanation="product CI failed", workflows=()
+        ),
+    )
+    fake.routes["graphql"] = graphql(
+        node(1, "factory:ready", created_hours=2),
+        node(2, "factory:ready", "main-breakage", created_hours=1),
+    )
+    fake.routes[r"issues\?state=open"] = []
+    code, out = invoke(["refill", "--json"], clock=_clock())
+    assert code == 0, out
+    data = json.loads(out)
+    caution = data["main"]["caution"]
+    assert "1 unlabeled ready PR(s) are preview-validated" in caution
+    assert "add main-breakage to a main-repair PR for the fast lane" in caution
+    assert data["dispatch"][0]["target"] == "pr:2"
 
 
 def test_refill_target_reads_the_environment_and_rejects_bad_values(

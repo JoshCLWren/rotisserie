@@ -94,6 +94,7 @@ def _main(
     degraded: list[str],
     ready: int,
     main_breakage: int,
+    unlabeled_ready: int,
 ) -> dict[str, object]:
     """Main verification, bounded and optional: a failure is unknown, not fatal."""
     github = context.github
@@ -114,7 +115,12 @@ def _main(
     return {
         "state": health.state,
         "detail": finding.text,
-        "caution": refill.main_caution(health.state, ready=ready, main_breakage=main_breakage),
+        "caution": refill.main_caution(
+            health.state,
+            ready=ready,
+            main_breakage=main_breakage,
+            unlabeled_ready=unlabeled_ready,
+        ),
     }
 
 
@@ -145,8 +151,15 @@ def cmd_refill(context: Context, arguments: argparse.Namespace) -> Outcome:
     # not ready-to-merge: count every open main-breakage pull, or a red main
     # would report that no fix is waiting while the fix sits in the queue.
     breakage = sum(1 for row in pulls if "main-breakage" in row.labels)
+    unlabeled_ready = refill.ready_without_breakage(pulls)
     suggestions = refill.dispatch(groups, limit=target)
-    main = _main(context, degraded=degraded, ready=len(ready), main_breakage=breakage)
+    main = _main(
+        context,
+        degraded=degraded,
+        ready=len(ready),
+        main_breakage=breakage,
+        unlabeled_ready=unlabeled_ready,
+    )
     hot = refill.hot(claims, target)
     stale = tuple(claim for claim in claims if claim.stale)
     data: dict[str, object] = {
