@@ -36,6 +36,16 @@ def test_the_issue_pr_state_reconciler_skips_state_label_events() -> None:
     ) in condition
 
 
+def test_the_issue_pr_state_reconciler_gates_comment_actors() -> None:
+    """Untrusted commenters must not start the write-permission reconciler (#166)."""
+    condition = job_condition("factory-issue-pr-state-reconciler.yml")
+    assert (
+        'contains(fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), '
+        "github.event.comment.author_association)"
+    ) in condition
+    assert "github.event.comment.user.login == 'github-actions[bot]'" in condition
+
+
 def test_the_issue_wakeup_skips_state_label_events() -> None:
     condition = job_condition("factory-issue-wakeup.yml")
     listed = json.dumps(ignored(), separators=(",", ":"))
