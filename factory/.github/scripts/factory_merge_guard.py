@@ -154,7 +154,7 @@ def auto_merge_arm_decision(
         reason = "latest run cancelled; rerunning it and arming auto-merge to wait for checks"
         return {"action": "rerun_and_arm", "reason": reason}
     if checks == "success":
-        return {"action": "drain", "reason": "checks succeed; the drain lands it under its gates"}
+        return {"action": "arm", "reason": "checks succeed; arming auto-merge at the approved head"}
     reason = "eligible: approved, mergeable, no holds or owner, checks pending; auto waits"
     return {"action": "arm", "reason": reason}
 

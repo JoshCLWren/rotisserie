@@ -323,10 +323,9 @@ jobs:
       # labels: a request armed while a PR was ready can land it after a
       # blocked/migration-wait/changes-requested label appears, or while a
       # batch probe is still validating the combined tree. The guard therefore
-      # disarms held/failed/stale-base pieces with a per-piece reason, arms
-      # eligible pieces whose checks are still pending (auto-merge waits for
-      # them; a cancelled latest run is rerun first), and leaves
-      # checks-green pieces for the drain step below to land under its gates.
+      # disarms held/failed/stale-base pieces with a per-piece reason, and arms
+      # every eligible approved piece, including checks-green ones, so approved
+      # PRs always show auto-merge (a cancelled latest run is rerun first).
       - name: Reconcile factory auto-merge requests
         shell: bash
         env:
