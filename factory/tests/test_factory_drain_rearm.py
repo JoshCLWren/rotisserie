@@ -14,8 +14,8 @@ def test_arm_decision_covers_pending_success_failed_and_stale_base() -> None:
     eligible = dict(mergeable="MERGEABLE", approved_at_head=True, base_contains=True)
     arm = MODULE.auto_merge_arm_decision(base, None, checks="pending", **eligible)
     assert arm["action"] == "arm"
-    drain = MODULE.auto_merge_arm_decision(base, None, checks="success", **eligible)
-    assert drain["action"] == "drain"  # checks-green pieces land via the drain gates
+    green = MODULE.auto_merge_arm_decision(base, None, checks="success", **eligible)
+    assert green["action"] == "arm"  # approved checks-green PRs get auto-merge too
     failed = MODULE.auto_merge_arm_decision(base, True, checks="failed", **eligible)
     assert failed == {"action": "disarm", "reason": "checks failed at this head"}
     stale = MODULE.auto_merge_arm_decision(
@@ -218,13 +218,14 @@ def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Pa
     gh, mutations = _reconcile_fake()
     summary = tmp_path / "summary.md"
     result = MODULE.reconcile("owner/repo", "squash", summary_path=str(summary), gh=gh)
-    assert [row["pr"] for row in result["armed"]] == [1]
+    assert [row["pr"] for row in result["armed"]] == [1, 5]
     assert [(row["pr"], row["run_id"]) for row in result["rerun_armed"]] == [(4, 99)]
     assert {row["pr"] for row in result["disarmed"]} == {2, 3, 6}
-    assert [row["pr"] for row in result["drain_land"]] == [5]
+    assert result["drain_land"] == []
     assert result["errors"] == []
     assert any("run rerun 99 --repo owner/repo" in call for call in mutations)
     assert any("enablePullRequestAutoMerge" in call and "PR_1" in call for call in mutations)
+    assert not any("enablePullRequestAutoMerge" in call and "PR_5" in call for call in mutations)
     assert any("enablePullRequestAutoMerge" in call and "PR_4" in call for call in mutations)
     # Arming dispatches Deploy Production once, after the last enable: a
     # token auto-merge landing fires no push event to trigger it.
@@ -244,8 +245,9 @@ def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Pa
 def test_reconcile_dry_run_reports_the_plan_without_mutating() -> None:
     gh, mutations = _reconcile_fake()
     result = MODULE.reconcile("owner/repo", "squash", dry_run=True, gh=gh)
-    assert [row["pr"] for row in result["armed"]] == [1]
+    assert [row["pr"] for row in result["armed"]] == [1, 5]
     assert [row["pr"] for row in result["rerun_armed"]] == [4]
+    assert result["drain_land"] == []
     assert mutations == []
 
 

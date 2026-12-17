@@ -3,9 +3,9 @@
 An auto-merge request armed while a PR was ``factory:ready`` keeps firing after
 the PR is moved to blocked/migration-wait/changes-requested: GitHub never reads
 factory labels. The drain therefore reconciles every attached request before
-deciding anything: held/failed/stale pieces are disarmed, eligible pending
-pieces are (re)armed so auto-merge waits for their checks, and checks-green
-pieces are left for the drain to land under its full gates.
+deciding anything: held/failed/stale pieces are disarmed, and every eligible
+approved piece (pending, cancelled or checks-green) is (re)armed so the PR
+carries auto-merge at its exact approved head.
 """
 
 from __future__ import annotations
