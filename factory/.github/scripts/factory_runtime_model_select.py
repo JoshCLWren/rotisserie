@@ -18,7 +18,7 @@ from typing import Any
 
 from factory_model_track_record import pick
 from factory_provider_candidates import ADAPTERS, discover
-from factory_provider_registry import PROVIDERS, missing_credentials
+from factory_provider_registry import PROVIDERS, missing_credentials, resolved_endpoint
 
 
 class CandidateUnavailableError(RuntimeError):
@@ -27,9 +27,7 @@ class CandidateUnavailableError(RuntimeError):
 
 def catalog_url(source: str, spec: Any, env: Mapping[str, str]) -> str:
     """Resolve the provider's published catalog endpoint, never a model ID."""
-    endpoint = spec.endpoint
-    if spec.additional_credentials:
-        endpoint = endpoint.replace("{account_id}", env["CLOUDFLARE_ACCOUNT_ID"])
+    endpoint = resolved_endpoint(spec, env)
     if source == "pollinations":
         # Provider-side filters guarantee that discovery contains only usable
         # text/chat models with tool calling, excluding managed agents.
@@ -54,14 +52,14 @@ def provider_catalog(
     if missing:
         raise CandidateUnavailableError(f"missing provider credentials for {source}")
     url = catalog_url(source, spec, env)
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "Authorization": f"Bearer {env[spec.credential]}",
-            "User-Agent": "rotisserie-runtime-catalog/1",
-        },
-    )
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "rotisserie-runtime-catalog/1",
+    }
+    key = env.get(spec.credential)
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             if response.status != 200:

@@ -43,6 +43,10 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
         elif source == "meta":
             model = "muse-ember-1.1"
             row["id"] = model
+        elif source == "blockrun":
+            row["billing_mode"] = "free"
+        elif source == "kilo-gateway":
+            row["isFree"] = True
         catalog = json.dumps({"data": [row]})
         result = CANDIDATES.discover(source, catalog)
         assert result.status == "available", source
@@ -203,3 +207,23 @@ def test_catalog_without_type_metadata_skips_non_chat_models() -> None:
 def test_explicit_language_metadata_is_trusted_over_the_name_heuristic() -> None:
     catalog = json.dumps({"data": [{"id": "vendor/guard-coder-7b", "type": "language"}]})
     assert [c.model for c in CANDIDATES.discover("nvidia", catalog).candidates] == ["vendor/guard-coder-7b"]
+
+
+def test_blockrun_free_adapter_requires_published_free_billing() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid/model", "billing_mode": "paid", "pricing": {"input": 8, "output": 40}},
+        {"id": "free/model", "billing_mode": "free", "pricing": {"input": 0, "output": 0}},
+        {"id": "zero/model", "pricing": {"input": 0, "output": "0.00"}},
+    ]})
+    result = CANDIDATES.discover("blockrun", catalog)
+    assert {item.model for item in result.candidates} == {"free/model", "zero/model"}
+
+
+def test_kilo_gateway_free_adapter_requires_is_free_or_zero_price() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid/model", "isFree": False, "pricing": {"prompt": "1", "completion": "2"}},
+        {"id": "free/model", "isFree": True, "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "zero/model", "isFree": False, "pricing": {"prompt": "0", "completion": "0"}},
+    ]})
+    result = CANDIDATES.discover("kilo-gateway", catalog)
+    assert {item.model for item in result.candidates} == {"free/model", "zero/model"}

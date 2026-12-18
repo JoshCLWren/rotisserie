@@ -40,8 +40,12 @@ def test_every_registered_provider_accepts_unlisted_upstream_id(source: str) -> 
 
 
 def test_missing_credential_never_counts_as_usable_model() -> None:
-    """Missing credentials must never be treated as usable provider configuration."""
+    """Credentialed providers fail closed; keyless sources are explicitly anonymous."""
     for source, spec in PROVIDERS.PROVIDERS.items():
+        if spec.anonymous:
+            assert PROVIDERS.credential_status(source, {})["configured"] is True, source
+            assert PROVIDERS.missing_credentials(spec, {}) == []
+            continue
         assert PROVIDERS.credential_status(source, {})["configured"] is False, source
         assert PROVIDERS.missing_credentials(spec, {}) != []
 

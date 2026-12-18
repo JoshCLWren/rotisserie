@@ -129,8 +129,9 @@ REQUESTY_FREE_MODELS = frozenset({
 
 def _zero_priced(item: dict[str, Any]) -> bool:
     pricing = item.get("pricing")
-    if isinstance(pricing, dict) and all(
-        str(pricing.get(key)) in _ZERO_PRICES for key in ("prompt", "completion")
+    if isinstance(pricing, dict) and (
+        all(str(pricing.get(key)) in _ZERO_PRICES for key in ("prompt", "completion"))
+        or all(str(pricing.get(key)) in _ZERO_PRICES for key in ("input", "output"))
     ):
         return True
     return (
@@ -148,6 +149,12 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     """
     if provider == "openrouter-free":
         return model.endswith(":free")
+    if provider == "blockrun":
+        # BlockRun publishes paid and $0 models in one catalog.
+        return item.get("billing_mode") == "free" or _zero_priced(item)
+    if provider == "kilo-gateway":
+        # The Kilo gateway catalog mixes isFree flags with paid siblings.
+        return item.get("isFree") is True or _zero_priced(item)
     if provider == "runcrate-free":
         return item.get("free_tier") is True
     if provider == "experiential-free":
