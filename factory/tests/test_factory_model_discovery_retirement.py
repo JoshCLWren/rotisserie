@@ -44,6 +44,8 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
             free = {"billing_mode": "free"}
         if source == "kilo-gateway":
             free = {"isFree": True}
+        if source == "mixlayer":
+            suffix = "-free"
         payload = json.dumps({"data": [
             {"id": f"synthetic/a{suffix}", "pricing": {"input": 9, "output": 2}, **free},
             {"id": f"synthetic/b{suffix}", **free},

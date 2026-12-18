@@ -51,6 +51,8 @@ def validate() -> None:
             free = {"billing_mode": "free"}
         if source == "kilo-gateway":
             free = {"isFree": True}
+        if source == "mixlayer":
+            suffix = "-free"
         if source == "cheapllm-free":
             return [{"id": "deepseek-v4.1-flash-1017"}]
         if source == "meta":

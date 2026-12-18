@@ -47,6 +47,9 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
             row["billing_mode"] = "free"
         elif source == "kilo-gateway":
             row["isFree"] = True
+        elif source == "mixlayer":
+            model = f"{model}-free"
+            row["id"] = model
         catalog = json.dumps({"data": [row]})
         result = CANDIDATES.discover(source, catalog)
         assert result.status == "available", source
