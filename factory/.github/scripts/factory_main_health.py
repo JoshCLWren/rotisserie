@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -196,6 +197,75 @@ def acquire_claim(repo: str, sha: str, pr: int, *, now: float | None = None) -> 
              payload={"ref": f"refs/{_claim_ref(sha)}", "sha": tag_sha})
     except GitHubError as exc:
         if "422" in str(exc) or "already exists" in str(exc):
+            return False
+        raise
+    return True
+
+
+_CLAIM_OWNER = re.compile(r"pr=(\d+)(?:\s+run=(\S*))?")
+
+
+def _claim_owner(message: str) -> tuple[int, str] | None:
+    """The PR and run recorded in a claim's tag message, if it names them."""
+    found = _CLAIM_OWNER.search(message)
+    if found is None:
+        return None
+    return int(found.group(1)), found.group(2) or ""
+
+
+def _claim_time(created: str) -> float | None:
+    try:
+        return datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def renew_claim(repo: str, sha: str, pr: int, *, now: float | None = None) -> bool:
+    """Extend our claim on ``sha`` in place; False if another actor holds it.
+
+    A release-then-acquire renewal leaves the claim absent for two API calls,
+    and a concurrent drain that reads that gap takes it: the first probe then
+    aborts while its merge-preview CI is still running. Renewal instead creates
+    a fresh tag object and updates the same ref once, so the claim is never
+    absent, and only when it is near expiry (the poll can run for an hour).
+    """
+    stamp = now if now is not None else time.time()
+    claim = read_claim(repo, sha)
+    if claim is None or claim_is_stale(claim["created"], stamp, CLAIM_TTL_SECONDS):
+        # Never take a claim for a main that already moved: the preview this
+        # caller validated would no longer describe the landing tree.
+        if main_sha(repo) != sha:
+            return False
+        return acquire_claim(repo, sha, pr, now=stamp)
+    owner = _claim_owner(claim["message"])
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    if owner is None or owner[0] != pr or (run_id and owner[1] and owner[1] != run_id):
+        return False
+    created = _claim_time(claim["created"])
+    if created is not None and stamp - created < CLAIM_TTL_SECONDS / 2:
+        return True
+    tag = _api(
+        f"repos/{repo}/git/tags",
+        method="POST",
+        payload={
+            "tag": f"{CLAIM_PREFIX}{sha}",
+            "message": claim["message"],
+            "object": sha,
+            "type": "commit",
+            "tagger": {**TAGGER, "date": datetime.fromtimestamp(stamp, UTC).isoformat()},
+        },
+    )
+    tag_sha = str(tag.get("sha") or "") if isinstance(tag, Mapping) else ""
+    if not tag_sha:
+        raise GitHubError("claim renewal tag object was not created")
+    try:
+        _api(
+            f"repos/{repo}/git/refs/{_claim_ref(sha)}",
+            method="PATCH",
+            payload={"sha": tag_sha, "force": True},
+        )
+    except GitHubError as exc:
+        if "404" in str(exc) or "422" in str(exc) or "Not Found" in str(exc):
             return False
         raise
     return True

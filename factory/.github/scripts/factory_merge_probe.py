@@ -173,12 +173,13 @@ def dispatch_validation(repo: str, sha: str, ref: str) -> list[str]:
 
 
 def refresh_claim(repo: str, claim_sha: str, pr: int) -> bool:
-    """Renew the batch claim tag so a long validation does not go stale."""
-    claim = mh.read_claim(repo, claim_sha)
-    if claim is None or mh.claim_is_stale(claim["created"], time.time()):
-        return False
-    mh.release_claim(repo, claim_sha)
-    return mh.acquire_claim(repo, claim_sha, pr)
+    """Renew the batch claim tag so a long validation does not go stale.
+
+    Renewal updates the existing ref in place. Releasing it first would let a
+    concurrent drain take the claim in the gap, aborting this probe while its
+    merge-preview CI is still running.
+    """
+    return mh.renew_claim(repo, claim_sha, pr)
 
 
 def batch_step(repo: str, claim_sha: str, expected_main: str, pr: int) -> dict[str, object]:

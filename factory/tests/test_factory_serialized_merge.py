@@ -191,6 +191,13 @@ class FakeGitHub:
             return json.dumps({"object": {"type": "tag", "sha": self.refs[ref]}})
         if path.startswith("git/tags/"):
             return json.dumps(self.tags[path.removeprefix("git/tags/")])
+        if path.startswith("git/refs/") and method == "PATCH":
+            assert isinstance(payload, dict)
+            ref = path.removeprefix("git/refs/")
+            if ref not in self.refs:
+                raise MODULE.GitHubError("HTTP 404: Not Found")
+            self.refs[ref] = str(payload["sha"])
+            return json.dumps({"ref": ref})
         if path.startswith("git/refs/") and method == "DELETE":
             ref = path.removeprefix("git/refs/")
             if ref not in self.refs:
@@ -256,6 +263,54 @@ def test_stale_claim_from_a_crashed_actor_is_reclaimed(fake: FakeGitHub) -> None
     assert MODULE.acquire_claim("o/r", SHA, 10, now=1_000.0) is True
     assert MODULE.acquire_claim("o/r", SHA, 11, now=1_000.0 + 60) is False
     assert MODULE.acquire_claim("o/r", SHA, 11, now=1_000.0 + MODULE.CLAIM_TTL_SECONDS + 1) is True
+
+
+def test_claim_renewal_updates_in_place_and_never_releases(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent drain must never see the claim absent during renewal."""
+    start = 1_000.0
+    assert MODULE.acquire_claim("o/r", SHA, 10, now=start) is True
+    ref = f"tags/{MODULE.CLAIM_PREFIX}{SHA}"
+    original_tag = fake.refs[ref]
+    deletes: list[str] = []
+    gh = fake.gh
+
+    def watched(args: list[str], *, payload: object | None = None) -> str:
+        if args[:3] == ["api", "-X", "DELETE"]:
+            deletes.append(args[3])
+        return gh(args, payload=payload)
+
+    monkeypatch.setattr(MODULE, "_gh", watched)
+    # Well inside the TTL: no write at all.
+    assert MODULE.renew_claim("o/r", SHA, 10, now=start + 60) is True
+    assert fake.refs[ref] == original_tag
+    # Near expiry: the same ref is updated to a fresh tag, never deleted.
+    renewed_at = start + MODULE.CLAIM_TTL_SECONDS - 60
+    assert MODULE.renew_claim("o/r", SHA, 10, now=renewed_at) is True
+    assert deletes == []
+    assert fake.refs[ref] != original_tag
+    assert MODULE.read_claim("o/r", SHA) is not None
+    # A competing drain still cannot take it.
+    assert MODULE.acquire_claim("o/r", SHA, 11, now=renewed_at + 1) is False
+
+
+def test_claim_renewal_refuses_a_claim_owned_by_another_run(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_RUN_ID", "111")
+    assert MODULE.acquire_claim("o/r", SHA, 10, now=1_000.0) is True
+    monkeypatch.setenv("GITHUB_RUN_ID", "222")
+    assert MODULE.renew_claim("o/r", SHA, 10, now=1_000.0 + 800) is False
+
+
+def test_claim_renewal_never_reacquires_for_a_moved_main(fake: FakeGitHub) -> None:
+    """A vanished claim on an old main must not be retaken by the stale probe."""
+    assert MODULE.acquire_claim("o/r", SHA, 10, now=1_000.0) is True
+    fake.refs.clear()
+    fake.main = OTHER
+    assert MODULE.renew_claim("o/r", SHA, 10, now=1_000.0 + 60) is False
+    assert fake.refs == {}
 
 
 # --- workflow contracts --------------------------------------------------------
