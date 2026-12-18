@@ -213,7 +213,7 @@ factory_merge_with_canonical_gates() {
 
   # Exact-head CI only describes the landed tree when the head already
   # contains current main. This route has no merge-preview probe, so a stale
-  # base is refused for rebase+retest instead of landing an unvalidated tree.
+  # base is deferred to the serialized drain instead of rewriting a reviewed head.
   # Compare status is head-relative: ahead/identical means main is contained.
   if ! compare="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${main_before}...${expected_head}")"; then
     python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
@@ -226,7 +226,7 @@ factory_merge_with_canonical_gates() {
     behind | diverged)
       python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
       FACTORY_MERGE_GATE_DECISION='retry'
-      FACTORY_MERGE_GATE_REASON="head ${expected_head:0:12} does not contain main ${main_before:0:12}; rebase and retest required"
+      FACTORY_MERGE_GATE_REASON="head ${expected_head:0:12} does not contain main ${main_before:0:12}; serialized drain can validate the merged tree without rewriting this head; otherwise rebase and retest required"
       return 1
       ;;
     *)
