@@ -83,6 +83,7 @@ jobs:
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
       DAHL_API_KEY: ${{ secrets.DAHL_API_KEY }}
       DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       FIREWORKS_AI_API_KEY: ${{ secrets.FIREWORKS_AI_API_KEY }}
       FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY }}
       GONKA_BROKER_API_KEY: ${{ secrets.GONKA_BROKER_API_KEY }}
@@ -122,8 +123,10 @@ jobs:
       AI21_API_KEY: ${{ secrets.AI21_API_KEY }}
       BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY }}
       HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY }}
+      HUGGING_FACE_API_KEY: ${{ secrets.HUGGING_FACE_API_KEY }}
       LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY }}
       MEGANOVA_API_KEY: ${{ secrets.MEGANOVA_API_KEY }}
+      SAMBA_NOVA_API_KEY: ${{ secrets.SAMBA_NOVA_API_KEY }}
       SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
       VOLCENGINE_ARK_API_KEY: ${{ secrets.VOLCENGINE_ARK_API_KEY }}
       WALLABY_API_KEY: ${{ secrets.WALLABY_API_KEY }}

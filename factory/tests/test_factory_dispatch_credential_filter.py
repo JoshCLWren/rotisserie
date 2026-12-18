@@ -87,3 +87,25 @@ def test_anonymous_provider_workers_keep_without_secrets():
     assert gate.source_requirements("blockrun") is None
     kept, deferred = gate.filter_workers(blockrun[:1], gate.worker_sources(), {})
     assert kept == blockrun[:1] and deferred == []
+
+
+def test_owner_held_provider_workers_need_exact_secret_flags():
+    credentials = {
+        "deepseek": "DEEPSEEK_API_KEY",
+        "huggingface": "HUGGING_FACE_API_KEY",
+        "sambanova": "SAMBA_NOVA_API_KEY",
+    }
+    sources = gate.worker_sources()
+    for source, credential in credentials.items():
+        assert gate.source_requirements(source) == (f"FACTORY_HAS_{credential}",)
+        workers = [slot.worker for slot in gate.slots() if slot.source == source]
+        assert workers
+        kept, deferred = gate.filter_workers(workers[:1], sources, {})
+        assert kept == [] and len(deferred) == 1
+        kept, deferred = gate.filter_workers(
+            workers[:1], sources, {f"FACTORY_HAS_{credential}": "true"})
+        assert kept == workers[:1] and deferred == []
+    dispatch = (ROOT.parent / ".github/workflows/fixed-model-factory-dispatch.yml").read_text()
+    for credential in credentials.values():
+        assert f"{credential}:" in dispatch
+        assert f"FACTORY_HAS_{credential}: ${{{{ secrets.{credential} != '' }}}}" in dispatch
