@@ -410,7 +410,7 @@ jobs:
       - name: Wake canonical merge drain for a persisted review
         if: >-
           success() && needs.run.result == 'success' &&
-          needs.run.outputs.post_session_release == 'success' &&
+          needs.run.outputs.post_session_release == 'true' &&
           steps.persist_worker.outcome == 'success' &&
           fromJSON(inputs.assignment || '{}').kind == 'pr'
         env:

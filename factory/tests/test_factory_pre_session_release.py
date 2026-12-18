@@ -96,7 +96,7 @@ def test_post_session_cleanup_executes_token_bound_release(tmp_path: Path) -> No
     result = subprocess.run(
         ["bash", "-c", release["run"]], cwd=tmp_path,
         env={**os.environ, "FACTORY_WORKER": worker, "GITHUB_RUN_ID": "43455638659",
-             "FACTORY_TURSO_TOKEN_FILE": str(dsn), "FACTORY_ASSIGNMENT": '{"claim_id":"test-claim"}'},
+             "RUNNER_TEMP": str(tmp_path), "FACTORY_TURSO_TOKEN_FILE": str(dsn), "FACTORY_ASSIGNMENT": '{"claim_id":"test-claim"}'},
         capture_output=True, text=True, check=True,
     )
     assert json.loads(result.stdout) == [

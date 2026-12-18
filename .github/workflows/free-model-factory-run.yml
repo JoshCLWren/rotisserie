@@ -1330,7 +1330,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      released: ${{ steps.release.outcome }}
+      released: ${{ steps.confirm_release.outputs.confirmed }}
     permissions:
       contents: read
       issues: write
@@ -1380,7 +1380,28 @@ jobs:
           python3 .github/scripts/factory_worker_slots.py resolve --worker "$FACTORY_WORKER" >/dev/null
           claim_id="$(jq -er '.claim_id | select(type == "string" and length > 0)' <<< "$FACTORY_ASSIGNMENT")"
           python3 .github/scripts/factory-work-controller.py release \
-            --worker "$FACTORY_WORKER" --claim-id "$claim_id" --reason "post-session-exit-run-${GITHUB_RUN_ID}"
+            --worker "$FACTORY_WORKER" --claim-id "$claim_id" --reason "post-session-exit-run-${GITHUB_RUN_ID}" | tee "$RUNNER_TEMP/review-release.json"
+      - name: Confirm the assigned review lease was released
+        id: confirm_release
+        if: ${{ fromJSON(inputs.assignment || '{}').kind == 'pr' }}
+        env:
+          FACTORY_WORKER: ${{ inputs.worker }}
+          FACTORY_ASSIGNMENT: ${{ inputs.assignment }}
+        run: |
+          PYTHONPATH=.github/scripts python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from factory_turso_leases import confirmed_review_release
+
+          job = json.loads(os.environ["FACTORY_ASSIGNMENT"])
+          receipt = json.loads((Path(os.environ["RUNNER_TEMP"]) / "review-release.json").read_text())
+          confirmed = confirmed_review_release(os.environ["GITHUB_REPOSITORY"],
+              os.environ["FACTORY_WORKER"], job["claim_id"], job["number"], receipt)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("confirmed=" + str(confirmed).lower(), file=output)
+          if not confirmed:
+              raise SystemExit("No verified release receipt for this review; no merge wake")
+          PY
       - name: Record trusted worker exit in the factory store
         if: always()
         continue-on-error: true
