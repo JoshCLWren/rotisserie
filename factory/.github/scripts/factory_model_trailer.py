@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-MODEL_TRAILER_RE = re.compile(r"(?m)^Model:[ \t]*(\S+)[ \t]*$")
+MODEL_TRAILER_RE = re.compile(r"(?m)^Model:[ \t]*(\S(?:.*\S)?)[ \t]*$")
 TRAILER_LINE_RE = re.compile(r"^[A-Za-z0-9-]+:[ \t]*\S")
 
 
