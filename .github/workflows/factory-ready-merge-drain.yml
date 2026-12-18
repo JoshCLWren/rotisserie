@@ -437,38 +437,33 @@ jobs:
           # Returns non-zero to skip this candidate (deny demotes it).
           check_ready_candidate() {
             local pr="$1" expected_head="$2"
-            local authorization gate gate_decision gate_reason
-            authorization="$(python3 "$review_controller" authorized --pr "$pr")" || {
-              echo "Unable to verify semantic authorization for PR #${pr}; leaving it open" >&2
+            local gate gate_decision gate_reason
+            gate="$(python3 "$review_controller" authorized --pr "$pr" --expected-head "$expected_head")" || {
+              echo "Unable to evaluate canonical authorization for PR #${pr}; leaving it open" >&2
               return 1
             }
-            [[ "$(jq -r '.authorized // false' <<< "$authorization")" == 'true' ]] || {
-              echo "PR #${pr} lacks semantic authorization; leaving it open"
-              return 1
-            }
-            [[ "$(jq -r '.head // empty' <<< "$authorization")" == "$expected_head" ]] || {
+            [[ "$(jq -r '.head // empty' <<< "$gate")" == "$expected_head" ]] || {
               echo "PR #${pr} authorization is stale; leaving it open"
               return 1
             }
-            gate="$(python3 "$review_controller" gates --pr "$pr" --expected-head "$expected_head")" || {
-              echo "Unable to evaluate mechanical gates for PR #${pr}; leaving it open" >&2
-              return 1
-            }
             gate_decision="$(jq -r '.decision // "retry"' <<< "$gate")"
-            gate_reason="$(jq -r '.reason // "mechanical gate result unavailable"' <<< "$gate")"
+            gate_reason="$(jq -r '.reason // "authorization result unavailable"' <<< "$gate")"
             case "$gate_decision" in
-              pass) return 0 ;;
+              pass)
+                [[ "$(jq -r '.authorized // false' <<< "$gate")" == 'true' ]] && return 0
+                echo "PR #${pr} authorization did not confirm the head; leaving it open"
+                return 1
+                ;;
               retry)
-                echo "PR #${pr} mechanical gates are retry-later: ${gate_reason}"
+                echo "PR #${pr} authorization is retry-later: ${gate_reason}"
                 return 1
                 ;;
               deny)
-                echo "PR #${pr} mechanical gates deny merge: ${gate_reason}"
-                python3 "$review_controller" demote-ready --pr "$pr" || echo "Unable to demote ready PR #${pr}; retrying next tick" >&2
+                echo "PR #${pr} canonical authorization denied: ${gate_reason}"
                 return 1
                 ;;
               *)
-                echo "PR #${pr} returned an unknown mechanical gate decision; leaving it open" >&2
+                echo "PR #${pr} returned an unknown authorization decision; leaving it open" >&2
                 return 1
                 ;;
             esac
