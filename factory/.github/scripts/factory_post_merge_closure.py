@@ -27,10 +27,6 @@ The canonical closure marker schema, where ``<prefix>`` is
 
     <!-- <prefix>-factory-merge-closure-v1:pr-<pr>:issue-<issue> -->
 
-The unreadable-dependency warning carries the stable retryable marker::
-
-    <!-- <prefix>-factory-dependency-unreadable-v1:pr-<pr>:issue-<issue> -->
-
 """
 
 from __future__ import annotations
@@ -43,6 +39,8 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 import factory_acceptance_criteria as acceptance_criteria
+from factory_partial_dispatch import after_merge
+from factory_partial_reconciliation import partial_target
 import factory_gh_budget
 import factory_implementation_delivery as implementation_delivery
 import factory_post_merge_closure_github as github
@@ -171,8 +169,7 @@ def close_merged_pr_issue(
         require_quiescent: When True, refuse closure when the issue carries any
             active-work or blocked signal. The sweep mode requires this because
             it re-examines old merges without fresh gate verification; direct
-            post-merge closure omits it because the exact-head gates were just
-            verified for the delivered scope.
+            post-merge closure omits it because the exact-head gates just verified the delivered scope.
         info: The PR view when the caller already read it.
 
     Returns:
@@ -187,7 +184,7 @@ def close_merged_pr_issue(
     info = info or github._pr_info(pr_number)
     issue_number = linked_issue(info["branch"], info["body"])
     if issue_number is None:
-        return "no-linked-issue"
+        return after_merge(pr_number, info, github)
     if issue_number in PROTECTED_ISSUES:
         return "protected-issue"
 
@@ -429,7 +426,7 @@ def sweep_stranded_closures(*, dry_run: bool = False, max_age_hours: int = SWEEP
     """
     raw = github._run_gh(
         "pr", "list", "--repo", github._repo_slug(), "--state", "merged",
-        "--label", FACTORY_LABEL, "--limit", "100",
+        "--base", "main", "--limit", "100",
         "--json", "number,headRefName,body,mergedAt",
     )
     listed = github._run_gh("issue", "list", "--repo", github._repo_slug(), "--state", "open",
@@ -442,7 +439,8 @@ def sweep_stranded_closures(*, dry_run: bool = False, max_age_hours: int = SWEEP
         merged_at = pr.get("mergedAt")
         if not merged_within_age(str(merged_at) if merged_at else None, now, max_age_hours):
             continue
-        if linked_issue(str(pr.get("headRefName") or ""), str(pr.get("body") or "")) not in still_open:
+        branch, body = str(pr.get("headRefName") or ""), str(pr.get("body") or "")
+        if (linked_issue(branch, body) or partial_target(branch, body)) not in still_open:
             continue
         _outcome, line = decide(pr_number, dry_run=dry_run, require_quiescent=True)
         outcomes.append(line)

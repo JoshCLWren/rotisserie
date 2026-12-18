@@ -51,6 +51,7 @@ class VerificationContext:
     claim_current: bool
     prerequisites_complete: bool
     closure_authorized: bool
+    partial_pr: int | None = None
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,11 @@ def decide(
         return Decision("unverified", reason)
 
     if not is_verification_only(context.body):
-        return refuse("issue is not explicitly acceptance-only or investigation")
+        from factory_partial_reconciliation import executable
+
+        if (not context.partial_pr or prior_delivery is None
+                or prior_delivery.pr != context.partial_pr or not executable(context.body)):
+            return refuse("issue has no authorized verification or partial-delivery contract")
     if (context.issue in PROTECTED_ISSUES or eligibility.is_manual_only(context.body)
             or _issue_is_acceptance_parent(list(context.labels), context.body)):
         return refuse("protected or human-controlled issue")
