@@ -3042,11 +3042,9 @@ def test_provenance_failure_with_failed_fallback_comment_still_blocks(
 
     writes: list[int] = []
 
-    def failing_fallback_comment(**kwargs: object) -> None:
+    def failing_fallback_comment(**_kwargs: object) -> None:
         writes.append(1)
-        if len(writes) > 1:
-            raise fallback_error
-        posted.append(kwargs)
+        raise fallback_error
 
     monkeypatch.setattr(module, "post_review_comment", failing_fallback_comment)
 
@@ -3054,8 +3052,8 @@ def test_provenance_failure_with_failed_fallback_comment_still_blocks(
         worker="17", pr_number=1390, verdict="approve",
         reviewed_head=REVIEWED_HEAD, review_log="/tmp/model.log",
     )
-    assert len(writes) == 2
-    assert len(posted) == 1
+    assert len(writes) == 1
+    assert posted == []
     assert result["status"] == "provenance-infrastructure-blocked"
     assert result["head"] == REVIEWED_HEAD
     assert transitions[-1]["pr_stage"] == "factory:blocked"
