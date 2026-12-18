@@ -159,8 +159,6 @@ on:
         required: false
       LLM_KIWI_API_KEY:
         required: false
-      LOGFARE_API_KEY:
-        required: false
       MERKIUM_API_KEY:
         required: false
       MIXLAYER_API_KEY:
@@ -660,7 +658,6 @@ jobs:
           FACTORY_HAS_KRAFTON_API_KEY: ${{ secrets.KRAFTON_API_KEY != '' }}
           FACTORY_HAS_LIQUID_API_KEY: ${{ secrets.LIQUID_API_KEY != '' }}
           FACTORY_HAS_LLM_KIWI_API_KEY: ${{ secrets.LLM_KIWI_API_KEY != '' }}
-          FACTORY_HAS_LOGFARE_API_KEY: ${{ secrets.LOGFARE_API_KEY != '' }}
           FACTORY_HAS_MERKIUM_API_KEY: ${{ secrets.MERKIUM_API_KEY != '' }}
           FACTORY_HAS_MIXLAYER_API_KEY: ${{ secrets.MIXLAYER_API_KEY != '' }}
           FACTORY_HAS_MOARK_API_KEY: ${{ secrets.MOARK_API_KEY != '' }}
@@ -1010,7 +1007,6 @@ jobs:
           FACTORY_HAS_KRAFTON_API_KEY: ${{ secrets.KRAFTON_API_KEY != '' }}
           FACTORY_HAS_LIQUID_API_KEY: ${{ secrets.LIQUID_API_KEY != '' }}
           FACTORY_HAS_LLM_KIWI_API_KEY: ${{ secrets.LLM_KIWI_API_KEY != '' }}
-          FACTORY_HAS_LOGFARE_API_KEY: ${{ secrets.LOGFARE_API_KEY != '' }}
           FACTORY_HAS_MERKIUM_API_KEY: ${{ secrets.MERKIUM_API_KEY != '' }}
           FACTORY_HAS_MIXLAYER_API_KEY: ${{ secrets.MIXLAYER_API_KEY != '' }}
           FACTORY_HAS_MOARK_API_KEY: ${{ secrets.MOARK_API_KEY != '' }}

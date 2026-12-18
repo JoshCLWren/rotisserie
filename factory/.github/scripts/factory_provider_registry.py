@@ -109,7 +109,6 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "krafton-raon": ProviderSpec("krafton-raon", "KRAFTON_API_KEY", "https://raon-api.krafton.ai/v1", "KRAFTON Raon"),
     "liquid-ai": ProviderSpec("liquid-ai", "LIQUID_API_KEY", "https://api.liquid.ai/openai/v1", "Liquid AI Console API"),
     "llm-kiwi": ProviderSpec("llm-kiwi", "LLM_KIWI_API_KEY", "https://api.llm.kiwi/v1", "LLM.kiwi"),
-    "logfare": ProviderSpec("logfare", "LOGFARE_API_KEY", "https://logfare.ai/v1", "Logfare"),
     "merkium": ProviderSpec("merkium", "MERKIUM_API_KEY", "https://chat.merkium.nl/api/v1", "Merkium"),
     "mixlayer": ProviderSpec("mixlayer", "MIXLAYER_API_KEY", "https://mixlayer.ai/v1", "Mixlayer"),
     "moark": ProviderSpec("moark", "MOARK_API_KEY", "https://api.moark.com/v1", "Moark (Gitee AI)"),
