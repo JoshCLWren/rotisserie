@@ -269,7 +269,7 @@ def recorded_runtime_outcome_for_head(repo: str, run_id: str, worker: str, head:
         " AND event_type IN ('worker_completed', 'worker_failed', 'worker_idle')"
         " AND json_extract(detail, '$.head') = :head"
         " AND json_extract(detail, '$.assigned_number') = :number LIMIT 1",
-        {"event": f"runtime:{run_id}", "repo": repo, "origin": ORIGIN, "run": int(run_id),
+        {"event": f"runtime:{run_id}", "repo": repo, "origin": ORIGIN, "run": run_id,
          "worker": worker, "head": head, "number": number},
     ))
 

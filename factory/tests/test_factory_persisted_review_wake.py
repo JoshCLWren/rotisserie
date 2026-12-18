@@ -160,7 +160,7 @@ def test_provider_failure_with_exact_persisted_review_can_wake(monkeypatch):
     import factory_turso_events as events
 
     db = sqlite3.connect(":memory:")
-    db.execute("CREATE TABLE factory_state_events(event_id, repo, origin, run_id INT, worker, event_type, detail)")
+    db.execute("CREATE TABLE factory_state_events(event_id, repo, origin, run_id TEXT, worker, event_type, detail)")
     monkeypatch.setattr(events.core, "enabled", lambda: True)
     monkeypatch.setattr(events.core, "store", lambda: SimpleNamespace(
         read=lambda sql, args: db.execute(sql, args).fetchall(),
@@ -168,7 +168,7 @@ def test_provider_failure_with_exact_persisted_review_can_wake(monkeypatch):
     args = ("example/repo", "50389605751", "1327811785100", HEAD, 7352)
     assert not events.recorded_runtime_outcome_for_head(*args)
     db.execute("INSERT INTO factory_state_events VALUES (?, ?, ?, ?, ?, ?, ?)", (
-        f"runtime:{args[1]}", args[0], events.ORIGIN, int(args[1]), args[2], "worker_failed",
+        f"runtime:{args[1]}", args[0], events.ORIGIN, args[1], args[2], "worker_failed",
         json.dumps({"head": HEAD, "assigned_number": 7352, "outcome_class": "provider_failure", "action_kind": "review"}),
     ))
     assert events.recorded_runtime_outcome_for_head(*args)
