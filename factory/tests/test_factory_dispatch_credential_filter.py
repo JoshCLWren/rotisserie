@@ -79,3 +79,11 @@ def test_openrouter_free_needs_its_api_key() -> None:
     assert kept == ["2"]
     kept, _ = module.filter_workers(["1"], sources, {"FACTORY_HAS_OPENROUTER_API_KEY": "true"})
     assert kept == ["1"]
+
+
+def test_anonymous_provider_workers_keep_without_secrets():
+    blockrun = [slot.worker for slot in gate.slots() if slot.source == "blockrun"]
+    assert blockrun
+    assert gate.source_requirements("blockrun") is None
+    kept, deferred = gate.filter_workers(blockrun[:1], gate.worker_sources(), {})
+    assert kept == blockrun[:1] and deferred == []

@@ -31,6 +31,10 @@ def test_registered_provider_can_choose_new_published_model(source: str) -> None
     elif source == "meta":
         model = "muse-ember-1.1"
         row["id"] = model
+    elif source == "blockrun":
+        row["billing_mode"] = "free"
+    elif source == "kilo-gateway":
+        row["isFree"] = True
     selected = SELECTOR.select(source, "12345678901", {"data": [row]})
     assert selected["model"] == model
     assert selected["runtime_model"] == f"{REGISTRY.PROVIDERS[source].provider}/{model}"

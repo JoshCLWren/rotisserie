@@ -47,6 +47,10 @@ def validate() -> None:
         free = {"free_tier": True} if source == "runcrate-free" else {}
         if source == "requesty-free":
             free = {"pricing": {"prompt": "0", "completion": "0"}}
+        if source == "blockrun":
+            free = {"billing_mode": "free"}
+        if source == "kilo-gateway":
+            free = {"isFree": True}
         if source == "cheapllm-free":
             return [{"id": "deepseek-v4.1-flash-1017"}]
         if source == "meta":

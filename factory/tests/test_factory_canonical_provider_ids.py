@@ -88,3 +88,21 @@ def test_workflow_consumes_registry():
     assert "factory_provider_registry.py credentials --source" in runner
     assert "factory_provider_registry.py config" in runner
     assert "base_url='https://" not in runner
+
+
+def test_anonymous_providers_configure_without_credentials(registry):
+    assert registry.credential_status("blockrun", {})["configured"] is True
+    config = registry.compatible_config("blockrun", "example/model", {})["providers"]["blockrun"]
+    assert config["settings"]["baseURL"] == "https://blockrun.ai/api/v1"
+    assert config["env"] == ["BLOCKRUN_API_KEY"]
+
+
+def test_endpoint_templates_resolve_from_additional_credentials(registry):
+    env = {"DASHSCOPE_API_KEY": "synthetic", "ALIBABA_WORKSPACE_ID": "workspace-1"}
+    config = registry.compatible_config("alibaba-model-studio", "example/model", env)["providers"]["alibaba-model-studio"]
+    assert config["settings"]["baseURL"] == (
+        "https://workspace-1.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    )
+    assert registry.missing_credentials(registry.PROVIDERS["alibaba-model-studio"], {"DASHSCOPE_API_KEY": "x"}) == [
+        "ALIBABA_WORKSPACE_ID"
+    ]
