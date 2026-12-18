@@ -19,18 +19,10 @@ from collections.abc import Iterable, Sequence
 from factory_approval import exact_head_approved as _exact_head_approved
 from factory_deploy_dispatch import factory_dispatch_production_deploy
 
-HOLD_LABELS = frozenset(
-    {
-        "factory:blocked",
-        "factory:migration-wait",
-        "factory:changes-requested",
-        "factory:parked",
-        "needs-human",
-        "do-not-merge",
-        "security-review",
-        "ralph-status:blocked",
-    }
-)
+HOLD_LABELS = frozenset({
+    "factory:blocked", "factory:migration-wait", "factory:changes-requested", "factory:parked",
+    "needs-human", "do-not-merge", "security-review", "ralph-status:blocked",
+})
 
 DISABLE_AUTO_MERGE = (
     "mutation($pullRequestId: ID!) {"
@@ -198,8 +190,7 @@ def _disable_auto_merge(node_id: str, gh=_gh) -> bool:
         gh(["api", "graphql", "-f", f"query={DISABLE_AUTO_MERGE}", "-f", f"pullRequestId={node_id}"])
         return True
     except RuntimeError as exc:
-        low = str(exc).lower()
-        if "not enabled" in low or "auto merge" in low:
+        if re.fullmatch(r"(?:gh: (?:graphql: )?)?(?:pull request )?auto[- ]merge is (?:already disabled|not enabled)(?: for this pull request)?[.!]?(?: \(disablepullrequestautomerge\))?", str(exc).strip(), re.I):
             return False
         raise
 
@@ -209,7 +200,7 @@ def _enable_auto_merge(node_id: str, merge_method: str, gh=_gh) -> bool:
         gh([*args, "-f", f"mergeMethod={merge_method.upper()}"])
         return True
     except RuntimeError as exc:
-        if "already" in str(exc).lower():
+        if re.fullmatch(r"(?:gh: (?:graphql: )?)?(?:pull request is already in auto[- ]merge|auto[- ]merge is already enabled)[.!]?(?: \(enablepullrequestautomerge\))?", str(exc).strip(), re.I):
             return False
         raise
 
@@ -277,26 +268,35 @@ def _required_checks_enforced(repo: str, branch: str, gh=_gh) -> bool | None:
     """True when protections enforce required checks on *branch*; None if unknown."""
     try:
         out = gh(["api", f"repos/{repo}/branches/{branch}/protection/required_status_checks"])
-        p = json.loads(out) if out.strip() else {}
-        if isinstance(p, dict):
-            c, k = p.get("contexts"), p.get("checks")
-            return bool((isinstance(c, list) and c) or (isinstance(k, list) and k))
-    except RuntimeError as exc:
-        if "branch not protected" not in str(exc).lower() and "404" not in str(exc):
+        p = json.loads(out)
+        if not isinstance(p, dict):
             return None
+        contexts, checks = p.get("contexts", []), p.get("checks", [])
+        if not isinstance(contexts, list) or not isinstance(checks, list): return None
+        names = contexts + [c.get("context") if isinstance(c, dict) else None for c in checks]
+        if not all(isinstance(n, str) and n.strip() for n in names): return None
+        if names:
+            return True
+    except RuntimeError as exc:
+        if "branch not protected" not in str(exc).lower() and "404" not in str(exc): return None
     except ValueError:
         return None
     try:
-        rules = json.loads(gh(["api", f"repos/{repo}/rules/branches/{branch}"]) or "[]")
+        rules = json.loads(gh(["api", f"repos/{repo}/rules/branches/{branch}"]))
         if not isinstance(rules, list):
             return None
         enforced = False
-        for r in rules:
-            if isinstance(r, dict) and r.get("type") == "required_status_checks":
-                req = r.get("parameters", {}).get("required_status_checks")
-                if isinstance(req, list) and not req:
-                    continue
-                enforced = True
+        for rule in rules:
+            if not isinstance(rule, dict) or not rule.get("type"): return None
+            if rule["type"] != "required_status_checks":
+                continue
+            params = rule.get("parameters")
+            checks = params.get("required_status_checks") if isinstance(params, dict) else None
+            if not isinstance(checks, list):
+                return None
+            if not all(isinstance(c, dict) and isinstance(c.get("context"), str) and c["context"].strip() for c in checks):
+                return None
+            enforced |= bool(checks)
         return enforced
     except (RuntimeError, ValueError):
         return None

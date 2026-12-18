@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+
+import pytest
 from pathlib import Path
 from types import ModuleType
 
@@ -212,3 +214,48 @@ def test_no_unauthorized_arm_without_approval() -> None:
     result = M.reconcile("o/r", gh=gh)
     assert result["armed"] == []
     assert not any(c[:2] == ["api", "graphql"] and "enable" in c[3].lower() for c in calls)
+
+@pytest.mark.parametrize("parameters", [
+    None, {}, {"required_status_checks": None}, {"required_status_checks": "ci"},
+    {"required_status_checks": [{}]}, {"required_status_checks": [{"context": " "}]},
+    {"required_status_checks": [{"context": "CI"}, {"context": None}]},
+])
+def test_unproven_ruleset_check_configuration_does_not_arm(monkeypatch, parameters) -> None:
+    monkeypatch.setattr(M, "_exact_head_approved", lambda *a, **k: True)
+    gh, calls, _ = _gh_base(rows=[_row()], rules=[{"type": "required_status_checks", "parameters": parameters}])
+    assert M._required_checks_enforced("o/r", "main", gh) is None
+    assert not M.reconcile("o/r", gh=gh)["armed"]
+    assert not any(c[:2] == ["api", "graphql"] for c in calls)
+
+
+@pytest.mark.parametrize(("checks", "expected"), [([], False), ([{"context": "CI"}], True)])
+def test_ruleset_needs_a_real_required_context(checks, expected) -> None:
+    gh, _, _ = _gh_base(rows=[], rules=[{"type": "required_status_checks", "parameters": {"required_status_checks": checks}}])
+    assert M._required_checks_enforced("o/r", "main", gh) is expected
+
+
+@pytest.mark.parametrize(("message", "absent"), [
+    ("gh: GraphQL: Auto-merge is not enabled for this pull request (disablePullRequestAutoMerge)", True),
+    ("Resource not accessible by integration: cannot disable auto merge", False),
+    ("Auto merge is not enabled for this token", False),
+])
+def test_disarm_records_only_actual_success_or_already_disabled(message, absent) -> None:
+    row = _row(labels=["factory", "factory:blocked"], auto_merge=True)
+    base, _, _ = _gh_base(rows=[row])
+
+    def gh(args):
+        if args[:2] == ["api", "graphql"]:
+            raise RuntimeError(message)
+        return base(args)
+
+    result = M.disarm("o/r", gh)
+    assert bool(result["disarmed"]) is absent
+    assert result["errors"] == ([] if absent else [{"pr": 7, "error": message}])
+
+
+def test_enable_does_not_swallow_unrelated_already_error() -> None:
+    def denied(args):
+        raise RuntimeError("already rate limited")
+
+    with pytest.raises(RuntimeError, match="rate limited"):
+        M._enable_auto_merge("PR_7", "squash", gh=denied)
