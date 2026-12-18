@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import timedelta
 from typing import Any, cast
 
@@ -15,6 +16,8 @@ from rotisserie.factory_console.service import agent_holds, frontier, labels
 @pytest.fixture(autouse=True)
 def no_leases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(frontier, "_active_leases", lambda repo: ({}, ""))
+    module = agent_holds.runtime.module("factory_recovery_fence")
+    monkeypatch.setattr(module, "reserve", lambda *_: nullcontext(lambda: True))
 
 
 def held(github: FakeGitHub, number: int, idle: timedelta) -> None:
@@ -54,3 +57,22 @@ def test_only_the_scheduled_full_pass_releases() -> None:
     labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot(), items=rows)
     assert github.writes == []
     assert agent_holds.stale(rows, NOW)[0]["number"] == 7
+
+
+def test_quiet_agent_with_active_lease_is_not_released(monkeypatch: pytest.MonkeyPatch) -> None:
+    github = FakeGitHub()
+    held(github, 7, timedelta(days=3))
+    module = agent_holds.runtime.module("factory_recovery_fence")
+    monkeypatch.setattr(module, "reserve", lambda *_: nullcontext(lambda: False))
+    assert agent_holds.release(cast(GitHub, github), [github._row(7)], NOW) == []
+    assert not github.writes
+    assert not github.comments.get(7)
+
+
+def test_activity_after_listing_preserves_agent() -> None:
+    github = FakeGitHub()
+    held(github, 7, timedelta(days=3))
+    stale_row = github._row(7)
+    held(github, 7, timedelta(minutes=2))
+    assert agent_holds.release(cast(GitHub, github), [stale_row], NOW) == []
+    assert not github.writes

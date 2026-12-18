@@ -44,6 +44,7 @@ jobs:
   claim:
     if: >-
       github.event_name == 'schedule' ||
+      (github.event_name == 'issues' && github.event.action == 'closed') ||
       github.event_name == 'workflow_dispatch' ||
       (github.event.sender.type != 'Bot' &&
        (github.event_name != 'pull_request_target' ||
@@ -100,6 +101,7 @@ jobs:
 
       - name: Answer the claim event or run the label doctor
         id: run
+        if: github.event_name != 'issues' || github.event.action != 'closed'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,6 +153,22 @@ jobs:
           echo "handed_off=$handed" >> "$GITHUB_OUTPUT"
           jq -r '"Status: \(.status // .mode // "unknown")  Reason: \(.reason // "none")"' \
             "$RUNNER_TEMP/label-claim.json" >> "$GITHUB_STEP_SUMMARY" || true
+
+      # Closures need no merged PR. The existing hourly pass catches lost events
+      # and dependencies that closed before the current merge window.
+      - name: Recover blocked dependents
+        if: github.event_name == 'schedule' || (github.event_name == 'issues' && github.event.action == 'closed')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOSED_ISSUE: ${{ github.event.issue.number }}
+        run: |
+          set -Eeuo pipefail
+          args=(--repo "$GITHUB_REPOSITORY")
+          if [[ "$GITHUB_EVENT_NAME" == issues ]]; then
+            [[ "$CLOSED_ISSUE" =~ ^[1-9][0-9]*$ ]]
+            args+=(--closed "$CLOSED_ISSUE")
+          fi
+          python3 .github/scripts/factory_dependency_recovery.py "${args[@]}"
 
       # An outside review hand-off leaves the PR in factory:ci; promote it
       # through the canonical gates exactly as the local review attestation does.

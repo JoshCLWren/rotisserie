@@ -13,6 +13,7 @@ import importlib.util
 import json
 import re
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -90,6 +91,7 @@ class World:
         mp.setattr(discovery, "hydrate", self._hydrate)
         mp.setattr(c, "hydrate", self._hydrate)
         mp.setattr(claim_labels, "run", self._claim_run)
+        mp.setattr(claim_labels.recovery_fence, "reserve", lambda _r, _n: nullcontext(lambda: True))
         mp.setattr(deps, "read_links", lambda _repo: list(self.links))
         mp.setattr(deps, "stored", lambda _repo: list(self.links))
         mp.setattr(deps, "_store", lambda: self)
