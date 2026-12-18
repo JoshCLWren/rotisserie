@@ -112,3 +112,24 @@ def test_provider_body_fields_reach_model_config(registry):
     config = registry.compatible_config("kado", "kado", {"KADO_API_KEY": "synthetic"})
     model = config["providers"]["kado"]["models"]["kado"]
     assert model["body"] == {"safety_identifier": "rotisserie-factory"}
+
+
+def test_owner_held_provider_secrets_keep_exact_credential_names(registry):
+    expected = {
+        "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com/v1"),
+        "huggingface": ("HUGGING_FACE_API_KEY", "https://router.huggingface.co/v1"),
+        "sambanova": ("SAMBA_NOVA_API_KEY", "https://api.sambanova.ai/v1"),
+    }
+    for source, (credential, endpoint) in expected.items():
+        spec = registry.PROVIDERS[source]
+        assert spec.credential == credential
+        assert spec.endpoint == endpoint
+        assert spec.anonymous is False
+        assert registry.credential_status(source, {})["configured"] is False
+        assert registry.resolve(source, "synthetic-model", {})["reason"] == f"missing-{credential}"
+        env = {credential: "synthetic"}
+        assert registry.resolve(source, "synthetic-model", env)["configured"] is True
+        config = registry.compatible_config(source, "synthetic-model", env)["providers"][source]
+        assert config["settings"]["baseURL"] == endpoint
+        assert config["env"] == [credential]
+        assert "synthetic" not in str(config)

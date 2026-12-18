@@ -111,6 +111,8 @@ on:
         required: false
       DASHSCOPE_API_KEY:
         required: false
+      DEEPSEEK_API_KEY:
+        required: false
       FIREWORKS_AI_API_KEY:
         required: false
       FREEINFERENCE_API_KEY:
@@ -189,9 +191,13 @@ on:
         required: false
       HPC_AI_API_KEY:
         required: false
+      HUGGING_FACE_API_KEY:
+        required: false
       LLMTR_API_KEY:
         required: false
       MEGANOVA_API_KEY:
+        required: false
+      SAMBA_NOVA_API_KEY:
         required: false
       SARVAM_API_KEY:
         required: false
