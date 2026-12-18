@@ -1390,10 +1390,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
             --worker "$FACTORY_WORKER" --status "$status" \
             || echo "::warning::FACTORY_LIFECYCLE_DEFERRED status=$status"
-      - name: Remove the factory store token
-        if: always()
-        run: rm -f "$RUNNER_TEMP/factory-store-token"
-
       - name: Dispatch immediate merge drain if PR is ready
         # After lease release, if the assigned PR is open, current head matches,
         # and has factory:ready label (and no active owner), dispatch drain immediately.
@@ -1451,4 +1447,7 @@ jobs:
           else
             echo "::warning::Failed to dispatch immediate merge drain for PR #${pr_number}; scheduled drain will recover"
           fi
+      - name: Remove the factory store token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/factory-store-token"
 

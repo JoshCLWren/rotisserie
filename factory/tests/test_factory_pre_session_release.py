@@ -81,6 +81,7 @@ def test_post_session_cleanup_runs_under_worker_lock() -> None:
     assert "refusing split release" in release["run"]
     assert cleanup["permissions"] == {
         "contents": "read", "issues": "write", "pull-requests": "write",
+        "actions": "write",
     }
     assert "factory-store" not in json.dumps(workflow["jobs"]["factory"])
 
