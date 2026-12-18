@@ -77,7 +77,9 @@ def test_ineligible_review_never_posts_an_approval_comment(
     assert_no_approval(posted)
 
 
-def test_mechanical_failure_posts_repair_not_approval(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mechanical_failure_posts_repair_not_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = load_review_controller()
     payload = pr_payload(worker="17", branch_worker="43")
     transitions, posted, _commands = wire_controller(
