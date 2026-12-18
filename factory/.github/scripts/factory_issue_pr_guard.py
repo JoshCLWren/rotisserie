@@ -8,8 +8,10 @@ or is branched for the issue (``claims``) and is not the PR for the branch being
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Callable, Mapping
 from typing import Any
+from urllib.parse import quote
 
 CLOSING = re.compile(
     r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|implements|addresses|refs?)"
@@ -68,6 +70,9 @@ def whole_issue_claims(pr: Mapping[str, Any]) -> int | None:
     if state not in ("open",):
         return None
     branch = str(shaped["headRefName"] or "")
+    # A checkpoint name identifies the parent, not the particular slice.
+    if PART_OF.search(str(shaped["body"] or "")) and not CLOSING.search(str(shaped["body"] or "")):
+        return None
     found = BRANCH.match(branch) or ISSUE_BRANCH.match(branch)
     if found:
         return int(found.group(1))
@@ -76,19 +81,52 @@ def whole_issue_claims(pr: Mapping[str, Any]) -> int | None:
 
 
 
+def _disjoint_checkpoint(
+    row: Mapping[str, Any], branch: str, read: Callable[[str], Any],
+) -> bool:
+    """Only distinct changed paths or disjoint base hunks release a partial rival.
+
+    The pending checkpoint does not yet have a reliable PR acceptance map. Never
+    assume its scope from a branch name, and keep its saved bytes on a failed read.
+    """
+    from factory_duplicate_evidence import independent_edits
+    from factory_duplicate_reconciliation import revision
+
+    base, existing = revision(row, "base"), revision(row, "head")
+    if not base or not existing:
+        return False
+    try:
+        ref = read(f"git/ref/heads/{quote(branch, safe='/')}")
+        obj = ref.get("object") if isinstance(ref, Mapping) else None
+        candidate = revision({"head": obj}, "head")
+        if not candidate:
+            return False
+        return independent_edits(
+            read(f"compare/{base}...{candidate}?per_page=1"),
+            read(f"compare/{base}...{existing}?per_page=1"),
+        )
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+        return False
+
+
 def rival_pr(
     repo: str,
     issue: int,
     branch: str,
     pages: Callable[[str], list[dict]],
+    read: Callable[[str], Any] | None = None,
 ) -> dict[str, Any] | None:
-    """The oldest open PR for ``issue`` that is not on ``branch``, else None."""
+    """Hold another whole attempt or overlapping/unknown partial work, not a proven disjoint slice."""
+    from factory_self_heal import GhCli
+
+    reader = read or GhCli(repo).api
     found = [
         pr
         for pr in pages(f"repos/{repo}/pulls?state=open")
         if str(pr.get("state") or "open").lower() == "open"
         and _shape(pr)["headRefName"] != branch
         and claims(pr) == issue
+        and (whole_issue_claims(pr) == issue or not _disjoint_checkpoint(pr, branch, reader))
     ]
     return min(found, key=lambda pr: int(pr["number"])) if found else None
 
