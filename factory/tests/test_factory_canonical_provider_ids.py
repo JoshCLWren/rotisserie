@@ -126,10 +126,10 @@ def test_owner_held_provider_secrets_keep_exact_credential_names(registry):
         assert spec.endpoint == endpoint
         assert spec.anonymous is False
         assert registry.credential_status(source, {})["configured"] is False
-        assert registry.resolve(source, "synthetic-model", {})["reason"] == f"missing-{credential}"
-        env = {credential: "synthetic"}
-        assert registry.resolve(source, "synthetic-model", env)["configured"] is True
-        config = registry.compatible_config(source, "synthetic-model", env)["providers"][source]
+        assert registry.resolve(source, "example/model", {})["reason"] == f"missing-{credential}"
+        env = {credential: "secret-value"}
+        assert registry.resolve(source, "example/model", env)["configured"] is True
+        config = registry.compatible_config(source, "example/model", env)["providers"][source]
         assert config["settings"]["baseURL"] == endpoint
         assert config["env"] == [credential]
-        assert "synthetic" not in str(config)
+        assert "secret-value" not in str(config)
