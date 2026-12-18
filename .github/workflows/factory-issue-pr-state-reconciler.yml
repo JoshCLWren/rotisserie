@@ -38,6 +38,8 @@ permissions:
   issues: write
   # write: enroll step labels PRs via GITHUB_TOKEN (PUT .../issues/{n}/labels)
   pull-requests: write
+  # write: dispatch ready merge drain on workflow_dispatch (actions: write)
+  actions: write
 
 jobs:
   reconcile:
@@ -132,6 +134,17 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/scripts/factory_semantic_carry.py reconcile --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
 
+      - name: Disarm auto-merge on synchronize to prevent stale auto-merge
+        # A new head invalidates any auto-merge request; disarm immediately
+        # so a stale auto-merge cannot survive while recovery is delayed.
+        if: >-
+          steps.api_budget.outputs.allow != 'false' &&
+          github.event_name == 'pull_request_target' && github.event.action == 'synchronize'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/factory_merge_guard.py disarm --repo "$GITHUB_REPOSITORY"
+
       - name: Make an outside agent's approved PR ready to merge
         # Owner decision 2026-11-25: an outside approval at the current head
         # merges through the ready drain. factory_outside_approval.py checks
@@ -140,10 +153,30 @@ jobs:
           steps.api_budget.outputs.allow != 'false' && github.event.sender.login == github.repository_owner &&
           (github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' ||
           (github.event_name == 'issue_comment' && github.event.issue.pull_request))
+        id: promote
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-        run: python3 .github/scripts/factory_outside_approval.py promote --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
+        run: |
+          result="$(python3 .github/scripts/factory_outside_approval.py promote --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER")"
+          echo "$result"
+          echo "promoted=$(jq -r '.promoted' <<< "$result")" >> "$GITHUB_OUTPUT"
+          echo "approved=$(jq -r '.approved // false' <<< "$result")" >> "$GITHUB_OUTPUT"
+          echo "pr=$(jq -r '.pr' <<< "$result")" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch immediate merge drain for promoted outside agent approval
+        # After an outside agent's approved PR is promoted to factory:ready,
+        # dispatch the merge drain immediately to avoid waiting for scheduled cadence.
+        if: steps.api_budget.outputs.allow != 'false' && steps.promote.outputs.promoted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Outside agent approval promoted; dispatching immediate merge drain"
+          if gh workflow run factory-ready-merge-drain.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+            echo "Successfully dispatched immediate merge drain"
+          else
+            echo "::warning::Failed to dispatch immediate merge drain; scheduled drain will recover"
+          fi
 
       - name: Settle the owner's self-review exception on this PR
         # The exception lasts one head: a push or a close removes the label.
