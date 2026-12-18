@@ -209,6 +209,10 @@ on:
         required: false
       AI21_API_KEY:
         required: false
+      AI21_GATEWAY_KEY:
+        required: false
+      AI21_GATEWAY_USER_ID:
+        required: false
       BAIDU_QIANFAN_API_KEY:
         required: false
       HPC_AI_API_KEY:
@@ -627,6 +631,8 @@ jobs:
           FACTORY_HAS_OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY != '' }}
           FACTORY_HAS_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
           FACTORY_HAS_AI21_API_KEY: ${{ secrets.AI21_API_KEY != '' }}
+          FACTORY_HAS_AI21_GATEWAY_KEY: ${{ secrets.AI21_GATEWAY_KEY != '' }}
+          FACTORY_HAS_AI21_GATEWAY_USER_ID: ${{ secrets.AI21_GATEWAY_USER_ID != '' }}
           FACTORY_HAS_BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY != '' }}
           FACTORY_HAS_HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY != '' }}
           FACTORY_HAS_LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY != '' }}
@@ -976,6 +982,8 @@ jobs:
           FACTORY_HAS_OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY != '' }}
           FACTORY_HAS_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
           FACTORY_HAS_AI21_API_KEY: ${{ secrets.AI21_API_KEY != '' }}
+          FACTORY_HAS_AI21_GATEWAY_KEY: ${{ secrets.AI21_GATEWAY_KEY != '' }}
+          FACTORY_HAS_AI21_GATEWAY_USER_ID: ${{ secrets.AI21_GATEWAY_USER_ID != '' }}
           FACTORY_HAS_BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY != '' }}
           FACTORY_HAS_HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY != '' }}
           FACTORY_HAS_LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY != '' }}

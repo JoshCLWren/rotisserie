@@ -264,7 +264,7 @@
     },
     "ai21": {
       "max_dispatches_per_utc_day": 1,
-      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for ai21"
+      "account_limits": "AI21 Gateway beta free; caller supplies upstream provider credential; conservative one-dispatch daily cap for ai21"
     },
     "baidu-qianfan": {
       "max_dispatches_per_utc_day": 1,

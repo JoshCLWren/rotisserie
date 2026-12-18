@@ -176,6 +176,8 @@ jobs:
       ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
       ZRO_API_KEY: ${{ secrets.ZRO_API_KEY }}
       AI21_API_KEY: ${{ secrets.AI21_API_KEY }}
+      AI21_GATEWAY_KEY: ${{ secrets.AI21_GATEWAY_KEY }}
+      AI21_GATEWAY_USER_ID: ${{ secrets.AI21_GATEWAY_USER_ID }}
       BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY }}
       HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY }}
       LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY }}

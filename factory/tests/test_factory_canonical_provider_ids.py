@@ -112,3 +112,35 @@ def test_provider_body_fields_reach_model_config(registry):
     config = registry.compatible_config("kado", "kado", {"KADO_API_KEY": "synthetic"})
     model = config["providers"]["kado"]["models"]["kado"]
     assert model["body"] == {"safety_identifier": "rotisserie-factory"}
+
+
+def test_ai21_gateway_uses_secret_driven_headers(registry):
+    env = {
+        "AI21_API_KEY": "upstream-synthetic",
+        "AI21_GATEWAY_KEY": "gateway-secret",
+        "AI21_GATEWAY_USER_ID": "user-synthetic",
+    }
+    config = registry.compatible_config(
+        "ai21", "claude-haiku-4-5-20251001", env
+    )["providers"]["ai21"]
+    assert config["name"] == "AI21 Gateway"
+    assert config["settings"]["baseURL"] == "https://api.ai21.com/gateway/v1"
+    assert config["package"] == "@opencode/ai/providers/openai/responses"
+    assert config["env"] == ["AI21_API_KEY"]
+    assert config["headers"] == {
+        "x-ai21-key": "{env:AI21_GATEWAY_KEY}",
+        "x-agent-id": "factory",
+        "x-ai21-user-id": "{env:AI21_GATEWAY_USER_ID}",
+        "x-upstream": "openai-codex",
+    }
+    assert "gateway-secret" not in str(config)
+    assert "upstream-synthetic" not in str(config)
+    assert registry.missing_credentials(
+        registry.PROVIDERS["ai21"], {"AI21_API_KEY": "upstream-synthetic"}
+    ) == ["AI21_GATEWAY_KEY", "AI21_GATEWAY_USER_ID"]
+    assert registry.resolved_headers(registry.PROVIDERS["ai21"], env) == {
+        "x-ai21-key": "gateway-secret",
+        "x-agent-id": "factory",
+        "x-ai21-user-id": "user-synthetic",
+        "x-upstream": "openai-codex",
+    }
