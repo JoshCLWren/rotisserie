@@ -155,6 +155,13 @@ jobs:
           permission-issues: read
           permission-pull-requests: read
 
+      # A workflow-token balance cannot attest the independent reader installation.
+      - name: Verify merge drain API budgets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READ_TOKEN: ${{ steps.read_token.outputs.token }}
+        run: python3 .rotisserie/runtime/factory/.github/scripts/factory_drain_quota.py
+
       - name: Verify and enable read-only factory App token
         if: ${{ steps.read_token.outputs.token != '' }}
         continue-on-error: true
@@ -210,7 +217,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          python3 .github/scripts/factory_migration_lane.py reconcile
+          result="$(python3 .github/scripts/factory_migration_lane.py reconcile)"
+          printf '%s\n' "$result"
+          # An empty, malformed, or deferred result cannot release the next step.
+          if ! jq -e 'type == "object" and (.lanes | type == "object") and (has("status") | not)' <<< "$result" >/dev/null; then
+            echo "::error::Migration reconciliation incomplete (including github_api_rate_limit); stop before merge mutations."
+            echo "Migration reconciliation incomplete; see the result above. No merge attempt." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Recover held or missing workflow runs on factory PR heads
         shell: bash
