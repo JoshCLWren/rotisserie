@@ -1876,6 +1876,7 @@ def return_to_review(
     head: str,
     producer: str | None,
     marker: str | None = None,
+    acceptance_marker: str | None = None,
     stage: str = "factory:review",
 ) -> dict[str, Any]:
     """Record a non-authoritative result and safely release its lease."""
@@ -1887,6 +1888,7 @@ def return_to_review(
             verdict=verdict,
             excerpt=excerpt,
             note=note,
+            acceptance_marker=acceptance_marker,
         )
     except Exception:
         # Best-effort diagnostic: a failed comment write must not prevent the blocked transition.
@@ -1936,7 +1938,7 @@ def handle_review(
             branch=branch,
             worker=worker,
             reviewer=worker,
-            verdict=verdict,
+            verdict="not-ready",
             excerpt=excerpt,
             note=(
                 f"Verdict ignored because the reviewed checkout {reviewed_head} no longer "
@@ -1961,7 +1963,7 @@ def handle_review(
                 branch=branch,
                 worker=worker,
                 reviewer=worker,
-                verdict=verdict,
+                verdict="not-ready",
                 excerpt=excerpt,
                 note=(
                     "Verdict ignored because the reviewer is the producing factory. "
@@ -1977,7 +1979,7 @@ def handle_review(
                 branch=branch,
                 worker=worker,
                 reviewer=worker,
-                verdict=verdict,
+                verdict="not-ready",
                 excerpt=excerpt,
                 note=(
                     "Verdict ignored because this worker contributed to the exact head under "
@@ -2225,16 +2227,6 @@ def handle_review(
         return {"status": f"terminal-{verdict}", "head": reviewed_head, "producer": producer,
                 "reason": reason_messages[verdict]}
 
-    post_review_comment(
-        pr_number=pr_number,
-        marker=marker,
-        reviewer=worker,
-        verdict=verdict,
-        excerpt=excerpt,
-        note="Semantic approval is scoped to this exact reviewed PR head and linked issue revision."
-        + (issue_acceptance.deferred_note(body) if accepted_contract_marker else ""),
-        acceptance_marker=accepted_contract_marker,
-    )
     # A head created by hand or by a local agent has no numbered wrapper
     # contribution record, so establish its exact-head author attestation here
     # from trusted evidence instead of stranding it. This is what makes such a
@@ -2264,7 +2256,7 @@ def handle_review(
             branch=branch,
             worker=worker,
             reviewer=worker,
-            verdict=verdict,
+            verdict="not-ready",
             excerpt="",
             note=(
                 "Blocked: trusted controller provenance could not be recorded. "
@@ -2297,7 +2289,7 @@ def handle_review(
             branch=branch,
             worker=worker,
             reviewer=worker,
-            verdict=verdict,
+            verdict="not-ready",
             excerpt="",
             note=(
                 f"{review_gate.reason} The unchanged head returns to review for an "
@@ -2306,7 +2298,6 @@ def handle_review(
             status=review_gate.status,
             head=reviewed_head,
             producer=producer,
-            marker=marker,
             stage="factory:review",
         )
 
@@ -2335,6 +2326,7 @@ def handle_review(
             head=latest_head or reviewed_head,
             producer=producer,
             marker=marker,
+            acceptance_marker=accepted_contract_marker,
             stage="factory:ci",
         )
         result["mechanical"] = mechanical
@@ -2363,10 +2355,11 @@ def handle_review(
             "mechanical": mechanical,
         }
 
-    # Fetch after posting so concurrent approvals are observed atomically. The
-    # contributor set is re-read from the same snapshot: a repairer's record for
-    # this exact head can land while the reviewer is working, and promotion must
-    # not reuse the pre-post view that could not see it.
+    # Fetch after the mechanical gates and immediately before promotion so
+    # concurrent approvals are observed atomically. The contributor set is
+    # re-read from the same snapshot: a repairer's record for this exact head
+    # can land while the reviewer is working, and promotion must not reuse the
+    # earlier view that could not see it.
     promoted_comments = review_comment_bodies(pr_number)
     prior_approvers = current_head_approvers(
         promoted_comments,
@@ -2402,7 +2395,7 @@ def handle_review(
             branch=branch,
             worker=worker,
             reviewer=worker,
-            verdict=verdict,
+            verdict="not-ready",
             excerpt="",
             note=note,
             status="approved-not-ready",
@@ -2412,6 +2405,20 @@ def handle_review(
         result["mechanical"] = mechanical
         return result
 
+    # Every controller gate has passed at this exact head. Only now emit the
+    # durable approval marker and its issue-acceptance attestation: a comment
+    # that says APPROVE must mean the merge authority accepts this head, never
+    # that a failed or unfinished gate was merely followed by a repair note.
+    post_review_comment(
+        pr_number=pr_number,
+        marker=marker,
+        reviewer=worker,
+        verdict=verdict,
+        excerpt=excerpt,
+        note="Semantic approval is scoped to this exact reviewed PR head and linked issue revision."
+        + (issue_acceptance.deferred_note(body) if accepted_contract_marker else ""),
+        acceptance_marker=accepted_contract_marker,
+    )
     transition_pr_and_linked_issue(
         pr_number=pr_number,
         branch=branch,
