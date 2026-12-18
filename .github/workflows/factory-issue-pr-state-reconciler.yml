@@ -172,11 +172,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "Outside agent approval promoted; dispatching immediate merge drain"
-          if gh workflow run factory-ready-merge-drain.yml --repo "$GITHUB_REPOSITORY" --ref main; then
-            echo "Successfully dispatched immediate merge drain"
-          else
-            echo "::warning::Failed to dispatch immediate merge drain; scheduled drain will recover"
-          fi
+          gh workflow run factory-ready-merge-drain.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "Successfully dispatched immediate merge drain"
 
       - name: Settle the owner's self-review exception on this PR
         # The exception lasts one head: a push or a close removes the label.
