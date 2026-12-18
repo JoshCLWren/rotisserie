@@ -1,4 +1,4 @@
-"""P0 merge-guard regressions: arm-on-protected-unknown-checks, blocker comments, races."""
+"""P0 merge-guard regressions: missing check evidence, blocker comments, races."""
 
 from __future__ import annotations
 
@@ -91,35 +91,41 @@ def _gh_base(*, rows, check_rows=None, approved=True, compare_status="ahead", pr
     return gh, calls, posted
 
 
-def test_unknown_checks_arms_when_required_checks_enforced() -> None:
-    M._exact_head_approved = lambda *a, **k: True
-    gh, calls, _ = _gh_base(rows=[_row()], check_rows=[], approved=True,
-                            protection={"contexts": ["ci"], "checks": []})
-    result = M.reconcile("o/r", gh=gh)
-    assert result["armed"] == [{"pr": 7, "reason": "no checks reported yet; required checks enforced; auto waits", "was_armed": False}]
-    assert any(c[:2] == ["api", "graphql"] and "enable" in c[3].lower() for c in calls)
-
-
-def test_unknown_checks_disarms_when_required_checks_not_enforced() -> None:
-    M._exact_head_approved = lambda *a, **k: True
-    # not protected and no rules => not enforced
-    gh, calls, _ = _gh_base(rows=[_row()], check_rows=[], approved=True,
-                            protection=None, rules=[])
-    result = M.reconcile("o/r", gh=gh)
-    assert result["armed"] == []
-    assert result["disarmed"] == []
-    # not attached => skipped (with blocker comment path) but no arm
-    assert any("required checks not enforced" in r["reason"] for r in result["skipped"])
-
-
-def test_unknown_checks_leaves_when_protection_unknown() -> None:
-    M._exact_head_approved = lambda *a, **k: True
-    gh, _, _ = _gh_base(rows=[_row()], check_rows=[], approved=True,
-                        protection=RuntimeError("500"), rules=RuntimeError("500"))
+@pytest.mark.parametrize(
+    ("protection", "rules"),
+    [
+        ({"contexts": ["unrelated-check"], "checks": []}, None),
+        (None, [{"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "unrelated-check"}],
+        }}]),
+        (None, []),
+        (RuntimeError("500"), RuntimeError("500")),
+    ],
+)
+@pytest.mark.parametrize("attached", [False, True])
+def test_unknown_checks_block_regardless_of_protection(monkeypatch, attached, protection, rules) -> None:
+    monkeypatch.setattr(M, "_exact_head_approved", lambda *a, **k: True)
+    gh, calls, posted = _gh_base(rows=[_row(auto_merge=attached)], check_rows=[],
+                                protection=protection, rules=rules)
     result = M.reconcile("o/r", gh=gh)
     assert result["armed"] == []
-    assert not result["disarmed"]
-    assert any("no checks reported at this head; not arming" in r["reason"] for r in result["skipped"])
+    reason = "no checks reported at this head; not arming"
+    bucket = "disarmed" if attached else "skipped"
+    assert {"pr": 7, "reason": reason} in result[bucket]
+    mutations = [c[3] for c in calls if c[:2] == ["api", "graphql"]]
+    assert mutations == ([f"query={M.DISABLE_AUTO_MERGE}"] if attached else [])
+    assert len(posted) == 1
+    assert f"Head: `{HEAD}`" in posted[0]
+    assert reason in posted[0]
+
+
+def test_check_reporting_recovers_normal_pending_arm(monkeypatch) -> None:
+    monkeypatch.setattr(M, "_exact_head_approved", lambda *a, **k: True)
+    gh, calls, posted = _gh_base(rows=[_row()], check_rows=[("in_progress", "")])
+    result = M.reconcile("o/r", gh=gh)
+    assert [r["pr"] for r in result["armed"]] == [7]
+    assert [c[3] for c in calls if c[:2] == ["api", "graphql"]] == [f"query={M.ENABLE_AUTO_MERGE}"]
+    assert not posted
 
 
 def test_stale_base_posts_durable_blocker_comment() -> None:
@@ -214,25 +220,6 @@ def test_no_unauthorized_arm_without_approval() -> None:
     result = M.reconcile("o/r", gh=gh)
     assert result["armed"] == []
     assert not any(c[:2] == ["api", "graphql"] and "enable" in c[3].lower() for c in calls)
-
-@pytest.mark.parametrize("parameters", [
-    None, {}, {"required_status_checks": None}, {"required_status_checks": "ci"},
-    {"required_status_checks": [{}]}, {"required_status_checks": [{"context": " "}]},
-    {"required_status_checks": [{"context": "CI"}, {"context": None}]},
-])
-def test_unproven_ruleset_check_configuration_does_not_arm(monkeypatch, parameters) -> None:
-    monkeypatch.setattr(M, "_exact_head_approved", lambda *a, **k: True)
-    gh, calls, _ = _gh_base(rows=[_row()], rules=[{"type": "required_status_checks", "parameters": parameters}])
-    assert M._required_checks_enforced("o/r", "main", gh) is None
-    assert not M.reconcile("o/r", gh=gh)["armed"]
-    assert not any(c[:2] == ["api", "graphql"] for c in calls)
-
-
-@pytest.mark.parametrize(("checks", "expected"), [([], False), ([{"context": "CI"}], True)])
-def test_ruleset_needs_a_real_required_context(checks, expected) -> None:
-    gh, _, _ = _gh_base(rows=[], rules=[{"type": "required_status_checks", "parameters": {"required_status_checks": checks}}])
-    assert M._required_checks_enforced("o/r", "main", gh) is expected
-
 
 @pytest.mark.parametrize(("message", "absent"), [
     ("gh: GraphQL: Auto-merge is not enabled for this pull request (disablePullRequestAutoMerge)", True),

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Reconcile factory PR auto-merge with factory gates (labels, approval, CI, base).
 
-Arms eligible approved+ready pieces (including unknown checks when required checks
-are enforced); disarms/blocks held/failed/conflicting/stale pieces with durable
-PR comments. Idempotent under concurrent runs.
+Arms eligible approved+ready pieces with observed checks; disarms/blocks pieces
+that cannot be armed and reports durable PR comments. Idempotent under
+concurrent runs.
 """
 
 from __future__ import annotations
@@ -100,7 +100,6 @@ def auto_merge_arm_decision(
     approved_at_head: bool | None = None,
     checks: str = "unknown",
     base_contains: bool | None = None,
-    required_checks_enforced: bool | None = None,
 ) -> dict[str, str]:
     """Arm, rerun+arm, drain-land, disarm, or leave one factory piece."""
     del auto_merge
@@ -131,11 +130,7 @@ def auto_merge_arm_decision(
     if base_contains is False:
         return {"action": "disarm", "reason": "head lacks main; drain merge preview required"}
     if checks == "unknown":
-        if required_checks_enforced is True and base_contains is True:
-            return {"action": "arm", "reason": "no checks reported yet; required checks enforced; auto waits"}
-        if required_checks_enforced is False:
-            return {"action": "disarm", "reason": "no checks reported and required checks not enforced"}
-        return {"action": "leave", "reason": "no checks reported at this head; not arming"}
+        return {"action": "disarm", "reason": "no checks reported at this head; not arming"}
     if base_contains is None:
         return {"action": "leave", "reason": "base containment could not be verified; not arming"}
     if checks == "cancelled":
@@ -171,7 +166,6 @@ def open_pulls(repo: str, gh=_gh) -> list[dict[str, object]]:
     """Open PRs with the fields the reconcile decision reads, bounded per page."""
     jq = (
         ".[] | {number, node_id, head_ref: .head.ref, head_sha: .head.sha, "
-        "base_ref: .base.ref, "
         'labels: [.labels[].name], mergeable: (.mergeable // "UNKNOWN"), '
         "auto_merge: (.auto_merge != null)}"
     )
@@ -264,51 +258,13 @@ def _summary_lines(result: dict[str, object]) -> list[str]:
             lines.append(f"- Error: #{row.get('pr')} — {row.get('error')}")
     return lines
 
-def _required_checks_enforced(repo: str, branch: str, gh=_gh) -> bool | None:
-    """True when protections enforce required checks on *branch*; None if unknown."""
-    try:
-        out = gh(["api", f"repos/{repo}/branches/{branch}/protection/required_status_checks"])
-        p = json.loads(out)
-        if not isinstance(p, dict):
-            return None
-        contexts, checks = p.get("contexts", []), p.get("checks", [])
-        if not isinstance(contexts, list) or not isinstance(checks, list): return None
-        names = contexts + [c.get("context") if isinstance(c, dict) else None for c in checks]
-        if not all(isinstance(n, str) and n.strip() for n in names): return None
-        if names:
-            return True
-    except RuntimeError as exc:
-        if "branch not protected" not in str(exc).lower() and "404" not in str(exc): return None
-    except ValueError:
-        return None
-    try:
-        rules = json.loads(gh(["api", f"repos/{repo}/rules/branches/{branch}"]))
-        if not isinstance(rules, list):
-            return None
-        enforced = False
-        for rule in rules:
-            if not isinstance(rule, dict) or not rule.get("type"): return None
-            if rule["type"] != "required_status_checks":
-                continue
-            params = rule.get("parameters")
-            checks = params.get("required_status_checks") if isinstance(params, dict) else None
-            if not isinstance(checks, list):
-                return None
-            if not all(isinstance(c, dict) and isinstance(c.get("context"), str) and c["context"].strip() for c in checks):
-                return None
-            enforced |= bool(checks)
-        return enforced
-    except (RuntimeError, ValueError):
-        return None
-
 def _next_action(reason: str) -> str:
     r = reason.lower()
     for needle, action in [
         ("head lacks main", "Rebase/merge main into this branch (or let drain merge-preview land it) so head contains main, then rerun reconcile."),
         ("no exact-head approval", "Get an independent exact-head approval for this head SHA, then rerun reconcile."),
         ("checks failed", "Fix failing checks on this exact head, push a fix, and get fresh exact-head approval."),
-        ("required checks not enforced", "Configure required status checks/rulesets on the base branch, or make checks report before arming."),
-        ("no checks reported", "Ensure CI reports checks for this head or configure required-check protection, then rerun reconcile."),
+        ("no checks reported", "Ensure CI reports checks for this exact head, then rerun reconcile."),
         ("merge conflicts", "Resolve merge conflicts against base and push an updated head."),
         ("active owner label", "Wait for the active owner to finish/release, or clear a proven-stale owner label, then rerun reconcile."),
         ("base containment could not be verified", "Restore GitHub API access/health and rerun reconcile."),
@@ -340,7 +296,7 @@ def _post_blocker_comment(repo: str, pr: int, head: str, reason: str, *, dry_run
         return True
     gh(["pr", "comment", str(pr), "--repo", repo, "--body", body])
     return True
-def _facts(repo, number, head, row, names, approved, checks, mergeable, base_contains, main_sha, gh):
+def _facts(repo, number, head, approved, checks, mergeable, base_contains, main_sha, gh):
     if approved is None and head:
         approved = _exact_head_approved(repo, number, head, gh=gh)
     if checks == "unknown" and head:
@@ -351,10 +307,7 @@ def _facts(repo, number, head, row, names, approved, checks, mergeable, base_con
         if main_sha[0] is None:
             main_sha[0] = gh(["api", f"repos/{repo}/commits/main", "--jq", ".sha"]).strip()
         base_contains = head_contains_main(repo, main_sha[0], head, gh=gh)
-    enforced = None
-    if checks == "unknown" and approved and mergeable.upper() == "MERGEABLE":
-        enforced = _required_checks_enforced(repo, str(row.get("base_ref") or "main"), gh=gh)
-    return approved, checks, mergeable.upper(), base_contains, enforced
+    return approved, checks, mergeable.upper(), base_contains
 
 def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
               summary_path: str | None = None, gh=_gh) -> dict[str, object]:
@@ -387,14 +340,12 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
             checks = "unknown"
             mergeable = str(row.get("mergeable") or "UNKNOWN").upper()
             base_contains = None
-            enforced = None
             needs_facts = decision["action"] == "leave" and "factory:ready" in names and not hold_labels(names)
             if needs_facts:
-                approved, checks, mergeable, base_contains, enforced = _facts(
-                    repo, number, head, row, names, approved, checks, mergeable, base_contains, main_sha, gh)
+                approved, checks, mergeable, base_contains = _facts(
+                    repo, number, head, approved, checks, mergeable, base_contains, main_sha, gh)
                 decision = auto_merge_arm_decision(names, attached, head_ref, mergeable=mergeable,
-                    approved_at_head=approved, checks=checks, base_contains=base_contains,
-                    required_checks_enforced=enforced)
+                    approved_at_head=approved, checks=checks, base_contains=base_contains)
             if decision["action"] in {"disarm", "leave"} and ready_clean and approved is None and head:
                 try:
                     approved = _exact_head_approved(repo, number, head, gh=gh)
