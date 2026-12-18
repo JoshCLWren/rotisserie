@@ -18,7 +18,7 @@ REGISTRY = importlib.import_module("factory_provider_registry")
 def test_registered_provider_can_choose_new_published_model(source: str) -> None:
     model = "sample/newly-published-model"
     row: dict[str, object] = {"id": model, "pricing": {"prompt": "3", "completion": "5"}}
-    if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free"):
+    if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free", "anyapi", "bazaarlink"):
         model = f"{model}:free"
         row["id"] = model
     elif source == "runcrate-free":

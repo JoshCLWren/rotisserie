@@ -30,6 +30,8 @@ class ProviderSpec:
     # Keyless integrations (BlockRun, OVHcloud, AI Horde, VLM Run, Kilo
     # gateway) accept unauthenticated calls; their credential is optional.
     anonymous: bool = False
+    # Provider-required request body fields (e.g. Kado safety_identifier).
+    body: tuple[tuple[str, str], ...] = ()
 
 
 
@@ -103,7 +105,7 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "inception-labs": ProviderSpec("inception-labs", "INCEPTION_API_KEY", "https://api.inceptionlabs.ai/v1", "Inception Labs"),
     "inferbase": ProviderSpec("inferbase", "INFERBASE_API_KEY", "https://api.inferbase.ai/v1", "Inferbase"),
     "infercom": ProviderSpec("infercom", "INFERCOM_API_KEY", "https://api.infercom.ai/v1", "Infercom (SambaNova EU)"),
-    "kado": ProviderSpec("kado", "KADO_API_KEY", "https://api.kado.so/v1", "Kado"),
+    "kado": ProviderSpec("kado", "KADO_API_KEY", "https://api.kado.so/v1", "Kado", body=(("safety_identifier", "rotisserie-factory"),)),
     "kilo-gateway": ProviderSpec("kilo-gateway", "KILO_GATEWAY_API_KEY", "https://ai-gateway.kilo.ai/api/v1", "Kilo AI Gateway", anonymous=True),
     "kiosapi-id": ProviderSpec("kiosapi-id", "KIOSAPI_API_KEY", "https://api.kiosapi.id/v1", "Kiosapi.id"),
     "krafton-raon": ProviderSpec("krafton-raon", "KRAFTON_API_KEY", "https://raon-api.krafton.ai/v1", "KRAFTON Raon"),
@@ -193,13 +195,16 @@ def compatible_config(source: str, model: str, env: Mapping[str, str]) -> dict[s
     if missing:
         raise ValueError(f"missing provider configuration: {missing[0]}")
     endpoint = resolved_endpoint(spec, env)
+    model_config: dict[str, object] = {"name": model, "modelID": model}
+    if spec.body:
+        model_config["body"] = dict(spec.body)
     return {"providers": {spec.provider: {
         "name": spec.name,
         "package": "@opencode/ai/providers/openai-compatible",
         "env": [spec.credential],
         "settings": {"baseURL": endpoint},
         "headers": dict(spec.headers),
-        "models": {model: {"name": model, "modelID": model}},
+        "models": {model: model_config},
     }}}
 
 
