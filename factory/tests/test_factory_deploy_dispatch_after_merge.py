@@ -199,7 +199,7 @@ esac
     _write_exe(
         bin_dir / "python3",
         f"""case "$2" in
-  authorized) pr="$4"; cnt={tmp_path}/auth-$pr.count; n=$(( $(cat "$cnt" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$cnt"; head="sha$pr"; if [[ "$pr" == "{head_mismatch_pr}" && "$n" -ge 2 ]]; then head="stale-$pr"; fi; echo "{{\\"authorized\\":true,\\"head\\":\\"$head\\"}}" ;;
+  authorized) pr="$4"; cnt={tmp_path}/auth-$pr.count; n=$(( $(cat "$cnt" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$cnt"; head="sha$pr"; if [[ "$pr" == "{head_mismatch_pr}" && "$n" -ge 2 ]]; then head="stale-$pr"; fi; echo "{{\\"authorized\\":true,\\"decision\\":\\"pass\\",\\"head\\":\\"$head\\"}}" ;;
   gates) echo '{{"decision":"{gate}","reason":"test"}}' ;;
   gate) echo '{{"allow":true,"lane":"normal","reason":"green","main":{{"sha":"{"0" * 40}","state":"green"}}}}' ;;
   after-merge) echo '{{"main":{{"explanation":"main verified pending"}}}}' ;;

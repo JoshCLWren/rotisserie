@@ -2534,7 +2534,7 @@ def authorize_ready(
     # review_comment_bodies and model_comment_bodies are read only by
     # factory_merge_authority; this wrapper never derives its own approval.
     result = factory_merge_authority.evaluate(
-        sys.modules[__name__], pr_number, expected_head,
+        globals(), pr_number, expected_head,
         require_ready=True, skip_checks=skip_checks,
     )
     early = result.pop("_early", None)
@@ -2545,7 +2545,7 @@ def authorize_ready(
         return {"authorized": False, "head": public["head"],
                 "reason": public["reason"], "outside_claim": True}
     if early is None and public.get("authorized") is True:
-        fields = ("authorized", "head", "producer", "contributors",
+        fields = ("authorized", "decision", "reason", "head", "producer", "contributors",
                   "provenance_complete", "approvers", "cross_model_review", "outside_approval")
         return {key: public[key] for key in fields if key in public}
     if demote and public.get("decision") == "deny":
@@ -2707,7 +2707,7 @@ def main() -> int:
             raise RuntimeError("expected head must be a full lowercase Git SHA")
         result = factory_merge_authority.without_internal(
             factory_merge_authority.evaluate(
-                sys.modules[__name__], args.pr, args.expected_head, require_ready=False
+                globals(), args.pr, args.expected_head, require_ready=False
             )
         )
     print(json.dumps(result, sort_keys=True))

@@ -10,6 +10,7 @@ re-deriving approval from labels or review markers.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any
 
 
@@ -27,6 +28,8 @@ def evaluate(
     skip_checks: bool = False,
 ) -> dict[str, Any]:
     """Return one fail-closed authorization decision for an exact PR head."""
+    if isinstance(controller, Mapping):
+        controller = SimpleNamespace(**controller)
     pr = controller.pr_json(pr_number)
     head = str(pr.get("headRefOid") or "")
     labels = controller.labels_of(pr)

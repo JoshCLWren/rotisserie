@@ -442,6 +442,10 @@ jobs:
               echo "Unable to evaluate canonical authorization for PR #${pr}; leaving it open" >&2
               return 1
             }
+            [[ "$(jq -r '.head // empty' <<< "$gate")" == "$expected_head" ]] || {
+              echo "PR #${pr} authorization is stale; leaving it open"
+              return 1
+            }
             gate_decision="$(jq -r '.decision // "retry"' <<< "$gate")"
             gate_reason="$(jq -r '.reason // "authorization result unavailable"' <<< "$gate")"
             case "$gate_decision" in
