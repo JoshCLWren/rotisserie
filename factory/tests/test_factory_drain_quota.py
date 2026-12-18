@@ -81,12 +81,18 @@ def test_missing_workflow_budget_data_is_not_green():
 def test_gate_uses_verified_reader_and_operator_before_inventory():
     workflow = (ROOT / ".github/workflows/factory-ready-merge-drain.yml").read_text()
     reader = workflow.index('echo "FACTORY_READ_TOKEN=$READ_TOKEN"')
+    enabled = workflow.index('echo "enabled=true" >> "$GITHUB_OUTPUT"')
     gate = workflow.index("Verify merge drain API budgets")
     script = workflow.index("factory_drain_quota.py", gate)
     sweep = workflow.index("factory_post_merge_closure.py --sweep")
 
-    assert reader < gate < script < sweep
-    assert "steps.read_token.outputs.token" not in workflow[gate:script]
+    assert reader < enabled < gate < script < sweep
+    assert "id: verify_reader" in workflow[workflow.index("Verify and enable read-only"):reader]
+    assert "exit 0" in workflow[workflow.index("staying on the workflow token"):reader]
+    assert (
+        "FACTORY_READ_TOKEN: ${{ steps.verify_reader.outputs.enabled == 'true'"
+        " && steps.read_token.outputs.token || '' }}"
+    ) in workflow[gate:script]
     assert "PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}" in workflow[gate:script]
 
 
