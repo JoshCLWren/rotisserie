@@ -120,7 +120,10 @@ def test_workflows_inject_database_only_into_trusted_jobs():
     needs_set = {needs} if isinstance(needs, str) else set(needs)
     assert "run" in needs_set
     assert collector_job["if"] == "${{ always() }}"
-    assert collector_job["permissions"]["actions"] == "read"
+    # Only the trusted collector has permission to signal the canonical
+    # drain after outcome persistence. The model job cannot dispatch it.
+    assert collector_job["permissions"]["actions"] == "write"
+    assert model_job["permissions"].get("actions") != "write"
     # The separate trusted collector can now publish recovery drafts and retire
     # incorporated refs. Its checkout remains main and never executes model code.
     assert collector_job["permissions"]["contents"] == "write"

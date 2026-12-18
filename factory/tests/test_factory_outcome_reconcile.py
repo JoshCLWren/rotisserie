@@ -130,7 +130,13 @@ def test_the_dispatcher_reconciles_once_per_interval_instead_of_every_entry() ->
     entry = yaml.safe_load((workflows / "free-model-factory-entry.yml").read_text())
     assert not any("factory_outcome_reconcile.py" in str(s.get("run", ""))
                    for job in entry["jobs"].values() for s in job.get("steps", []))
-    assert entry["jobs"]["persist_outcome"]["permissions"]["actions"] == "read"
+    collector = entry["jobs"]["persist_outcome"]
+    # Direct dispatch is not a second outcome reconciliation.
+    assert collector["permissions"]["actions"] == "write"
+    wake = next(s for s in collector["steps"] if s.get("name") ==
+                "Wake canonical merge drain for a persisted review")
+    assert "steps.persist_worker.outcome == 'success'" in wake["if"]
+    assert "gh workflow run factory-ready-merge-drain.yml" in wake["run"]
     dispatch = yaml.safe_load((workflows / "fixed-model-factory-dispatch.yml").read_text())
     steps = dispatch["jobs"]["dispatch"]["steps"]
     step = next(s for s in steps if s.get("name") == "Reconcile Entry outcomes missing from the factory store")
