@@ -71,9 +71,9 @@ def actions(found: list[dict[str, Any]]) -> set[tuple[int, str, str]]:
     return {(row["pr"], row["label"], row["action"]) for row in found if "action" in row}
 
 
-def test_the_newer_pr_for_one_issue_is_labeled_duplicate() -> None:
+def test_a_shared_issue_without_implementation_evidence_is_not_a_duplicate() -> None:
     _, found = run([pr(5768, 5695, part=True), pr(5775, 5695, part=True), pr(9, 10)])
-    assert actions(found) == {(5775, state.DUPLICATE, "add")}
+    assert actions(found) == set()
 
 
 def test_the_duplicate_label_goes_when_only_one_pr_remains() -> None:

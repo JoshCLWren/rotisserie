@@ -78,3 +78,24 @@ def test_publish_still_opens_the_pr_when_no_other_pr_targets_the_issue(harness: 
     result = handoff.publish(REPO, RUN)
     assert result["published"]
     assert any(call[0].endswith("/pulls") for call in harness["calls"])
+
+def test_an_explicit_checkpoint_slice_is_not_a_blanket_issue_claim() -> None:
+    ref = "factory/work-checkpoints/issue-4853/model/123"
+    partial = pull(12, ref, "Part of #4853.\nA2: review one operation.")
+    assert guard.claims(partial) == 4853
+    assert guard.whole_issue_claims(partial) is None
+    # The checkpoint is retained if the new work's scope cannot yet be proven.
+    assert guard.rival_pr(REPO, 4853, "another/slice", lambda _: [partial]) == partial
+    partial["head"]["sha"] = "a" * 40
+    partial["base"] = {"sha": "f" * 40}
+
+    def read(path: str) -> dict:
+        if path.startswith("git/ref"):
+            return {"object": {"sha": "b" * 40}}
+        endpoint = "new.py" if "b" * 40 in path else "original.py"
+        return {"merge_base_commit": {"sha": "c" * 40}, "files": [
+            {"filename": endpoint, "status": "modified", "sha": "d" * 40,
+             "patch": "@@ -1 +1 @@\n-old\n+new", "additions": 1, "deletions": 1},
+        ]}
+
+    assert guard.rival_pr(REPO, 4853, "another/slice", lambda _: [partial], read) is None

@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import factory_assign_trace as trace
@@ -155,6 +156,13 @@ def _review_cooling(
     return found
 
 
+@lru_cache(maxsize=64)
+def _pinned_comparison(repo: str, path: str) -> Any:
+    from factory_self_heal import GhCli
+
+    return GhCli(repo).api(path)
+
+
 def reasons(
     repo: str,
     candidates: list[Any],
@@ -187,6 +195,24 @@ def reasons(
     # A store park or loop breaker reason is stronger and stays first.
     for number, why in _review_cooling(candidates, prs, attempts, now_epoch).items():
         found.setdefault(number, why)
+    # Broad issue/branch matches only discover pairs. Do not trust the duplicate
+    # label: it can describe a previous head or an unrelated slice.
+    from factory_duplicate_reconciliation import decisions, protected
+    from factory_self_heal import GhCli
+    from factory_state_labels import duplicate_groups
+
+    groups = duplicate_groups(prs)
+    if groups and any(c.kind == "pr" for c in candidates):
+        live = GhCli(repo).api
+
+        def read(path: str) -> Any:
+            return _pinned_comparison(repo, path) if path.startswith("compare/") else live(path)
+
+        rivals = decisions(prs, groups, read)
+        for pr in prs:
+            number = int(pr["number"])
+            if number in rivals and not protected(pr):
+                found.setdefault(number, f"competing implementation on PR #{rivals[number].keeper}")
     return found
 
 
