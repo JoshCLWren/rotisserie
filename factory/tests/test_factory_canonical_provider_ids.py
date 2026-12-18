@@ -106,3 +106,9 @@ def test_endpoint_templates_resolve_from_additional_credentials(registry):
     assert registry.missing_credentials(registry.PROVIDERS["alibaba-model-studio"], {"DASHSCOPE_API_KEY": "x"}) == [
         "ALIBABA_WORKSPACE_ID"
     ]
+
+
+def test_provider_body_fields_reach_model_config(registry):
+    config = registry.compatible_config("kado", "kado", {"KADO_API_KEY": "synthetic"})
+    model = config["providers"]["kado"]["models"]["kado"]
+    assert model["body"] == {"safety_identifier": "rotisserie-factory"}

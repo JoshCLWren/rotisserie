@@ -30,7 +30,7 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
     for source in PROVIDERS:
         model = "example/new-upstream-model"
         row: dict[str, object] = {"id": model}
-        if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free"):
+        if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free", "anyapi", "bazaarlink"):
             model = f"{model}:free"
             row["id"] = model
         elif source == "runcrate-free":
@@ -227,3 +227,23 @@ def test_kilo_gateway_free_adapter_requires_is_free_or_zero_price() -> None:
     ]})
     result = CANDIDATES.discover("kilo-gateway", catalog)
     assert {item.model for item in result.candidates} == {"free/model", "zero/model"}
+
+
+def test_anyapi_free_adapter_requires_published_free_routes() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid/model", "pricing": {"prompt": "1", "completion": "2"}},
+        {"id": "vendor/free:free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "vendor/zero", "pricing": {"prompt": "0", "completion": "0"}},
+    ]})
+    result = CANDIDATES.discover("anyapi", catalog)
+    assert {item.model for item in result.candidates} == {"vendor/free:free", "vendor/zero"}
+
+
+def test_bazaarlink_free_adapter_requires_published_free_routes() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid/model", "pricing": {"prompt": "1", "completion": "2"}},
+        {"id": "vendor/free:free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "vendor/zero", "pricing": {"prompt": "0", "completion": "0"}},
+    ]})
+    result = CANDIDATES.discover("bazaarlink", catalog)
+    assert {item.model for item in result.candidates} == {"vendor/free:free", "vendor/zero"}
