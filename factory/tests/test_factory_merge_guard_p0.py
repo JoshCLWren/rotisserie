@@ -104,7 +104,7 @@ def _gh_base(*, rows, check_rows=None, approved=True, compare_status="ahead", pr
 )
 @pytest.mark.parametrize("attached", [False, True])
 def test_unknown_checks_block_regardless_of_protection(monkeypatch, attached, protection, rules) -> None:
-    monkeypatch.setattr(M, "_exact_head_approved", lambda *a, **k: True)
+    monkeypatch.setattr(M, "_canonical_authorization", lambda *a, **k: {"authorized": True})
     gh, calls, posted = _gh_base(rows=[_row(auto_merge=attached)], check_rows=[],
                                 protection=protection, rules=rules)
     result = M.reconcile("o/r", gh=gh)
@@ -120,7 +120,7 @@ def test_unknown_checks_block_regardless_of_protection(monkeypatch, attached, pr
 
 
 def test_check_reporting_recovers_normal_pending_arm(monkeypatch) -> None:
-    monkeypatch.setattr(M, "_exact_head_approved", lambda *a, **k: True)
+    monkeypatch.setattr(M, "_canonical_authorization", lambda *a, **k: {"authorized": True})
     gh, calls, posted = _gh_base(rows=[_row()], check_rows=[("in_progress", "")])
     result = M.reconcile("o/r", gh=gh)
     assert [r["pr"] for r in result["armed"]] == [7]
@@ -129,7 +129,7 @@ def test_check_reporting_recovers_normal_pending_arm(monkeypatch) -> None:
 
 
 def test_stale_base_posts_durable_blocker_comment() -> None:
-    M._exact_head_approved = lambda *a, **k: True
+    M._canonical_authorization = lambda *a, **k: {"authorized": True}
     gh, calls, posted = _gh_base(rows=[_row()], check_rows=[("completed", "success")],
                                  approved=True, compare_status="behind")
     result = M.reconcile("o/r", gh=gh)
@@ -144,7 +144,7 @@ def test_stale_base_posts_durable_blocker_comment() -> None:
 
 
 def test_blocker_comment_is_idempotent() -> None:
-    M._exact_head_approved = lambda *a, **k: True
+    M._canonical_authorization = lambda *a, **k: {"authorized": True}
     marker = f"<!-- factory-merge-guard:{HEAD}:head-lacks-main-drain-merge-preview-required -->"
     gh, calls, posted = _gh_base(rows=[_row()], check_rows=[("completed", "success")],
                                  approved=True, compare_status="behind",
@@ -155,7 +155,7 @@ def test_blocker_comment_is_idempotent() -> None:
 
 
 def test_already_armed_race_tolerated_no_double_deploy() -> None:
-    M._exact_head_approved = lambda *a, **k: True
+    M._canonical_authorization = lambda *a, **k: {"authorized": True}
     calls: list[list[str]] = []
 
     def gh(args):
@@ -194,7 +194,7 @@ def test_already_armed_race_tolerated_no_double_deploy() -> None:
 
 
 def test_contradictory_ready_and_duplicate_disarms() -> None:
-    M._exact_head_approved = lambda *a, **k: True
+    M._canonical_authorization = lambda *a, **k: {"authorized": True}
     gh, calls, posted = _gh_base(rows=[_row(labels=["factory", "factory:ready", "factory:duplicate"], auto_merge=True)],
                                  check_rows=[("completed", "success")], approved=True)
     result = M.reconcile("o/r", gh=gh)
@@ -204,7 +204,7 @@ def test_contradictory_ready_and_duplicate_disarms() -> None:
 
 
 def test_explicit_override_does_not_block() -> None:
-    M._exact_head_approved = lambda *a, **k: True
+    M._canonical_authorization = lambda *a, **k: {"authorized": True}
     gh, calls, _ = _gh_base(rows=[_row(labels=["factory", "factory:ready", "factory:override"])],
                             check_rows=[("completed", "success")], approved=True,
                             protection={"contexts": ["ci"], "checks": []})
@@ -214,7 +214,7 @@ def test_explicit_override_does_not_block() -> None:
 
 
 def test_no_unauthorized_arm_without_approval() -> None:
-    M._exact_head_approved = lambda *a, **k: False
+    M._canonical_authorization = lambda *a, **k: {"authorized": False}
     gh, calls, _ = _gh_base(rows=[_row()], check_rows=[], approved=False,
                             protection={"contexts": ["ci"], "checks": []})
     result = M.reconcile("o/r", gh=gh)

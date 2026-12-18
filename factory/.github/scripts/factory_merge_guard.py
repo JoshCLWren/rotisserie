@@ -16,7 +16,6 @@ import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 
-from factory_approval import exact_head_approved as _exact_head_approved
 from factory_deploy_dispatch import factory_dispatch_production_deploy
 
 HOLD_LABELS = frozenset({
@@ -144,6 +143,28 @@ def _gh(args: Sequence[str]) -> str:
     if proc.returncode:
         raise RuntimeError(proc.stderr.strip() or f"gh {' '.join(args[:2])} failed")
     return proc.stdout
+
+def _canonical_authorization(repo: str, pr: int, head: str) -> dict[str, object] | None:
+    """Read the non-mutating decision from the single review-controller authority."""
+    controller = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "factory-review-controller.py"
+    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, controller, "authorized", "--pr", str(pr),
+             "--expected-head", head, "--skip-checks", "--no-demote"],
+            text=True, capture_output=True, check=False, timeout=180,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode:
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
 
 def compare_contains_base(status: object) -> bool:
     """Whether a compare status proves the base is inside the head.
@@ -296,9 +317,9 @@ def _post_blocker_comment(repo: str, pr: int, head: str, reason: str, *, dry_run
         return True
     gh(["pr", "comment", str(pr), "--repo", repo, "--body", body])
     return True
-def _facts(repo, number, head, approved, checks, mergeable, base_contains, main_sha, gh):
-    if approved is None and head:
-        approved = _exact_head_approved(repo, number, head, gh=gh)
+def _facts(repo, number, head, checks, mergeable, base_contains, main_sha, gh, authorize):
+    canonical = authorize(repo, number, head) if head else None
+    approved = None if canonical is None else canonical.get("authorized") is True
     if checks == "unknown" and head:
         checks = interpret_check_runs(_check_run_rows(repo, head, gh=gh))
     if mergeable not in {"MERGEABLE", "CONFLICTING"}:
@@ -310,7 +331,7 @@ def _facts(repo, number, head, approved, checks, mergeable, base_contains, main_
     return approved, checks, mergeable.upper(), base_contains
 
 def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
-              summary_path: str | None = None, gh=_gh) -> dict[str, object]:
+              summary_path: str | None = None, gh=_gh, authorize=None) -> dict[str, object]:
     """Arm eligible pieces, disarm held/failed ones, and report every piece."""
     if merge_method.lower() not in {"squash", "merge"}:
         raise ValueError(f"unsupported merge method: {merge_method}")
@@ -343,12 +364,13 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
             needs_facts = decision["action"] == "leave" and "factory:ready" in names and not hold_labels(names)
             if needs_facts:
                 approved, checks, mergeable, base_contains = _facts(
-                    repo, number, head, approved, checks, mergeable, base_contains, main_sha, gh)
+                    repo, number, head, checks, mergeable, base_contains, main_sha, gh, authorize or _canonical_authorization)
                 decision = auto_merge_arm_decision(names, attached, head_ref, mergeable=mergeable,
                     approved_at_head=approved, checks=checks, base_contains=base_contains)
-            if decision["action"] in {"disarm", "leave"} and ready_clean and approved is None and head:
+            if not needs_facts and decision["action"] == "disarm" and ready_clean and head:
                 try:
-                    approved = _exact_head_approved(repo, number, head, gh=gh)
+                    canonical = (authorize or _canonical_authorization)(repo, number, head)
+                    approved = None if canonical is None else canonical.get("authorized") is True
                 except (RuntimeError, ValueError):
                     approved = None
         except (RuntimeError, ValueError) as exc:

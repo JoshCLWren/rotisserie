@@ -40,6 +40,10 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
         free = {"free_tier": True} if source == "runcrate-free" else {}
         if source == "requesty-free":
             free = {"pricing": {"prompt": "0", "completion": "0"}}
+        if source == "blockrun":
+            free = {"billing_mode": "free"}
+        if source == "kilo-gateway":
+            free = {"isFree": True}
         payload = json.dumps({"data": [
             {"id": f"synthetic/a{suffix}", "pricing": {"input": 9, "output": 2}, **free},
             {"id": f"synthetic/b{suffix}", **free},

@@ -21,6 +21,7 @@ from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
 from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
+import factory_merge_authority  # noqa: E402
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
 acceptance_escalation = importlib.import_module("factory_acceptance_escalation")
 implementation_delivery = importlib.import_module("factory_implementation_delivery")
@@ -240,7 +241,7 @@ def replace_factory_labels(number: int, owner: str, stage: str) -> None:
                 for label in current
                 if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label != "factory"
                 and label != "factory:available"
-                and not (label == "factory:approved" and stage in {"factory:building", "factory:changes-requested"})
+                and not (label == "factory:approved" and stage != "factory:ready")
             }
             labels.update({"factory", owner, stage})
             run_gh(
@@ -1383,6 +1384,10 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     )
     if status == "ready":
         replace_factory_labels(pr_number, "factory:unowned", "factory:ready")
+        try:
+            set_review_approval_visibility(pr_number, head)
+        except RuntimeError as exc:
+            print(f"PR #{pr_number}: approved label sync unavailable: {exc}", file=sys.stderr)
     elif status == "changes-requested":
         persist_repair_handoff(
             pr_number=pr_number,
@@ -1780,8 +1785,10 @@ def declared_dependency_gate(pr_number: int) -> GateResult:
     return gate_result("pass", "all declared dependencies closed")
 
 
-def mechanical_merge_gate(pr_number: int, expected_head: str) -> GateResult:
-    """Single authoritative exact-head mechanical gate for controller and workflows."""
+def mechanical_merge_gate(
+    pr_number: int, expected_head: str, *, skip_checks: bool = False
+) -> GateResult:
+    """Exact-head mechanical gates used only through the single authority."""
     # A hold label is authoritative at fire time: ready+blocked can coexist
     # during a multi-controller label race, and GitHub auto-merge never sees
     # labels at all. Nothing lands while one is present.
@@ -1791,9 +1798,10 @@ def mechanical_merge_gate(pr_number: int, expected_head: str) -> GateResult:
     mergeable = poll_mergeable_gate(pr_number, expected_head)
     if mergeable["decision"] != "pass":
         return mergeable
-    checks = required_checks_gate(pr_number)
-    if checks["decision"] != "pass":
-        return checks
+    if not skip_checks:
+        checks = required_checks_gate(pr_number)
+        if checks["decision"] != "pass":
+            return checks
     reviews = current_head_review_gate(pr_number, expected_head)
     if reviews["decision"] != "pass":
         return reviews
@@ -2515,81 +2523,50 @@ def reconcile_terminal_pr(pr_number: int) -> dict[str, Any]:
 
 
 @comment_snapshot
-def authorize_ready(pr_number: int) -> dict[str, Any]:
-    """Validate that a ready PR still has authorization for its current head."""
-    pr = pr_json(pr_number)
-    branch = str(pr.get("headRefName") or "")
-    head = str(pr.get("headRefOid") or "")
-    # Hold labels outrank a ready label left behind by a label race. Refuse
-    # the merge without rewriting the hold (a hold is not a stage to clobber).
-    if held := factory_merge_guard.hold_labels(labels_of(pr)):
-        return {"authorized": False, "head": head, "reason": f"hold labels present: {', '.join(held)}"}
-    outside = outside_claim(pr_number, pr)
-    if outside is not None:
-        # Not a demotion: the PR stays ready and merges after the claim ends.
-        return {"authorized": False, "head": head, "reason": outside, "outside_claim": True}
-    producer = producer_worker_from_pr(branch=branch, body=str(pr.get("body") or ""))
-    comments = review_comment_bodies(pr_number)
-    model_comments = model_comment_bodies(pr_number)
-    approvers, strict_comments = _carry.approval(comments, pr=pr_number, head=head, repo=REPO)
-    contributors, provenance_complete = exact_head_provenance(
-        reviewer_comments=strict_comments if strict_comments is not None else comments,
-        model_comments=model_comments,
-        pr_number=pr_number,
-        head=head,
-        producer=producer,
+def authorize_ready(
+    pr_number: int,
+    expected_head: str | None = None,
+    *,
+    skip_checks: bool = False,
+    demote: bool = True,
+) -> dict[str, Any]:
+    """Validate one ready PR through the single exact-head authority."""
+    # review_comment_bodies and model_comment_bodies are read only by
+    # factory_merge_authority; this wrapper never derives its own approval.
+    result = factory_merge_authority.evaluate(
+        globals(), pr_number, expected_head,
+        require_ready=True, skip_checks=skip_checks,
     )
-    review_gate = review_eligibility(
-        pr_number, head, approvers=approvers, model_comments=model_comments
-    )
-    cross_model = review_gate.eligible
-    authorized = (
-        str(pr.get("state")) == "OPEN"
-        and "factory:ready" in labels_of(pr)
-        and HEAD_RE.fullmatch(head) is not None
-        and head_has_authorized_approval(
-            contributors=contributors,
-            approvers=approvers,
-            provenance_complete=provenance_complete,
-            model_cleared=review_gate.cleared_agents,
-        )
-        and cross_model
-        and issue_acceptance_gate(pr_number, head)["decision"] == "pass"
-    )
-    ready = str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr)
-    outside = None
-    if ready and not authorized:
-        outside = _outside_approval.authorization(REPO, pr_number, head=head, fetch=repo_fetch)
-    if authorized or outside:
-        return {"authorized": True, "head": head, "producer": producer,
-                "contributors": sorted(contributors), "provenance_complete": provenance_complete,
-                "approvers": sorted(approvers),
-                "cross_model_review": bool(authorized), "outside_approval": outside}
-
-    if str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr):
-        replace_factory_labels(pr_number, "factory:unowned", "factory:review")
-        issue = linked_issue_for_pr(pr_number, branch)
-        if issue is not None:
-            try:
-                issue_target = target_json(issue)
-            except RuntimeError:
-                issue_target = None
-            if (
-                issue_target
-                and issue_target.get("state") == "open"
-                and "factory:ready" in labels_of(issue_target)
-            ):
-                replace_factory_labels(issue, "factory:unowned", "factory:review")
-
-    return {
-        "authorized": False,
-        "head": head,
-        "producer": producer,
-        "contributors": sorted(contributors),
-        "provenance_complete": provenance_complete,
-        "approvers": sorted(approvers),
-        "cross_model_review": cross_model,
-    }
+    early = result.pop("_early", None)
+    public = factory_merge_authority.without_internal(result)
+    if early == "hold":
+        return {"authorized": False, "head": public["head"], "reason": public["reason"]}
+    if early == "claim":
+        return {"authorized": False, "head": public["head"],
+                "reason": public["reason"], "outside_claim": True}
+    if early is None and public.get("authorized") is True:
+        fields = ("authorized", "decision", "reason", "head", "producer", "contributors",
+                  "provenance_complete", "approvers", "cross_model_review", "outside_approval")
+        return {key: public[key] for key in fields if key in public}
+    if demote and public.get("decision") == "deny":
+        pr = pr_json(pr_number)
+        if str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr):
+            replace_factory_labels(pr_number, "factory:unowned", "factory:review")
+            issue = linked_issue_for_pr(pr_number, str(pr.get("headRefName") or ""))
+            if issue is not None:
+                try:
+                    issue_target = target_json(issue)
+                except RuntimeError:
+                    issue_target = None
+                if (
+                    issue_target
+                    and issue_target.get("state") == "open"
+                    and "factory:ready" in labels_of(issue_target)
+                ):
+                    replace_factory_labels(issue, "factory:unowned", "factory:review")
+    fields = ("authorized", "head", "producer", "contributors", "provenance_complete",
+              "approvers", "cross_model_review", "outside_approval", "decision", "reason")
+    return {key: public[key] for key in fields if key in public}
 
 
 def record_contribution(*, worker: str, pr_number: int, head: str) -> dict[str, Any]:
@@ -2668,6 +2645,9 @@ def main() -> int:
 
     authorized = subparsers.add_parser("authorized")
     authorized.add_argument("--pr", type=int, required=True)
+    authorized.add_argument("--expected-head")
+    authorized.add_argument("--skip-checks", action="store_true")
+    authorized.add_argument("--no-demote", action="store_true")
 
     demote = subparsers.add_parser("demote-ready")
     demote.add_argument("--pr", type=int, required=True)
@@ -2698,7 +2678,14 @@ def main() -> int:
             review_log=args.review_log,
         )
     elif args.command == "authorized":
-        result = authorize_ready(args.pr)
+        if args.expected_head is not None and not HEAD_RE.fullmatch(args.expected_head):
+            raise RuntimeError("expected head must be a full lowercase Git SHA")
+        result = authorize_ready(
+            args.pr,
+            args.expected_head,
+            skip_checks=args.skip_checks,
+            demote=not args.no_demote,
+        )
     elif args.command == "demote-ready":
         result = demote_ready(args.pr)
     elif args.command == "record-contribution":
@@ -2718,7 +2705,11 @@ def main() -> int:
     else:
         if not HEAD_RE.fullmatch(args.expected_head):
             raise RuntimeError("expected head must be a full lowercase Git SHA")
-        result = mechanical_merge_gate(args.pr, args.expected_head)
+        result = factory_merge_authority.without_internal(
+            factory_merge_authority.evaluate(
+                globals(), args.pr, args.expected_head, require_ready=False
+            )
+        )
     print(json.dumps(result, sort_keys=True))
     return 3 if result.get("status") in line_gate.FAILURE_STATUSES else 0
 

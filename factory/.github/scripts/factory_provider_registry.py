@@ -27,6 +27,9 @@ class ProviderSpec:
     # this only reorders targeted review dispatch; independence stays
     # authoritative in candidate selection.
     review_preferred: bool = False
+    # Keyless integrations (BlockRun, OVHcloud, AI Horde, VLM Run, Kilo
+    # gateway) accept unauthenticated calls; their credential is optional.
+    anonymous: bool = False
 
 
 
@@ -79,9 +82,83 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "requesty-free": ProviderSpec("requesty", "REQUESTY_API_KEY", "https://router.requesty.ai/v1", "Requesty Free"),
     "cheapllm-free": ProviderSpec("cheapllm", "CHEAPLLM_API_KEY", "https://cheapllm.shop/v1", "CheapLLM Free", headers=(("User-Agent", "rotisserie-factory/1.0"),)),
     "meta": ProviderSpec("meta", "META_API_KEY", "https://api.meta.ai/v1", "Meta (Muse Ember)"),
+    "ai-horde": ProviderSpec("ai-horde", "AI_HORDE_API_KEY", "https://oai.aihorde.net/v1", "AI Horde", anonymous=True),
+    "aihubmix": ProviderSpec("aihubmix", "AIHUBMIX_API_KEY", "https://aihubmix.com/v1", "AIHubMix (free models)"),
+    "alibaba-model-studio": ProviderSpec("alibaba-model-studio", "DASHSCOPE_API_KEY", "https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", "Alibaba Cloud Model Studio (Qwen)", additional_credentials=("ALIBABA_WORKSPACE_ID",)),
+    "amd-radeon-cloud": ProviderSpec("amd-radeon-cloud", "AMD_RADEON_API_KEY", "https://developer.amd.com.cn/radeon/api/v1", "AMD Radeon Cloud (Token Factory)"),
+    "anyapi": ProviderSpec("anyapi", "ANYAPI_API_KEY", "https://api.anyapi.ai/v1", "AnyAPI"),
+    "axforge": ProviderSpec("axforge", "AXFORGE_API_KEY", "https://api.axforge.ai/v1", "AxForge"),
+    "bazaarlink": ProviderSpec("bazaarlink", "BAZAARLINK_API_KEY", "https://api.bazaarlink.ai/v1", "BazaarLink"),
+    "beatapi": ProviderSpec("beatapi", "BEATAPI_API_KEY", "https://api.beatapi.io/v1", "BeatAPI"),
+    "berget-ai": ProviderSpec("berget-ai", "BERGET_API_KEY", "https://api.berget.ai", "Berget AI"),
+    "bf16": ProviderSpec("bf16", "BF16_API_KEY", "https://api.bf16.ai/v1", "BF16"),
+    "blockrun": ProviderSpec("blockrun", "BLOCKRUN_API_KEY", "https://blockrun.ai/api/v1", "BlockRun", anonymous=True),
+    "bytez": ProviderSpec("bytez", "BYTEZ_API_KEY", "https://api.bytez.com/models/v2/openai/v1", "Bytez"),
+    "cerebras": ProviderSpec("cerebras", "CEREBRAS_API_KEY", "https://api.cerebras.ai/v1", "Cerebras Inference"),
+    "dahl-inference": ProviderSpec("dahl-inference", "DAHL_API_KEY", "https://inference.dahl.global/v1", "Dahl Inference"),
+    "fireworks-ai": ProviderSpec("fireworks-ai", "FIREWORKS_AI_API_KEY", "https://api.fireworks.ai/inference/v1", "Fireworks AI"),
+    "freeinference": ProviderSpec("freeinference", "FREEINFERENCE_API_KEY", "https://freeinference.org/v1", "FreeInference"),
+    "gonka-broker": ProviderSpec("gonka-broker", "GONKA_BROKER_API_KEY", "https://proxy.gonkabroker.com/v1", "Gonka Broker"),
+    "iflytek-spark-lite": ProviderSpec("iflytek-spark-lite", "IFLYTEK_API_KEY", "https://spark-api-open.xf-yun.com/v1", "iFlytek Spark Lite"),
+    "inception-labs": ProviderSpec("inception-labs", "INCEPTION_API_KEY", "https://api.inceptionlabs.ai/v1", "Inception Labs"),
+    "inferbase": ProviderSpec("inferbase", "INFERBASE_API_KEY", "https://api.inferbase.ai/v1", "Inferbase"),
+    "infercom": ProviderSpec("infercom", "INFERCOM_API_KEY", "https://api.infercom.ai/v1", "Infercom (SambaNova EU)"),
+    "kado": ProviderSpec("kado", "KADO_API_KEY", "https://api.kado.so/v1", "Kado"),
+    "kilo-gateway": ProviderSpec("kilo-gateway", "KILO_GATEWAY_API_KEY", "https://ai-gateway.kilo.ai/api/v1", "Kilo AI Gateway", anonymous=True),
+    "kiosapi-id": ProviderSpec("kiosapi-id", "KIOSAPI_API_KEY", "https://api.kiosapi.id/v1", "Kiosapi.id"),
+    "krafton-raon": ProviderSpec("krafton-raon", "KRAFTON_API_KEY", "https://raon-api.krafton.ai/v1", "KRAFTON Raon"),
+    "liquid-ai": ProviderSpec("liquid-ai", "LIQUID_API_KEY", "https://api.liquid.ai/openai/v1", "Liquid AI Console API"),
+    "llm-kiwi": ProviderSpec("llm-kiwi", "LLM_KIWI_API_KEY", "https://api.llm.kiwi/v1", "LLM.kiwi"),
+    "merkium": ProviderSpec("merkium", "MERKIUM_API_KEY", "https://chat.merkium.nl/api/v1", "Merkium"),
+    "mixlayer": ProviderSpec("mixlayer", "MIXLAYER_API_KEY", "https://mixlayer.ai/v1", "Mixlayer"),
+    "moark": ProviderSpec("moark", "MOARK_API_KEY", "https://api.moark.com/v1", "Moark (Gitee AI)"),
+    "modelscope": ProviderSpec("modelscope", "MODELSCOPE_API_KEY", "https://api-inference.modelscope.cn/v1/", "ModelScope API-Inference"),
+    "munito": ProviderSpec("munito", "MUNITO_API_KEY", "https://api.munito.ai/inference/v1", "Munito AI"),
+    "nous-portal": ProviderSpec("nous-portal", "NOUS_API_KEY", "https://inference-api.nousresearch.com/v1", "Nous Portal"),
+    "novai": ProviderSpec("novai", "NOVAI_API_KEY", "https://aiapi-pro.com/v1", "NovAI"),
+    "novita": ProviderSpec("novita", "NOVITA_API_KEY", "https://api.novita.ai/openai", "Novita AI"),
+    "nscale": ProviderSpec("nscale", "NSCALE_API_KEY", "https://inference.api.nscale.com/v1", "Nscale"),
+    "openai": ProviderSpec("openai", "OPENAI_API_KEY", "https://api.openai.com/v1", "OpenAI API data-sharing program"),
+    "ovh": ProviderSpec("ovh", "OVH_API_KEY", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "OVHcloud AI Endpoints", anonymous=True),
+    "plamo-api": ProviderSpec("plamo-api", "PLAMO_API_KEY", "https://api.platform.preferredai.jp/v1", "PLaMo API (Preferred Networks)"),
+    "plugsky": ProviderSpec("plugsky", "PLUGSKY_API_KEY", "https://api.plugsky.com/v1", "Plugsky"),
+    "public-ai": ProviderSpec("public-ai", "PUBLICAI_API_KEY", "https://api.publicai.co/v1", "Public AI Inference Utility"),
+    "regolo-ai": ProviderSpec("regolo-ai", "REGOLO_API_KEY", "https://api.regolo.ai/v1", "Regolo.ai"),
+    "sakura-ai-engine": ProviderSpec("sakura-ai-engine", "SAKURA_API_KEY", "https://api.ai.sakura.ad.jp", "Sakura AI Engine"),
+    "sea-lion-api": ProviderSpec("sea-lion-api", "SEA_LION_API_KEY", "https://api.sea-lion.ai/v1", "SEA-LION API"),
+    "siliconflow": ProviderSpec("siliconflow", "SILICONFLOW_API_KEY", "https://api.siliconflow.com/v1", "SiliconFlow"),
+    "siliconflow-cn": ProviderSpec("siliconflow-cn", "SILICONFLOW_CN_API_KEY", "https://api.siliconflow.cn/v1", "SiliconFlow (China)"),
+    "synap": ProviderSpec("synap", "SYNAP_API_KEY", "https://synap402.com/v1", "Synap"),
+    "tencent-cloud-tokenhub": ProviderSpec("tencent-cloud-tokenhub", "TENCENT_TOKENHUB_API_KEY", "https://tokenhub-intl.tencentcloudmaas.com/v1", "Tencent Cloud TokenHub"),
+    "tinker": ProviderSpec("tinker", "TINKER_API_KEY", "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1", "Tinker (Thinking Machines Lab)"),
+    "together": ProviderSpec("together", "TOGETHER_API_KEY", "https://api.together.ai/v1", "Together AI"),
+    "vlm-run-gateway": ProviderSpec("vlm-run-gateway", "VLM_RUN_API_KEY", "https://gateway.vlm.run/v1/openai", "VLM Run Gateway", anonymous=True),
+    "zhipu-bigmodel": ProviderSpec("zhipu-bigmodel", "ZHIPU_API_KEY", "https://open.bigmodel.cn/api/paas/v4", "Zhipu BigModel (China)"),
+    "zro": ProviderSpec("zro", "ZRO_API_KEY", "https://zro.moonmath.ai/v1", "Zro (MoonMath)"),
+    "ai21": ProviderSpec("ai21", "AI21_API_KEY", "https://api.ai21.com/studio/v1", "AI21 Studio"),
+    "baidu-qianfan": ProviderSpec("baidu-qianfan", "BAIDU_QIANFAN_API_KEY", "https://qianfan.baidubce.com/v2", "Baidu Qianfan"),
+    "hpc-ai-model-apis": ProviderSpec("hpc-ai-model-apis", "HPC_AI_API_KEY", "https://api.hpc-ai.com/v1", "HPC-AI Model APIs"),
+    "llmtr": ProviderSpec("llmtr", "LLMTR_API_KEY", "https://llmtr.com/v1", "LLMTR"),
+    "meganova-ai": ProviderSpec("meganova-ai", "MEGANOVA_API_KEY", "https://api.meganova.ai/v1", "MegaNova AI"),
+    "sarvam": ProviderSpec("sarvam", "SARVAM_API_KEY", "https://api.sarvam.ai/v1", "Sarvam AI"),
+    "volcengine-ark": ProviderSpec("volcengine-ark", "VOLCENGINE_ARK_API_KEY", "https://ark.cn-beijing.volces.com/api/v3", "Volcengine Ark (ByteDance Doubao)"),
+    "wallaby": ProviderSpec("wallaby", "WALLABY_API_KEY", "https://api.wallabytoken.com/v1", "Wallaby"),
 }
 
 MODEL_ID_RE = re.compile(r"^[^\s\x00-\x1f]+$")
+ENDPOINT_SUBSTITUTIONS = (
+    ("{account_id}", "CLOUDFLARE_ACCOUNT_ID"),
+    ("{WorkspaceId}", "ALIBABA_WORKSPACE_ID"),
+)
+
+
+def resolved_endpoint(spec: ProviderSpec, env: Mapping[str, str]) -> str:
+    """Resolve endpoint templates from configured integration credentials."""
+    endpoint = spec.endpoint
+    for placeholder, key in ENDPOINT_SUBSTITUTIONS:
+        if placeholder in endpoint:
+            endpoint = endpoint.replace(placeholder, env.get(key, ""))
+    return endpoint
 
 
 def get_spec(source: str, model: str) -> ProviderSpec:
@@ -93,6 +170,8 @@ def get_spec(source: str, model: str) -> ProviderSpec:
 
 
 def missing_credentials(spec: ProviderSpec, env: Mapping[str, str]) -> list[str]:
+    if spec.anonymous:
+        return []
     return [key for key in (spec.credential, *spec.additional_credentials) if not env.get(key)]
 
 
@@ -113,9 +192,7 @@ def compatible_config(source: str, model: str, env: Mapping[str, str]) -> dict[s
     missing = missing_credentials(spec, env)
     if missing:
         raise ValueError(f"missing provider configuration: {missing[0]}")
-    endpoint = spec.endpoint
-    if spec.additional_credentials:
-        endpoint = endpoint.replace("{account_id}", env["CLOUDFLARE_ACCOUNT_ID"])
+    endpoint = resolved_endpoint(spec, env)
     return {"providers": {spec.provider: {
         "name": spec.name,
         "package": "@opencode/ai/providers/openai-compatible",

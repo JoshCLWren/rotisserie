@@ -111,6 +111,118 @@ on:
         required: false
       TYPHOON_API_KEY:
         required: false
+      AIHUBMIX_API_KEY:
+        required: false
+      AMD_RADEON_API_KEY:
+        required: false
+      ANYAPI_API_KEY:
+        required: false
+      AXFORGE_API_KEY:
+        required: false
+      BAZAARLINK_API_KEY:
+        required: false
+      BEATAPI_API_KEY:
+        required: false
+      BERGET_API_KEY:
+        required: false
+      BF16_API_KEY:
+        required: false
+      BYTEZ_API_KEY:
+        required: false
+      CEREBRAS_API_KEY:
+        required: false
+      DAHL_API_KEY:
+        required: false
+      DASHSCOPE_API_KEY:
+        required: false
+      FIREWORKS_AI_API_KEY:
+        required: false
+      FREEINFERENCE_API_KEY:
+        required: false
+      GONKA_BROKER_API_KEY:
+        required: false
+      IFLYTEK_API_KEY:
+        required: false
+      INCEPTION_API_KEY:
+        required: false
+      INFERBASE_API_KEY:
+        required: false
+      INFERCOM_API_KEY:
+        required: false
+      KADO_API_KEY:
+        required: false
+      KIOSAPI_API_KEY:
+        required: false
+      KRAFTON_API_KEY:
+        required: false
+      LIQUID_API_KEY:
+        required: false
+      LLM_KIWI_API_KEY:
+        required: false
+      MERKIUM_API_KEY:
+        required: false
+      MIXLAYER_API_KEY:
+        required: false
+      MOARK_API_KEY:
+        required: false
+      MODELSCOPE_API_KEY:
+        required: false
+      MUNITO_API_KEY:
+        required: false
+      NOUS_API_KEY:
+        required: false
+      NOVAI_API_KEY:
+        required: false
+      NOVITA_API_KEY:
+        required: false
+      NSCALE_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      PLAMO_API_KEY:
+        required: false
+      PLUGSKY_API_KEY:
+        required: false
+      PUBLICAI_API_KEY:
+        required: false
+      REGOLO_API_KEY:
+        required: false
+      SAKURA_API_KEY:
+        required: false
+      SEA_LION_API_KEY:
+        required: false
+      SILICONFLOW_API_KEY:
+        required: false
+      SILICONFLOW_CN_API_KEY:
+        required: false
+      SYNAP_API_KEY:
+        required: false
+      TENCENT_TOKENHUB_API_KEY:
+        required: false
+      TINKER_API_KEY:
+        required: false
+      TOGETHER_API_KEY:
+        required: false
+      ZHIPU_API_KEY:
+        required: false
+      ZRO_API_KEY:
+        required: false
+      AI21_API_KEY:
+        required: false
+      BAIDU_QIANFAN_API_KEY:
+        required: false
+      HPC_AI_API_KEY:
+        required: false
+      LLMTR_API_KEY:
+        required: false
+      MEGANOVA_API_KEY:
+        required: false
+      SARVAM_API_KEY:
+        required: false
+      VOLCENGINE_ARK_API_KEY:
+        required: false
+      WALLABY_API_KEY:
+        required: false
       Z_AI_API_KEY:
         required: false
 
@@ -514,6 +626,63 @@ jobs:
           FACTORY_HAS_CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           FACTORY_HAS_OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY != '' }}
           FACTORY_HAS_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+          FACTORY_HAS_AI21_API_KEY: ${{ secrets.AI21_API_KEY != '' }}
+          FACTORY_HAS_BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY != '' }}
+          FACTORY_HAS_HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY != '' }}
+          FACTORY_HAS_LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY != '' }}
+          FACTORY_HAS_MEGANOVA_API_KEY: ${{ secrets.MEGANOVA_API_KEY != '' }}
+          FACTORY_HAS_SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY != '' }}
+          FACTORY_HAS_VOLCENGINE_ARK_API_KEY: ${{ secrets.VOLCENGINE_ARK_API_KEY != '' }}
+          FACTORY_HAS_WALLABY_API_KEY: ${{ secrets.WALLABY_API_KEY != '' }}
+          FACTORY_HAS_AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY != '' }}
+          FACTORY_HAS_AMD_RADEON_API_KEY: ${{ secrets.AMD_RADEON_API_KEY != '' }}
+          FACTORY_HAS_ANYAPI_API_KEY: ${{ secrets.ANYAPI_API_KEY != '' }}
+          FACTORY_HAS_AXFORGE_API_KEY: ${{ secrets.AXFORGE_API_KEY != '' }}
+          FACTORY_HAS_BAZAARLINK_API_KEY: ${{ secrets.BAZAARLINK_API_KEY != '' }}
+          FACTORY_HAS_BEATAPI_API_KEY: ${{ secrets.BEATAPI_API_KEY != '' }}
+          FACTORY_HAS_BERGET_API_KEY: ${{ secrets.BERGET_API_KEY != '' }}
+          FACTORY_HAS_BF16_API_KEY: ${{ secrets.BF16_API_KEY != '' }}
+          FACTORY_HAS_BYTEZ_API_KEY: ${{ secrets.BYTEZ_API_KEY != '' }}
+          FACTORY_HAS_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY != '' }}
+          FACTORY_HAS_DAHL_API_KEY: ${{ secrets.DAHL_API_KEY != '' }}
+          FACTORY_HAS_DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY != '' }}
+          FACTORY_HAS_FIREWORKS_AI_API_KEY: ${{ secrets.FIREWORKS_AI_API_KEY != '' }}
+          FACTORY_HAS_FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY != '' }}
+          FACTORY_HAS_GONKA_BROKER_API_KEY: ${{ secrets.GONKA_BROKER_API_KEY != '' }}
+          FACTORY_HAS_IFLYTEK_API_KEY: ${{ secrets.IFLYTEK_API_KEY != '' }}
+          FACTORY_HAS_INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY != '' }}
+          FACTORY_HAS_INFERBASE_API_KEY: ${{ secrets.INFERBASE_API_KEY != '' }}
+          FACTORY_HAS_INFERCOM_API_KEY: ${{ secrets.INFERCOM_API_KEY != '' }}
+          FACTORY_HAS_KADO_API_KEY: ${{ secrets.KADO_API_KEY != '' }}
+          FACTORY_HAS_KIOSAPI_API_KEY: ${{ secrets.KIOSAPI_API_KEY != '' }}
+          FACTORY_HAS_KRAFTON_API_KEY: ${{ secrets.KRAFTON_API_KEY != '' }}
+          FACTORY_HAS_LIQUID_API_KEY: ${{ secrets.LIQUID_API_KEY != '' }}
+          FACTORY_HAS_LLM_KIWI_API_KEY: ${{ secrets.LLM_KIWI_API_KEY != '' }}
+          FACTORY_HAS_MERKIUM_API_KEY: ${{ secrets.MERKIUM_API_KEY != '' }}
+          FACTORY_HAS_MIXLAYER_API_KEY: ${{ secrets.MIXLAYER_API_KEY != '' }}
+          FACTORY_HAS_MOARK_API_KEY: ${{ secrets.MOARK_API_KEY != '' }}
+          FACTORY_HAS_MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY != '' }}
+          FACTORY_HAS_MUNITO_API_KEY: ${{ secrets.MUNITO_API_KEY != '' }}
+          FACTORY_HAS_NOUS_API_KEY: ${{ secrets.NOUS_API_KEY != '' }}
+          FACTORY_HAS_NOVAI_API_KEY: ${{ secrets.NOVAI_API_KEY != '' }}
+          FACTORY_HAS_NOVITA_API_KEY: ${{ secrets.NOVITA_API_KEY != '' }}
+          FACTORY_HAS_NSCALE_API_KEY: ${{ secrets.NSCALE_API_KEY != '' }}
+          FACTORY_HAS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+          FACTORY_HAS_PLAMO_API_KEY: ${{ secrets.PLAMO_API_KEY != '' }}
+          FACTORY_HAS_PLUGSKY_API_KEY: ${{ secrets.PLUGSKY_API_KEY != '' }}
+          FACTORY_HAS_PUBLICAI_API_KEY: ${{ secrets.PUBLICAI_API_KEY != '' }}
+          FACTORY_HAS_REGOLO_API_KEY: ${{ secrets.REGOLO_API_KEY != '' }}
+          FACTORY_HAS_SAKURA_API_KEY: ${{ secrets.SAKURA_API_KEY != '' }}
+          FACTORY_HAS_SEA_LION_API_KEY: ${{ secrets.SEA_LION_API_KEY != '' }}
+          FACTORY_HAS_SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY != '' }}
+          FACTORY_HAS_SILICONFLOW_CN_API_KEY: ${{ secrets.SILICONFLOW_CN_API_KEY != '' }}
+          FACTORY_HAS_SYNAP_API_KEY: ${{ secrets.SYNAP_API_KEY != '' }}
+          FACTORY_HAS_TENCENT_TOKENHUB_API_KEY: ${{ secrets.TENCENT_TOKENHUB_API_KEY != '' }}
+          FACTORY_HAS_TINKER_API_KEY: ${{ secrets.TINKER_API_KEY != '' }}
+          FACTORY_HAS_TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY != '' }}
+          FACTORY_HAS_ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY != '' }}
+          FACTORY_HAS_ZRO_API_KEY: ${{ secrets.ZRO_API_KEY != '' }}
+          FACTORY_HAS_ALIBABA_WORKSPACE_ID: ${{ vars.ALIBABA_WORKSPACE_ID != '' }}
           FACTORY_OMNIROUTE_ENABLED: ${{ vars.FACTORY_OMNIROUTE_ENABLED || 'off' }}
         run: |
           set -Eeuo pipefail
@@ -806,6 +975,63 @@ jobs:
           FACTORY_HAS_CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           FACTORY_HAS_OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY != '' }}
           FACTORY_HAS_CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+          FACTORY_HAS_AI21_API_KEY: ${{ secrets.AI21_API_KEY != '' }}
+          FACTORY_HAS_BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY != '' }}
+          FACTORY_HAS_HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY != '' }}
+          FACTORY_HAS_LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY != '' }}
+          FACTORY_HAS_MEGANOVA_API_KEY: ${{ secrets.MEGANOVA_API_KEY != '' }}
+          FACTORY_HAS_SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY != '' }}
+          FACTORY_HAS_VOLCENGINE_ARK_API_KEY: ${{ secrets.VOLCENGINE_ARK_API_KEY != '' }}
+          FACTORY_HAS_WALLABY_API_KEY: ${{ secrets.WALLABY_API_KEY != '' }}
+          FACTORY_HAS_AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY != '' }}
+          FACTORY_HAS_AMD_RADEON_API_KEY: ${{ secrets.AMD_RADEON_API_KEY != '' }}
+          FACTORY_HAS_ANYAPI_API_KEY: ${{ secrets.ANYAPI_API_KEY != '' }}
+          FACTORY_HAS_AXFORGE_API_KEY: ${{ secrets.AXFORGE_API_KEY != '' }}
+          FACTORY_HAS_BAZAARLINK_API_KEY: ${{ secrets.BAZAARLINK_API_KEY != '' }}
+          FACTORY_HAS_BEATAPI_API_KEY: ${{ secrets.BEATAPI_API_KEY != '' }}
+          FACTORY_HAS_BERGET_API_KEY: ${{ secrets.BERGET_API_KEY != '' }}
+          FACTORY_HAS_BF16_API_KEY: ${{ secrets.BF16_API_KEY != '' }}
+          FACTORY_HAS_BYTEZ_API_KEY: ${{ secrets.BYTEZ_API_KEY != '' }}
+          FACTORY_HAS_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY != '' }}
+          FACTORY_HAS_DAHL_API_KEY: ${{ secrets.DAHL_API_KEY != '' }}
+          FACTORY_HAS_DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY != '' }}
+          FACTORY_HAS_FIREWORKS_AI_API_KEY: ${{ secrets.FIREWORKS_AI_API_KEY != '' }}
+          FACTORY_HAS_FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY != '' }}
+          FACTORY_HAS_GONKA_BROKER_API_KEY: ${{ secrets.GONKA_BROKER_API_KEY != '' }}
+          FACTORY_HAS_IFLYTEK_API_KEY: ${{ secrets.IFLYTEK_API_KEY != '' }}
+          FACTORY_HAS_INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY != '' }}
+          FACTORY_HAS_INFERBASE_API_KEY: ${{ secrets.INFERBASE_API_KEY != '' }}
+          FACTORY_HAS_INFERCOM_API_KEY: ${{ secrets.INFERCOM_API_KEY != '' }}
+          FACTORY_HAS_KADO_API_KEY: ${{ secrets.KADO_API_KEY != '' }}
+          FACTORY_HAS_KIOSAPI_API_KEY: ${{ secrets.KIOSAPI_API_KEY != '' }}
+          FACTORY_HAS_KRAFTON_API_KEY: ${{ secrets.KRAFTON_API_KEY != '' }}
+          FACTORY_HAS_LIQUID_API_KEY: ${{ secrets.LIQUID_API_KEY != '' }}
+          FACTORY_HAS_LLM_KIWI_API_KEY: ${{ secrets.LLM_KIWI_API_KEY != '' }}
+          FACTORY_HAS_MERKIUM_API_KEY: ${{ secrets.MERKIUM_API_KEY != '' }}
+          FACTORY_HAS_MIXLAYER_API_KEY: ${{ secrets.MIXLAYER_API_KEY != '' }}
+          FACTORY_HAS_MOARK_API_KEY: ${{ secrets.MOARK_API_KEY != '' }}
+          FACTORY_HAS_MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY != '' }}
+          FACTORY_HAS_MUNITO_API_KEY: ${{ secrets.MUNITO_API_KEY != '' }}
+          FACTORY_HAS_NOUS_API_KEY: ${{ secrets.NOUS_API_KEY != '' }}
+          FACTORY_HAS_NOVAI_API_KEY: ${{ secrets.NOVAI_API_KEY != '' }}
+          FACTORY_HAS_NOVITA_API_KEY: ${{ secrets.NOVITA_API_KEY != '' }}
+          FACTORY_HAS_NSCALE_API_KEY: ${{ secrets.NSCALE_API_KEY != '' }}
+          FACTORY_HAS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+          FACTORY_HAS_PLAMO_API_KEY: ${{ secrets.PLAMO_API_KEY != '' }}
+          FACTORY_HAS_PLUGSKY_API_KEY: ${{ secrets.PLUGSKY_API_KEY != '' }}
+          FACTORY_HAS_PUBLICAI_API_KEY: ${{ secrets.PUBLICAI_API_KEY != '' }}
+          FACTORY_HAS_REGOLO_API_KEY: ${{ secrets.REGOLO_API_KEY != '' }}
+          FACTORY_HAS_SAKURA_API_KEY: ${{ secrets.SAKURA_API_KEY != '' }}
+          FACTORY_HAS_SEA_LION_API_KEY: ${{ secrets.SEA_LION_API_KEY != '' }}
+          FACTORY_HAS_SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY != '' }}
+          FACTORY_HAS_SILICONFLOW_CN_API_KEY: ${{ secrets.SILICONFLOW_CN_API_KEY != '' }}
+          FACTORY_HAS_SYNAP_API_KEY: ${{ secrets.SYNAP_API_KEY != '' }}
+          FACTORY_HAS_TENCENT_TOKENHUB_API_KEY: ${{ secrets.TENCENT_TOKENHUB_API_KEY != '' }}
+          FACTORY_HAS_TINKER_API_KEY: ${{ secrets.TINKER_API_KEY != '' }}
+          FACTORY_HAS_TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY != '' }}
+          FACTORY_HAS_ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY != '' }}
+          FACTORY_HAS_ZRO_API_KEY: ${{ secrets.ZRO_API_KEY != '' }}
+          FACTORY_HAS_ALIBABA_WORKSPACE_ID: ${{ vars.ALIBABA_WORKSPACE_ID != '' }}
           FACTORY_OMNIROUTE_ENABLED: ${{ vars.FACTORY_OMNIROUTE_ENABLED || 'off' }}
         run: |
           set -Eeuo pipefail
