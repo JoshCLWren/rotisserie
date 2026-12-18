@@ -396,7 +396,6 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
                     approved_at_head=approved, checks=checks, base_contains=base_contains,
                     required_checks_enforced=enforced)
             if decision["action"] in {"disarm", "leave"} and ready_clean and approved is None and head:
-                # Know approval for blocker comment on approved+ready PRs.
                 try:
                     approved = _exact_head_approved(repo, number, head, gh=gh)
                 except (RuntimeError, ValueError):
@@ -440,7 +439,8 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
             except RuntimeError as exc:
                 errors.append({"pr": number, "error": f"comment: {exc}"})
     if armed_now and not dry_run:
-        factory_dispatch_production_deploy(repo, f"Factory auto-merge armed PR(s): {', '.join(f'#{n}' for n in armed_now)}", gh=gh)
+        reason = f"Factory auto-merge armed PR(s): {', '.join(f'#{n}' for n in armed_now)}"
+        factory_dispatch_production_deploy(repo, reason, gh=gh)
     result: dict[str, object] = {"armed": armed, "rerun_armed": rerun_armed, "disarmed": disarmed,
         "drain_land": drain_land, "skipped": skipped, "comments": comments, "errors": errors, "dry_run": dry_run}
     if summary_path:
