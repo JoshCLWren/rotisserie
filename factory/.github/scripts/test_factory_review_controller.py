@@ -515,11 +515,11 @@ def test_approved_mechanical_failure_persists_findings_before_repair(monkeypatch
 
     assert result["status"] == "approved-mechanical-failure"
     assert events == [
-        ("comment", "approve"),
         ("comment", "repair"),
         ("transition", "factory:changes-requested"),
     ]
-    assert comments[1]["excerpt"] == "pull request has merge conflicts"
+    assert comments[0]["excerpt"] == "pull request has merge conflicts"
+    assert comments[0]["marker"] is None
     assert transitions[0]["pr_stage"] == "factory:changes-requested"
 
 
@@ -541,7 +541,7 @@ def test_approved_mechanical_failure_rejects_non_actionable_findings(monkeypatch
     ):
         controller.handle_review(**arguments)
 
-    assert [comment["verdict"] for comment in comments] == ["approve"]
+    assert comments == []
     assert transitions == []
 
 
@@ -777,8 +777,8 @@ def test_workflows_delegate_mechanical_gates_to_controller():
         text = (root / name).read_text()
         assert "factory-review-controller.py" in text
         if name == "factory-ready-merge-drain.yml":
-            # Only the serialized drain merges, so only it runs merge gates.
-            assert " gates --pr " in text
+            # Only the serialized drain merges, so only it runs canonical authorization.
+            assert " authorized --pr " in text
         for line_number, line in enumerate(text.splitlines(), 1):
             if "gh pr checks" in line and "--help" not in line:
                 raise AssertionError(

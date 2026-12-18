@@ -11,7 +11,10 @@ from factory_provider_registry import PROVIDERS
 from factory_worker_slots import slots
 
 # OpenRouter serves its free models only to callers with an API key.
-ANONYMOUS = frozenset({"kilo-auto"})
+ANONYMOUS = frozenset({
+    "kilo-auto",
+    *(source for source, spec in PROVIDERS.items() if getattr(spec, "anonymous", False)),
+})
 TRUTHY = frozenset({"true", "1", "yes", "on"})
 
 
@@ -23,6 +26,8 @@ def worker_sources() -> dict[str, str]:
 def source_requirements(source: str) -> tuple[str, ...] | None:
     spec = PROVIDERS.get(source)
     if spec is not None:
+        if spec.anonymous:
+            return None
         return tuple(f"FACTORY_HAS_{name}" for name in (spec.credential, *spec.additional_credentials))
     if source == "omniroute-free":
         return ("FACTORY_HAS_OMNIROUTE_API_KEY", "FACTORY_OMNIROUTE_ENABLED")
