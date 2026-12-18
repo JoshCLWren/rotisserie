@@ -399,6 +399,65 @@ def test_probe_claim_loss_is_error_not_green(tmp_path: Path) -> None:
     assert result.state == "error"
 
 
+def test_refresh_claim_renews_in_place_instead_of_releasing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A concurrent drain in the release/acquire gap must not abort the probe."""
+    probe = sys.modules["factory_merge_probe"]
+    held = {"owner": "self"}
+
+    def read_claim(repo: str, sha: str) -> dict[str, str]:
+        return {
+            "created": "2977-01-15T08:00:00+00:00",
+            "message": "factory merge claim: pr=1 run=7",
+        }
+
+    def release_claim(repo: str, sha: str) -> bool:
+        held["owner"] = "other"  # the gap: another drain takes it
+        return True
+
+    def acquire_claim(repo: str, sha: str, pr: int) -> bool:
+        if held["owner"] != "none":
+            return False
+        held["owner"] = "self"
+        return True
+
+    def renew_claim(repo: str, sha: str, pr: int) -> bool:
+        return held["owner"] == "self"
+
+    monkeypatch.setattr(probe.mh, "read_claim", read_claim)
+    monkeypatch.setattr(probe.mh, "release_claim", release_claim)
+    monkeypatch.setattr(probe.mh, "acquire_claim", acquire_claim)
+    monkeypatch.setattr(probe.mh, "renew_claim", renew_claim)
+    assert probe.refresh_claim("o/r", SHA, 1) is True
+    assert held["owner"] == "self"
+
+
+def test_probe_waits_for_a_green_preview_across_claim_renewals(tmp_path: Path) -> None:
+    """A still-running merge-preview CI is polled to its verdict, not abandoned."""
+    states = iter(["pending", "pending", "pending", "pending", "pending", "green"])
+    renewals: list[int] = []
+    result = MODULE.probe_prefix(
+        tmp_path,
+        "o/r",
+        SHA,
+        batch(1, 2),
+        "run",
+        timeout=600,
+        interval=0,
+        claim_sha=SHA,
+        claim_pr=1,
+        build_fn=lambda *a: _built(),
+        dispatch_fn=lambda *a: [],
+        refresh_fn=lambda *a: renewals.append(1) or True,
+        evaluate_fn=lambda repo, sha: {"state": next(states)},
+        delete_fn=lambda *a: None,
+        sleep_fn=lambda s: None,
+    )
+    assert result.state == "green" and result.prefix_len == 2
+    assert len(renewals) == 6
+
+
 def test_delete_branch_surfaces_real_failures_but_not_already_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
