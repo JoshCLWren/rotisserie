@@ -5,9 +5,9 @@ use regex::{Captures, Regex};
 use std::borrow::Cow;
 
 patterns! {
-    CLOSING = r"(?i)(?:closes|closed|close|f[iİı]xes|f[iİı]xed|f[iİı]x|resolves|resolved|resolve)\s+#(\d+)";
-    NEGATED = r"(?i)(?:(?:(?:do|does|d[iİı]d|w[iİı]ll|would|should|must|can|[iİı]s|are)\s+not)|doesn't|don't|d[iİı]dn't|won't|wouldn't|shouldn't|mustn't|can't|cannot|never|not)\s+(?:close|closes|closed|clos[iİı]ng|f[iİı]x|f[iİı]xes|f[iİı]xed|resolve|resolves|resolved)\s+#(\d+)";
-    PARTIAL = r"(?i)part\s+of\s+#(\d+)";
+    CLOSING = r"(?i)(?:closes|closed|close|f[iİı]xes|f[iİı]xed|f[iİı]x|resolves|resolved|resolve)(?:\s+|:\s*)#(\d+)";
+    NEGATED = r"(?i)(?:(?:(?:do|does|d[iİı]d|w[iİı]ll|would|should|must|can|[iİı]s|are)\s+not)|doesn't|don't|d[iİı]dn't|won't|wouldn't|shouldn't|mustn't|can't|cannot|never|not)\s+(?:close|closes|closed|clos[iİı]ng|f[iİı]x|f[iİı]xes|f[iİı]xed|resolve|resolves|resolved)(?:\s+|:\s*)#(\d+)";
+    PARTIAL = r"(?i)part\s+of(?:\s+|:\s*)#(\d+)";
 }
 
 fn boundaries<'a>(
@@ -77,7 +77,7 @@ pub fn explicit_closing_issue<'py>(body: &Bound<'py, PyAny>) -> PyResult<Py<PyAn
         output.push_str(&text.utf8[offset..]);
         Cow::Owned(output)
     };
-    for captures in boundaries(&CLOSING, &prose, false) {
+    for captures in boundaries(&CLOSING, &prose, true) {
         let number = issue_int(py, &captures[1])?;
         if !denied.contains(&number)? {
             return Ok(number.unbind());
