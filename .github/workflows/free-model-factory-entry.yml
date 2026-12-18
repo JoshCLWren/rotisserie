@@ -135,8 +135,6 @@ on:
         required: false
       LLM_KIWI_API_KEY:
         required: false
-      LOGFARE_API_KEY:
-        required: false
       MERKIUM_API_KEY:
         required: false
       MIXLAYER_API_KEY:

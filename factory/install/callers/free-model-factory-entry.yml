@@ -95,7 +95,6 @@ jobs:
       KRAFTON_API_KEY: ${{ secrets.KRAFTON_API_KEY }}
       LIQUID_API_KEY: ${{ secrets.LIQUID_API_KEY }}
       LLM_KIWI_API_KEY: ${{ secrets.LLM_KIWI_API_KEY }}
-      LOGFARE_API_KEY: ${{ secrets.LOGFARE_API_KEY }}
       MERKIUM_API_KEY: ${{ secrets.MERKIUM_API_KEY }}
       MIXLAYER_API_KEY: ${{ secrets.MIXLAYER_API_KEY }}
       MOARK_API_KEY: ${{ secrets.MOARK_API_KEY }}
