@@ -361,6 +361,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "ensure-verification":
             health = evaluate(args.repo, args.target)
             out = {"main": health, "dispatched": dispatch_verification(args.repo, health)}
+            if health["state"] == "red" and not args.target:
+                from factory_main_repair_owner import ensure
+
+                try:
+                    out["repair_owner"] = ensure(args.repo, health)
+                except GitHubError as exc:
+                    # Failure to publish is never evidence that main is healthy.
+                    out["repair_owner"] = {"state": "unavailable", "reason": str(exc)}
         elif args.command == "gate":
             labels = None if args.labels is None else [x for x in args.labels.split(",") if x]
             snapshot = None

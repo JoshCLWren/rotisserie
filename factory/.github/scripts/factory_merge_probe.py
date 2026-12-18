@@ -113,6 +113,10 @@ def build_synthetic(
         for cand in prefix:
             fetch_args.append(f"+refs/pull/{cand.pr}/head:refs/drain-batch/{cand.pr}")
         _git(repo_dir, *fetch_args)
+        for cand in prefix:
+            fetched = _git(repo_dir, "rev-parse", f"refs/drain-batch/{cand.pr}").stdout.strip()
+            if fetched != cand.head:
+                raise mh.GitHubError(f"reviewed head of PR #{cand.pr} moved before integration")
         _git(repo_dir, "worktree", "add", "--detach", str(worktree), base_sha)
         conflict_at: int | None = None
         for index, cand in enumerate(prefix, start=1):

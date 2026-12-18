@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
-"""Duplicate PRs are parked, never closed: one PR advances, the rest wait for a person.
+"""Park only an unheld, live rival supported by the shared scope/implementation comparison.
 
-Two or more open PRs that claim the same issue are one too many. The keeper is
-chosen by ``factory_duplicate_pr_selection``: an actively leased PR wins, else
-the most recently updated one. Every other PR is commented on and labeled
-``factory:duplicate`` as **superseded by #kept**; its branch stays, so nothing
-is silently deleted and a person decides whether to close it. Before that, the
-sweep lists the files only that PR changed and leaves the same list on the kept
-PR as trusted repair context (``factory_duplicate_context``). The issue also
-gets one deduplicated comment so an operator can see why two PRs became one.
-
-Only PRs that claim the whole issue are considered: a ``Part of #N`` slice or a
-checkpoint branch never is. A duplicate held by a worker (a factory owner label)
-or an outside agent (``agent:*``) is never touched; the sweep handles every
-unheld duplicate and waits for the held one to be released. The store event
-comes last, so a failed pass is finished by the next one, and a PR the factory
-already handled once is not handled again.
+An issue link is a discovery hint, not grounds to park. The sweep never closes
+a PR. For an exact-head duplicate it leaves a trusted record and keeper context.
 """
 
 from __future__ import annotations
@@ -24,11 +11,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import factory_duplicate_context as duplicate_context
-import factory_duplicate_pr_selection as selection_policy
+import factory_duplicate_reconciliation as reconciliation
 import factory_self_heal as heal
 import factory_self_heal_rules as rules
-from factory_issue_intake_guard import CHECKPOINT_BRANCH_RE, PART_OF_RE
-from factory_work_policy_base import linked_issue_from_pr, owner_of
+from factory_work_policy_base import owner_of
 
 MAX_GROUPS = 2
 MAX_FILES = 40
@@ -44,14 +30,10 @@ def held(row: Mapping[str, Any]) -> str:
     agents = sorted(name for name in names if name.startswith("agent:"))
     if agents:
         return f"outside agent {agents[0]}"
+    if "factory:claimed" in names:
+        return "claimed"
     owner = owner_of(names)
     return f"worker {owner}" if owner not in (None, "factory:unowned") else ""
-
-
-def keeper(rows: Sequence[Mapping[str, Any]], issue: int) -> tuple[int, str]:
-    """The PR to keep and why, from the shared duplicate selection rule."""
-    chosen = selection_policy.select(rows, issue)
-    return chosen.picked, chosen.reason
 
 
 def files(github: heal.GitHub, number: int) -> list[str]:
@@ -61,13 +43,14 @@ def files(github: heal.GitHub, number: int) -> list[str]:
     ) else []
 
 
-def handled_before(repo: str) -> set[int]:
+def handled_before(repo: str) -> set[tuple[int, str, str]]:
     """PRs the factory already closed or parked as duplicates; each is handled once."""
     import factory_turso_core as core
 
     rows = core.store().reads(
         [(
-            "SELECT detail ->> 'pr' AS pr FROM factory_state_events WHERE repo = :repo"
+            "SELECT detail ->> 'pr' AS pr, detail ->> 'head' AS head, detail ->> 'ref' AS ref"
+            " FROM factory_state_events WHERE repo = :repo"
             " AND event_type = 'factory_self_heal' AND detail ->> 'kind' IN (:closed, :parked)",
             {
                 "repo": repo,
@@ -76,21 +59,13 @@ def handled_before(repo: str) -> set[int]:
             },
         )]
     )[0]
-    return {int(row["pr"]) for row in rows if str(row["pr"] or "").isdecimal()}
-
-
-def claims_whole(row: Mapping[str, Any], issue: int) -> bool:
-    """The PR claims the whole issue: never a ``Part of`` slice or a checkpoint branch."""
-    branch = str((row.get("head") or {}).get("ref") or "")
-    if PART_OF_RE.search(str(row.get("body") or "")) or CHECKPOINT_BRANCH_RE.match(branch):
-        return False
-    shaped = {"headRefName": branch, "body": row.get("body"), "title": row.get("title")}
-    return linked_issue_from_pr(shaped) == issue
+    return {(int(row["pr"]), str(row["head"]), str(row["ref"])) for row in rows
+            if str(row["pr"] or "").isdecimal()}
 
 
 def park_duplicate(
     github: heal.GitHub, store: heal.Store, issue: int, kept: int, why: str,
-    pull: Mapping[str, Any], kept_files: set[str],
+    pull: Mapping[str, Any], kept_files: set[str], kept_head: str,
 ) -> dict[str, Any]:
     """Comment, label and record a superseded duplicate; a person decides whether to close it."""
     import factory_state_labels as state
@@ -107,7 +82,7 @@ def park_duplicate(
         " decides. Close it with `baste close` if it is redundant, or push a new head to"
         " continue."
     )
-    ref = f"dup-{kept}-{number}"
+    ref = f"dup-{kept}-{number}-{kept_head[:12]}-{head[:12]}"
     handled = {
         row["kind"] for row in rules.heals(github.comments(number), pr=number)
         if row["ref"] == ref
@@ -157,53 +132,43 @@ def resolve_duplicates(
     pulls: Sequence[Mapping[str, Any]],
     budget: Any,
 ) -> list[dict[str, Any]]:
-    """Keep one live PR per issue; park every unheld duplicate with context.
-
-    The factory never closes the duplicate. ``factory:duplicate`` marks it, the
-    store records which head was judged, and a person closes it or keeps it.
-    """
+    """Park evidence-backed rivals only, respecting live heads, claims and the action budget."""
     import factory_state_labels as state
 
     if not store.enabled():
         return []
     by_number = {int(row["number"]): row for row in pulls if row.get("number")}
-    groups = state.duplicate_groups([{**row, "headRefName": (row.get("head") or {}).get("ref")}
-                                     for row in pulls])
-    if not groups:
+    rivals = reconciliation.decisions(pulls, state.duplicate_groups(pulls), github.api)
+    if not rivals:
         return []
     skip = handled_before(github.repo)
     done: list[dict[str, Any]] = []
-    resolved = 0
-    for issue, numbers in sorted(groups.items()):
-        rows = [
-            by_number[number] for number in numbers
-            if number not in skip and claims_whole(by_number[number], issue)
-        ]
-        if len(rows) < 2:
+    for number, rival in sorted(rivals.items()):
+        kept, issue = rival.keeper, rival.issue
+        loser, winner = by_number[number], by_number[kept]
+        ref = f"dup-{kept}-{number}-{_head(winner)[:12]}-{_head(loser)[:12]}"
+        if (number, _head(loser), ref) in skip:
             continue
-        kept, why = keeper(rows, issue)
-        holders = {int(row["number"]): held(row) for row in rows if int(row["number"]) != kept}
-        if not any(not reason for reason in holders.values()):
-            done.extend(
-                {"issue": issue, "pr": number, "kept": kept,
-                 "status": "waiting for release", "held": reason}
-                for number, reason in holders.items()
-            )
+        holder = held(loser) or store.holder(number)
+        if holder:
+            done.append({"issue": issue, "pr": number, "kept": kept,
+                         "status": "waiting for release", "held": holder})
             continue
-        if resolved >= MAX_GROUPS or budget.dry_run or not budget.take():
-            done.append({"issue": issue, "status": "would-park", "prs": numbers,
-                         "kept": kept})
+        if budget.dry_run or sum("action" in row for row in done) >= MAX_GROUPS:
+            done.append({"issue": issue, "pr": number, "kept": kept, "status": "would-park"})
             continue
-        resolved += 1
-        kept_files = set(files(github, kept))
-        for row in rows:
-            number = int(row["number"])
-            if number == kept:
-                continue
-            holder = holders[number]
-            if holder:
-                done.append({"issue": issue, "pr": number, "kept": kept,
-                             "status": "waiting for release", "held": holder})
-                continue
-            done.append(park_duplicate(github, store, issue, kept, why, row, kept_files))
+        # A changed head, target, scope or new lease invalidates this snapshot.
+        fresh = [github.api(f"pulls/{n}") for n in (number, kept)]
+        if not all(isinstance(live, Mapping) and live.get("state") == "open"
+                   and _head(live) == _head(old)
+                   and reconciliation.revision(live, "base") == reconciliation.revision(old, "base")
+                   and live.get("body") == old.get("body")
+                   for live, old in zip(fresh, (loser, winner), strict=True)):
+            continue
+        if held(fresh[0]) or store.holder(number):
+            continue
+        if not budget.take():
+            break
+        done.append(park_duplicate(github, store, issue, kept, rival.reason,
+                                   fresh[0], set(files(github, kept)), _head(winner)))
     return done

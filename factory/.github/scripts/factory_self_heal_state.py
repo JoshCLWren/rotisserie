@@ -2,7 +2,7 @@
 
 Each label mirrors a fact the sweep already has or reads cheaply:
 
-* ``factory:duplicate``: an older open PR delivers the same issue (open-PR list).
+* ``factory:duplicate``: an open, unheld PR competes for the same acceptance scope and implementation.
 * ``factory:cooling``: the store holds the PR with exact-head retry cooling or
   review churn, not a park (one store read for the managed PRs).
 * ``factory:gate-rejected``: the newest acceptance-gate record at the PR's head
@@ -77,7 +77,7 @@ def wanted(
     reader: HoldsReader | None = None,
 ) -> dict[int, dict[str, bool]]:
     """Per open PR, each state label the sweep can settle now."""
-    duplicate = state.duplicates([{**row, "headRefName": _head(row)[1]} for row in pulls])
+    duplicate = state.duplicates(pulls, github.api)
     cool = cooling(github, store, pulls, reader)
     found: dict[int, dict[str, bool]] = {}
     for row in pulls:
@@ -85,7 +85,7 @@ def wanted(
         if not number:
             continue
         labels = heal.labels(row)
-        found[number] = {state.DUPLICATE: duplicate.get(number, False)}
+        found[number] = {state.DUPLICATE: duplicate[number]} if number in duplicate else {}
         if cool is not None and number in cool:
             found[number][state.COOLING] = cool[number]
         if state.GATE_REJECTED in labels:

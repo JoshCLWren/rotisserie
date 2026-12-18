@@ -280,31 +280,6 @@ def linked_issue_from_branch(branch: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
-PART_OF_ISSUE_RE = re.compile(
-    r"(?im)^[ \t]*part[ \t]+of[ \t]+#(?P<issue>\d+)"
-    r"(?:[ \t]+and[ \t]+governed[ \t]+by[ \t]+#\d+)?\.[ \t]*\r?$"
-)
-
-
-def explicit_part_of_issue(body: str) -> int | None:
-    """Resolve the issue named by the canonical non-closing ``Part of #N.`` line.
-
-    Only the standalone canonical line counts, including the governed form
-    ``Part of #N and governed by #M.``; it names #N as the issue this PR
-    advances while deliberately leaving closure to later delivery work.
-    Casual prose mentions such as ``Advances #N``, ``See #N``, or a bare
-    parent reference never identify an executable issue.
-
-    Args:
-        body: Complete pull-request body text.
-
-    Returns:
-        The issue number named by the canonical line, or None when absent.
-    """
-    match = PART_OF_ISSUE_RE.search(body)
-    return int(match.group("issue")) if match else None
-
-
 def linked_issue_mode_for_pr(
     pr_number: int, branch: str | None, *, body: str | None = None
 ) -> tuple[int | None, bool]:
@@ -328,19 +303,16 @@ def linked_issue_mode_for_pr(
     """
     if body is None:
         body = str(pr_json(pr_number).get("body") or "")
-    linked = linked_issue_from_branch(branch)
-    match = re.search(
-        r"(?i)\b(?:closes?|fix(?:es|ed)?|resolves?|resolved)\s+#(\d+)",
-        body,
+    return issue_acceptance.linked_issue_mode(branch or "", body)
+
+
+def owner_pr_exempt(pr_number: int, pr: dict[str, Any]) -> bool:
+    """Fetch expensive authorship evidence only for a candidate unlinked owner PR."""
+    return issue_acceptance.owner_exempt(
+        pr, REPO, lambda: json_object(gh_json([
+            "pr", "view", str(pr_number), "--repo", REPO, "--json", "headRefOid,commits",
+        ])),
     )
-    if linked is not None:
-        # The canonical branch selects the issue, not the PR's closure scope.
-        # Honor a matching explicit Part of only when no closing claim exists.
-        return linked, match is None and explicit_part_of_issue(body) == linked
-    if match:
-        return int(match.group(1)), False
-    issue = explicit_part_of_issue(body)
-    return issue, issue is not None
 
 
 def linked_issue_for_pr(pr_number: int, branch: str | None) -> int | None:
@@ -1642,7 +1614,7 @@ def issue_acceptance_gate(pr_number: int, expected_head: str) -> GateResult:
     pr = pr_json(pr_number)
     issue_number = linked_issue_for_pr(pr_number, str(pr.get("headRefName") or ""))
     if issue_number is None:
-        return gate_result("pass", "owner-authored PR with no linked issue: the line review decides") if issue_acceptance.owner_exempt(pr, REPO) else gate_result("deny", "factory PR has no linked issue acceptance contract")
+        return gate_result("pass", "owner-authored PR with no linked issue: the line review decides") if owner_pr_exempt(pr_number, pr) else gate_result("deny", "factory PR has no linked issue acceptance contract")
     issue = target_json(issue_number)
     body = issue.get("body")
     if not isinstance(body, str):
@@ -2049,7 +2021,7 @@ def handle_review(
     # The review log is untrusted; only this controller may attest it, and
     # only for the exact issue revision + PR head it verified.
     accepted_contract_marker: str | None = None
-    if verdict == "approve" and not issue_acceptance.owner_exempt(pr, REPO):
+    if verdict == "approve" and not owner_pr_exempt(pr_number, pr):
         issue_number, non_closing = linked_issue_mode_for_pr(
             pr_number, branch, body=str(pr.get("body") or "")
         )

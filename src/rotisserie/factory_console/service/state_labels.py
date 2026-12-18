@@ -90,7 +90,7 @@ def desired(
         return found
     for number, wanted in (parked(github, now=now, pulls=pulls) or {}).items():
         found.setdefault(f"pr:{number}", {})[rule.PARKED] = wanted
-    for number, newer in rule.duplicates(pulls).items():
+    for number, newer in rule.duplicates(pulls, github.repo_api).items():
         found.setdefault(f"pr:{number}", {})[rule.DUPLICATE] = bool(newer)
     for pr in pulls:
         if rule.GATE_REJECTED in label_names(pr):

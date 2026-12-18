@@ -343,20 +343,17 @@ def _post_blocker_comment(repo: str, pr: int, head: str, reason: str, *, dry_run
 def _facts(repo, number, head, row, names, approved, checks, mergeable, base_contains, main_sha, gh):
     if approved is None and head:
         approved = _exact_head_approved(repo, number, head, gh=gh)
-    rows = _check_run_rows(repo, head, gh=gh) if head else []
     if checks == "unknown" and head:
-        checks = interpret_check_runs(rows)
+        checks = interpret_check_runs(_check_run_rows(repo, head, gh=gh))
     if mergeable not in {"MERGEABLE", "CONFLICTING"}:
         mergeable = _mergeable_state(repo, number, gh=gh)
-    eligible = checks in {"success", "pending", "cancelled", "unknown"}
-    if approved and mergeable.upper() == "MERGEABLE" and eligible and base_contains is None:
+    if approved and mergeable.upper() == "MERGEABLE" and checks in {"success", "pending", "cancelled", "unknown"} and base_contains is None:
         if main_sha[0] is None:
             main_sha[0] = gh(["api", f"repos/{repo}/commits/main", "--jq", ".sha"]).strip()
         base_contains = head_contains_main(repo, main_sha[0], head, gh=gh)
     enforced = None
     if checks == "unknown" and approved and mergeable.upper() == "MERGEABLE":
-        base_ref = str(row.get("base_ref") or "main")
-        enforced = _required_checks_enforced(repo, base_ref, gh=gh)
+        enforced = _required_checks_enforced(repo, str(row.get("base_ref") or "main"), gh=gh)
     return approved, checks, mergeable.upper(), base_contains, enforced
 
 def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
@@ -438,14 +435,12 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
                 errors.append({"pr": number, "error": str(exc)})
         if action in {"leave", "disarm"} and ready_clean and approved is True and head:
             try:
-                posted = _post_blocker_comment(repo, number, head, reason, dry_run=dry_run, gh=gh)
-                if posted:
+                if _post_blocker_comment(repo, number, head, reason, dry_run=dry_run, gh=gh):
                     comments.append({"pr": number, "head": head, "reason": reason})
             except RuntimeError as exc:
                 errors.append({"pr": number, "error": f"comment: {exc}"})
     if armed_now and not dry_run:
-        reason = f"Factory auto-merge armed PR(s): {', '.join(f'#{n}' for n in armed_now)}"
-        factory_dispatch_production_deploy(repo, reason, gh=gh)
+        factory_dispatch_production_deploy(repo, f"Factory auto-merge armed PR(s): {', '.join(f'#{n}' for n in armed_now)}", gh=gh)
     result: dict[str, object] = {"armed": armed, "rerun_armed": rerun_armed, "disarmed": disarmed,
         "drain_land": drain_land, "skipped": skipped, "comments": comments, "errors": errors, "dry_run": dry_run}
     if summary_path:
@@ -480,7 +475,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = 1 if result.get("errors") else 0
     elif args.command == "base-contains":
         try:
-            result = {"contains": head_contains_main(args.repo, args.main, args.head)}; code = 0
+            contains = head_contains_main(args.repo, args.main, args.head)
+            if not contains:
+                # Only the serialized drain may substitute an integration proof.
+                # Auto-merge above continues to require actual ancestry.
+                from factory_serialized_integration import validated
+                try:
+                    contains = validated(args.repo, args.main, args.head)
+                except (RuntimeError, ValueError):
+                    contains = False  # retain the existing full integration probe
+            result = {"contains": contains}; code = 0
         except (RuntimeError, ValueError) as exc:
             result = {"contains": False, "error": str(exc)}; code = 1
     else:
@@ -492,6 +496,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     return code
 
 if __name__ == "__main__":
-    with __import__("contextlib").suppress(ImportError):
-        __import__("factory_crash").install()
+    with __import__("contextlib").suppress(ImportError): __import__("factory_crash").install()
     sys.exit(main())

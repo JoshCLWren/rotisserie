@@ -27,6 +27,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from factory_issue_references import reference_only
+
 HEADINGS = (
     "scope",
     "implementation required",
@@ -95,7 +97,6 @@ _DEPLOYED = re.compile(
     r"|\bafter\s+(?:merge\s+and\s+)?deploy(?:ment)?\b|\bpost-deploy(?:ment)?\b"
 )
 VERIFY_AFTER_MERGE = "verify_after_merge"
-_PART_OF = re.compile(r"Part of #\d+(?:\s+and\s+governed by #\d+)?\.")
 _CITATION_SPLIT = re.compile(r",(?!\d)\s*|;\s*|\s+and\s+")
 _LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$")
 _RANGE_ONLY = re.compile(r"^\d+(?:-\d+)?$")
@@ -180,7 +181,7 @@ def _entries(body: str) -> list[tuple[str, str]]:
             flush()
             line = re.sub(r"^\[[ xX]\]\s*", "", item.group(1)).strip()
         # Dependency links are verified by the separate factory dependency gate.
-        if re.fullmatch(r"#\d+", line) or _PART_OF.fullmatch(line):
+        if reference_only(line):
             continue
         if line:
             current.append(line)

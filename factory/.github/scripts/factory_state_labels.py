@@ -10,10 +10,11 @@ with the workflow token, so GitHub starts no workflow for them at all.
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any, Protocol
 
 from factory_acceptance_escalation import GATE_REJECTED, GATE_REJECTED_DEFINITION, MARKER_RE
+from factory_duplicate_reconciliation import decisions, protected
 from factory_incident import linked_issue
 from factory_issue_intake_guard import NEEDS_SPLIT, NEEDS_SPLIT_DEFINITION, sliced_issue, split_reason
 from factory_issue_pr_guard import whole_issue_claims
@@ -33,7 +34,7 @@ DEFINITIONS: dict[str, tuple[str, str]] = {
     PARKED: ("5319e7", "Loop breaker stopped sending workers; see the Parked comment"),
     NEEDS_SPLIT: NEEDS_SPLIT_DEFINITION,
     GATE_REJECTED: GATE_REJECTED_DEFINITION,
-    DUPLICATE: ("cfd3d7", "Another open PR delivers the same issue; this one is newer"),
+    DUPLICATE: ("cfd3d7", "Same acceptance scope and competing implementation on another PR"),
     COOLING: ("c5def5", "Dispatch backoff: no worker until the retry cooling ends"),
     INCIDENT_WORK: ("e99695", "Work for an active incident; factory:incident on the issue declares it"),
 }
@@ -68,12 +69,16 @@ def parked_in_effect(
     return bool(head) and head in parked_heads and not (BYPASS & set(labels)) and not incident
 
 
-def duplicates(pulls: Iterable[Mapping[str, Any]]) -> dict[int, bool]:
-    """Open PR number -> whether an older open PR already delivers the same issue."""
+def duplicates(
+    pulls: Iterable[Mapping[str, Any]], read: Callable[[str], Any],
+) -> dict[int, bool]:
+    """Mirror only evidence-backed rival decisions, leaving claimed PRs untouched."""
     rows = list(pulls)
-    newer = {n for group in duplicate_groups(rows).values() for n in group[1:]}
-    numbers = [int(pr.get("number") or 0) for pr in rows if int(pr.get("number") or 0)]
-    return {number: number in newer for number in numbers}
+    unknown: set[int] = set()
+    rivals = decisions(rows, duplicate_groups(rows), read, unknown)
+    return {int(pr["number"]): int(pr["number"]) in rivals
+            for pr in rows if pr.get("number") and not protected(pr)
+            and (int(pr["number"]) in rivals or int(pr["number"]) not in unknown)}
 
 
 def duplicate_groups(pulls: Iterable[Mapping[str, Any]]) -> dict[int, list[int]]:
