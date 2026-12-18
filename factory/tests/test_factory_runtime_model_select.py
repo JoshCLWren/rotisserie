@@ -35,6 +35,9 @@ def test_registered_provider_can_choose_new_published_model(source: str) -> None
         row["billing_mode"] = "free"
     elif source == "kilo-gateway":
         row["isFree"] = True
+    elif source == "mixlayer":
+        model = f"{model}-free"
+        row["id"] = model
     selected = SELECTOR.select(source, "12345678901", {"data": [row]})
     assert selected["model"] == model
     assert selected["runtime_model"] == f"{REGISTRY.PROVIDERS[source].provider}/{model}"

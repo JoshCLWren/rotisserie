@@ -158,6 +158,9 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     if provider in ("anyapi", "bazaarlink"):
         # Both catalogs publish paid siblings beside :free zero-price routes.
         return model.endswith(":free") or _zero_priced(item)
+    if provider == "mixlayer":
+        # Mixlayer exposes one -free zero-price model beside paid siblings.
+        return model.endswith("-free") or _zero_priced(item)
     if provider == "runcrate-free":
         return item.get("free_tier") is True
     if provider == "experiential-free":
