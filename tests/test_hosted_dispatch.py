@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
+import os
 import time
 from typing import Any
 from unittest.mock import Mock, patch
@@ -58,7 +60,7 @@ def request(
     env.update(overrides)
     start = Mock()
     with (
-        patch.dict(hosted_dispatch.os.environ, config if config is not None else BASE, clear=True),
+        patch.dict(os.environ, config if config is not None else BASE, clear=True),
         patch.object(hosted_dispatch, "_https", upstream),
     ):
         body = b"".join(hosted_dispatch.application(env, start))
@@ -171,7 +173,7 @@ def test_accepted_response_without_valid_run_id_does_not_trigger_another_dispatc
 
 
 def test_https_transport_never_follows_a_session_or_dispatch_redirect() -> None:
-    with patch.object(hosted_dispatch.http.client, "HTTPSConnection") as connect:
+    with patch.object(http.client, "HTTPSConnection") as connect:
         conn = connect.return_value
         response = conn.getresponse.return_value
         response.status = 302

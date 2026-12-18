@@ -74,7 +74,7 @@ def _https(
             return response.status, b""
         try:
             data = response.read(_LIMIT + 1)
-        except (OSError, http.client.HTTPException):
+        except OSError, http.client.HTTPException:
             # A 200 already accepted the dispatch. Missing body means no known run ID;
             # the same missing body from the session verifier can never authorize.
             data = b""
@@ -126,7 +126,7 @@ def _verify(settings: Settings, bearer: str, transport: Transport) -> None:
                 and now < expires <= now + 20 * 60
             ):
                 return
-        except (ValueError, RecursionError):
+        except ValueError, RecursionError:
             pass
     raise Refused(HTTPStatus.SERVICE_UNAVAILABLE, "Administrator verification unavailable")
 
@@ -190,7 +190,7 @@ def _dispatch(
             value = _object(reply).get("workflow_run_id")
             if type(value) is int and 0 < value < 2**64:
                 run_id = value
-        except (ValueError, RecursionError):
+        except ValueError, RecursionError:
             pass
     actions = f"https://github.com/{settings.repository}/actions"
     url = f"{actions}/runs/{run_id}" if run_id is not None else None
@@ -226,7 +226,7 @@ def _serve(
         code, payload = _dispatch(env, settings, transport)
     except Refused as exc:
         code, payload = exc.code, {"detail": str(exc)}
-    except (OSError, ValueError, http.client.HTTPException):
+    except OSError, ValueError, http.client.HTTPException:
         code, payload = HTTPStatus.SERVICE_UNAVAILABLE, {"detail": "Dispatch service unavailable"}
     start(f"{code.value} {code.phrase}", headers)
     return [b"" if code == HTTPStatus.NO_CONTENT else json.dumps(payload).encode()]
