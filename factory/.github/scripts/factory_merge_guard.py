@@ -438,7 +438,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = 1 if result.get("errors") else 0
     elif args.command == "base-contains":
         try:
-            result = {"contains": head_contains_main(args.repo, args.main, args.head)}
+            contains = head_contains_main(args.repo, args.main, args.head)
+            if not contains:
+                # Only the serialized drain may substitute an integration proof.
+                # Auto-merge above continues to require actual ancestry.
+                from factory_serialized_integration import validated
+
+                try:
+                    contains = validated(args.repo, args.main, args.head)
+                except (RuntimeError, ValueError):
+                    contains = False  # retain the existing full integration probe
+            result = {"contains": contains}
             code = 0
         except (RuntimeError, ValueError) as exc:
             result = {"contains": False, "error": str(exc)}
