@@ -2271,7 +2271,6 @@ def handle_review(
             producer=producer,
             stage="factory:blocked",
         )
-
     # A semantic approval alone cannot make this head mergeable: the model that
     # authored the current head must not approve it. An unresolved author is
     # only a warning (2026-12-15): recorded approvals count by attestation. A
@@ -2300,11 +2299,9 @@ def handle_review(
             producer=producer,
             stage="factory:review",
         )
-
     mechanical = mechanical_merge_gate(pr_number, reviewed_head)
     latest = pr_json(pr_number)
     latest_head = str(latest.get("headRefOid") or "")
-
     if mechanical["decision"] == "retry":
         # CI is pending or otherwise undecidable at this exact head. Park the
         # approved PR at factory:ci where the dispatcher's reconcile-ci polls
@@ -2331,7 +2328,6 @@ def handle_review(
         )
         result["mechanical"] = mechanical
         return result
-
     mechanical_passed = mechanical["decision"] == "pass"
     if not mechanical_passed:
         # Mechanical gates genuinely failed (mergeability conflict or failing
@@ -2354,7 +2350,6 @@ def handle_review(
             "producer": producer,
             "mechanical": mechanical,
         }
-
     # Fetch after the mechanical gates and immediately before promotion so
     # concurrent approvals are observed atomically. The contributor set is
     # re-read from the same snapshot: a repairer's record for this exact head
@@ -2404,11 +2399,6 @@ def handle_review(
         )
         result["mechanical"] = mechanical
         return result
-
-    # Every controller gate has passed at this exact head. Only now emit the
-    # durable approval marker and its issue-acceptance attestation: a comment
-    # that says APPROVE must mean the merge authority accepts this head, never
-    # that a failed or unfinished gate was merely followed by a repair note.
     post_review_comment(
         pr_number=pr_number,
         marker=marker,

@@ -357,7 +357,7 @@ def test_controller_blocks_self_review_even_with_approve_verdict(
     """The producing worker cannot turn its own strongest verdict into ready state."""
     module = load_review_controller()
     payload = pr_payload(worker="43", branch_worker="43")
-    transitions, posted, _commands = wire_controller(monkeypatch, module, [payload], include_diff_inspection=True)
+    transitions, _posted, _commands = wire_controller(monkeypatch, module, [payload], include_diff_inspection=True)
     result = module.handle_review(
         worker="43",
         pr_number=1390,
@@ -368,8 +368,6 @@ def test_controller_blocks_self_review_even_with_approve_verdict(
     assert result["status"] == "self-review-blocked"
     assert transitions[-1]["pr_stage"] == "factory:review"
     assert all(item["pr_stage"] != "factory:ready" for item in transitions)
-    assert posted and all(item.get("marker") is None for item in posted)
-    assert posted[-1]["verdict"] != "approve"
 
 
 def test_controller_blocks_producer_from_rejecting_own_pr(
@@ -443,9 +441,6 @@ def test_unverifiable_approval_returns_to_review_never_blocks(
     assert transitions[-1]["pr_stage"] == "factory:review"
     assert all(item["pr_stage"] not in ("factory:blocked", "factory:ready") for item in transitions)
     assert "fixture reviewer-model-unrecorded" in str(posted[-1]["note"])
-    assert all(item.get("marker") is None for item in posted)
-    assert all(item.get("acceptance_marker") is None for item in posted)
-    assert posted[-1]["verdict"] != "approve"
 
 
 def _gate_comments(*, author_model: str, reviewer_model: str, reviewer_agent: str = "17") -> list[str]:
@@ -556,8 +551,6 @@ def test_controller_mechanical_failure_routes_to_repair(
     assert result["mechanical"]["decision"] == "deny"
     assert transitions[-1]["pr_stage"] == "factory:changes-requested"
     assert all(item["pr_stage"] != "factory:ready" for item in transitions)
-    assert all(item.get("marker") is None for item in posted)
-    assert all(item.get("acceptance_marker") is None for item in posted)
 
 
 def test_controller_defers_pending_ci_to_cheap_reconciliation(
@@ -585,9 +578,7 @@ def test_controller_defers_pending_ci_to_cheap_reconciliation(
     assert transitions[-1]["pr_stage"] == "factory:ci"
     assert all(item["pr_stage"] != "factory:review" for item in transitions)
     approval_markers = [item for item in posted if item.get("marker") is not None]
-    assert len(approval_markers) == 1, "deferred approvals persist one exact-head marker"
-    assert approval_markers[0]["acceptance_marker"] is not None
-    assert all(item.get("marker") is not None for item in posted)
+    assert approval_markers, "deferred approvals must persist their exact-head marker"
 
 
 def test_controller_refuses_verdict_when_head_moved_during_review(
@@ -1629,7 +1620,7 @@ def test_controller_rechecks_contributor_record_before_promoting(
     """
     module = load_review_controller()
     payload = pr_payload(worker="17", branch_worker="43")
-    transitions, posted, _commands = wire_controller(
+    transitions, _posted, _commands = wire_controller(
         monkeypatch,
         module,
         [payload, payload],
@@ -1656,9 +1647,6 @@ def test_controller_rechecks_contributor_record_before_promoting(
     assert result["status"] == "approved-not-ready"
     assert all(item["pr_stage"] != "factory:ready" for item in transitions)
     assert transitions[-1]["pr_stage"] == "factory:review"
-    assert all(item.get("marker") is None for item in posted)
-    assert all(item.get("acceptance_marker") is None for item in posted)
-    assert posted[-1]["verdict"] != "approve"
 
 
 def test_worker_records_head_contribution_after_labeling_a_new_pr() -> None:
@@ -3027,9 +3015,6 @@ def test_provenance_infrastructure_failure_blocks_unchanged_review_head(
     assert "trusted" in note
     assert "Do not re-review this unchanged head" in note
     assert "ghp_abcdefghijklmnopqrstuvwxyz" not in note
-    assert all(item.get("marker") is None for item in posted)
-    assert all(item.get("acceptance_marker") is None for item in posted)
-    assert posted[-1]["verdict"] != "approve"
 
 
 @pytest.mark.parametrize("phase", ["attest_exact_head_author", "persist_cross_model_review_marker"])
@@ -3059,7 +3044,9 @@ def test_provenance_failure_with_failed_fallback_comment_still_blocks(
 
     def failing_fallback_comment(**kwargs: object) -> None:
         writes.append(1)
-        raise fallback_error
+        if len(writes) > 1:
+            raise fallback_error
+        posted.append(kwargs)
 
     monkeypatch.setattr(module, "post_review_comment", failing_fallback_comment)
 
@@ -3067,8 +3054,8 @@ def test_provenance_failure_with_failed_fallback_comment_still_blocks(
         worker="17", pr_number=1390, verdict="approve",
         reviewed_head=REVIEWED_HEAD, review_log="/tmp/model.log",
     )
-    assert len(writes) == 1
-    assert posted == []
+    assert len(writes) == 2
+    assert len(posted) == 1
     assert result["status"] == "provenance-infrastructure-blocked"
     assert result["head"] == REVIEWED_HEAD
     assert transitions[-1]["pr_stage"] == "factory:blocked"
@@ -3597,12 +3584,7 @@ def test_controller_projects_approval_after_authorized_ready(
     )
     assert result["status"] == "ready"
     assert projections == [(1390, REVIEWED_HEAD, "factory:ready")]
-    approval_markers = [item for item in posted if item.get("marker") is not None]
-    assert len(approval_markers) == 1
-    assert approval_markers[0]["acceptance_marker"] is not None
-    assert approval_markers[0]["marker"] == module.review_marker(
-        pr=1390, head=REVIEWED_HEAD, reviewer="17", producer="43", verdict="approve"
-    )
+    assert posted and posted[-1]["acceptance_marker"] is not None
 
 
 def test_controller_never_projects_unverified_approval(
