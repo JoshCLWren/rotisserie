@@ -2647,7 +2647,7 @@ def test_interactive_handoff_uses_explicit_body_issue_without_factory_branch(
         ("See #4348 and parent #4335.", None),
         ("Parent: #4335.", None),
         ("- Part of #4348.", None),
-        ("Part of #4348", None),
+        ("Part of #4348", 4348),
         ("Related to #2380", None),
         ("", None),
     ],
