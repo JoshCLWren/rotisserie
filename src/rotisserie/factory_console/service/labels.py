@@ -92,15 +92,7 @@ def open_items(github: GitHub) -> list[dict[str, Any]]:
     return rows
 
 
-def label_age(
-    github: GitHub, number: int, label: str, now: datetime, updated_at: str = ""
-) -> int | None:
-    """Seconds since ``label`` was last added to the item, or None when unknown.
-
-    GitHub stops listing events on a busy item, so the latest label add can be
-    missing. The item's last update is never older than that add, which makes
-    ``now - updated_at`` a safe lower bound for the label's age.
-    """
+def _label_events(github: GitHub, number: int) -> list[dict[str, Any]] | None:
     try:
         pages = json.loads(
             github.gh(
@@ -110,15 +102,33 @@ def label_age(
                 f"repos/{github.repo}/issues/{number}/events?per_page=100",
             )
         )
-    except GitHubError, ValueError:
+    except (GitHubError, ValueError):
         return None
-    stamps = [
-        event.get("created_at")
+    return [
+        event
         for page in (pages if isinstance(pages, list) else [])
         if isinstance(page, list)
         for event in page
         if isinstance(event, dict)
-        and event.get("event") == "labeled"
+    ]
+
+
+def label_age(
+    github: GitHub, number: int, label: str, now: datetime, updated_at: str = ""
+) -> int | None:
+    """Seconds since ``label`` was last added to the item, or None when unknown.
+
+    GitHub stops listing events on a busy item, so the latest label add can be
+    missing. The item's last update is never older than that add, which makes
+    ``now - updated_at`` a safe lower bound for the label's age.
+    """
+    events = _label_events(github, number)
+    if events is None:
+        return None
+    stamps = [
+        event.get("created_at")
+        for event in events
+        if event.get("event") == "labeled"
         and isinstance(event.get("label"), dict)
         and event["label"].get("name") == label
     ]
@@ -128,6 +138,26 @@ def label_age(
         stamps = [updated_at]
     added = datetime.fromisoformat(str(stamps[-1]).replace("Z", "+00:00"))
     return max(0, int((now - added).total_seconds()))
+
+
+def override_bot_added(github: GitHub, number: int, labels: set[str]) -> bool | None:
+    """Provenance for factory:override: True when the factory bot last added it."""
+    lp = policy()
+    if lp.OVERRIDE not in labels:
+        return None
+    events = _label_events(github, number)
+    if events is None:
+        return None
+    actors = [
+        string(obj(event.get("actor")), "login")
+        for event in events
+        if event.get("event") == "labeled"
+        and isinstance(event.get("label"), dict)
+        and event["label"].get("name") == lp.OVERRIDE
+    ]
+    if not actors:
+        return None
+    return actors[-1] == "github-actions[bot]"
 
 
 def audit(
@@ -188,6 +218,11 @@ def audit(
             if lp.REJECTED in labels
             else None
         )
+        override_auto = (
+            override_bot_added(github, number, labels)
+            if lp.OVERRIDE in labels
+            else None
+        )
         status = offer.status if offer else None
         if (
             offer is not None
@@ -210,6 +245,7 @@ def audit(
             claimed_age,
             rejected_age,
             dict(settled.get(f"{kind}:{number}", {})),
+            override_auto,
         )
         result = lp.plan(facts)
         if result.changes:
