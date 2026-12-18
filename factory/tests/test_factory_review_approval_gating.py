@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
+
 import pytest
 
 from tests.test_factory_review_gate import (
@@ -228,3 +231,133 @@ def test_authorized_ready_posts_one_approval_with_acceptance(
     assert markers[0]["marker"] == module.review_marker(
         pr=1390, head=REVIEWED_HEAD, reviewer="17", producer="43", verdict="approve"
     )
+
+
+def test_real_mechanical_gate_sees_acceptance_attestation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_review_controller()
+    payload = pr_payload(worker="17", branch_worker="43")
+    issue_body = "## Acceptance\n- Implement target behavior\n"
+    store: list[str] = []
+    transitions: list[dict[str, object]] = []
+    passing = {"decision": "pass", "reason": "ok"}
+
+    class Result:
+        returncode = 0
+        stdout = "app/feature.py\n"
+        stderr = ""
+
+    def fake_run_gh(args: list[str], **_kwargs: object) -> Result:
+        if args[:2] == ["issue", "comment"]:
+            store.append(args[args.index("--body") + 1])
+        return Result()
+
+    author = module.agent_model_author_marker(
+        pr=1390, head=REVIEWED_HEAD, model="gpt-6", agent="interactive-acme"
+    )
+    contributor = contributor_comment(pr=1390, head=REVIEWED_HEAD, worker="43", epoch=1)
+    monkeypatch.setattr(module, "pr_json", lambda _pr: payload)
+    monkeypatch.setattr(module, "target_owned_by_worker", lambda *_a: True)
+    monkeypatch.setattr(module, "target_json", lambda _n: {"state": "open", "body": issue_body})
+    monkeypatch.setattr(module, "implementation_delivery_gate", lambda *_a: passing)
+    monkeypatch.setattr(module.issue_acceptance, "validate", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        module, "review_excerpt", lambda *_a, **_k: "git diff HEAD~1\nsemantic findings"
+    )
+    monkeypatch.setattr(module, "review_comment_bodies", lambda _pr: [contributor])
+    monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: [author, *store])
+    monkeypatch.setattr(module, "review_eligibility", lambda *_a, **_kw: review_gate_fixture())
+    monkeypatch.setattr(module, "attest_exact_head_author", lambda **_k: None)
+    monkeypatch.setattr(module, "persist_cross_model_review_marker", lambda **_k: None)
+    monkeypatch.setattr(module, "poll_mergeable_gate", lambda *_a: passing)
+    monkeypatch.setattr(module, "required_checks_gate", lambda *_a: passing)
+    monkeypatch.setattr(module, "current_head_review_gate", lambda *_a: passing)
+    monkeypatch.setattr(module, "declared_dependency_gate", lambda *_a: passing)
+    monkeypatch.setitem(
+        sys.modules,
+        "factory_migration_versions",
+        SimpleNamespace(merge_gate=lambda *_a: passing),
+    )
+    monkeypatch.setattr(module, "run_gh", fake_run_gh)
+    monkeypatch.setattr(
+        module, "transition_pr_and_linked_issue", lambda **kw: transitions.append(kw)
+    )
+    monkeypatch.setattr(module, "set_review_approval_visibility", lambda *_a: None)
+
+    result = module.handle_review(
+        worker="17",
+        pr_number=1390,
+        verdict="approve",
+        reviewed_head=REVIEWED_HEAD,
+        review_log="/tmp/model.log",
+    )
+
+    assert result["status"] == "ready"
+    assert transitions[-1]["pr_stage"] == "factory:ready"
+    acceptance = module.issue_acceptance.marker(1386, REVIEWED_HEAD, issue_body)
+    assert store.index(acceptance) == 0
+    assert any(line.startswith("<!-- widgets-factory-semantic-review-v1:") for line in store)
+
+
+def test_deferred_retry_rechecks_contributor_before_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_review_controller()
+    payload = pr_payload(worker="17", branch_worker="43")
+    transitions, posted, _commands = wire_controller(
+        monkeypatch,
+        module,
+        [payload, payload],
+        mechanical="retry",
+        include_diff_inspection=True,
+    )
+    reads: list[list[str]] = [
+        [],
+        [contributor_comment(pr=1390, head=REVIEWED_HEAD, worker="17", epoch=2)],
+    ]
+    monkeypatch.setattr(
+        module,
+        "review_comment_bodies",
+        lambda _pr: list(reads.pop(0)) if reads else [],
+    )
+
+    result = module.handle_review(
+        worker="17",
+        pr_number=1390,
+        verdict="approve",
+        reviewed_head=REVIEWED_HEAD,
+        review_log="/tmp/model.log",
+    )
+
+    assert result["status"] == "approved-not-ready"
+    assert transitions[-1]["pr_stage"] == "factory:review"
+    assert_no_approval(posted)
+
+
+def test_deferred_retry_refuses_moved_head_without_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_review_controller()
+    payload = pr_payload(worker="17", branch_worker="43")
+    moved = pr_payload(worker="17", head="b" * 40, branch_worker="43")
+    transitions, posted, _commands = wire_controller(
+        monkeypatch,
+        module,
+        [payload, moved],
+        mechanical="retry",
+        include_diff_inspection=True,
+    )
+
+    result = module.handle_review(
+        worker="17",
+        pr_number=1390,
+        verdict="approve",
+        reviewed_head=REVIEWED_HEAD,
+        review_log="/tmp/model.log",
+    )
+
+    assert result["status"] == "approved-not-ready"
+    assert result["head"] == "b" * 40
+    assert transitions[-1]["pr_stage"] == "factory:review"
+    assert_no_approval(posted)
