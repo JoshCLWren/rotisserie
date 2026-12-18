@@ -89,7 +89,7 @@ def _disjoint_checkpoint(
     The pending checkpoint does not yet have a reliable PR acceptance map. Never
     assume its scope from a branch name, and keep its saved bytes on a failed read.
     """
-    from factory_duplicate_evidence import independent_edits
+    from factory_duplicate_evidence import comparison, independent_edits
     from factory_duplicate_reconciliation import revision
 
     base, existing = revision(row, "base"), revision(row, "head")
@@ -102,8 +102,8 @@ def _disjoint_checkpoint(
         if not candidate:
             return False
         return independent_edits(
-            read(f"compare/{base}...{candidate}?per_page=1"),
-            read(f"compare/{base}...{existing}?per_page=1"),
+            comparison(read, base, candidate),
+            comparison(read, base, existing),
         )
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
         return False

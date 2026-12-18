@@ -30,7 +30,7 @@ def pull(number: int, body: str, head: str = HEAD, *labels: str) -> dict[str, An
 
 
 def github_with(prs: dict[int, set[str]], pulls: list[dict[str, Any]]) -> Hub:
-    class ComparisonHub(Hub):
+    class ComparisonHub(Hub):  # type: ignore[misc]
         def repo_api(self, route: str) -> Any:
             if route.startswith("compare/"):
                 return {"files": []}  # No implementation evidence.

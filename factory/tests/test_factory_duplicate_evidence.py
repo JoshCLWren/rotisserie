@@ -71,6 +71,31 @@ def test_incomplete_evidence_cannot_park_either_pr(invalid: str) -> None:
     assert policy.scope(body, ISSUE, compare(rows)) is None
 
 
+def test_compare_evidence_reads_every_page_and_refuses_the_file_cap() -> None:
+    def row(n: int) -> dict[str, Any]:
+        return delta(f"src/f{n}.py", "@@ -1 +1 @@\n-old\n+new")
+
+    pages = {1: [row(n) for n in range(100)], 2: [row(100)]}
+
+    def read(path: str) -> dict[str, Any]:
+        page = int(path.rsplit("page=", 1)[1])
+        return {"merge_base_commit": {"sha": BASE}, "files": pages.get(page, [])}
+
+    merged = policy.comparison(read, BASE, "c" * 40)
+    assert isinstance(merged, dict)
+    assert len(merged["files"]) == 101
+    assert policy.scope(BODY, ISSUE, merged) is not None
+
+    full = {page: [row(page * 100 + n) for n in range(100)] for page in (1, 2, 3)}
+
+    def capped(path: str) -> dict[str, Any]:
+        page = int(path.rsplit("page=", 1)[1])
+        return {"merge_base_commit": {"sha": BASE}, "files": full.get(page, [])}
+
+    # A full page at the endpoint's cap may be truncated: never complete evidence.
+    assert policy.comparison(capped, BASE, "c" * 40) is None
+
+
 def test_owner_account_agent_slices_are_compared_pairwise_not_by_login() -> None:
     rows = [
         {"number": n, "user": {"login": "repo-owner"}, "body": BODY + "\nModel: agent",

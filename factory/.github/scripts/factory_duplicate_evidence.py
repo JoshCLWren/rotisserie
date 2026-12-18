@@ -9,7 +9,7 @@ changed executable test evidence. An ambiguous match is not a park.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from factory_acceptance_criteria import requirements
@@ -21,6 +21,9 @@ HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 TEST = re.compile(r"(?:^|/)(?:tests?/|test_[^/]+$)|(?:\.test|\.spec)\.")
 ASSERT = re.compile(r"\b(?:assert\w*|expect)\s*[!( ]")
 PART = re.compile(r"(?im)^\s*part\s+of\b")
+# The compare endpoint paginates files and never returns more than this many.
+COMPARE_PAGE = 100
+COMPARE_FILES = 300
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,41 @@ class Scope:
     files: tuple[Delta, ...]
 
 
+def comparison(read: Callable[[str], object], base: str, head: str) -> object:
+    """The complete file diff between two revisions, or None when it is not proof.
+
+    One compare page is not the whole diff: GitHub paginates ``files`` and caps
+    them at 300. Read every page and refuse a diff that reaches the cap, so a
+    sampled subset can never pass for complete evidence.
+    """
+    if not (isinstance(base, str) and SHA.fullmatch(base)
+            and isinstance(head, str) and SHA.fullmatch(head)):
+        return None
+    merged: dict[str, object] | None = None
+    files: list[object] = []
+    page = 1
+    while page <= COMPARE_FILES // COMPARE_PAGE:
+        data = read(f"compare/{base}...{head}?per_page={COMPARE_PAGE}&page={page}")
+        if not isinstance(data, Mapping):
+            return None
+        rows = data.get("files")
+        if not isinstance(rows, list):
+            return None
+        if merged is None:
+            merged = dict(data)
+        files.extend(rows)
+        if len(rows) < COMPARE_PAGE:
+            break
+        page += 1
+    else:
+        # Every allowed page was full: the endpoint may have truncated the diff.
+        return None
+    if merged is None or len(files) >= COMPARE_FILES:
+        return None
+    merged["files"] = files
+    return merged
+
+
 def _changes(comparison: object) -> tuple[str, tuple[Delta, ...]] | None:
     if not isinstance(comparison, Mapping):
         return None
@@ -63,7 +101,7 @@ def _changes(comparison: object) -> tuple[str, tuple[Delta, ...]] | None:
     # The compare endpoint caps file results at 300. Never judge a truncated diff.
     if not isinstance(base, str) or not SHA.fullmatch(base) or not isinstance(rows, list):
         return None
-    if not 0 < len(rows) < 300:
+    if not 0 < len(rows) < COMPARE_FILES:
         return None
     files = []
     for row in rows:

@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from factory_duplicate_evidence import SHA, Scope, competes, scope
+from factory_duplicate_evidence import SHA, Scope, competes, comparison, scope
 from factory_duplicate_pr_selection import select
 from factory_work_policy_base import agent_hold, labels_of, owner_of
 
@@ -69,8 +69,8 @@ def decisions(
                     name = target.get("ref") if isinstance(target, Mapping) else ""
                 if not base or not isinstance(name, str) or not name:
                     continue
-                comparison = read(f"compare/{base}...{head}?per_page=1")
-                item = scope(str(row.get("body") or ""), text, comparison)
+                diff = comparison(read, base, head)
+                item = scope(str(row.get("body") or ""), text, diff)
                 if item is not None:
                     evidence[n], targets[n] = item, name
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
