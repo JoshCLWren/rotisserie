@@ -208,6 +208,9 @@ def test_authorize_ready_records_and_returns_the_outside_approval(monkeypatch: M
     monkeypatch.setattr(
         ctrl, "issue_acceptance_gate", lambda *_a: {"decision": "deny", "reason": "x"}
     )
+    monkeypatch.setattr(
+        ctrl, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "ok"}
+    )
     recorded: list[tuple[int, str]] = []
     monkeypatch.setattr(
         outside, "record", lambda _repo, number, approval: recorded.append((number, approval.head))

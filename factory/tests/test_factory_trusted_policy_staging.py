@@ -139,6 +139,7 @@ def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
         staging = content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
         assert ".github/scripts/factory_deploy_dispatch.py " in staging, name
         assert ".github/scripts/factory_approval.py " in staging, name
+        assert ".github/scripts/factory_merge_authority.py " in staging, name
 
 
 def test_main_health_policy_sibling_is_staged_by_every_worker(tmp_path: Path) -> None:
@@ -257,6 +258,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_post_merge_closure_github.py",
         ".github/scripts/factory_merge_linkage.py",
         ".github/scripts/factory_merge_guard.py",
+        ".github/scripts/factory_merge_authority.py",
         ".github/scripts/factory_deploy_dispatch.py",
         ".github/scripts/factory_approval.py",
         ".github/scripts/factory_review_findings.py",
