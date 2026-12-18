@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
-import _rotisserie_native as native
+# The runtime overlay places the native parser in the adopter's scripts/.
+# Trusted staging and installed packages already expose it on sys.path.
+_here = Path(__file__).resolve().parent
+if _here.name == "scripts" and _here.parent.name == ".github":
+    _overlay_scripts = _here.parent.parent / "scripts"
+    if (_overlay_scripts / "_rotisserie_native.abi3.so").is_file():
+        sys.path.insert(0, str(_overlay_scripts))
+import _rotisserie_native as native  # noqa: E402
 
 
 BRANCH = re.compile(r"^factory/\d+-(\d+)-")
