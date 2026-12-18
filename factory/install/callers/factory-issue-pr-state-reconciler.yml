@@ -15,6 +15,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  actions: write
 concurrency:
   # Serialise every issue writer, never cancel. replace_issue_state reads the
   # live labels and then PUTs a replacement with no compare-and-swap, so a run
