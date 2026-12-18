@@ -45,6 +45,8 @@ DEDICATED_BRANCH_RE = re.compile(
 MARKER = "factory-split-request-v1"
 _ASKED: set[int] = set()
 CHECKPOINT_BRANCH_RE = re.compile(r"^factory/work-checkpoints/issue-(?P<issue>\d+)/")
+# Shared with factory_self_heal_duplicates: a partial slice is never a duplicate.
+PART_OF_RE = re.compile(r"(?im)^[ \t]*part[ \t]+of[ \t]+#(?P<issue>\d+)\b")
 
 
 def _labels(item: Mapping[str, Any]) -> set[str]:

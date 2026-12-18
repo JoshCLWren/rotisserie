@@ -7,11 +7,22 @@ from collections.abc import Callable
 from typing import Any
 
 from factory_issue_acceptance import digest
-from factory_partial_coverage import merged_passes
 from factory_partial_reconciliation import disposition, executable, history, mission, open_criteria, partial_target
 from factory_self_heal import GhCli
-from factory_verification_contract import plan
-from factory_verification_controller import _main
+from factory_verification_contract import SHA, plan
+
+
+def _main(api: Callable[..., Any]) -> str:
+    """Authoritative main revision without the store-backed verification controller.
+
+    ``factory_verification_controller`` pulls the Turso/ledger stack into the
+    trusted review bundle, which only needs this one small read. Keep the name
+    and behavior identical to its helper so existing patches stay effective.
+    """
+    head = (api("git/ref/heads/main").get("object") or {}).get("sha", "")
+    if not SHA.fullmatch(head):
+        raise RuntimeError("authoritative main revision unavailable")
+    return head
 
 
 def verifier_prior(repo: str, number: int, body: str, api: Callable[..., Any]) -> int | None:
@@ -27,6 +38,8 @@ def verifier_prior(repo: str, number: int, body: str, api: Callable[..., Any]) -
 
 def worker_mission(repo: str, number: int) -> str:
     """Fresh history, main and issue even for targeted or resumed assignments."""
+    from factory_partial_coverage import merged_passes
+
     api = GhCli(repo).api
     head = _main(api)
     body = api(f"issues/{number}")["body"] or ""

@@ -20,6 +20,27 @@ WORK_POLICY_SIBLINGS = tuple(
     "factory_issue_pr_guard.py",
     "factory_capacity_policy.py",
 )
+PARTIAL_RECONCILIATION_SIBLINGS = (
+    "factory_acceptance_criteria.py",
+    "factory_crash.py",
+    "factory_gh_budget.py",
+    "factory_issue_acceptance.py",
+    "factory_merge_linkage.py",
+    "factory_partial_reconciliation.py",
+    "factory_post_merge_closure_policy.py",
+    "factory_review_exclusion.py",
+    "factory_self_review_allowance.py",
+    "factory_verification_contract.py",
+    "factory_verification_evidence.py",
+)
+PARTIAL_DISPATCH_SIBLINGS = (
+    "factory_partial_dispatch.py",
+    "factory_partial_reconciliation.py",
+    "factory_self_heal.py",
+    "factory_self_heal_rules.py",
+    "factory_verification_contract.py",
+    "factory_verification_evidence.py",
+)
 WORKER_SCRIPTS = (
     "free-model-factory-worker.sh",
     "nvidia-factory-worker.sh",
@@ -36,9 +57,9 @@ def test_staged_worker_policy_imports_only_pinned_eligibility(tmp_path: Path) ->
     staged.mkdir()
     for script in WORKER_SCRIPTS:
         text = (ROOT / ".github/scripts" / script).read_text()
-        for name in (*WORK_POLICY_SIBLINGS, "factory_settings.py"):
+        for name in (*WORK_POLICY_SIBLINGS, *PARTIAL_RECONCILIATION_SIBLINGS, "factory_settings.py"):
             assert f".github/scripts/{name}" in text, (script, name)
-    for name in ("factory_work_policy.py", "factory_review_policy.py", "factory_model_trailer.py", "factory_adopter.py", "factory_settings.py", *WORK_POLICY_SIBLINGS):
+    for name in ("factory_work_policy.py", "factory_review_policy.py", "factory_model_trailer.py", "factory_adopter.py", "factory_settings.py", *WORK_POLICY_SIBLINGS, *PARTIAL_RECONCILIATION_SIBLINGS):
         shutil.copy2(ROOT / ".github/scripts" / name, staged / name)
     shutil.copy2(ROOT / "scripts/factory_eligibility.py", staged / "factory_eligibility.py")
     module = importlib.import_module("_rotisserie_native")
@@ -101,6 +122,7 @@ def test_closure_sibling_modules_are_staged_by_every_worker() -> None:
             "factory_merge_linkage.py",
             "factory_crash.py",
             "factory_model_trailer.py",
+            *PARTIAL_DISPATCH_SIBLINGS,
         ):
             assert f".github/scripts/{sibling} " in staging, (name, sibling)
 
@@ -160,6 +182,12 @@ def test_work_policy_sibling_modules_are_staged_with_the_work_policy() -> None:
         assert "cp .github/scripts/factory_work_policy.py " in staging, name
         assert "scripts/_rotisserie_native.abi3.so" in staging, name
         for sibling in WORK_POLICY_SIBLINGS:
+            assert f".github/scripts/{sibling} " in staging, (name, sibling)
+        for sibling in (
+            "factory_partial_reconciliation.py",
+            "factory_verification_contract.py",
+            "factory_verification_evidence.py",
+        ):
             assert f".github/scripts/{sibling} " in staging, (name, sibling)
 
 
@@ -232,6 +260,12 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_post_merge_closure_policy.py",
         ".github/scripts/factory_post_merge_closure_github.py",
         ".github/scripts/factory_merge_linkage.py",
+        ".github/scripts/factory_partial_dispatch.py",
+        ".github/scripts/factory_partial_reconciliation.py",
+        ".github/scripts/factory_self_heal.py",
+        ".github/scripts/factory_self_heal_rules.py",
+        ".github/scripts/factory_verification_contract.py",
+        ".github/scripts/factory_verification_evidence.py",
         ".github/scripts/factory_merge_guard.py",
         ".github/scripts/factory_deploy_dispatch.py",
         ".github/scripts/factory_approval.py",
