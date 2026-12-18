@@ -242,6 +242,27 @@ def test_anyapi_free_adapter_requires_published_free_routes() -> None:
     assert {item.model for item in result.candidates} == {"vendor/free:free", "vendor/zero"}
 
 
+def test_ai21_gateway_accepts_anthropic_model_type_catalog() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "claude-haiku-4-5-20251001", "type": "model"},
+        {"id": "gpt-4o-mini", "type": "model"},
+    ]})
+    result = CANDIDATES.discover("ai21", catalog)
+    assert {item.model for item in result.candidates} == {
+        "claude-haiku-4-5-20251001", "gpt-4o-mini",
+    }
+
+
+def test_ai21_gateway_accepts_codex_model_catalog_shape() -> None:
+    catalog = json.dumps({"models": [
+        {"slug": "gpt-6.2-astra", "visibility": "list", "supported_in_api": True},
+        {"slug": "gpt-reserve", "visibility": "hide", "supported_in_api": True},
+        {"slug": "disabled-model", "visibility": "list", "supported_in_api": False},
+    ]})
+    result = CANDIDATES.discover("ai21", catalog)
+    assert {item.model for item in result.candidates} == {"gpt-6.2-astra"}
+
+
 def test_bazaarlink_free_adapter_requires_published_free_routes() -> None:
     catalog = json.dumps({"data": [
         {"id": "paid/model", "pricing": {"prompt": "1", "completion": "2"}},

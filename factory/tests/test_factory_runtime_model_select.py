@@ -83,3 +83,10 @@ def test_gemini_catalog_url_matches_official_openai_compat_endpoint() -> None:
     assert SELECTOR.catalog_url("gemini-free", spec, {}).endswith(
         "/v1beta/openai/models"
     )
+
+
+def test_ai21_gateway_catalog_uses_gateway_models_endpoint() -> None:
+    spec = REGISTRY.PROVIDERS["ai21"]
+    assert SELECTOR.catalog_url("ai21", spec, {}) == (
+        "https://api.ai21.com/gateway/v1/models?client_version=1.0.0"
+    )

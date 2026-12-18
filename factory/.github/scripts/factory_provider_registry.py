@@ -32,6 +32,9 @@ class ProviderSpec:
     anonymous: bool = False
     # Provider-required request body fields (e.g. Kado safety_identifier).
     body: tuple[tuple[str, str], ...] = ()
+    # OpenCode provider package; defaults to OpenAI Chat Completions. The AI21
+    # Gateway Codex upstream speaks Responses API instead.
+    package: str = "@opencode/ai/providers/openai-compatible"
 
 
 
@@ -137,7 +140,25 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "vlm-run-gateway": ProviderSpec("vlm-run-gateway", "VLM_RUN_API_KEY", "https://gateway.vlm.run/v1/openai", "VLM Run Gateway", anonymous=True),
     "zhipu-bigmodel": ProviderSpec("zhipu-bigmodel", "ZHIPU_API_KEY", "https://open.bigmodel.cn/api/paas/v4", "Zhipu BigModel (China)"),
     "zro": ProviderSpec("zro", "ZRO_API_KEY", "https://zro.moonmath.ai/v1", "Zro (MoonMath)"),
-    "ai21": ProviderSpec("ai21", "AI21_API_KEY", "https://api.ai21.com/studio/v1", "AI21 Studio"),
+    # The retired AI21 Studio API returned HTTP 410. The Gateway proxies the
+    # caller's own upstream credential (Authorization: Bearer via `env`), while
+    # gateway identity travels in secret-driven headers that OpenCode resolves
+    # from its environment. The Codex upstream speaks Responses API and uses
+    # the ChatGPT sign-in token instead of an OpenAI API key.
+    "ai21": ProviderSpec(
+        "ai21",
+        "AI21_API_KEY",
+        "https://api.ai21.com/gateway/v1",
+        "AI21 Gateway",
+        additional_credentials=("AI21_GATEWAY_KEY", "AI21_GATEWAY_USER_ID"),
+        headers=(
+            ("x-ai21-key", "{env:AI21_GATEWAY_KEY}"),
+            ("x-agent-id", "factory"),
+            ("x-ai21-user-id", "{env:AI21_GATEWAY_USER_ID}"),
+            ("x-upstream", "openai-codex"),
+        ),
+        package="@opencode/ai/providers/openai/responses",
+    ),
     "baidu-qianfan": ProviderSpec("baidu-qianfan", "BAIDU_QIANFAN_API_KEY", "https://qianfan.baidubce.com/v2", "Baidu Qianfan"),
     "hpc-ai-model-apis": ProviderSpec("hpc-ai-model-apis", "HPC_AI_API_KEY", "https://api.hpc-ai.com/v1", "HPC-AI Model APIs"),
     "llmtr": ProviderSpec("llmtr", "LLMTR_API_KEY", "https://llmtr.com/v1", "LLMTR"),
@@ -151,6 +172,7 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
 }
 
 MODEL_ID_RE = re.compile(r"^[^\s\x00-\x1f]+$")
+ENV_PLACEHOLDER_RE = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
 ENDPOINT_SUBSTITUTIONS = (
     ("{account_id}", "CLOUDFLARE_ACCOUNT_ID"),
     ("{WorkspaceId}", "ALIBABA_WORKSPACE_ID"),
@@ -164,6 +186,18 @@ def resolved_endpoint(spec: ProviderSpec, env: Mapping[str, str]) -> str:
         if placeholder in endpoint:
             endpoint = endpoint.replace(placeholder, env.get(key, ""))
     return endpoint
+
+
+def resolved_headers(spec: ProviderSpec, env: Mapping[str, str]) -> dict[str, str]:
+    """Expand secret-backed {env:NAME} headers for direct provider HTTP calls.
+
+    OpenCode resolves the same placeholders in its own generated config, so
+    committed metadata never contains a secret value.
+    """
+    return {
+        name: ENV_PLACEHOLDER_RE.sub(lambda match: env.get(match.group(1), ""), value)
+        for name, value in spec.headers
+    }
 
 
 def get_spec(source: str, model: str) -> ProviderSpec:
@@ -203,7 +237,7 @@ def compatible_config(source: str, model: str, env: Mapping[str, str]) -> dict[s
         model_config["body"] = dict(spec.body)
     return {"providers": {spec.provider: {
         "name": spec.name,
-        "package": "@opencode/ai/providers/openai-compatible",
+        "package": spec.package,
         "env": [spec.credential],
         "settings": {"baseURL": endpoint},
         "headers": dict(spec.headers),

@@ -114,6 +114,7 @@ def test_provider_body_fields_reach_model_config(registry):
     assert model["body"] == {"safety_identifier": "rotisserie-factory"}
 
 
+
 def test_owner_held_provider_secrets_keep_exact_credential_names(registry):
     expected = {
         "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com/v1"),
@@ -127,9 +128,41 @@ def test_owner_held_provider_secrets_keep_exact_credential_names(registry):
         assert spec.anonymous is False
         assert registry.credential_status(source, {})["configured"] is False
         assert registry.resolve(source, "synthetic-model", {})["reason"] == f"missing-{credential}"
-        env = {credential: "synthetic"}
+        env = {credential: "credential-secret"}
         assert registry.resolve(source, "synthetic-model", env)["configured"] is True
         config = registry.compatible_config(source, "synthetic-model", env)["providers"][source]
         assert config["settings"]["baseURL"] == endpoint
         assert config["env"] == [credential]
-        assert "synthetic" not in str(config)
+        assert "credential-secret" not in str(config)
+
+
+def test_ai21_gateway_uses_secret_driven_headers(registry):
+    env = {
+        "AI21_API_KEY": "upstream-synthetic",
+        "AI21_GATEWAY_KEY": "gateway-secret",
+        "AI21_GATEWAY_USER_ID": "user-synthetic",
+    }
+    config = registry.compatible_config(
+        "ai21", "gpt-6.2-astra", env
+    )["providers"]["ai21"]
+    assert config["name"] == "AI21 Gateway"
+    assert config["settings"]["baseURL"] == "https://api.ai21.com/gateway/v1"
+    assert config["package"] == "@opencode/ai/providers/openai/responses"
+    assert config["env"] == ["AI21_API_KEY"]
+    assert config["headers"] == {
+        "x-ai21-key": "{env:AI21_GATEWAY_KEY}",
+        "x-agent-id": "factory",
+        "x-ai21-user-id": "{env:AI21_GATEWAY_USER_ID}",
+        "x-upstream": "openai-codex",
+    }
+    assert "gateway-secret" not in str(config)
+    assert "upstream-synthetic" not in str(config)
+    assert registry.missing_credentials(
+        registry.PROVIDERS["ai21"], {"AI21_API_KEY": "upstream-synthetic"}
+    ) == ["AI21_GATEWAY_KEY", "AI21_GATEWAY_USER_ID"]
+    assert registry.resolved_headers(registry.PROVIDERS["ai21"], env) == {
+        "x-ai21-key": "gateway-secret",
+        "x-agent-id": "factory",
+        "x-ai21-user-id": "user-synthetic",
+        "x-upstream": "openai-codex",
+    }
