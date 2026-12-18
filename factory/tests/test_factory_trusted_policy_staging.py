@@ -34,6 +34,7 @@ PARTIAL_RECONCILIATION_SIBLINGS = (
     "factory_verification_evidence.py",
 )
 PARTIAL_DISPATCH_SIBLINGS = (
+    "factory_partial_coverage.py",
     "factory_partial_dispatch.py",
     "factory_partial_reconciliation.py",
     "factory_self_heal.py",
@@ -260,6 +261,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_post_merge_closure_policy.py",
         ".github/scripts/factory_post_merge_closure_github.py",
         ".github/scripts/factory_merge_linkage.py",
+        ".github/scripts/factory_partial_coverage.py",
         ".github/scripts/factory_partial_dispatch.py",
         ".github/scripts/factory_partial_reconciliation.py",
         ".github/scripts/factory_self_heal.py",
