@@ -47,13 +47,19 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--stalled-minutes",
         type=int,
         default=ci_watchdog.DEFAULT_STALLED_MINUTES,
-        help=f"pending CI Summary age treated as stalled (default {ci_watchdog.DEFAULT_STALLED_MINUTES})",
+        help=(
+            f"pending CI Summary age treated as stalled "
+            f"(default {ci_watchdog.DEFAULT_STALLED_MINUTES})"
+        ),
     )
     parser.add_argument(
         "--ghost-minutes",
         type=int,
         default=ci_watchdog.DEFAULT_GHOST_MINUTES,
-        help=f"queued workflow_dispatch CI run age treated as ghost (default {ci_watchdog.DEFAULT_GHOST_MINUTES})",
+        help=(
+            f"queued workflow_dispatch CI run age treated as ghost "
+            f"(default {ci_watchdog.DEFAULT_GHOST_MINUTES})"
+        ),
     )
     _common(parser)
 
@@ -96,7 +102,13 @@ def cmd_ci_watchdog(context: Context, arguments: argparse.Namespace) -> Outcome:
     data = report.to_dict()
     data["actions"] = [action.to_dict() for action in actions]
     data["dry_run"] = bool(arguments.dry_run)
-    _show(console, report, actions, retrigger=bool(arguments.retrigger), dry_run=bool(arguments.dry_run))
+    _show(
+        console,
+        report,
+        actions,
+        retrigger=bool(arguments.retrigger),
+        dry_run=bool(arguments.dry_run),
+    )
 
     if arguments.retrigger and actions and any(not action.ok for action in actions):
         return Outcome(Result.FAILED, EXIT_CODES[Result.FAILED], data)

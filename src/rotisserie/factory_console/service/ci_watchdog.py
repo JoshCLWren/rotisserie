@@ -42,7 +42,14 @@ PROBLEM_MISSING = "missing"
 PROBLEM_CANCELLED = "cancelled"
 PROBLEM_FAILED = "failed"
 PROBLEM_STALLED = "stalled"
-PROBLEM_ORDER = (PROBLEM_MISSING, PROBLEM_CANCELLED, PROBLEM_FAILED, PROBLEM_STALLED)
+PROBLEM_UNKNOWN = "unknown"
+PROBLEM_ORDER = (
+    PROBLEM_MISSING,
+    PROBLEM_CANCELLED,
+    PROBLEM_FAILED,
+    PROBLEM_STALLED,
+    PROBLEM_UNKNOWN,
+)
 
 
 @dataclass(frozen=True)
@@ -66,7 +73,7 @@ class CIProblem:
     url: str
     head_sha: str
     head_branch: str
-    problem: str  # missing | cancelled | failed | stalled
+    problem: str  # missing | cancelled | failed | stalled | unknown
     check_name: str
     check_status: str
     check_conclusion: str
@@ -181,7 +188,7 @@ def classify_ci_summary(
 
     Returns ``("", status, conclusion, url, age_seconds)`` when the check is
     healthy/passing or merely pending but not stalled. ``problem`` is one of
-    ``missing|cancelled|failed|stalled`` when action is needed.
+    ``missing|cancelled|failed|stalled|unknown`` when action is needed.
     """
     latest: Obj | None = None
     for run in check_runs._latest_by_name(list(runs)):
@@ -346,8 +353,26 @@ def scan_reviewed_pr_ci(
                 runs = runs_for_head.get(pull.head_sha.lower(), [])
             else:
                 runs = check_runs.latest_runs(github, pull.head_sha) if pull.head_sha else []
-        except Exception:  # noqa: BLE001 - one unread PR must not block the scan
-            runs = []
+        except Exception:
+            # noqa: BLE001 - one unread PR must not block the scan
+            # Surface as unknown problem, not missing/retriggerable.
+            problems.append(
+                CIProblem(
+                    pr=pull.number,
+                    title=pull.title,
+                    url=pull.url,
+                    head_sha=pull.head_sha,
+                    head_branch=pull.head_branch,
+                    problem=PROBLEM_UNKNOWN,
+                    check_name=CI_SUMMARY,
+                    check_status="",
+                    check_conclusion="",
+                    check_url="",
+                    retriggerable=False,
+                    action="inspect CI Summary read failure; do not retrigger",
+                )
+            )
+            continue
         problem = _problem_for_pull(
             pull,
             runs=runs,

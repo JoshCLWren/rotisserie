@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import io
-import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -173,11 +172,25 @@ def test_classify_ci_summary_ignores_other_checks() -> None:
 
 def test_find_ghost_queued_runs_filters_old_workflow_dispatch_ci() -> None:
     runs = [
-        wf_run(1, event="workflow_dispatch", created="2026-12-18T10:00:00Z"),  # old ghost
-        wf_run(2, event="workflow_dispatch", created="2026-12-18T11:50:00Z"),  # recent
+        wf_run(
+            1, event="workflow_dispatch", created="2026-12-18T10:00:00Z"
+        ),  # old ghost
+        wf_run(
+            2, event="workflow_dispatch", created="2026-12-18T11:50:00Z"
+        ),  # recent
         wf_run(3, event="push", created="2026-12-18T10:00:00Z"),  # not dispatch
-        wf_run(4, event="workflow_dispatch", created="2026-12-18T10:00:00Z", workflow_file="release.yml"),
-        wf_run(5, event="workflow_dispatch", created="2026-12-18T10:00:00Z", status="in_progress"),
+        wf_run(
+            4,
+            event="workflow_dispatch",
+            created="2026-12-18T10:00:00Z",
+            workflow_file="release.yml",
+        ),
+        wf_run(
+            5,
+            event="workflow_dispatch",
+            created="2026-12-18T10:00:00Z",
+            status="in_progress",
+        ),
     ]
     ghosts = ci_watchdog.find_ghost_queued_runs(
         runs, now=NOW, older_than_seconds=30 * 60, workflow_file="ci.yml", event="workflow_dispatch"
@@ -191,7 +204,12 @@ def test_scan_reviewed_pr_ci_reports_missing_cancelled_and_ghosts() -> None:
         pr(11, head="head-cancelled", branch="fix/b"),
         pr(12, head="head-ok", branch="fix/c"),
         pr(13, head="head-draft", branch="fix/d", draft=True),
-        pr(14, head="head-building", branch="fix/e", labels=["factory", "factory:review", "factory:building"]),
+        pr(
+            14,
+            head="head-building",
+            branch="fix/e",
+            labels=["factory", "factory:review", "factory:building"],
+        ),
     ]
     runs_for_head = {
         "head-missing": [],
@@ -229,19 +247,46 @@ def test_retrigger_ci_dispatches_only_retriggerable_missing_cancelled() -> None:
     gh = FakeGitHub()
     problems = [
         ci_watchdog.CIProblem(
-            pr=10, title="A", url="u", head_sha="abc12345", head_branch="fix/a",
-            problem="missing", check_name="CI Summary", check_status="", check_conclusion="",
-            check_url="", retriggerable=True, action="dispatch",
+            pr=10,
+            title="A",
+            url="u",
+            head_sha="abc12345",
+            head_branch="fix/a",
+            problem="missing",
+            check_name="CI Summary",
+            check_status="",
+            check_conclusion="",
+            check_url="",
+            retriggerable=True,
+            action="dispatch",
         ),
         ci_watchdog.CIProblem(
-            pr=11, title="B", url="u", head_sha="def67890", head_branch="fix/b",
-            problem="failed", check_name="CI Summary", check_status="completed", check_conclusion="failure",
-            check_url="", retriggerable=False, action="repair",
+            pr=11,
+            title="B",
+            url="u",
+            head_sha="def67890",
+            head_branch="fix/b",
+            problem="failed",
+            check_name="CI Summary",
+            check_status="completed",
+            check_conclusion="failure",
+            check_url="",
+            retriggerable=False,
+            action="repair",
         ),
         ci_watchdog.CIProblem(
-            pr=12, title="C", url="u", head_sha="fff99990", head_branch="fix/c",
-            problem="cancelled", check_name="CI Summary", check_status="completed", check_conclusion="cancelled",
-            check_url="", retriggerable=True, action="dispatch",
+            pr=12,
+            title="C",
+            url="u",
+            head_sha="fff99990",
+            head_branch="fix/c",
+            problem="cancelled",
+            check_name="CI Summary",
+            check_status="completed",
+            check_conclusion="cancelled",
+            check_url="",
+            retriggerable=True,
+            action="dispatch",
         ),
     ]
     actions = ci_watchdog.retrigger_ci(gh, problems)  # type: ignore[arg-type]
@@ -257,9 +302,18 @@ def test_retrigger_ci_dry_run_does_not_dispatch() -> None:
     gh = FakeGitHub()
     problems = [
         ci_watchdog.CIProblem(
-            pr=10, title="A", url="u", head_sha="abc12345", head_branch="fix/a",
-            problem="missing", check_name="CI Summary", check_status="", check_conclusion="",
-            check_url="", retriggerable=True, action="dispatch",
+            pr=10,
+            title="A",
+            url="u",
+            head_sha="abc12345",
+            head_branch="fix/a",
+            problem="missing",
+            check_name="CI Summary",
+            check_status="",
+            check_conclusion="",
+            check_url="",
+            retriggerable=True,
+            action="dispatch",
         )
     ]
     actions = ci_watchdog.retrigger_ci(gh, problems, dry_run=True)  # type: ignore[arg-type]
@@ -273,9 +327,18 @@ def test_retrigger_ci_refuses_missing_head_branch() -> None:
     gh = FakeGitHub()
     problems = [
         ci_watchdog.CIProblem(
-            pr=10, title="A", url="u", head_sha="abc12345", head_branch="",
-            problem="missing", check_name="CI Summary", check_status="", check_conclusion="",
-            check_url="", retriggerable=True, action="dispatch",
+            pr=10,
+            title="A",
+            url="u",
+            head_sha="abc12345",
+            head_branch="",
+            problem="missing",
+            check_name="CI Summary",
+            check_status="",
+            check_conclusion="",
+            check_url="",
+            retriggerable=True,
+            action="dispatch",
         )
     ]
     actions = ci_watchdog.retrigger_ci(gh, problems)  # type: ignore[arg-type]
@@ -287,7 +350,16 @@ def test_retrigger_ci_refuses_missing_head_branch() -> None:
 
 def test_parser_accepts_ci_watchdog_flags() -> None:
     arguments = cli.parser().parse_args(
-        ["factory", "ci-watchdog", "--retrigger", "--dry-run", "--stalled-minutes", "45", "--ghost-minutes", "60"]
+        [
+            "factory",
+            "ci-watchdog",
+            "--retrigger",
+            "--dry-run",
+            "--stalled-minutes",
+            "45",
+            "--ghost-minutes",
+            "60",
+        ]
     )
     assert arguments.factory_command == "ci-watchdog"
     assert arguments.retrigger is True
@@ -333,3 +405,29 @@ def test_ci_watchdog_command_reports_problems(monkeypatch: pytest.MonkeyPatch) -
     assert "CI watchdog" in text
     assert "missing" in text
     assert "#10" in text
+
+
+def test_scan_reviewed_pr_ci_reports_unknown_on_check_run_fetch_exception() -> None:
+    """Exception fetching check runs should produce 'unknown' problem, not 'missing'."""
+
+    def raise_on_check_runs(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("GitHub API rate limit exceeded")
+
+    # Need to patch check_runs.latest_runs to raise an exception
+    import unittest.mock
+
+    with unittest.mock.patch.object(
+        ci_watchdog.check_runs, "latest_runs", raise_on_check_runs
+    ):
+        report = ci_watchdog.scan_reviewed_pr_ci(
+            object(),  # type: ignore[arg-type]
+            now=NOW,
+            stalled_minutes=30,
+            ghost_minutes=30,
+            pulls=[pr(10, head="head-error", branch="fix/error")],
+        )
+    assert report.scanned_prs == 1
+    assert len(report.prs) == 1
+    assert report.prs[0].problem == "unknown"
+    assert report.prs[0].retriggerable is False
+    assert "inspect CI Summary read failure" in report.prs[0].action
