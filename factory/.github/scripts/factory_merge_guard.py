@@ -271,9 +271,6 @@ def _summary_lines(result: dict[str, object]) -> list[str]:
     for row in result.get("errors") or []:  # type: ignore[union-attr]
         if isinstance(row, dict):
             lines.append(f"- Error: #{row.get('pr')} — {row.get('error')}")
-    for row in result.get("comments") or []:  # type: ignore[union-attr]
-        if isinstance(row, dict):
-            lines.append(f"- Commented: #{row.get('pr')} — {row.get('reason')}")
     return lines
 
 def _required_checks_enforced(repo: str, branch: str, gh=_gh) -> bool | None:
@@ -285,8 +282,7 @@ def _required_checks_enforced(repo: str, branch: str, gh=_gh) -> bool | None:
             c, k = p.get("contexts"), p.get("checks")
             return bool((isinstance(c, list) and c) or (isinstance(k, list) and k))
     except RuntimeError as exc:
-        m = str(exc).lower()
-        if "branch not protected" not in m and "404" not in m:
+        if "branch not protected" not in str(exc).lower() and "404" not in str(exc):
             return None
     except ValueError:
         return None
@@ -297,17 +293,13 @@ def _required_checks_enforced(repo: str, branch: str, gh=_gh) -> bool | None:
         enforced = False
         for r in rules:
             if isinstance(r, dict) and r.get("type") == "required_status_checks":
-                p = r.get("parameters")
-                req = p.get("required_status_checks") if isinstance(p, dict) else None
+                req = r.get("parameters", {}).get("required_status_checks")
                 if isinstance(req, list) and not req:
                     continue
                 enforced = True
         return enforced
     except (RuntimeError, ValueError):
         return None
-
-def _reason_key(reason: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", reason.lower()).strip("-")[:80]
 
 def _next_action(reason: str) -> str:
     r = reason.lower()
@@ -330,7 +322,8 @@ def _next_action(reason: str) -> str:
     return "Resolve the blocker and rerun factory merge-guard reconcile."
 
 def _blocker_marker(head: str, reason: str) -> str:
-    return f"<!-- factory-merge-guard:{head}:{_reason_key(reason)} -->"
+    rk = re.sub(r"[^a-z0-9]+", "-", reason.lower()).strip("-")[:80]
+    return f"<!-- factory-merge-guard:{head}:{rk} -->"
 
 def _post_blocker_comment(repo: str, pr: int, head: str, reason: str, *, dry_run: bool, gh=_gh) -> bool:
     marker = _blocker_marker(head, reason)
@@ -443,7 +436,7 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
                 (rerun_armed if action == "rerun_and_arm" else armed).append(entry)
             except RuntimeError as exc:
                 errors.append({"pr": number, "error": str(exc)})
-        if action in {"leave", "disarm"} and ready_no_hold and approved is True and head:
+        if action in {"leave", "disarm"} and ready_clean and approved is True and head:
             try:
                 posted = _post_blocker_comment(repo, number, head, reason, dry_run=dry_run, gh=gh)
                 if posted:
