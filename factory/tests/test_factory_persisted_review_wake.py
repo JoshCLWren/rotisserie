@@ -43,13 +43,16 @@ def test_dispatch_only_after_successful_release_and_persistence():
     assert persist["permissions"]["actions"] == "write"
     steps = persist["steps"]
     record = next(s for s in steps if s.get("id") == "persist_worker")
-    assert "factory_state_ledger.py runtime-outcome" in record["run"]
+    script = record["run"]
+    order = ["factory_state_ledger.py runtime-outcome", "recorded_runtime_outcome_for_head(",
+             'print("recorded=true"', 'if [[ "$verdict" == failed ]]']
+    assert [script.index(piece) for piece in order] == sorted(script.index(piece) for piece in order)
     handoff = wake_step()
     assert steps.index(record) < steps.index(handoff)
     for gate in (
-        "success()", "needs.run.result == 'success'",
+        "!cancelled()", "needs.run.result == 'success'",
         "needs.run.outputs.post_session_release == 'true'",
-        "steps.persist_worker.outcome == 'success'", ".kind == 'pr'",
+        "steps.persist_worker.outputs.recorded == 'true'", ".kind == 'pr'",
     ):
         assert gate in handoff["if"]
     assert not handoff.get("continue-on-error")
@@ -150,3 +153,28 @@ def test_cleanup_receipt_requires_exact_transactional_release(monkeypatch, capsy
         db.execute("DELETE FROM factory_lease")
     db.execute("UPDATE factory_state_events SET detail = ?", ('{"targets":[38]}',))
     assert not confirmed(stale)
+
+
+def test_provider_failure_with_exact_persisted_review_can_wake(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "factory/.github/scripts"))
+    import factory_turso_events as events
+
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE factory_state_events(event_id, repo, origin, run_id INT, worker, event_type, detail)")
+    monkeypatch.setattr(events.core, "enabled", lambda: True)
+    monkeypatch.setattr(events.core, "store", lambda: SimpleNamespace(
+        read=lambda sql, args: db.execute(sql, args).fetchall(),
+    ))
+    args = ("example/repo", "50389605751", "1327811785100", HEAD, 7352)
+    assert not events.recorded_runtime_outcome_for_head(*args)
+    db.execute("INSERT INTO factory_state_events VALUES (?, ?, ?, ?, ?, ?, ?)", (
+        f"runtime:{args[1]}", args[0], events.ORIGIN, int(args[1]), args[2], "worker_failed",
+        json.dumps({"head": HEAD, "assigned_number": 7352, "outcome_class": "provider_failure", "action_kind": "review"}),
+    ))
+    assert events.recorded_runtime_outcome_for_head(*args)
+    assert not events.recorded_runtime_outcome_for_head(*args[:3], "b" * 40, 7352)
+    assert not events.recorded_runtime_outcome_for_head(args[0], "50389605752", *args[2:])
+    assert not events.recorded_runtime_outcome_for_head(args[0], args[1], "42", HEAD, 7352)
+    assert not events.recorded_runtime_outcome_for_head(*args[:4], 7353)
+    db.execute("UPDATE factory_state_events SET origin = 'unknown'")
+    assert not events.recorded_runtime_outcome_for_head(*args)

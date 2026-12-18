@@ -135,7 +135,7 @@ def test_the_dispatcher_reconciles_once_per_interval_instead_of_every_entry() ->
     assert collector["permissions"]["actions"] == "write"
     wake = next(s for s in collector["steps"] if s.get("name") ==
                 "Wake canonical merge drain for a persisted review")
-    assert "steps.persist_worker.outcome == 'success'" in wake["if"]
+    assert "steps.persist_worker.outputs.recorded == 'true'" in wake["if"]
     assert "gh workflow run factory-ready-merge-drain.yml" in wake["run"]
     dispatch = yaml.safe_load((workflows / "fixed-model-factory-dispatch.yml").read_text())
     steps = dispatch["jobs"]["dispatch"]["steps"]

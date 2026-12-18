@@ -335,6 +335,20 @@ jobs:
             echo "::warning::Store terminal write failed; retrying attempt $((attempt + 1))/4" >&2
             sleep "$((1 << attempt))"
           done
+          # Confirm the exact-head ledger record before the generic delivery
+          # classifier can fail this step. A review is not an implementation delivery.
+          if jq -e '.kind == "pr"' <<< "$INPUT_ASSIGNMENT" >/dev/null; then
+            PYTHONPATH=.github/scripts python3 - <<'PY'
+          import json, os
+          from factory_turso_events import recorded_runtime_outcome_for_head
+
+          assignment = json.loads(os.environ["INPUT_ASSIGNMENT"])
+          if recorded_runtime_outcome_for_head(os.environ["GITHUB_REPOSITORY"],
+                  os.environ["GITHUB_RUN_ID"], os.environ["INPUT_WORKER"], assignment["head"], assignment["number"]):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("recorded=true", file=output)
+          PY
+          fi
           # A split run's plan goes to the store once per parent; the dispatcher
           # sweep creates the child issues from it (factory_self_heal_split).
           if jq -e '.action == "split"' <<< "${INPUT_ASSIGNMENT:-null}" >/dev/null 2>&1; then
@@ -409,9 +423,9 @@ jobs:
 
       - name: Wake canonical merge drain for a persisted review
         if: >-
-          success() && needs.run.result == 'success' &&
+          !cancelled() && needs.run.result == 'success' &&
           needs.run.outputs.post_session_release == 'true' &&
-          steps.persist_worker.outcome == 'success' &&
+          steps.persist_worker.outputs.recorded == 'true' &&
           fromJSON(inputs.assignment || '{}').kind == 'pr'
         env:
           GH_TOKEN: ${{ github.token }}
