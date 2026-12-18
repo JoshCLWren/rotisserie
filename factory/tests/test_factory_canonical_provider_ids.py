@@ -128,12 +128,12 @@ def test_owner_held_provider_secrets_keep_exact_credential_names(registry):
         assert spec.anonymous is False
         assert registry.credential_status(source, {})["configured"] is False
         assert registry.resolve(source, "synthetic-model", {})["reason"] == f"missing-{credential}"
-        env = {credential: "synthetic"}
+        env = {credential: "credential-secret"}
         assert registry.resolve(source, "synthetic-model", env)["configured"] is True
         config = registry.compatible_config(source, "synthetic-model", env)["providers"][source]
         assert config["settings"]["baseURL"] == endpoint
         assert config["env"] == [credential]
-        assert "synthetic" not in str(config)
+        assert "credential-secret" not in str(config)
 
 
 def test_ai21_gateway_uses_secret_driven_headers(registry):
