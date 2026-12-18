@@ -155,13 +155,6 @@ jobs:
           permission-issues: read
           permission-pull-requests: read
 
-      # A workflow-token balance cannot attest the independent reader installation.
-      - name: Verify merge drain API budgets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          READ_TOKEN: ${{ steps.read_token.outputs.token }}
-        run: python3 .rotisserie/runtime/factory/.github/scripts/factory_drain_quota.py
-
       - name: Verify and enable read-only factory App token
         if: ${{ steps.read_token.outputs.token != '' }}
         continue-on-error: true
@@ -183,6 +176,13 @@ jobs:
             echo "FACTORY_READ_TOKEN_EXPIRES=$((minted + 3000))"
           } >> "$GITHUB_ENV"
           echo "Pure GitHub reads use the read-only factory App installation budget"
+
+      # Check only the enabled reader, plus the operator credential used by recovery/merge.
+      - name: Verify merge drain API budgets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
+        run: python3 .rotisserie/runtime/factory/.github/scripts/factory_drain_quota.py
 
       - name: Self-test post-merge closure logic
         shell: bash

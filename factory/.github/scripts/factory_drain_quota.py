@@ -1,4 +1,4 @@
-"""Check both drain credential budgets without spending a merge or inventory request."""
+"""Check the GitHub budgets of credentials this drain will actually use."""
 
 from __future__ import annotations
 
@@ -14,14 +14,14 @@ class BudgetUnavailable(ValueError):
     """No trustworthy budget evidence was available."""
 
 
-def inspect_resources(role: str, response: dict) -> tuple[list[str], bool]:
+def inspect_resources(role: str, response: dict, kinds: tuple[str, ...]) -> tuple[list[str], bool]:
     """A REST balance for one installation says nothing about another or GraphQL."""
     rows = response.get("resources")
     if not isinstance(rows, dict):
         raise BudgetUnavailable(f"{role}: missing GitHub rate-limit resources")
     lines = []
     available = True
-    for kind in ("core", "graphql"):
+    for kind in kinds:
         row = rows.get(kind)
         if not isinstance(row, dict):
             raise BudgetUnavailable(f"{role}: missing {kind} budget")
@@ -35,29 +35,46 @@ def inspect_resources(role: str, response: dict) -> tuple[list[str], bool]:
 
 
 def check(env: Mapping[str, str], run=subprocess.run) -> tuple[list[str], bool]:
-    roles = [("workflow", "GH_TOKEN")]
-    if env.get("READ_TOKEN"):
-        roles.append(("reader", "READ_TOKEN"))
+    workflow = env.get("GH_TOKEN")
+    if not workflow:
+        raise BudgetUnavailable("workflow: credential unavailable")
+
+    core_and_graphql = ("core", "graphql")
+    roles = [("workflow", workflow, core_and_graphql)]
+    if reader := env.get("FACTORY_READ_TOKEN"):
+        # gh pr checks is passed through the shim and uses the reader's
+        # GraphQL quota even though explicit gh api graphql does not.
+        roles.append(("reader", reader, core_and_graphql))
+    if operator := env.get("PR_REBASE_TOKEN"):
+        # Recovery approvals/dispatches and workflow-file merge fallback use
+        # REST, including the recovery step's pr list through the REST shim.
+        roles.append(("recovery/merge", operator, ("core",)))
+
     lines = []
     available = True
-    for role, variable in roles:
-        token = env.get(variable)
-        if not token:
-            raise BudgetUnavailable(f"{role}: credential unavailable")
+    budgets = {}
+    for role, token, kinds in roles:
         try:
-            # Do not go through the metering shim: rate_limit normally queries
-            # the workflow bucket even for bulk reads charged to the reader.
-            result = run(
-                [env["FACTORY_REAL_GH"], "api", "rate_limit"],
-                env={**env, "GH_TOKEN": token},
-                capture_output=True, text=True, timeout=15, check=True,
-            )
-            data = json.loads(result.stdout)
-            if not isinstance(data, dict):
-                raise ValueError
-            report, ok = inspect_resources(role, data)
-        except (OSError, ValueError, OverflowError, KeyError, subprocess.SubprocessError) as exc:
-            raise BudgetUnavailable(f"{role}: could not verify REST and GraphQL budgets") from exc
+            if token not in budgets:
+                # Probe the intended credential directly, never through the shim.
+                result = run(
+                    [env["FACTORY_REAL_GH"], "api", "rate_limit"],
+                    env={**env, "GH_TOKEN": token},
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=True,
+                )
+                data = json.loads(result.stdout)
+                if not isinstance(data, dict):
+                    raise ValueError
+                budgets[token] = data
+            report, ok = inspect_resources(role, budgets[token], kinds)
+        except BudgetUnavailable:
+            raise
+        except (OSError, ValueError, OverflowError, KeyError, subprocess.SubprocessError):
+            # Do not print raw subprocess errors or credentials.
+            raise BudgetUnavailable(f"{role}: could not verify {', '.join(kinds)} budgets") from None
         lines.extend(report)
         available = available and ok
     return lines, available
