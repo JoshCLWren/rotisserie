@@ -271,3 +271,13 @@ def test_bazaarlink_free_adapter_requires_published_free_routes() -> None:
     ]})
     result = CANDIDATES.discover("bazaarlink", catalog)
     assert {item.model for item in result.candidates} == {"vendor/free:free", "vendor/zero"}
+
+
+def test_owner_held_providers_discover_published_models_without_price_filter() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "vendor/priced-model", "pricing": {"prompt": "9", "completion": "9"}},
+    ]})
+    for source in ("deepseek", "huggingface", "sambanova"):
+        result = CANDIDATES.discover(source, catalog)
+        assert result.status == "available", source
+        assert [item.model for item in result.candidates] == ["vendor/priced-model"]

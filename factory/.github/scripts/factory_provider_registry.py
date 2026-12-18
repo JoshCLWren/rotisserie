@@ -166,6 +166,9 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "sarvam": ProviderSpec("sarvam", "SARVAM_API_KEY", "https://api.sarvam.ai/v1", "Sarvam AI"),
     "volcengine-ark": ProviderSpec("volcengine-ark", "VOLCENGINE_ARK_API_KEY", "https://ark.cn-beijing.volces.com/api/v3", "Volcengine Ark (ByteDance Doubao)"),
     "wallaby": ProviderSpec("wallaby", "WALLABY_API_KEY", "https://api.wallabytoken.com/v1", "Wallaby"),
+    "deepseek": ProviderSpec("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1", "DeepSeek API"),
+    "huggingface": ProviderSpec("huggingface", "HUGGING_FACE_API_KEY", "https://router.huggingface.co/v1", "Hugging Face Inference Providers"),
+    "sambanova": ProviderSpec("sambanova", "SAMBA_NOVA_API_KEY", "https://api.sambanova.ai/v1", "SambaNova Cloud"),
 }
 
 MODEL_ID_RE = re.compile(r"^[^\s\x00-\x1f]+$")
