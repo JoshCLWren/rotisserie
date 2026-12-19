@@ -348,7 +348,6 @@ jobs:
       # so this same run can drain them. Both are idempotent sweeps; the
       # drain's own authorization re-verifies every gate before merging.
       - name: Strip stale approved labels and promote formal approvals
-        id: promote_formal
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -356,14 +355,8 @@ jobs:
           set -Eeuo pipefail
           python3 .github/scripts/factory_merge_guard.py strip-stale-approved \
             --repo "$GITHUB_REPOSITORY" || echo 'Stale-approved strip failed; retrying on the next drain' >&2
-          if ! promoted_json="$(python3 .github/scripts/factory_outside_approval.py sweep \
-            --repo "$GITHUB_REPOSITORY")"; then
-            echo 'Formal-approval promotion sweep failed; retrying on the next drain' >&2
-            promoted_json='{}'
-          fi
-          promoted_csv="$(printf '%s' "$promoted_json" \
-            | jq -r '(.promoted // []) | map(tostring) | join(",")' 2>/dev/null || true)"
-          echo "promoted=${promoted_csv}" >> "$GITHUB_OUTPUT"
+          python3 .github/scripts/factory_outside_approval.py sweep \
+            --repo "$GITHUB_REPOSITORY" || echo 'Formal-approval promotion sweep failed; retrying on the next drain' >&2
 
       - name: Check main health before merging
         id: main_health
@@ -395,24 +388,20 @@ jobs:
       # labels: a request armed while a PR was ready can land it after a
       # blocked/migration-wait/changes-requested label appears, or while a
       # batch probe is still validating the combined tree. The guard therefore
-      # disarms held/failed/stale-base pieces with a per-piece reason. It arms
-      # eligible pieces only once exact-main health is verified green, and
-      # never arms PRs promoted by formal approval in this same run: those
-      # enter the serialized drain queue below and land only after health
-      # verification, one at a time, so GitHub cannot land them outside the
-      # drain before the resulting main is verified. While main health is
-      # unverified (or red/pending), eligible pieces likewise queue for the
-      # drain instead of being armed.
+      # disarms held/failed/stale-base pieces with a per-piece reason, disarms
+      # any attached request on eligible pieces, and routes every eligible
+      # approval-gated ready PR to the serialized drain below — regardless of
+      # which run or process promoted it (this run's sweep, the state
+      # reconciler, or carried over) — so GitHub never lands it outside the
+      # drain before the resulting main is verified. The drain lands them
+      # only after health verification, one at a time.
       - name: Reconcile factory auto-merge requests
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MAIN_HEALTH: ${{ steps.main_health.outputs.state }}
-          PROMOTED_PRS: ${{ steps.promote_formal.outputs.promoted }}
         run: >-
           python3 .github/scripts/factory_merge_guard.py reconcile
           --repo "$GITHUB_REPOSITORY" --merge-method "${FACTORY_MERGE_METHOD:-squash}"
-          --main-health "${MAIN_HEALTH:-unverified}" --drain-only "${PROMOTED_PRS:-}"
 
       - name: Drain exact-head ready factory PRs
         # Green main merges normally; red main admits main-breakage PRs, and

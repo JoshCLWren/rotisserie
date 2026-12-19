@@ -3,9 +3,9 @@
 An auto-merge request armed while a PR was ``factory:ready`` keeps firing after
 the PR is moved to blocked/migration-wait/changes-requested: GitHub never reads
 factory labels. The drain therefore reconciles every attached request after
-verifying exact-main health: held/failed/stale pieces are disarmed, eligible
-pieces arm only on verified green main, and approval-promoted or
-unverified-health pieces queue for the serialized drain instead of arming.
+verifying exact-main health: held/failed/stale pieces are disarmed, and
+every eligible approval-gated piece queues for the serialized drain
+(never native auto-merge), whichever run or process promoted it.
 """
 
 from __future__ import annotations
@@ -183,8 +183,8 @@ def test_head_contains_main_reads_the_exact_compare() -> None:
 
 def test_drain_verifies_main_health_before_reconciling_auto_merge() -> None:
     """GitHub --auto ignores factory labels, so it is reconciled, not trusted;
-    and no PR is armed before exact-main health is verified (approval-promoted
-    pieces queue for the serialized drain instead of arming same-run)."""
+    and reconcile never arms: routing to the serialized drain is state-based
+    (no run-dependent promoted list), after exact-main health is verified."""
     drain = adopter_view("factory-ready-merge-drain.yml")
     guard = drain.index("Reconcile factory auto-merge requests")
     health = drain.index("Check main health before merging")
@@ -192,9 +192,8 @@ def test_drain_verifies_main_health_before_reconciling_auto_merge() -> None:
     assert sweep < health < guard < drain.index("Drain exact-head ready factory PRs")
     assert "factory_merge_guard.py reconcile" in drain
     assert "--merge-method" in drain
-    assert "--main-health" in drain and "--drain-only" in drain
+    assert "--main-health" not in drain and "--drain-only" not in drain
     assert "steps.main_health.outputs.state" in drain
-    assert "steps.promote_formal.outputs.promoted" in drain
     assert "factory_merge_guard.py disarm --repo" not in drain
 
 

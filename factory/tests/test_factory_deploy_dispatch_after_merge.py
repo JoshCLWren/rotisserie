@@ -93,14 +93,15 @@ def test_every_bot_merge_path_dispatches_deploy_production() -> None:
     )
 
 
-def test_merge_guard_arm_path_dispatches_deploy_production() -> None:
-    # The merge guard enables auto-merge (a bot merge path): after arming it
-    # must dispatch Deploy Production, since the landing fires no push event.
+def test_merge_guard_never_arms_auto_merge() -> None:
+    # The merge guard only queues eligible PRs for the serialized drain
+    # (which dispatches Deploy Production after its merges). It must never
+    # enable GitHub auto-merge: that would be a bot merge path landing PRs
+    # outside the drain, before the resulting main is verified.
     rel = ".github/scripts/factory_merge_guard.py"
-    assert rel in bot_merge_paths()
+    assert rel not in bot_merge_paths()
     text = _path(rel).read_text(encoding="utf-8")
-    assert "from factory_deploy_dispatch import factory_dispatch_production_deploy" in text
-    assert "factory_dispatch_production_deploy(repo, reason, gh=gh)" in text
+    assert "enablePullRequestAutoMerge" not in text
 
 
 def test_worker_merges_dispatch_right_after_the_merge() -> None:

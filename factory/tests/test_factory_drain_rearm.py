@@ -1,4 +1,4 @@
-"""Drain auto-merge re-arm: eligible pieces arm on green main; others queue or disarm."""
+"""Drain auto-merge reconcile: eligible pieces queue for the drain; held disarm."""
 
 from __future__ import annotations
 
@@ -8,15 +8,16 @@ from pathlib import Path
 import pytest
 from tests.test_factory_merge_guard import MODULE
 from factory_approval import exact_head_approved
+import factory_deploy_dispatch
 
 
 def test_arm_decision_covers_pending_success_failed_and_stale_base() -> None:
     base = ["factory", "factory:ready", "factory:unowned"]
     eligible = dict(mergeable="MERGEABLE", approved_at_head=True, base_contains=True)
-    arm = MODULE.auto_merge_arm_decision(base, None, checks="pending", main_health="green", **eligible)
-    assert arm["action"] == "arm"
-    green = MODULE.auto_merge_arm_decision(base, None, checks="success", main_health="green", **eligible)
-    assert green["action"] == "arm"  # approved checks-green PRs arm only on verified green main
+    pending = MODULE.auto_merge_arm_decision(base, None, checks="pending", **eligible)
+    assert pending["action"] == "drain"
+    green = MODULE.auto_merge_arm_decision(base, None, checks="success", **eligible)
+    assert green["action"] == "drain"  # checks-green queues for the drain, never arms
     failed = MODULE.auto_merge_arm_decision(base, True, checks="failed", **eligible)
     assert failed == {"action": "disarm", "reason": "checks failed at this head"}
     stale = MODULE.auto_merge_arm_decision(
@@ -28,28 +29,24 @@ def test_arm_decision_covers_pending_success_failed_and_stale_base() -> None:
     )
     assert unapproved["action"] == "disarm"
     owned = MODULE.auto_merge_arm_decision(
-        [*base, "factory:57"], True, checks="pending", main_health="green", **eligible
+        [*base, "factory:57"], True, checks="pending", **eligible
     )
     assert owned["action"] == "disarm" and "factory:57" in owned["reason"]
-    cancelled = MODULE.auto_merge_arm_decision(base, None, checks="cancelled", main_health="green", **eligible)
-    assert cancelled["action"] == "rerun_and_arm"
+    cancelled = MODULE.auto_merge_arm_decision(base, None, checks="cancelled", **eligible)
+    assert cancelled["action"] == "rerun_drain"
 
 
 def test_approved_green_pr_cannot_arm_while_main_health_unverified() -> None:
-    """Health unverified (or promoted this run): an approved checks-green PR queues for the drain."""
+    """Promoted this run: an approved checks-green PR queues for the drain."""
     base = ["factory", "factory:ready", "factory:unowned"]
     eligible = dict(mergeable="MERGEABLE", approved_at_head=True, base_contains=True)
     green = MODULE.auto_merge_arm_decision(base, None, checks="success", **eligible)
     assert green["action"] == "drain"
     assert "serialized drain" in green["reason"]
-    explicit = MODULE.auto_merge_arm_decision(
-        base, True, checks="success", main_health="unverified", **eligible
+    attached = MODULE.auto_merge_arm_decision(
+        base, True, checks="success", **eligible
     )
-    assert explicit["action"] == "drain" and "health is unverified" in explicit["reason"]
-    promoted = MODULE.auto_merge_arm_decision(
-        base, None, checks="success", main_health="green", drain_only=True, **eligible
-    )
-    assert promoted["action"] == "drain" and "approval-promoted" in promoted["reason"]
+    assert attached["action"] == "drain" and "serialized drain" in attached["reason"]
 
 
 def test_reconcile_routes_approved_green_pr_to_drain_while_main_unverified() -> None:
@@ -64,16 +61,18 @@ def test_reconcile_routes_approved_green_pr_to_drain_while_main_unverified() -> 
     assert not any(call.startswith("workflow run") for call in mutations)
 
 
-def test_reconcile_queues_promoted_pr_for_drain_even_on_green_main() -> None:
-    """Approval-promoted this run: never armed same-run; the drain lands it."""
+def test_carried_over_ready_pr_is_not_armed_on_green_main() -> None:
+    """Pre-ready PRs (state-reconciler-promoted or carried over from a prior
+    run) queue for the drain too; never armed natively, whatever this run's
+    main-health state. Attached requests are disarmed on the way in."""
     gh, mutations = _reconcile_fake()
     result = MODULE.reconcile(
-        "owner/repo", "squash", gh=gh, authorize=_authorize,
-        main_health="green", drain_only_prs={5},
+        "owner/repo", "squash", gh=gh, authorize=_authorize
     )
-    assert [row["pr"] for row in result["drain_land"]] == [5]
-    assert [row["pr"] for row in result["armed"]] == [1]
-    assert not any("enablePullRequestAutoMerge" in call and "PR_5" in call for call in mutations)
+    assert result["armed"] == [] and result["rerun_armed"] == []
+    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
+    assert not any("enablePullRequestAutoMerge" in call for call in mutations)
+    assert any("disablePullRequestAutoMerge" in call and "PR_5" in call for call in mutations)
 
 
 def test_interpret_check_runs_folds_conclusions() -> None:
@@ -265,46 +264,37 @@ def _authorize(_repo: str, pr: int, _head: str) -> dict[str, object]:
     return {"authorized": pr in {1, 2, 4, 5}, "decision": "pass"}
 
 
-def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Path) -> None:
+def test_reconcile_queues_eligible_reruns_cancelled_and_disarms_held(tmp_path: Path) -> None:
     gh, mutations = _reconcile_fake()
     summary = tmp_path / "summary.md"
     result = MODULE.reconcile(
-        "owner/repo", "squash", summary_path=str(summary), gh=gh, authorize=_authorize,
-        main_health="green",
+        "owner/repo", "squash", summary_path=str(summary), gh=gh, authorize=_authorize
     )
-    assert [row["pr"] for row in result["armed"]] == [1, 5]
-    assert [(row["pr"], row["run_id"]) for row in result["rerun_armed"]] == [(4, 99)]
+    assert result["armed"] == [] and result["rerun_armed"] == []
+    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
+    assert [(row["pr"], row.get("run_id")) for row in result["drain_land"] if row["pr"] == 4] == [(4, 99)]
     assert {row["pr"] for row in result["disarmed"]} == {2, 3, 6}
-    assert result["drain_land"] == []
     assert result["errors"] == []
     assert any("run rerun 99 --repo owner/repo" in call for call in mutations)
-    assert any("enablePullRequestAutoMerge" in call and "PR_1" in call for call in mutations)
-    assert not any("enablePullRequestAutoMerge" in call and "PR_5" in call for call in mutations)
-    assert any("enablePullRequestAutoMerge" in call and "PR_4" in call for call in mutations)
-    # Arming dispatches Deploy Production once, after the last enable: a
-    # token auto-merge landing fires no push event to trigger it.
-    dispatches = [i for i, call in enumerate(mutations) if call.startswith("workflow run")]
-    enables = [i for i, call in enumerate(mutations) if "enablePullRequestAutoMerge" in call]
-    assert len(dispatches) == 1 and dispatches[0] > enables[-1]
-    assert "deploy-production.yml --repo owner/repo --ref main" in mutations[dispatches[0]]
-    assert "source=factory-merge" in mutations[dispatches[0]]
-    assert "reason=Factory auto-merge armed PR(s): #1, #4" in mutations[dispatches[0]]
+    # Nothing is armed natively and no Deploy dispatch fires from reconcile:
+    # the serialized drain lands eligible PRs and dispatches deploy itself.
+    assert not any("enablePullRequestAutoMerge" in call for call in mutations)
+    assert not any(call.startswith("workflow run") for call in mutations)
     reasons = {row["pr"]: row["reason"] for row in result["disarmed"]}
     assert reasons[2] == "checks failed at this head"
     assert "hold labels present" in reasons[3]
     text = summary.read_text(encoding="utf-8")
     assert "#2" in text and "checks failed" in text  # failed pieces reach the drain summary
+    assert "#5" in text and "serialized drain" in text  # queued pieces reach it too
 
 
 def test_reconcile_dry_run_reports_the_plan_without_mutating() -> None:
     gh, mutations = _reconcile_fake()
     result = MODULE.reconcile(
-        "owner/repo", "squash", dry_run=True, gh=gh, authorize=_authorize,
-        main_health="green",
+        "owner/repo", "squash", dry_run=True, gh=gh, authorize=_authorize
     )
-    assert [row["pr"] for row in result["armed"]] == [1, 5]
-    assert [row["pr"] for row in result["rerun_armed"]] == [4]
-    assert result["drain_land"] == []
+    assert result["armed"] == [] and result["rerun_armed"] == []
+    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
     assert mutations == []
 
 
@@ -322,7 +312,7 @@ def test_deploy_dispatch_helper_retries_and_stays_nonfatal(
             raise RuntimeError("boom")
         return ""
 
-    assert MODULE.factory_dispatch_production_deploy("owner/repo", "r", gh=flaky) is True
+    assert factory_deploy_dispatch.factory_dispatch_production_deploy("owner/repo", "r", gh=flaky) is True
     assert sum(c.startswith("workflow run") for c in calls) == 3
 
     def always_fails(args: list[str]) -> str:
@@ -330,7 +320,7 @@ def test_deploy_dispatch_helper_retries_and_stays_nonfatal(
             return "0"
         raise RuntimeError("boom")
 
-    assert MODULE.factory_dispatch_production_deploy("o/r", "r", gh=always_fails) is False
+    assert factory_deploy_dispatch.factory_dispatch_production_deploy("o/r", "r", gh=always_fails) is False
 
 
 def test_deploy_dispatch_helper_skips_when_off_or_manual_queued(
@@ -339,7 +329,7 @@ def test_deploy_dispatch_helper_skips_when_off_or_manual_queued(
     monkeypatch.setenv("FACTORY_DEPLOY_DISPATCH", "off")
     seen: list[str] = []
     assert (
-        MODULE.factory_dispatch_production_deploy(
+        factory_deploy_dispatch.factory_dispatch_production_deploy(
             "o/r", "r", gh=lambda args: seen.append("x") or ""
         )
         is False
@@ -351,5 +341,5 @@ def test_deploy_dispatch_helper_skips_when_off_or_manual_queued(
         seen.append(" ".join(args))
         return "1" if args[:2] == ["run", "list"] else ""
 
-    assert MODULE.factory_dispatch_production_deploy("o/r", "r", gh=manual_queued) is False
+    assert factory_deploy_dispatch.factory_dispatch_production_deploy("o/r", "r", gh=manual_queued) is False
     assert seen and all(c.startswith("run list") for c in seen)

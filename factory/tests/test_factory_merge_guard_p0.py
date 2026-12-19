@@ -119,12 +119,12 @@ def test_unknown_checks_block_regardless_of_protection(monkeypatch, attached, pr
     assert reason in posted[0]
 
 
-def test_check_reporting_recovers_normal_pending_arm(monkeypatch) -> None:
+def test_check_reporting_recovers_normal_pending_drain_queue(monkeypatch) -> None:
     monkeypatch.setattr(M, "_canonical_authorization", lambda *a, **k: {"authorized": True})
     gh, calls, posted = _gh_base(rows=[_row()], check_rows=[("in_progress", "")])
-    result = M.reconcile("o/r", gh=gh, main_health="green")
-    assert [r["pr"] for r in result["armed"]] == [7]
-    assert [c[3] for c in calls if c[:2] == ["api", "graphql"]] == [f"query={M.ENABLE_AUTO_MERGE}"]
+    result = M.reconcile("o/r", gh=gh)
+    assert [r["pr"] for r in result["drain_land"]] == [7]
+    assert [c[3] for c in calls if c[:2] == ["api", "graphql"]] == []
     assert not posted
 
 
@@ -154,7 +154,7 @@ def test_blocker_comment_is_idempotent() -> None:
     assert result["comments"] == []
 
 
-def test_already_armed_race_tolerated_no_double_deploy() -> None:
+def test_never_arms_approved_green_pr() -> None:
     M._canonical_authorization = lambda *a, **k: {"authorized": True}
     calls: list[list[str]] = []
 
@@ -184,13 +184,13 @@ def test_already_armed_race_tolerated_no_double_deploy() -> None:
             return "{}"
         raise AssertionError(args)
 
-    result = M.reconcile("o/r", gh=gh, main_health="green")
-    # tolerated race: armed recorded but no deploy dispatch because armed_now not appended?
-    # our code catches enable RuntimeError in reconcile's try/except and records error
-    # but we want tolerant enable. after our fix, enable swallows "already" and returns.
+    result = M.reconcile("o/r", gh=gh)
+    # The guard never enables native auto-merge (not even as a tolerated
+    # race): the approved green PR queues for the serialized drain instead.
+    assert [r["pr"] for r in result["drain_land"]] == [7]
+    assert result["armed"] == [] and result["errors"] == []
+    assert not any("enablePullRequestAutoMerge" in str(c) for c in calls)
     assert not any("production" in str(c).lower() for c in calls)
-    # no error from the already-armed race
-    assert not any("already" in str(e.get("error", "")).lower() for e in result["errors"])
 
 
 def test_contradictory_ready_and_duplicate_disarms() -> None:
@@ -208,9 +208,9 @@ def test_explicit_override_does_not_block() -> None:
     gh, calls, _ = _gh_base(rows=[_row(labels=["factory", "factory:ready", "factory:override"])],
                             check_rows=[("completed", "success")], approved=True,
                             protection={"contexts": ["ci"], "checks": []})
-    result = M.reconcile("o/r", gh=gh, main_health="green")
+    result = M.reconcile("o/r", gh=gh)
     # override is not a hold and not contradictory; normal eligible path proceeds
-    assert result["armed"] and result["armed"][0]["pr"] == 7
+    assert result["drain_land"] and result["drain_land"][0]["pr"] == 7
 
 
 def test_no_unauthorized_arm_without_approval() -> None:
@@ -240,9 +240,9 @@ def test_disarm_records_only_actual_success_or_already_disabled(message, absent)
     assert result["errors"] == ([] if absent else [{"pr": 7, "error": message}])
 
 
-def test_enable_does_not_swallow_unrelated_already_error() -> None:
-    def denied(args):
-        raise RuntimeError("already rate limited")
-
-    with pytest.raises(RuntimeError, match="rate limited"):
-        M._enable_auto_merge("PR_7", "squash", gh=denied)
+def test_guard_never_enables_auto_merge() -> None:
+    # No path in the guard may arm native GitHub auto-merge: every eligible
+    # approval-gated PR routes to the serialized drain instead.
+    assert "enablePullRequestAutoMerge" not in SCRIPT.read_text(encoding="utf-8")
+    assert not hasattr(M, "_enable_auto_merge")
+    assert not hasattr(M, "ENABLE_AUTO_MERGE")
