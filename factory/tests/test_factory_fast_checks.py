@@ -276,7 +276,7 @@ def test_persist_never_commits_or_pushes_when_fast_checks_fail(tmp_path: Path) -
 set -Eeuo pipefail
 EXPECTED_HEAD=base WORKER=11 FACTORY_PUSH_BLOCKED_REASON=''
 log() {{ :; }}
-reject_out_of_scope_diff() {{ return 0; }}
+reject_out_of_scope_diff() {{ return 0; }}; reject_placeholder_ci_repair_diff() {{ return 0; }}
 factory_run_fast_checks() {{ return 1; }}
 factory_report_fast_check_failure() {{ echo "report:$*" >&2; }}
 factory_push_credential() {{ echo "PUSH-CREDENTIAL" >&2; return 1; }}
