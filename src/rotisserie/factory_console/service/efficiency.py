@@ -189,7 +189,7 @@ def rank_models(records: Sequence[ModelMetrics], *, historical: bool) -> Ranking
     )
 
 
-def _pick(candidates: list[tuple[tuple[object, ...], Rank]]) -> Rank | None:
+def _pick(candidates: Sequence[tuple[tuple[object, ...], Rank]]) -> Rank | None:
     return min(candidates, key=lambda row: row[0])[1] if candidates else None
 
 

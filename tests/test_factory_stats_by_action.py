@@ -88,22 +88,30 @@ def test_implement_tie_breaks_on_pr_yield_then_deliveries() -> None:
     # Same implement success; the higher PR yield wins.
     efficient = _model("efficient", runs=20, delivered=8, implement=(10, 20))
     busy = _model("busy", runs=40, delivered=8, implement=(20, 40))
-    assert rank_models([busy, efficient], historical=True).rank(IMPLEMENTER).model == "efficient"
+    best = rank_models([busy, efficient], historical=True).rank(IMPLEMENTER)
+    assert best is not None
+    assert best.model == "efficient"
     # Same success and yield; more deliveries wins.
     more = _model("more", runs=20, delivered=4, implement=(10, 20))
     fewer = _model("fewer", runs=10, delivered=2, implement=(5, 10))
-    assert rank_models([fewer, more], historical=True).rank(IMPLEMENTER).model == "more"
+    winner = rank_models([fewer, more], historical=True).rank(IMPLEMENTER)
+    assert winner is not None
+    assert winner.model == "more"
 
 
 def test_review_headline_uses_review_success_and_its_guard() -> None:
     sharp = _model("sharp", runs=12, review=(8, 10))
     busy = _model("busy", runs=40, review=(9, 12))
     thin = _model("thin", runs=40, review=(9, 9))
-    assert rank_models([sharp, busy, thin], historical=True).rank(REVIEWER).model == "sharp"
+    best = rank_models([sharp, busy, thin], historical=True).rank(REVIEWER)
+    assert best is not None
+    assert best.model == "sharp"
     # Equal success: the larger sample wins.
     small = _model("small", runs=20, review=(5, 10))
     large = _model("large", runs=30, review=(10, 20))
-    assert rank_models([small, large], historical=True).rank(REVIEWER).model == "large"
+    winner = rank_models([small, large], historical=True).rank(REVIEWER)
+    assert winner is not None
+    assert winner.model == "large"
 
 
 def test_workhorse_ranks_by_pr_yield_then_finish_rate() -> None:
@@ -111,9 +119,13 @@ def test_workhorse_ranks_by_pr_yield_then_finish_rate() -> None:
     steady = _model("steady", runs=20, delivered=10, failed=1)
     rough = _model("rough", runs=20, delivered=10, failed=8)
     ranking = rank_models([rough, steady, best], historical=True)
-    assert ranking.rank(WORKHORSE).model == "best"
-    assert ranking.rank(WORKHORSE).sample == "11/20"
-    assert rank_models([rough, steady], historical=True).rank(WORKHORSE).model == "steady"
+    workhorse = ranking.rank(WORKHORSE)
+    assert workhorse is not None
+    assert workhorse.model == "best"
+    assert workhorse.sample == "11/20"
+    steadier = rank_models([rough, steady], historical=True).rank(WORKHORSE)
+    assert steadier is not None
+    assert steadier.model == "steady"
 
 
 def test_failure_rates_split_throttle_quota_from_other_failures() -> None:
@@ -131,7 +143,9 @@ def test_paused_model_is_flagged_and_cannot_headline_live() -> None:
     healthy = _model("healthy", runs=50, delivered=10, implement=(10, 20), health="healthy")
     live = rank_models([paused, healthy], historical=False)
     assert live.historical is False
-    assert live.rank(IMPLEMENTER).model == "healthy"
+    live_best = live.rank(IMPLEMENTER)
+    assert live_best is not None
+    assert live_best.model == "healthy"
     assert {record.model: record.flagged for record in live.models} == {
         "paused-star": True,
         "healthy": False,
@@ -139,7 +153,9 @@ def test_paused_model_is_flagged_and_cannot_headline_live() -> None:
     # Without live health there is no demotion, and the label says historical.
     past = rank_models([paused, healthy], historical=True)
     assert past.historical is True
-    assert past.rank(IMPLEMENTER).model == "paused-star"
+    past_best = past.rank(IMPLEMENTER)
+    assert past_best is not None
+    assert past_best.model == "paused-star"
 
 
 def test_no_qualifying_model_is_an_empty_ranking_not_a_crash() -> None:
