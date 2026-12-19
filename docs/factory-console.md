@@ -1872,7 +1872,8 @@ failure reasons, whether the scheduler is still running, and main's checks.
 It also links the public explorer (`https://OWNER.github.io/`) and states the
 age of its published `factory-health/data.json`. Data older than one hour, or
 without an observation time, is reported as stale; missing or unreadable data
-is reported as unavailable.
+is reported as unavailable. Only the text daily report reads that snapshot;
+`--json` loads, including web overview panels, never do.
 
 ## Settings
 

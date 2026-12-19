@@ -8,6 +8,12 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
+from test_factory_console import (  # type: ignore[import-not-found]
+    FakeGitHub,
+    fake,  # noqa: F401
+    invoke,
+)
+
 from rotisserie.factory_console.commands.report import _show_dashboard
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError
 from rotisserie.factory_console.service import public_dashboard
@@ -119,3 +125,18 @@ def test_report_section_prints_the_link_and_staleness() -> None:
         Console(stream, env={}), Dashboard("https://joshclwren.github.io/", "unavailable")
     )
     assert "published data unavailable" in stream.getvalue()
+
+
+def test_daily_text_report_reads_explorer_but_json_report_does_not(
+    fake: FakeGitHub,  # noqa: F811
+) -> None:
+    _, text = invoke(["report", "--since", "1h"])
+    assert "Public dashboard" in text
+    assert any("factory-health/data.json" in " ".join(call) for call in fake.calls)
+
+    fake.calls.clear()
+    _, out = invoke(["--json", "report", "--since", "1h"])
+    payload = json.loads(out)
+    assert payload["command"] == "report"
+    assert "public_dashboard" not in payload
+    assert not any("factory-health/data.json" in " ".join(call) for call in fake.calls)

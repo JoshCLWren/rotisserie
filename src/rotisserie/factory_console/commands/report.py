@@ -144,9 +144,13 @@ def cmd_report(context: Context, arguments: argparse.Namespace) -> Outcome:
         bad = [row for row in rows if row[2] == "0" and int(row[1]) >= 3]
         for row in bad:
             console.warn(f"{row[0]}: {row[1]} runs in 24h, none delivered")
-    dashboard = public_dashboard.load(github, context.repo, now)
-    _show_dashboard(console, dashboard)
-    data["public_dashboard"] = dashboard.to_dict()
+    # Explorer freshness is a daily text report read only. Overview and web
+    # loads run report as a --json panel sharing reads across panels, so a
+    # --json report must never fetch the Pages snapshot.
+    if not console.json_mode:
+        dashboard = public_dashboard.load(github, context.repo, now)
+        _show_dashboard(console, dashboard)
+        data["public_dashboard"] = dashboard.to_dict()
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 
 
