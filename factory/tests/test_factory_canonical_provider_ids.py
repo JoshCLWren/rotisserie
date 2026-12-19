@@ -28,8 +28,8 @@ def _isolated_registry_module():
     previous = sys.modules.get(spec.name)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
     try:
+        spec.loader.exec_module(module)
         yield module
     finally:
         if previous is None:
