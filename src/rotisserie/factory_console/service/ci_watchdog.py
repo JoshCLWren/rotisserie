@@ -30,7 +30,6 @@ from rotisserie.factory_console.service.ci_watchdog_models import (
     PROBLEM_CANCELLED,
     PROBLEM_FAILED,
     PROBLEM_MISSING,
-    PROBLEM_ORDER,
     PROBLEM_STALLED,
     PROBLEM_UNKNOWN,
     CIProblem,
