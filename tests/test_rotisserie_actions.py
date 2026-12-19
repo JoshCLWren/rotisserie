@@ -62,7 +62,7 @@ def test_the_read_dispatch_surface_cannot_write() -> None:
     # and the read-only restriction below fires; it differs under workflow_call,
     # so adopter callers keep the store-write surface.
     assert (
-        "CALLED_WORKFLOW: ${{ job.workflow_ref != github.workflow_ref ? 'called' : '' }}"
+        "CALLED_WORKFLOW: ${{ job.workflow_ref != github.workflow_ref && 'called' || '' }}"
         in source
     )
     # The dead bare job.workflow_ref (never empty on direct dispatch) is gone.

@@ -126,7 +126,7 @@ jobs:
           # CALLED_WORKFLOW is empty there and the read-only guard fires; it
           # differs when an adopter caller invoked us via workflow_call, so
           # caller modes (including store writes) are preserved.
-          CALLED_WORKFLOW: ${{ job.workflow_ref != github.workflow_ref ? 'called' : '' }}
+          CALLED_WORKFLOW: ${{ job.workflow_ref != github.workflow_ref && 'called' || '' }}
           # The Turso Platform API token reaches only the db-usage read.
           FACTORY_TURSO_API_TOKEN: ${{ inputs.mode == 'db-usage' && secrets.FACTORY_TURSO_API_TOKEN || '' }}
           FACTORY_TURSO_ORG: ${{ vars.FACTORY_TURSO_ORG }}
