@@ -42,6 +42,9 @@ on:
       action:
         type: string
         required: false
+      roster_ticks_remaining:
+        type: string
+        required: false
     secrets:
       AION_API_KEY:
         required: false
@@ -299,6 +302,7 @@ jobs:
       FACTORY_TURSO_API_TOKEN: ${{ secrets.FACTORY_TURSO_API_TOKEN }}
     outputs:
       rescue_delay: ${{ steps.chain.outputs.rescue_delay }}
+      rescue_roster_ticks: ${{ steps.chain.outputs.rescue_roster_ticks }}
     # Lease safety lives in the store: every claim is one guarded batch that
     # refuses a held worker, a held target, a spent cap or a WIP overshoot, so
     # this job-level group only coalesces duplicate runs within a lane. Plain
@@ -1418,8 +1422,26 @@ jobs:
           BUDGET_DEFERRED: ${{ steps.dispatch_workers.outputs.budget_deferred }}
           BUDGET_UNREADABLE: ${{ steps.dispatch_workers.outputs.budget_unreadable }}
           COMPLETION_SOURCE: ${{ inputs.source_run_id }}
+          ROSTER_TICKS_REMAINING: ${{ inputs.roster_ticks_remaining }}
         run: |
           set -Eeuo pipefail
+          # Updated adopters pass "start"; blank retains compatibility with
+          # older callers. Each successor consumes one tick, never replenished
+          # by productive work, a quota deferral, or a retry.
+          ticks="${ROSTER_TICKS_REMAINING:-}"
+          next_tick=()
+          if [[ "$ticks" == "start" ]]; then
+            next_tick=(-f roster_ticks_remaining=12)
+          elif [[ -n "$ticks" ]]; then
+            if [[ ! "$ticks" =~ ^([0-9]|1[0-2])$ ]]; then
+              echo "::error::Invalid roster successor tick budget" >&2
+              exit 1
+            elif (( ticks == 0 )); then
+              echo "Roster successor tick budget exhausted; hourly watchdog remains armed"
+              exit 0
+            fi
+            next_tick=(-f "roster_ticks_remaining=$((ticks - 1))")
+          fi
           # A completion pass can replace a pending roster pass in the caller's
           # single-slot ingress queue. It keeps the chain alive only when no
           # roster pass or roster successor is already waiting.
@@ -1436,8 +1458,8 @@ jobs:
             fi
           fi
           # GitHub throttles scheduled delivery to roughly hourly. Only
-          # roster-mode work schedules a successor, and a trustworthy zero-work
-          # tick with an empty discovery backlog ends that chain. Dispatch the
+          # a fresh empty tick need not start a session. Active bounded
+          # sessions keep their cadence through empty ticks. Dispatch the
           # independent delay workflow NOW, outside this job's lane group and
           # the caller's ingress lane. The successor cannot claim any work; it
           # only sleeps, then wakes one roster pass.
@@ -1455,6 +1477,13 @@ jobs:
           export FACTORY_WAKE_ATTEMPTS FACTORY_WAKE_NO_SLEEP
           dispatch_with_retry() { factory_wake_dispatch "$@"; }
 
+          queue_rescue() {
+            echo "rescue_delay=$1" >> "$GITHUB_OUTPUT"
+            if (( ${#next_tick[@]} )); then
+              echo "rescue_roster_ticks=${next_tick[1]#*=}" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
           defer_until_reset() {
             local reset_epoch="${API_RESET_EPOCH:-}" now_epoch delay_seconds
             if ! [[ "$reset_epoch" =~ ^[0-9]+$ && ${#reset_epoch} -le 11 ]]; then
@@ -1470,8 +1499,8 @@ jobs:
             fi
             echo "REST budget deferred or unreadable; queueing roster for quota reset in ${delay_seconds}s"
             dispatch_with_retry gh workflow run fixed-model-factory-roster-successor.yml \
-              --repo "$GITHUB_REPOSITORY" --ref main -f "delay_seconds=$delay_seconds" \
-              || { echo "rescue_delay=${delay_seconds}" >> "$GITHUB_OUTPUT"; return 1; }
+              --repo "$GITHUB_REPOSITORY" --ref main -f "delay_seconds=$delay_seconds" "${next_tick[@]}" \
+              || { queue_rescue "$delay_seconds"; return 1; }
           }
 
           if [[ "${QUOTA_DEFERRED:-}" == "true" || "${BUDGET_DEFERRED:-}" == "true" || "${BUDGET_UNREADABLE:-}" == "true" ]]; then
@@ -1484,7 +1513,8 @@ jobs:
           # capacity or eligibility were idle this tick, not that the backlog
           # drained, so the chain defers to the timer successor instead of
           # ending and waiting for the hourly cron. An unreadable snapshot
-          # stays unknown and also chains; only a proven-empty backlog ends.
+          # stays unknown and also chains; a proven-empty backlog stops only
+          # a fresh or legacy session.
           backlog_count=""
           if [[ -s "$RUNNER_TEMP/factory-discovery.json" ]]; then
             backlog_count="$(jq -r '((.issues // []) | length) + ((.prs // []) | length)' "$RUNNER_TEMP/factory-discovery.json" 2>/dev/null || true)"
@@ -1495,8 +1525,8 @@ jobs:
             # group, or the caller's workflow-level ingress lane. The timer
             # workflow owns the delay and holds no lease or lane at all.
             dispatch_with_retry gh workflow run fixed-model-factory-roster-successor.yml \
-              --repo "$GITHUB_REPOSITORY" --ref main -f delay_seconds=240 \
-              || { echo "rescue_delay=240" >> "$GITHUB_OUTPUT"; return 1; }
+              --repo "$GITHUB_REPOSITORY" --ref main -f delay_seconds=240 "${next_tick[@]}" \
+              || { queue_rescue 240; return 1; }
           }
 
           if [[ "$dispatch_failed" == "true" || ( "$dispatched_count" =~ ^[0-9]+$ && "$dispatched_count" -gt 0 ) ]]; then
@@ -1507,7 +1537,12 @@ jobs:
             echo "No dispatch, but ${UNAVAILABLE_COUNT} worker(s) were unavailable; chaining roster successor"
             chain_roster_successor
           elif [[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" && "$backlog_count" == "0" ]]; then
-            echo 'Trustworthy zero-work tick with an empty discovery backlog: ending bounded roster session; hourly watchdog cron remains armed'
+            if [[ -n "$ticks" && "$ticks" != "start" ]]; then
+              echo "Trustworthy zero-work tick in an active roster session; chaining successor"
+              chain_roster_successor
+            else
+              echo "Trustworthy zero-work tick with an empty discovery backlog: no active roster session; hourly watchdog remains armed"
+            fi
           elif [[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" ]]; then
             echo "Trustworthy zero-work tick but the discovery backlog is ${backlog_count:-unknown}; chaining roster successor instead of ending the chain"
             chain_roster_successor
@@ -1535,16 +1570,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESCUE_DELAY: ${{ needs.dispatch.outputs.rescue_delay }}
+          RESCUE_ROSTER_TICKS: ${{ needs.dispatch.outputs.rescue_roster_ticks }}
         run: |
           set -Eeuo pipefail
           if [[ ! "$RESCUE_DELAY" =~ ^[1-9][0-9]*$ ]] || (( RESCUE_DELAY < 15 || RESCUE_DELAY > 3700 )); then
             echo "::error::Rescue delay must be between 15 and 3700 seconds" >&2
             exit 1
           fi
+          next_tick=()
+          if [[ -n "${RESCUE_ROSTER_TICKS:-}" ]]; then
+            [[ "$RESCUE_ROSTER_TICKS" =~ ^([0-9]|1[0-2])$ ]] || exit 1
+            next_tick=(-f "roster_ticks_remaining=$RESCUE_ROSTER_TICKS")
+          fi
           for attempt in 1 2 3 4; do
             sleep $(( 15 * (1 << (attempt - 1)) ))
             if gh workflow run fixed-model-factory-roster-successor.yml \
-              --repo "$GITHUB_REPOSITORY" --ref main -f "delay_seconds=$RESCUE_DELAY"; then
+              --repo "$GITHUB_REPOSITORY" --ref main -f "delay_seconds=$RESCUE_DELAY" "${next_tick[@]}"; then
               echo "Roster successor queued on rescue attempt ${attempt}/4"
               exit 0
             fi

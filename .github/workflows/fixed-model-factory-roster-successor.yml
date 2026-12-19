@@ -8,6 +8,10 @@ on:
         type: string
         required: false
 
+      roster_ticks_remaining:
+        type: string
+        required: false
+
 # This workflow is a timer, NOT an assignment writer. In particular, it must
 # never join a dispatcher lane group or the dispatcher's workflow ingress
 # lanes. It is deliberately unable to mutate issues or PRs.
@@ -33,6 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DELAY_SECONDS: ${{ inputs.delay_seconds }}
+          ROSTER_TICKS_REMAINING: ${{ inputs.roster_ticks_remaining }}
         run: |
           set -Eeuo pipefail
           if [[ ! "$DELAY_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
@@ -47,9 +52,15 @@ jobs:
             exit 1
           fi
 
+          next_tick=()
+          if [[ -n "${ROSTER_TICKS_REMAINING:-}" ]]; then
+            [[ "$ROSTER_TICKS_REMAINING" =~ ^([0-9]|1[0-2])$ ]] || exit 1
+            next_tick=(-f "roster_ticks_remaining=$ROSTER_TICKS_REMAINING")
+          fi
+
           dispatch_roster() {
             gh workflow run fixed-model-factory-dispatch.yml \
-              --repo "$GITHUB_REPOSITORY" --ref main -f mode=roster
+              --repo "$GITHUB_REPOSITORY" --ref main -f mode=roster "${next_tick[@]}"
           }
 
           # A missing workflow or bad credential cannot heal while this timer
