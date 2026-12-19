@@ -13,12 +13,28 @@ REGISTRY_PATH = Path(".github/scripts/factory_provider_registry.py")
 
 @pytest.fixture(scope="module")
 def registry():
+    """Load the provider registry script as an isolated module for this module's tests.
+
+    The replacement ``sys.modules["factory_provider_registry"]`` entry is restored
+    on teardown. ``factory_worker_slots`` binds the registry ``PROVIDERS`` dict at
+    import time, and ``worker_delivery_role`` reads that binding, so a leftover
+    replacement module changes unrelated tests on the same xdist worker depending
+    on import order (``test_worker_delivery_role_reads_the_source_marker`` in
+    ``test_factory_manual_model_dispatch.py``).
+    """
     spec = importlib.util.spec_from_file_location("factory_provider_registry", REGISTRY_PATH)
     assert spec is not None and spec.loader is not None
+    previous = sys.modules.get(spec.name)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return module
+    try:
+        yield module
+    finally:
+        if previous is None:
+            sys.modules.pop(spec.name, None)
+        else:
+            sys.modules[spec.name] = previous
 
 
 def test_every_provider_preserves_discovered_id(registry):
@@ -166,3 +182,16 @@ def test_ai21_gateway_uses_secret_driven_headers(registry):
         "x-ai21-user-id": "user-synthetic",
         "x-upstream": "openai-codex",
     }
+
+
+def test_registry_fixture_restores_sys_modules_on_teardown():
+    """Driving the module-scoped registry fixture through teardown must not
+    leave a replacement module in ``sys.modules`` for sibling xdist modules on
+    the same worker (regression guard for the #639/#645 import-order flake)."""
+    before = sys.modules.get("factory_provider_registry")
+    gen = registry()
+    module = next(gen)
+    assert module is not None
+    assert sys.modules.get("factory_provider_registry") is module
+    gen.close()
+    assert sys.modules.get("factory_provider_registry") is before
