@@ -16,28 +16,41 @@ SCRIPTS = ROOT / ".github" / "scripts"
 ELIGIBILITY_SOURCES = {"factory_eligibility": "factory/scripts/factory_eligibility.py"}
 
 
-def _closure_paths(seed: str, *, scripts: Path = SCRIPTS) -> tuple[str, ...]:
-    """Factory-relative paths in the import closure of a staged entry point.
+def _closure_paths(
+    *seeds: str, scripts: Path = SCRIPTS, seed_unguarded_deferred: bool = False
+) -> tuple[str, ...]:
+    """Factory-relative paths in the import closure of staged entry points.
 
     Reuses the runtime-manifest derivation, limited to imports that execute
-    when the staged module loads. Those are the siblings trusted staging must
-    copy; deferred imports stay guarded or absent from the staged bundle.
+    when the staged module loads. With ``seed_unguarded_deferred`` it also
+    follows lazy imports in the entry points themselves that no guard catches:
+    the staged bundle runs those entries, so their unguarded lazy siblings are
+    required too.
     """
     checkout = scripts == SCRIPTS
     sources = derive_sources(
         scripts,
-        (seed,),
+        seeds,
         ELIGIBILITY_SOURCES if checkout else None,
         eligibility_dir=ROOT / "scripts" if checkout else None,
         import_time_only=True,
+        seed_unguarded_deferred=seed_unguarded_deferred,
     )
     return tuple(sorted(relative.removeprefix("factory/") for relative in sources.values()))
 
 
-def _sibling_paths(seed: str, *, scripts: Path = SCRIPTS) -> tuple[str, ...]:
-    """Factory-relative sibling paths loaded by an entry point at import time."""
-    own = f".github/scripts/{seed}.py"
-    return tuple(path for path in _closure_paths(seed, scripts=scripts) if path != own)
+def _sibling_paths(
+    *seeds: str, scripts: Path = SCRIPTS, seed_unguarded_deferred: bool = False
+) -> tuple[str, ...]:
+    """Factory-relative sibling paths loaded by entry points at import time."""
+    entries = {f".github/scripts/{seed}.py" for seed in seeds}
+    return tuple(
+        path
+        for path in _closure_paths(
+            *seeds, scripts=scripts, seed_unguarded_deferred=seed_unguarded_deferred
+        )
+        if path not in entries
+    )
 
 
 def _staging_block(script: str) -> str:
@@ -123,18 +136,20 @@ def test_dependency_merge_gate_modules_are_staged_from_trusted_main() -> None:
 
 
 def test_closure_sibling_modules_are_staged_by_every_worker() -> None:
-    """The staged closure imports its policy and GitHub modules from the same directory."""
-    expected = _sibling_paths("factory_partial_dispatch")
-    anchors = (
-        ".github/scripts/factory_post_merge_closure_policy.py",
-        ".github/scripts/factory_post_merge_closure_github.py",
-        ".github/scripts/factory_merge_linkage.py",
-        ".github/scripts/factory_crash.py",
-        ".github/scripts/factory_model_trailer.py",
-    )
+    """Workers stage the closure of the entry modules the trusted bundle runs.
+
+    ``factory_partial_dispatch`` imports ``factory_partial_coverage`` lazily
+    without a guard when the staged intake guard runs ``worker_mission``, so
+    the derived closure follows that lazy import too. The entry modules
+    themselves must also be staged by every worker.
+    """
+    entries = ("factory_partial_dispatch", "factory_post_merge_closure_github")
+    expected = _closure_paths(*entries, seed_unguarded_deferred=True)
+    assert ".github/scripts/factory_partial_dispatch.py" in expected
+    assert ".github/scripts/factory_partial_coverage.py" in expected
     for name in _staging_workers():
         staging = _staging_block(name)
-        for sibling in (*anchors, *expected):
+        for sibling in expected:
             assert f"{sibling} " in staging, (name, sibling)
 
 
@@ -413,3 +428,24 @@ def test_new_sibling_in_fixture_entry_closure_needs_no_expected_set_edit(tmp_pat
         '.github/scripts/factory_fixture_new_sibling.py "$trusted_dir/"'
     )
     assert _unstaged_siblings(new_staging, expected) == ()
+
+    # The derivation follows unguarded lazy imports in the entry point itself,
+    # and ignores lazy imports guarded as optional.
+    (scripts / "factory_fixture_lazy.py").write_text("VALUE = 3\n", encoding="utf-8")
+    (scripts / "factory_fixture_optional.py").write_text("VALUE = 4\n", encoding="utf-8")
+    entry.write_text(
+        "import factory_fixture_sibling\n"
+        "def run():\n"
+        "    import factory_fixture_lazy\n"
+        "    try:\n"
+        "        import factory_fixture_optional\n"
+        "    except ImportError:\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+    lazy = _closure_paths(
+        "factory_fixture_entry", scripts=scripts, seed_unguarded_deferred=True
+    )
+    assert ".github/scripts/factory_fixture_lazy.py" in lazy
+    assert ".github/scripts/factory_fixture_sibling.py" in lazy
+    assert ".github/scripts/factory_fixture_optional.py" not in lazy
