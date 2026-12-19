@@ -9,6 +9,7 @@ from typing import Any, cast
 import pytest
 from test_label_claims import NOW, FakeGitHub, offer, snapshot  # type: ignore[import-not-found]
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import agent_holds, frontier, labels
 
@@ -16,7 +17,7 @@ from rotisserie.factory_console.service import agent_holds, frontier, labels
 @pytest.fixture(autouse=True)
 def no_leases(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(frontier, "_active_leases", lambda repo: ({}, ""))
-    module = agent_holds.runtime.module("factory_recovery_fence")
+    module = runtime.module("factory_recovery_fence")
     monkeypatch.setattr(module, "reserve", lambda *_: nullcontext(lambda: True))
 
 
@@ -62,7 +63,7 @@ def test_only_the_scheduled_full_pass_releases() -> None:
 def test_quiet_agent_with_active_lease_is_not_released(monkeypatch: pytest.MonkeyPatch) -> None:
     github = FakeGitHub()
     held(github, 7, timedelta(days=3))
-    module = agent_holds.runtime.module("factory_recovery_fence")
+    module = runtime.module("factory_recovery_fence")
     monkeypatch.setattr(module, "reserve", lambda *_: nullcontext(lambda: False))
     assert agent_holds.release(cast(GitHub, github), [github._row(7)], NOW) == []
     assert not github.writes
