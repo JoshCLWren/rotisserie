@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -20,7 +21,6 @@ def _mission(tmp_path: Path, checks: object, runs: object, *, annotation_access:
         """#!/usr/bin/env python3
 import os
 import sys
-
 with open(os.environ["CALLS"], "a") as file:
     file.write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[1:3] == ["pr", "checks"]:
@@ -123,8 +123,8 @@ def test_ci_mission_names_failure_but_does_not_invent_cause_for_missing_diagnost
 
 
 def test_active_entry_reuses_one_ci_mission_in_both_provider_paths():
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text()
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     assert worker.count('factory_ci_repair_mission "$NUMBER" "${EXPECTED_HEAD:-}"') == 1
     assert 'factory_ci_repair_mission "$NUMBER" "${EXPECTED_HEAD:-}"' not in primitives
     assert "${mission}${FACTORY_CI_REPAIR_MISSION:+ ${FACTORY_CI_REPAIR_MISSION}}" in worker

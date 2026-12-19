@@ -20,6 +20,7 @@ import factory_duplicate_pr_selection as duplicate_prs
 import factory_issue_pr_guard as issue_pr_guard
 import factory_item_isolation as isolation
 import pytest
+from tests.shell_split_support import primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -411,7 +412,7 @@ def test_whole_issue_claims_reads_references_checkpoints_and_hand_branches() -> 
 
 def test_the_worker_claim_guard_reads_the_cross_fleet_shapes() -> None:
     """The shared shell claim guard covers checkpoint and hand-named branches."""
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     start = primitives.index("issue_has_open_factory_pr() {")
     body = primitives[start:primitives.index("\n}\n", start)]
     assert "work-checkpoints/issue-" in body

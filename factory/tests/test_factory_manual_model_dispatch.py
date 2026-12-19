@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / ".github/scripts"))
 from factory_opencode_go import GoCatalogError, choose
 
 from tests.workflow_files import adopter_view
+from tests.shell_split_support import entry_plus_modules
 
 
 def test_opencode_accepts_go_and_zen_exact_routes():
@@ -243,7 +244,7 @@ def test_model_choice_is_end_to_end_and_never_falls_back():
     entry = adopter_view("free-model-factory-entry.yml")
     runner = adopter_view("free-model-factory-run.yml")
     runner += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     assert "Exact runtime provider/model ID" in dispatch
     assert "dispatch-next" in dispatch
     assert '--model "$REQUESTED_MODEL"' in dispatch

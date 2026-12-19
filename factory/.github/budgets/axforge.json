@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "axforge": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for axforge"
+    }
+  }
+}

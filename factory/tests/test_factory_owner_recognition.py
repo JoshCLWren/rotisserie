@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -135,7 +136,6 @@ def test_generated_slot_ids_are_authorized_without_widening_to_unknown_workers()
     assert "is_authorized_fixed_worker(worker)" in source
 
 
-
 def test_nvidia_worker_keeps_provider_and_model_behavior() -> None:
     """The NVIDIA worker must retain its positional model contract and probe."""
     text = (SCRIPTS / "nvidia-factory-worker.sh").read_text(encoding="utf-8")
@@ -164,7 +164,7 @@ def test_omniroute_worker_allows_gateway_route_adaptation() -> None:
 
 def test_shared_factory_wrapper_rejects_omniroute_while_incident_dark() -> None:
     """Incident restore keeps OmniRoute dark and refuses omniroute-free Entry."""
-    text = (SCRIPTS / "free-model-factory-worker.sh").read_text(encoding="utf-8")
+    text = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "OmniRoute Entry is disabled for this incident" in text
     assert "FACTORY_SOURCE}" in text
     assert "== 'omniroute-free'" in text
@@ -177,7 +177,7 @@ def test_shared_factory_wrapper_rejects_omniroute_while_incident_dark() -> None:
 
 def test_factory_persistence_pushes_and_verifies_current_head() -> None:
     """A local worktree branch mismatch must not discard a worker's commit."""
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text(encoding="utf-8")
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     # Worker 48 installation-token pushes go through factory_git_push so the
     # token is masked and the origin URL is restored after the push.
     assert "factory_git_push" in primitives

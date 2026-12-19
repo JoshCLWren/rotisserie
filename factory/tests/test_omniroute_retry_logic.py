@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from tests.shell_split_support import script_text
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 
@@ -22,10 +23,9 @@ RETRY_GUARD_SCRIPTS = [
 
 RETRY_GUARD_RE = re.compile(r"\(\(\s*\$\(remaining\)\s*>\s*540\s*\)\)\s*\|\|\s*break")
 
-
 def _script(name: str) -> str:
     """Read the worker script for the given basename."""
-    return (SCRIPTS_DIR / name).read_text()
+    return script_text(SCRIPTS_DIR / name)
 
 
 def test_early_stream_termination_is_classified_as_transient() -> None:

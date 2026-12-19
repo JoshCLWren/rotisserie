@@ -11,13 +11,14 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 
 
 def _stage_function() -> str:
-    text = WORKER.read_text()
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     start = text.index("stage_trusted_model_failover() {")
     end = text.index("\n}\n", start) + 3
     return text[start:end]

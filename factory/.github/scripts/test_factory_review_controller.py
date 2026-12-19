@@ -924,14 +924,14 @@ def test_unified_diff_hunk_counts_as_diff_inspection_evidence(monkeypatch):
     assert comments[0]["verdict"] == "approve"
     assert transitions[0]["pr_stage"] == "factory:ready"
 
-
 def test_authoritative_diff_is_read_but_never_dumped_into_review_log():
-    worker = Path(__file__).with_name("free-model-factory-worker.sh").read_text(encoding="utf-8")
+    _entry = Path(__file__).with_name("free-model-factory-worker.sh")
+    _mods = "".join(p.read_text(encoding="utf-8") for p in sorted(_entry.with_name("free-model-factory-worker").glob("*.sh")))
+    worker = _entry.read_text(encoding="utf-8") + _mods
     assert 'if gh pr diff "$NUMBER" >/dev/null; then' in worker
     assert 'gh pr diff "$NUMBER" 2>/dev/null | head -n 4000' not in worker
     assert 'diff_evidence="gh pr diff ${NUMBER}"' in worker
     assert 'printf \'%s\\n\' "$diff_evidence"' in worker
-
 
 def test_thousands_of_appended_diff_lines_cannot_evict_semantic_repair_finding():
     controller = load_controller()

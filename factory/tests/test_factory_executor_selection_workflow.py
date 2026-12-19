@@ -1,6 +1,7 @@
 """Regression coverage for dispatch-time factory executor selection."""
 
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -148,9 +149,7 @@ def test_discovery_failures_publish_normalized_outcomes() -> None:
 
 def test_worker_refuses_omniroute_source_during_incident() -> None:
     """The session wrapper refuses omniroute-free while OmniRoute is dark."""
-    worker = (ROOT / ".github" / "scripts" / "free-model-factory-worker.sh").read_text(
-        encoding="utf-8"
-    )
+    worker = entry_plus_modules(ROOT / ".github" / "scripts" / "free-model-factory-worker.sh", "free-model-factory-worker")
 
     assert "OmniRoute Entry is disabled for this incident" in worker
     assert "omniroute-free" in worker

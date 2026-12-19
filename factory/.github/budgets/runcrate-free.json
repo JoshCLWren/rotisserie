@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "runcrate-free": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "Free tier: five open models with a weekly allowance per GitHub account, reset Monday 00:00 UTC; free requests stop when it runs out"
+    }
+  }
+}

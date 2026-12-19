@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 import yaml
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -34,7 +35,11 @@ ENTRY_WORKFLOW = WORKFLOWS / "free-model-factory-entry.yml"
 OBSERVER_WORKFLOW = WORKFLOWS / "fixed-model-runtime-observer.yml"
 RECOVERY_WORKFLOW = WORKFLOWS / "fixed-model-factory-dispatch-recovery.yml"
 WORKER_SCRIPT = SCRIPTS / "free-model-factory-worker.sh"
+
+
 PRIMITIVES = SCRIPTS / "free-model-factory-worker-primitives.sh"
+
+
 SESSION_STEP = "Run continuous fixed-model factory session"
 LIFECYCLE_START = "Record trusted worker start in the factory store"
 LIFECYCLE_EXIT = "Record trusted worker exit in the factory store"
@@ -279,12 +284,12 @@ def test_entry_persists_outcome_without_registry_patch() -> None:
 
 def _worker_failover_harness(tmp_path: Path, candidates: list[dict[str, str]]) -> str:
     """Build a bash harness around the real worker failover functions."""
-    worker = WORKER_SCRIPT.read_text(encoding="utf-8")
+    worker = entry_plus_modules(WORKER_SCRIPT, "free-model-factory-worker")
     start = worker.index("record_model_failover_failure() {")
     end = worker.index("\n}\n", worker.index("select_next_eligible_model() {")) + 3
     functions = worker[start:end]
     log_line = next(
-        line for line in PRIMITIVES.read_text(encoding="utf-8").splitlines()
+        line for line in primitives_text(PRIMITIVES).splitlines()
         if line.startswith("log() {")
     )
     trusted = tmp_path / "trusted"
@@ -340,7 +345,7 @@ def test_worker_failover_is_attested_from_the_log_without_any_gh_call(tmp_path: 
 
     # Sources whose executable catalog is not pre-checked cannot model a
     # catalog miss; read that exemption from the selector instead of naming it.
-    selector = WORKER_SCRIPT.read_text(encoding="utf-8").split("select_next_eligible_model() {", 1)[1]
+    selector = entry_plus_modules(WORKER_SCRIPT, "free-model-factory-worker").split("select_next_eligible_model() {", 1)[1]
     exempt = set(re.findall(
         r'if \[\[ "\$next_source" != (\S+) \]\]; then\n\s+candidate_status=0', selector,
     ))

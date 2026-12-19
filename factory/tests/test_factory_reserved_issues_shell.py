@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import script_text
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 WORKERS = (
@@ -16,7 +17,6 @@ WORKERS = (
     "omniroute-factory-worker.sh",
 )
 FILTER = "map(select(.number as $n | $reserved | index($n) | not))"
-
 
 def test_adopter_cli_prints_the_configured_reserved_issues() -> None:
     result = subprocess.run(
@@ -31,7 +31,7 @@ def test_adopter_cli_prints_the_configured_reserved_issues() -> None:
 
 @pytest.mark.parametrize("worker", WORKERS)
 def test_worker_issue_choice_drops_reserved_issues(worker: str) -> None:
-    source = (SCRIPTS / worker).read_text(encoding="utf-8")
+    source = script_text(SCRIPTS / worker)
     assert 'factory_adopter.py" reserved-issues' in source
     assert FILTER in source
     jq = shutil.which("jq")

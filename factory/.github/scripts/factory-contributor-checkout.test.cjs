@@ -1,10 +1,17 @@
 const assert = require('node:assert/strict');
-const { readFileSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { test } = require('node:test');
-const source = readFileSync('.github/scripts/free-model-factory-worker-primitives.sh', 'utf8');
+function readScript(file) {
+  const dir = `.github/scripts/${file.slice(0, -3)}`;
+  let text = readFileSync(`.github/scripts/${file}`, 'utf8');
+  try { for (const m of readdirSync(dir).sort()) text += readFileSync(`${dir}/${m}`, 'utf8'); } catch {}
+  return text;
+}
+
+const source = readScript('free-model-factory-worker-primitives.sh');
 const generationSource = readFileSync('.github/scripts/factory-claim-release-generation.sh', 'utf8');
 const checkout = source.match(/^checkout_target\(\) \{\n.*?^\}/ms)[0];
 
@@ -80,7 +87,7 @@ test('fork repair pushes to fork and restores the base remote without leaking it
   assert.doesNotMatch(result.stdout + result.stderr, /test-token/);
 });
 
-const worker = readFileSync('.github/scripts/free-model-factory-worker.sh', 'utf8');
+const worker = readScript('free-model-factory-worker.sh');
 const snapshot = worker.match(/^review_snapshot_failure_reason\(\) \{\n.*?^\}/ms)[0];
 for (const [observed, expected, owner, reason] of [
   ['head', 'head', true, ''],

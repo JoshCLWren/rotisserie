@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import factory_implementation_delivery as delivery
 import factory_split_plan as plans
+from pathlib import Path
 
 from tests.test_factory_split_plan import PARENT
+from tests.shell_split_support import primitives_text
 
 
 def child_body(*files: str) -> str:
@@ -57,7 +59,7 @@ def test_the_guard_runs_from_the_trusted_review_stage_alone(tmp_path) -> None:
     from pathlib import Path
 
     scripts = Path(delivery.__file__).parent
-    primitives = (scripts / "free-model-factory-worker-primitives.sh").read_text(encoding="utf-8")
+    primitives = primitives_text(Path(__file__).resolve().parents[1] / ".github/scripts/free-model-factory-worker-primitives.sh")
     block = primitives.split("stage_trusted_review_controller() {", 1)[1].split("\n}\n", 1)[0]
     for name in sorted(set(re.findall(r"\.github/scripts/([\w.-]+\.py)", block))):
         shutil.copy(scripts / name, tmp_path / name)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +12,7 @@ WORKER = ROOT / ".github" / "scripts" / "free-model-factory-worker.sh"
 
 def test_worker_clears_stale_logs_before_recording_outcomes() -> None:
     """A prior run's throttle must not poison the current attempt outcome."""
-    text = WORKER.read_text(encoding="utf-8")
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
 
     clear_log = ': > "$worker_log"'
     assert clear_log in text

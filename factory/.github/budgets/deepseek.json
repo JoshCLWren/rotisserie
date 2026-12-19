@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "deepseek": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "owner-held DeepSeek API key; live catalog 2 models; conservative one-dispatch daily cap for deepseek"
+    }
+  }
+}

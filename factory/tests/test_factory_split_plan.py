@@ -17,6 +17,7 @@ from factory_issue_intake_guard import split_reason
 from factory_work_policy_base import eligibility
 
 from tests import turso_support as support
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "factory" / ".github" / "scripts"
@@ -205,8 +206,8 @@ def test_a_rejected_plan_is_recorded_once_with_its_reason_and_noted_on_the_paren
 
 
 def test_the_worker_runs_the_split_path_only_for_a_split_assignment() -> None:
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text()
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     helper = (SCRIPTS / "factory-split-worker.sh").read_text()
     assert 'FACTORY_SPLIT="$(jq -r \'if .action == "split" then 1 else 0 end\'' in worker
     assert re.search(r'start_work_checkpoint\(\) \{\n  \[\[ [^\n]*FACTORY_SPLIT:-0}" != 1', worker)

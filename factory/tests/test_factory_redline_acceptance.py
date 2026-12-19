@@ -17,6 +17,7 @@ SCRIPTS = FACTORY / ".github/scripts"
 WORKFLOW = FACTORY.parent / ".github/workflows/free-model-factory-run.yml"
 sys.path.insert(0, str(SCRIPTS))
 from factory_worker_slots import worker_id  # noqa: E402
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 SOURCE = "opencode-free"
 MODEL = "sample-offer-free"
@@ -108,8 +109,8 @@ def _launch(env: dict, pairs: list, selected: dict) -> subprocess.CompletedProce
     # Execute the real correction entry point, not just the first-attempt loop.
     # Stub OIDC transport and the final inference process only. This intentionally
     # calls the same shell functions the fast-check retry calls after an initial run.
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text()
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
 
     def fun(source: str, name: str) -> str:
         match = re.search(rf"^{name}\(\) \{{\n.*?^\}}$", source, re.M | re.S)

@@ -23,6 +23,7 @@ scripts/factory_eligibility.py
 scripts/local-factory-acp-review.mjs
 scripts/next_task.py
 scripts/opencode-factory-heartbeat.sh
+scripts/opencode-factory-heartbeat/
 scripts/opencode-factory-overnight.sh
 scripts/opencode-factory.sh
 scripts/opencode-model-catalog.sh

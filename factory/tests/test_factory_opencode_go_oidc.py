@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".github/scripts/factory_opencode_go_oidc.sh"
@@ -90,7 +91,7 @@ def test_reusable_jobs_grant_oidc_only_to_trusted_selection_and_model_jobs() -> 
 
 
 def test_worker_renews_oidc_from_trusted_staged_script() -> None:
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     assert 'cp .github/scripts/factory_opencode_go_oidc.sh' in worker
     assert 'source "$helper"' in worker
     assert "factory_opencode_go_refresh" in worker

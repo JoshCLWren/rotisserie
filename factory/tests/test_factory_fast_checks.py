@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
@@ -169,7 +170,6 @@ def test_python_checks_run_ci_parity_lint_types_and_targeted_tests(tmp_path: Pat
     assert "pytest -q -p no:cacheprovider --no-cov -x tests/test_service.py" in calls
 
 
-
 def test_manifest_only_change_checks_frozen_pnpm_lockfile(tmp_path: Path) -> None:
     """A package-only change fails before push if its lockfile is stale."""
     repo = repo_with(tmp_path, {"package.json": '{"devDependencies": {"x": "2"}}\n'})
@@ -264,7 +264,7 @@ def extract(source: str, name: str) -> str:
 
 
 def test_persist_never_commits_or_pushes_when_fast_checks_fail(tmp_path: Path) -> None:
-    source = PRIMITIVES.read_text()
+    source = primitives_text(PRIMITIVES)
     for name, call in (
         ("_persist_pr_changes_untraced", "_persist_pr_changes_untraced 42 branch"),
         ("_persist_issue_pr_untraced", "_persist_issue_pr_untraced 7 branch"),
@@ -294,7 +294,7 @@ echo "status=$status reason=$FACTORY_PUSH_BLOCKED_REASON"
 
 
 def test_fast_checks_are_staged_from_trusted_main_before_checkout() -> None:
-    source = PRIMITIVES.read_text()
+    source = primitives_text(PRIMITIVES)
     assert source.index("factory-fast-checks.sh") < source.index("checkout_target() {")
     # The live worker imports primitives only above the legacy-loop sentinel.
     assert source.index("factory-fast-checks.sh") < source.index("\nensure_owner_label\n")

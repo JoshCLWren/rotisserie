@@ -5,14 +5,17 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import primitives_text
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 PRIMITIVES = SCRIPTS / "free-model-factory-worker-primitives.sh"
+
+
 HEAD = "a" * 40
 
 
 def _function(name: str) -> str:
-    text = PRIMITIVES.read_text(encoding="utf-8")
+    text = primitives_text(PRIMITIVES)
     match = re.search(rf"^{re.escape(name)}\(\) \{{\n.*?^\}}\n", text, re.S | re.M)
     assert match is not None, f"{name} not found"
     return match.group(0)

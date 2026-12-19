@@ -4,9 +4,12 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVES = ROOT / ".github" / "scripts" / "free-model-factory-worker-primitives.sh"
+
+
 GENERATION = ROOT / ".github" / "scripts" / "factory-claim-release-generation.sh"
 
 
@@ -110,7 +113,7 @@ def test_review_no_diff_retry_exhaustion_keeps_review_not_blocked() -> None:
 
 def test_primitives_do_not_rewrite_no_diff_exhaustion_as_blocked() -> None:
     """Release accounting stays in markers; no-diff exhaustion never becomes blocked."""
-    text = PRIMITIVES.read_text(encoding="utf-8")
+    text = primitives_text(PRIMITIVES)
     # The only literal blocked assignment in the primitives is the
     # gate-denial call site; release_target forces blocked only by passing
     # through the caller-selected fallback stage (covered functionally below).

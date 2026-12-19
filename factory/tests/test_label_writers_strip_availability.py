@@ -10,6 +10,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from tests.shell_split_support import primitives_text
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 
@@ -56,7 +57,7 @@ def test_worker_shell_writer_drops_availability(tmp_path: Path) -> None:
         f"if [[ \"$*\" == *PUT* ]]; then cat > {log}; else echo '{json.dumps(START)}'; fi\n"
     )
     gh.chmod(0o755)
-    script = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
+    script = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     patterns = [line for line in script.splitlines() if line.startswith(("OWNER_RE=", "STAGE_RE="))]
     function = "replace_labels() {" + script.split("\nreplace_labels() {", 1)[1].split("\n}\n", 1)[0]
     program = "\n".join([*patterns, function + "\n}", "replace_labels 9 factory:unowned factory:ci"])

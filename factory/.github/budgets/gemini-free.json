@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "gemini-free": {
+      "max_dispatches_per_utc_day": 2,
+      "account_limits": "Model/project-specific free requests/tokens per day; free-tier project required, never assume paid project is free"
+    }
+  }
+}

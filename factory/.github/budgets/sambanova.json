@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "sambanova": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "owner-held SambaNova key; live catalog 4 models; conservative one-dispatch daily cap for sambanova"
+    }
+  }
+}

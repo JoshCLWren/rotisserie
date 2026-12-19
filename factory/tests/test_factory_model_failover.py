@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 
 from factory_model_failover import ExhaustedCandidatesError, select_next  # noqa: E402
+from tests.shell_split_support import entry_plus_modules
 
 
 def _catalog(*models: str) -> dict:
@@ -261,7 +262,7 @@ def test_worker_fails_over_on_fast_unclassified_failure_without_releasing() -> N
     errors no narrower class matched; the worker then released the lease
     instead of trying the next eligible pair.
     """
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     loop = worker.split('log "FACTORY_EXECUTION_CANDIDATE:', 1)[1]
     fast = loop.index('[[ "$failure_class" == unknown_failure ]]')
     failover = loop.index("provider_quota|provider_throttle|provider_failure|")
@@ -378,7 +379,7 @@ def test_opencode_v2_fleet_discovery_and_selection(tmp_path, monkeypatch):
 
 
 def test_worker_never_blocks_provider_for_model_credit_error():
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     clause = worker.split('attempted_pairs+=("$(jq -nc --arg source "$SOURCE"', 1)[1]
     clause = clause.split("record_model_failover_failure", 1)[0]
     assert 'trip_exhausted_capacity "$SOURCE" "$MODEL" "$failure_class"' in clause
@@ -486,6 +487,6 @@ def test_meta_pin_guards_dispatch_and_worker_failover() -> None:
     assert "Meta lane is pinned to muse-ember-1.1; no eligible Meta model" in workflow
     assert "refusing reserved pair" in workflow
     assert '"$SOURCE" != meta' in workflow
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     assert "refusing cross-pin failover" in worker
     assert '"$next_source" == meta && "$next_model" != muse-ember-1.1' in worker

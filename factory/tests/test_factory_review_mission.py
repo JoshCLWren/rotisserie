@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 MISSION = ROOT / ".github" / "scripts" / "factory-review-mission.sh"
@@ -25,7 +26,6 @@ PR_JSON = (
     '{"title":"Add the widget reducer","body":"Closes #9.\\n\\nWidget work.",'
     '"baseRefName":"main","files":[{"path":"src/widget.py","additions":3,"deletions":1}]}'
 )
-
 
 def _trusted_dir(tmp_path: Path, *, contract: str = "CONTRACT-STUB") -> Path:
     """A staged trusted directory with the reviewer policy scripts."""
@@ -139,7 +139,7 @@ def test_lane_instruction_is_read_only_only_for_review(tmp_path: Path) -> None:
 
 def test_every_worker_selects_the_review_mission_and_instruction() -> None:
     for worker in WORKERS:
-        source = worker.read_text(encoding="utf-8")
+        source = script_text(worker)
         assert (
             'factory_review_lane "${ASSIGNED_PR_STAGE:-}" && '
             'mission="$(factory_review_mission_text'
@@ -153,7 +153,7 @@ def test_every_worker_selects_the_review_mission_and_instruction() -> None:
         ROOT / ".github" / "scripts" / "nvidia-factory-worker.sh",
         ROOT / ".github" / "scripts" / "omniroute-factory-worker.sh",
     ):
-        assert "factory-review-mission.sh" in worker.read_text(encoding="utf-8"), worker.name
+        assert "factory-review-mission.sh" in script_text(worker), worker.name
 
 
 def test_review_mission_uses_only_trusted_policy_scripts() -> None:
