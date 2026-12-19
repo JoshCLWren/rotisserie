@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -31,7 +31,15 @@ def test_accepting_claim_does_not_add_implicit_override(neon: Neon) -> None:
 
 def test_accepting_claim_preserves_explicit_human_override(neon: Neon) -> None:
     github = FakeGitHub(
-        {7: {"factory", "factory:unowned", "factory:claimed", "factory:available", "factory:override"}}
+        {
+            7: {
+                "factory",
+                "factory:unowned",
+                "factory:claimed",
+                "factory:available",
+                "factory:override",
+            }
+        }
     )
     result = labelclaims.handle(
         cast(GitHub, github), "issues", event("factory:claimed", "labeled"), dict(ACTIONS_ENV)
@@ -69,7 +77,9 @@ def test_accepting_claim_does_not_add_override_to_covered_issues(
     )
     original = neon.reserve
 
-    def reserve(github, *, client, environment, target):
+    def reserve(
+        github: Any, *, client: str, environment: dict[str, str], target: str
+    ) -> dict[str, object]:
         out = original(github, client=client, environment=environment, target=target)
         if out.get("status") == "reserved":
             out["targets"] = [7, 8]

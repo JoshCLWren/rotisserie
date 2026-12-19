@@ -102,7 +102,7 @@ def _label_events(github: GitHub, number: int) -> list[dict[str, Any]] | None:
                 f"repos/{github.repo}/issues/{number}/events?per_page=100",
             )
         )
-    except (GitHubError, ValueError):
+    except GitHubError, ValueError:
         return None
     return [
         event
@@ -219,9 +219,7 @@ def audit(
             else None
         )
         override_auto = (
-            override_bot_added(github, number, labels)
-            if lp.OVERRIDE in labels
-            else None
+            override_bot_added(github, number, labels) if lp.OVERRIDE in labels else None
         )
         status = offer.status if offer else None
         if (
