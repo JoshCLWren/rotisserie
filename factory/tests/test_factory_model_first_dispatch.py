@@ -321,8 +321,10 @@ def test_worker_preflight_preserves_live_conflict_state_from_leased_pr(monkeypat
     live['mergeable'] = False
     live['mergeable_state'] = 'dirty'
     live['head']['sha'] = 'b' * 40
-    with pytest.raises(ValueError, match='head moved'):
-        controller.validate_assignment(worker, json.dumps(ctx))
+    skipped = controller.validate_assignment(worker, json.dumps(ctx))
+    assert skipped['kind'] == 'none'
+    assert skipped['reason'] == 'assignment_not_executable'
+    assert 'head moved' in str(skipped['detail'])
 
 
 def test_operator_force_reaches_real_work_without_soft_intake_or_retry_filters(monkeypatch):
