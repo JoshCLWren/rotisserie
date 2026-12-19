@@ -487,8 +487,8 @@ def test_wrong_dispatch_target_never_posts(
     assert row.retriggerable is (reason == "no longer matches")
     # The mutation boundary must also reject a stale/prebuilt eligible row.
     action = ci_watchdog.retrigger_ci(
-        gh,
-        [replace(row, retriggerable=True)],  # type: ignore[arg-type]
+        gh,  # type: ignore[arg-type]
+        [replace(row, retriggerable=True)],
     )[0]
     assert not action.ok and reason in action.text
     assert all(method == "GET" for _, method, _ in gh.calls)
