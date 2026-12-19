@@ -17,6 +17,12 @@ paths_file="$factory_root/install/overlay-paths.txt"
 
 exclude_file="$(git -C "$adopter" rev-parse --git-path info/exclude)"
 [[ "$exclude_file" = /* ]] || exclude_file="$adopter/$exclude_file"
+# Ownership record for module-directory paths shipped by previous installs,
+# kept beside the exclude file: invisible to git and destroyed with the
+# checkout, so a missing record simply skips pruning (never deletes).
+info_dir="$(git -C "$adopter" rev-parse --git-path info)"
+[[ "$info_dir" = /* ]] || info_dir="$adopter/$info_dir"
+modules_manifest="$info_dir/overlay-modules.txt"
 mkdir -p "$(dirname "$exclude_file")"
 marker='# rotisserie factory overlay'
 grep -qxF "$marker" "$exclude_file" 2>/dev/null || printf '\n%s\n' "$marker" >> "$exclude_file"
@@ -85,7 +91,29 @@ expanded_paths() {
 expanded_file="$(mktemp)"
 expanded_paths > "$expanded_file"
 
+# The copy loop revisits only paths the current source ships, so a module
+# retired upstream would stay active in repeat installs. Reconcile the
+# module paths recorded by the last successful install: prune those the
+# current source no longer ships, and refuse (tracked-file guard) any the
+# adopter has since taken into git. Files the installer never owned are
+# not in the record and are never touched.
+current_modules="$(grep -E '^\.github/scripts/[^/]+/[^/]+\.(py|sh|cjs|mjs)$' "$expanded_file" || true)"
 conflicts=()
+prune_modules=()
+if [[ -f "$modules_manifest" ]]; then
+  while IFS= read -r previous; do
+    [[ -n "$previous" ]] || continue
+    [[ "$previous" =~ ^\.github/scripts/[^/]+/[^/]+\.(py|sh|cjs|mjs)$ ]] || continue
+    if printf '%s\n' "$current_modules" | grep -qxF "$previous"; then
+      continue
+    fi
+    if git -C "$adopter" ls-files --error-unmatch -- "$previous" >/dev/null 2>&1; then
+      conflicts+=("$previous")
+    else
+      prune_modules+=("$previous")
+    fi
+  done < "$modules_manifest"
+fi
 while IFS= read -r path; do
   [[ -n "$path" && "$path" != \#* ]] || continue
   relative="${path%/}"
@@ -100,6 +128,13 @@ while IFS= read -r path; do
 done < "$expanded_file"
 rm -f "$expanded_file"
 
+if ((${#prune_modules[@]})); then
+  for relative in "${prune_modules[@]}"; do
+    rm -f "${adopter:?}/$relative"
+    rmdir --ignore-fail-on-non-empty "$(dirname "${adopter:?}/$relative")" 2>/dev/null || true
+  done
+fi
+
 if ((${#conflicts[@]})); then
   # A tracked copy means the adopter still carries the pre-cutover factory.
   # Overwriting it would put Rotisserie code into the adopter's diff.
@@ -107,6 +142,12 @@ if ((${#conflicts[@]})); then
   printf '  %s\n' "${conflicts[@]}" >&2
   exit 1
 fi
+
+# Record exactly the module paths this install shipped, for the next
+# install's reconciliation. Written only on success, so a refused install
+# retries the same reconciliation next time.
+mkdir -p "$(dirname "$modules_manifest")"
+printf '%s\n' "$current_modules" > "$modules_manifest"
 
 # The shared eligibility module imports this binary beside the overlaid script.
 python3 "$factory_root/native/build_extension.py" "$adopter/scripts"

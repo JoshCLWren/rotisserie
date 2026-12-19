@@ -26,7 +26,6 @@ SPEC.loader.exec_module(install)
 REF = "a" * 40
 OVERLAY_PATHS = (FACTORY / "install" / "overlay-paths.txt").read_text().split()
 
-
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-c", "commit.gpgsign=false", *args],
@@ -36,14 +35,11 @@ def _git(repo: Path, *args: str) -> str:
         capture_output=True,
     ).stdout
 
-
 def _load(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
-
 def _triggers(workflow: dict) -> dict:
     return workflow.get("on", workflow.get(True)) or {}
-
 
 CALLERS = sorted((FACTORY / "install" / "callers").glob("*.yml"))
 # Rotisserie's own repository installs no adopter caller, so its label claim
@@ -69,7 +65,6 @@ LOW_TRUST = {
     "pull_request_review_comment",
 }
 
-
 def _job_permissions(reusable: dict) -> list[dict]:
     blocks = [reusable.get("permissions") or {}]
     for job in reusable["jobs"].values():
@@ -78,7 +73,6 @@ def _job_permissions(reusable: dict) -> list[dict]:
         if local.startswith("./.github/workflows/"):
             blocks.extend(_job_permissions(_load(REUSABLE / Path(local).name)))
     return blocks
-
 
 # NEON_API_KEY stays declared in store workflows until adopters re-run the
 # installer, so old callers fail closed; new callers never pass it there.
@@ -378,6 +372,65 @@ def test_overlay_ships_new_dummy_script_without_registry_edit(tmp_path: Path) ->
     ).is_file()
     assert (repo / "scripts/opencode-factory-heartbeat.sh").is_file()
     assert (repo / "scripts/opencode-factory-heartbeat/01-cli.sh").is_file()
+
+
+def _run_overlay(repo: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "GITHUB_ENV": str(tmp_path / "github_env"),
+           "CARGO_TARGET_DIR": str(FACTORY / "native" / "target")}
+    return subprocess.run(
+        ["bash", ".rotisserie/runtime/factory/install/overlay.sh", "."],
+        cwd=repo, text=True, capture_output=True, env=env,
+    )
+
+
+def test_overlay_prunes_retired_owned_modules_on_reinstall(tmp_path: Path) -> None:
+    """Repeat installs remove modules the installer owned but source retired."""
+    repo = _adopter(tmp_path)
+    runtime = repo / ".rotisserie/runtime/factory/.github/scripts"
+    retired_src = runtime / "free-model-factory-worker-primitives/99-retired-dummy.sh"
+    retired_src.write_text("retired_dummy_function() { :; }\n", encoding="utf-8")
+    assert _run_overlay(repo, tmp_path).returncode == 0
+    adopter_module = repo / ".github/scripts/free-model-factory-worker-primitives"
+    adopter_module = adopter_module / "99-retired-dummy.sh"
+    assert adopter_module.is_file()
+    # A user-added file the installer never owned must survive reconciliation.
+    user_added = adopter_module.with_name("98-user-added.sh")
+    user_added.write_text("# adopter-owned; the installer never shipped it\n", encoding="utf-8")
+    _git(repo, "add", ".github/scripts/free-model-factory-worker-primitives/98-user-added.sh")
+    _git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "user module")
+    retired_src.unlink()
+    assert _run_overlay(repo, tmp_path).returncode == 0
+    assert not adopter_module.exists()
+    assert user_added.is_file()
+    probe_env = {**os.environ, "FACTORY_WORKER": "1", "FACTORY_SOURCE": "nvidia",
+                 "FACTORY_MODEL": "x", "FACTORY_RUNTIME_MODEL": "nvidia/x",
+                 "GITHUB_REPOSITORY": "o/r"}
+    probe = subprocess.run(
+        ["bash", "-c",
+         "source <(sed '/^ensure_owner_label$/,$d' "
+         ".github/scripts/free-model-factory-worker-primitives.sh); "
+         "declare -F retired_dummy_function >/dev/null && echo PRESENT || echo ABSENT"],
+        cwd=repo, env=probe_env, text=True, capture_output=True,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert "ABSENT" in probe.stdout
+
+
+def test_overlay_refuses_to_prune_retired_module_the_adopter_now_tracks(tmp_path: Path) -> None:
+    """The tracked-file guard wins over pruning a retired owned module."""
+    repo = _adopter(tmp_path)
+    runtime = repo / ".rotisserie/runtime/factory/.github/scripts"
+    retired_src = runtime / "free-model-factory-worker-primitives/99-retired-dummy.sh"
+    retired_src.write_text("retired_dummy_function() { :; }\n", encoding="utf-8")
+    assert _run_overlay(repo, tmp_path).returncode == 0
+    adopted = repo / ".github/scripts/free-model-factory-worker-primitives/99-retired-dummy.sh"
+    _git(repo, "add", "-f", ".github/scripts/free-model-factory-worker-primitives/99-retired-dummy.sh")
+    _git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "adopted module")
+    retired_src.unlink()
+    result = _run_overlay(repo, tmp_path)
+    assert result.returncode == 1
+    assert ".github/scripts/free-model-factory-worker-primitives/99-retired-dummy.sh" in result.stderr
+    assert adopted.is_file()
 
 
 def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
