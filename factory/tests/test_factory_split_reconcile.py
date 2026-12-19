@@ -25,9 +25,9 @@ def test_reconcile_respects_overrides_leases_and_idempotency(env, existing, expe
     record_plan(repo)
     store = heal.LedgerStore(repo)
     number = 5001
-    store.record([split.event("child", PARENT, "1", index=1, child=number)])
+    store.record([split.event("child", PARENT, str(i), index=i, child=number+i-1) for i in range(1, 4)])
 
-    store.record([split.event("done", PARENT, "1", children=[number])])
+    store.record([split.event("done", PARENT, "1", children=[number, number+1, number+2])])
 
     class Local(Hub):
         def __init__(self):
@@ -40,7 +40,7 @@ def test_reconcile_respects_overrides_leases_and_idempotency(env, existing, expe
             def graph_labels(names):
                 return {"nodes": [{"name": n} for n in names], "totalCount": len(names)}
             return {"data": {"repository": {
-                "parent": {"labels": graph_labels(["bug", "user-reported", "ralph-priority:high"])},
+                "parent": {"state": "OPEN", "labels": graph_labels(["bug", "user-reported", "ralph-priority:high"])},
                 f"c{number}": {"state": "OPEN", "author": {"login": "github-actions", "__typename": "Bot"}, "labels": graph_labels(self.names)},
             }}}
 

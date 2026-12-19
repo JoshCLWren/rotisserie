@@ -79,11 +79,15 @@ def pool(
         **limits,
     )
     held: dict[str, str] = {}
+    split_holds = {int(row["number"]): str(row["_split_hold"]) for row in issues if row.get("_split_hold")}
+    held.update({f"issue:{n}": reason for n, reason in split_holds.items()})
     graph = factory_deps.graph(issues, links)
     kept: list[Candidate] = []
     for candidate in ranked:
         target = f"{candidate.kind}:{candidate.number}"
         if candidate.kind == "issue":
+            if candidate.number in split_holds:
+                continue
             if intake is not None and not candidate.incident and candidate.number not in intake:
                 held[target] = "not admitted by Rotisserie intake"
                 continue

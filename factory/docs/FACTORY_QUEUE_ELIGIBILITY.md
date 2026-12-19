@@ -248,3 +248,24 @@ matching release comment cannot override `factory:unowned` by itself.
 If actual labels contradict each other or a lease appears stale, run the
 controller's `reconcile` instead of hand-authoring release comments; never
 overwrite a foreign live owner.
+
+### Split parents and replacement obligations
+
+A validated split plan in the repository's trusted factory store makes the parent
+an acceptance item, even before all children are created. A missing tracking
+label, a large body, or another issue closing cannot make it fresh implementation.
+The existing plan resumes instead of dispatching a second split.
+
+The sweep checks persisted parent-child links against the planned identities.
+A completed child satisfies its obligation. For a duplicate it follows the
+unique trusted `duplicates` edge (child → canonical issue) to completion.
+Retiring scope as not planned requires operator-recorded `supersedes` edges
+(replacement → retired child); every replacement must finish. Open or unknown
+targets, conflicting duplicates and cycles remain holds. Issue prose is not
+transfer evidence. To undo the whole split, the repository owner must close
+every child as not planned, without a replacement. Unverifiable cancellations
+remain holds.
+
+Child completion or cancellation does not close a parent. The independent
+parent acceptance remains a separate decision; the sweep records the actual
+GitHub closure reason after the parent closes.
