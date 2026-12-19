@@ -136,3 +136,30 @@ def test_stats_7d_keeps_its_own_window_shape(monkeypatch: pytest.MonkeyPatch) ->
     assert code == 0
     assert rows["m-one"]["runs"] == 30
     assert rows["m-one"]["delivered"] == 10
+
+
+def test_stats_json_adds_efficiency_without_changing_existing_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = Snapshot(snapshot())
+    monkeypatch.setattr(GitHub, "repo_api", lambda _self, route, **kw: hub.repo_api(route, **kw))
+    code, text = _cli(hub, ["--json", "stats", "--window", "7d"])
+    data = json.loads(text.strip().splitlines()[-1])
+    assert code == 0
+    for key in ("window", "generated_at", "models", "health_source", "health_observed_at"):
+        assert key in data
+    found = data["efficiency"]
+    assert found["historical"] is True
+    assert found["guards"] == {"workhorse_min_runs": 20, "action_min_attempts": 10}
+    implementer = found["headline"]["implementer"]
+    assert (implementer["model"], implementer["succeeded"], implementer["attempts"]) == (
+        "m-one",
+        10,
+        20,
+    )
+    reviewer = found["headline"]["reviewer"]
+    assert (reviewer["succeeded"], reviewer["attempts"]) == (6, 10)
+    assert found["headline"]["workhorse"]["attempts"] == 30
+    rows = {row["model"]: row for row in found["models"]}
+    assert rows["m-one"]["pr_yield"] == 10 / 30
+    assert rows["m-one"]["finish_rate"] == 27 / 30
