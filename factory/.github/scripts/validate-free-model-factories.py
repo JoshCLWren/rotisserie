@@ -112,8 +112,8 @@ def validate() -> None:
     assert "Exact requested model could not be selected; no provider fallback" in (
         runner_with_selection
     )
-    assert "[0-9]{0,2}" not in runner
-    assert "Require Vercel model to remain zero-price" not in runner
+    assert "[0-9]{0,2}" not in runner_with_selection
+    assert "Require Vercel model to remain zero-price" not in runner_with_selection
     assert "selected-from-live-runtime-catalog" in runner_with_selection
     assert "group: fixed-model-factory-${{ inputs.worker }}" in runner
     assert "cancel-in-progress: false" in runner
