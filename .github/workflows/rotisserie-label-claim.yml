@@ -21,6 +21,22 @@ on:
         required: false
       FACTORY_TURSO_URL:
         required: false
+  # In Rotisserie's own repository no adopter caller is installed, so this
+  # file is what ``baste ... --via github`` dispatches. Without this trigger
+  # GitHub answers HTTP 422 and the trusted store lease report is unreachable.
+  # A direct run is read-only: the run step refuses store writes when no
+  # caller invoked the workflow. Adopter callers keep the full mode surface
+  # through workflow_call.
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read-only report (leases, backoffs, estimate-history, db-usage or dry-run)
+        type: string
+        default: leases
+      targets:
+        description: For leases, space-separated issue:N / pr:N (blank means every lease)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -44,6 +60,7 @@ jobs:
   claim:
     if: >-
       github.event_name == 'schedule' ||
+      (github.event_name == 'issues' && github.event.action == 'closed') ||
       github.event_name == 'workflow_dispatch' ||
       (github.event.sender.type != 'Bot' &&
        (github.event_name != 'pull_request_target' ||
@@ -100,17 +117,32 @@ jobs:
 
       - name: Answer the claim event or run the label doctor
         id: run
+        if: github.event_name != 'issues' || github.event.action != 'closed'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode }}
           TARGETS: ${{ inputs.targets }}
+          # Empty on a direct dispatch; set when an adopter caller invoked us.
+          # job.workflow_ref equals github.workflow_ref on a direct run, so
+          # CALLED_WORKFLOW is empty there and the read-only guard fires; it
+          # differs when an adopter caller invoked us via workflow_call, so
+          # caller modes (including store writes) are preserved.
+          CALLED_WORKFLOW: ${{ job.workflow_ref != github.workflow_ref && 'called' || '' }}
           # The Turso Platform API token reaches only the db-usage read.
           FACTORY_TURSO_API_TOKEN: ${{ inputs.mode == 'db-usage' && secrets.FACTORY_TURSO_API_TOKEN || '' }}
           FACTORY_TURSO_ORG: ${{ vars.FACTORY_TURSO_ORG }}
           FACTORY_TURSO_DATABASE: ${{ vars.FACTORY_TURSO_DATABASE }}
         run: |
           set -Eeuo pipefail
+          # A direct dispatch has no caller, so it may only read. Adopter
+          # callers keep the documented modes, including the store writes.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$CALLED_WORKFLOW" ]]; then
+            case "$MODE" in
+              ""|dry-run|leases|backoffs|estimate-history|db-usage) ;;
+              *) echo "::error::A direct dispatch may only read factory state"; exit 1 ;;
+            esac
+          fi
           test -f .rotisserie/runtime/pyproject.toml
           rotisserie=(uv tool run --from ./.rotisserie/runtime rotisserie)
           case "$GITHUB_EVENT_NAME" in
@@ -151,6 +183,22 @@ jobs:
           echo "handed_off=$handed" >> "$GITHUB_OUTPUT"
           jq -r '"Status: \(.status // .mode // "unknown")  Reason: \(.reason // "none")"' \
             "$RUNNER_TEMP/label-claim.json" >> "$GITHUB_STEP_SUMMARY" || true
+
+      # Closures need no merged PR. The existing hourly pass catches lost events
+      # and dependencies that closed before the current merge window.
+      - name: Recover blocked dependents
+        if: github.event_name == 'schedule' || (github.event_name == 'issues' && github.event.action == 'closed')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOSED_ISSUE: ${{ github.event.issue.number }}
+        run: |
+          set -Eeuo pipefail
+          args=(--repo "$GITHUB_REPOSITORY")
+          if [[ "$GITHUB_EVENT_NAME" == issues ]]; then
+            [[ "$CLOSED_ISSUE" =~ ^[1-9][0-9]*$ ]]
+            args+=(--closed "$CLOSED_ISSUE")
+          fi
+          python3 .github/scripts/factory_dependency_recovery.py "${args[@]}"
 
       # An outside review hand-off leaves the PR in factory:ci; promote it
       # through the canonical gates exactly as the local review attestation does.

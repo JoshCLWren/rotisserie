@@ -31,8 +31,8 @@ normal browser authorization screen and returns the operator to the same
 control room. No personal access token, developer-token creation, or manually
 pasted credential is required.
 
-The adopter's sign-in service, named by `[dashboard] auth_url` in
-`.rotisserie/config.toml`, supplies only the OAuth callback and a narrowly scoped command-dispatch bridge. The GitHub OAuth
+`[dashboard] auth_url` in `.rotisserie/config.toml` names the hosted API prefix for sign-in, dispatch, and run results.
+The [hosted ownership boundary](adr/0002-hosted-control-room-boundary.md) specifies the portable dispatch adapter and its cutover gates. The GitHub OAuth
 authorization-code flow uses PKCE, a signed, HTTP-only, SameSite=Lax state
 cookie, and a server-side code exchange. The GitHub access token and client
 secret never enter the public HTML or browser. The bridge verifies GitHub's
@@ -57,7 +57,7 @@ refuses a model that is not listed, turned off or unavailable.
 
 | Endpoint | Behavior |
 | --- | --- |
-| `POST <auth_url>/dispatch` | Accept every operation in `WRITE_OPERATIONS` from `control_contract.py`, and `read`. Dispatch `read` to `rotisserie-operator-read.yml` and the others to `rotisserie-operator.yml`, with the request JSON as the `request` input. Return `run_id` and `run_url` from GitHub's dispatch response (API version 2026-03-10 returns `workflow_run_id` and `html_url`). |
+| `POST <auth_url>/dispatch` | Accept `read` and explicitly enabled operations from `WRITE_OPERATIONS` in `control_contract.py`. Dispatch `read` to `rotisserie-operator-read.yml` and the others to `rotisserie-operator.yml`, with the request JSON as the `request` input. Return `run_id` and `run_url` from GitHub's dispatch response (API version 2026-03-10 returns `workflow_run_id` and `html_url`). |
 | `GET <auth_url>/runs/<run_id>` | Check the session. Read the run and refuse any run that is not one of those two workflows in the adopter repository. Return `run_id`, `run_url`, `status` and `conclusion`. When the run is completed, download the artifact `rotisserie-operator-<run_id>`, unzip its single JSON file (refuse more than 1 MB) and return it as `result`, or `null` when there is none. |
 
 With an older service that returns no `run_id`, a write shows "accepted by
@@ -1723,6 +1723,13 @@ refuses that review. `claim`, `finish` and `labels --via github` take
 `--no-wait` to start and return at once (the web UI uses that form). Any
 GitHub failure now names the request that failed (`failed_request` in
 `--json`), without field values.
+
+Where only the reusable workflow exists (Rotisserie's own repository), the
+label claim workflow can also be dispatched directly, but only for read-only
+store reports (`leases`, `backoffs`, `estimate-history`, `db-usage`); store
+writes stay on the adopter caller path. Store leases are readable only where
+the repository holds the factory store secrets, so without them the report
+falls back to owner labels with a note.
 
 ### Handing an item to an outside agent
 

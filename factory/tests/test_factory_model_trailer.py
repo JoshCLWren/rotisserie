@@ -39,6 +39,13 @@ def test_reader_accepts_every_legacy_shape(message: str) -> None:
     assert policy.model_trailer_models(message) == {MODEL}
 
 
+def test_reader_and_validator_accept_multiword_model_names() -> None:
+    """A display model name with spaces is still exactly one usable trailer."""
+    message = "fix\n\nAuthoring-session: s\nModel: GPT-6.2 Astra Medium\n"
+    assert policy.model_trailer_models(message) == {"GPT-6.2 Astra Medium"}
+    assert policy.validate_model_trailer(message) is None
+
+
 def test_reader_missing_and_ambiguous_shapes() -> None:
     assert policy.model_trailer_models("fix\n\nbody\n") == set()
     assert policy.model_trailer_models(None) == set()

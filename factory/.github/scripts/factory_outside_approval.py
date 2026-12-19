@@ -429,6 +429,7 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
         return {
             "pr": pr,
             "promoted": False,
+            "error": True,
             "reason": f"label update failed: {result.stderr.strip() or 'gh api error'}",
         }
     return {"pr": pr, "promoted": True, **approval.to_dict()}
@@ -447,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
             _fetch(args.repo), args.pr, owner=args.repo.split("/", 1)[0], diff=_diff(args.repo)
         ).to_dict()
     print(json.dumps(result, sort_keys=True))
-    return 0
+    return int(result.get("error") is True)
 
 
 if __name__ == "__main__":
