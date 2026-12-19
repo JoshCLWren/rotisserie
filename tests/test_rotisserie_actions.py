@@ -7,6 +7,11 @@ from rotisserie.adapters.github.canary import CanaryScope
 
 WORKFLOWS = Path(".github/workflows")
 ALLOWED_WORKFLOWS = {"ci.yml", "canary-merge.yml"}
+# One reusable workflow may also be dispatched directly, read-only, so the
+# trusted store lease report is reachable in Rotisserie's own repository where
+# no adopter caller is installed (self-dogfood, #233). Every other reusable
+# workflow stays workflow_call-only.
+READ_DISPATCH_WORKFLOWS = {"rotisserie-label-claim.yml"}
 FORBIDDEN_TEXT: tuple[str, ...] = (
     "comic-pile",
     "comic_pile",
@@ -42,7 +47,40 @@ def test_only_approved_rotisserie_workflows_are_active() -> None:
     reusable = _reusable()
     assert len(reusable) > 30
     for path in reusable:
-        assert _triggers(path.read_text(encoding="utf-8")) == {"workflow_call"}, path.name
+        triggers = _triggers(path.read_text(encoding="utf-8"))
+        if path.name in READ_DISPATCH_WORKFLOWS:
+            assert triggers == {"workflow_call", "workflow_dispatch"}, path.name
+        else:
+            assert triggers == {"workflow_call"}, path.name
+
+
+def test_the_read_dispatch_surface_cannot_write() -> None:
+    """A direct dispatch of the label claim workflow only reports factory state."""
+    source = (WORKFLOWS / "rotisserie-label-claim.yml").read_text(encoding="utf-8")
+    # The guard keys on the workflow-call-vs-direct signal: job.workflow_ref
+    # equals github.workflow_ref on a direct run, so CALLED_WORKFLOW is empty
+    # and the read-only restriction below fires; it differs under workflow_call,
+    # so adopter callers keep the store-write surface.
+    assert (
+        "CALLED_WORKFLOW: ${{ job.workflow_ref != github.workflow_ref && 'called' || '' }}"
+        in source
+    )
+    # The dead bare job.workflow_ref (never empty on direct dispatch) is gone.
+    assert "CALLED_WORKFLOW: ${{ job.workflow_ref }}" not in source
+    assert (
+        'if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$CALLED_WORKFLOW" ]]; then'
+        in source
+    )
+    # Only read-only modes pass the guard on direct dispatch.
+    assert '""|dry-run|leases|backoffs|estimate-history|db-usage)' in source
+    assert "A direct dispatch may only read factory state" in source
+    # Write arms exist for workflow_call callers but are unreachable from a
+    # direct dispatch: every write mode falls out of the read-only allowlist
+    # above and is refused before any command runs.
+    for write_mode in ("repair", "delete-legacy", "schema-apply", "reopen"):
+        assert write_mode not in '""|dry-run|leases|backoffs|estimate-history|db-usage)'
+    assert "schema-apply) args=(factory schema --apply) ;;" in source
+    assert "reopen)" in source
 
 
 def test_reusable_factory_workflows_stay_generic() -> None:
