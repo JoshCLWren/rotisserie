@@ -140,13 +140,36 @@ def label_age(
     return max(0, int((now - added).total_seconds()))
 
 
-def override_bot_added(github: GitHub, number: int, labels: set[str]) -> bool | None:
-    """Provenance for factory:override: True when the factory bot last added it."""
+def _timestamp(value: object) -> datetime | None:
+    """Parse a GitHub timestamp as an aware instant; None when absent or malformed."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def override_bot_added(
+    github: GitHub, number: int, labels: set[str], updated_at: str = ""
+) -> bool | None:
+    """Provenance for factory:override: True when the factory bot last added it.
+
+    GitHub stops listing events on a busy item, so the newest override event can
+    be missing and an older bot add would look current. The item's last update is
+    never older than that event, so when it is newer than the last listed event
+    the history may be truncated: provenance is unknown and the label is held.
+    """
     lp = policy()
     if lp.OVERRIDE not in labels:
         return None
     events = _label_events(github, number)
     if events is None:
+        return None
+    stamps = [stamp for event in events if (stamp := _timestamp(event.get("created_at")))]
+    seen = _timestamp(updated_at)
+    if seen is None or not stamps or seen > max(stamps):
         return None
     actors = [
         string(obj(event.get("actor")), "login")
@@ -219,7 +242,9 @@ def audit(
             else None
         )
         override_auto = (
-            override_bot_added(github, number, labels) if lp.OVERRIDE in labels else None
+            override_bot_added(github, number, labels, string(row, "updated_at"))
+            if lp.OVERRIDE in labels
+            else None
         )
         status = offer.status if offer else None
         if (

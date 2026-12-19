@@ -7,8 +7,8 @@ from typing import Any, cast
 import pytest
 
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import external, labelclaims
-from tests.test_label_claims import ACTIONS_ENV, FakeGitHub, Neon, event
+from rotisserie.factory_console.service import external, frontier, labelclaims, labels
+from tests.test_label_claims import ACTIONS_ENV, NOW, FakeGitHub, Neon, event, snapshot
 
 
 @pytest.fixture
@@ -18,6 +18,11 @@ def neon(monkeypatch: pytest.MonkeyPatch) -> Neon:
     monkeypatch.setattr(external, "holder", store.holder)
     monkeypatch.setattr(external, "claim_action", store.action)
     return store
+
+
+@pytest.fixture(autouse=True)
+def no_neon_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(frontier, "_active_leases", lambda repo: ({}, ""))
 
 
 def test_accepting_claim_does_not_add_implicit_override(neon: Neon) -> None:
@@ -92,3 +97,53 @@ def test_accepting_claim_does_not_add_override_to_covered_issues(
     assert result["status"] == "reserved"
     assert "factory:override" not in github.items[7]
     assert "factory:override" not in github.items[8]
+
+
+# Doctor: override provenance can never be trusted past the event history's end ------
+
+
+def override_events(*rows: tuple[str, str]) -> list[dict[str, Any]]:
+    return [
+        {
+            "event": "labeled",
+            "label": {"name": "factory:override"},
+            "actor": {"login": actor},
+            "created_at": stamp,
+        }
+        for actor, stamp in rows
+    ]
+
+
+def test_doctor_holds_override_provenance_when_events_may_be_truncated() -> None:
+    # GitHub stops listing events on a busy item: an older bot add can be the
+    # last listed event while a newer human override is missing. updated_at is
+    # never older than that add, so it must veto the bot guess.
+    github = FakeGitHub({7: {"factory", "factory:review", "factory:unowned", "factory:override"}})
+    github.events[7] = override_events(("github-actions[bot]", "2026-11-01T00:00:00Z"))
+    github.updated[7] = "2026-11-02T00:00:00Z"
+    report = labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    assert "factory:override" in github.items[7]
+    assert report.holds == [
+        {"target": "issue:7", "holds": ["factory:override provenance unknown: left as is"]}
+    ]
+
+
+def test_doctor_removes_bot_added_override_when_events_are_current() -> None:
+    github = FakeGitHub({7: {"factory", "factory:review", "factory:unowned", "factory:override"}})
+    github.events[7] = override_events(("github-actions[bot]", "2026-11-01T00:00:00Z"))
+    github.updated[7] = "2026-11-01T00:00:00Z"
+    report = labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    assert "factory:override" not in github.items[7]
+    assert report.holds == []
+
+
+def test_doctor_preserves_human_added_override_when_events_are_current() -> None:
+    github = FakeGitHub({7: {"factory", "factory:review", "factory:unowned", "factory:override"}})
+    github.events[7] = override_events(
+        ("github-actions[bot]", "2026-11-01T00:00:00Z"),
+        ("alice", "2026-11-02T00:00:00Z"),
+    )
+    github.updated[7] = "2026-11-02T00:00:00Z"
+    report = labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    assert "factory:override" in github.items[7]
+    assert report.holds == []
