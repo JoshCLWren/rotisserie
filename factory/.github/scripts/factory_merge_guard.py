@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Reconcile factory PR auto-merge with factory gates (labels, approval, CI, base).
 
-Arms eligible approved+ready pieces with observed checks; disarms/blocks pieces
-that cannot be armed and reports durable PR comments. Idempotent under
-concurrent runs.
+Queues every eligible approved+ready piece for the serialized drain
+(run-independent: promoted this run, by the state reconciler, or carried
+over) and never arms native GitHub auto-merge. Disarms/blocks pieces
+that cannot queue and reports durable PR comments. Idempotent.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 
-from factory_deploy_dispatch import factory_dispatch_production_deploy
+import factory_approval
 
 HOLD_LABELS = frozenset({
     "factory:blocked", "factory:migration-wait", "factory:changes-requested", "factory:parked",
@@ -26,11 +27,6 @@ HOLD_LABELS = frozenset({
 DISABLE_AUTO_MERGE = (
     "mutation($pullRequestId: ID!) {"
     " disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId})"
-    " { clientMutationId } }"
-)
-ENABLE_AUTO_MERGE = (
-    "mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!) {"
-    " enablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId, mergeMethod: $mergeMethod})"
     " { clientMutationId } }"
 )
 ACTIVE_OWNER_RE = re.compile(r"^factory:(?:local|[1-9][0-9]*)$")
@@ -100,7 +96,7 @@ def auto_merge_arm_decision(
     checks: str = "unknown",
     base_contains: bool | None = None,
 ) -> dict[str, str]:
-    """Arm, rerun+arm, drain-land, disarm, or leave one factory piece."""
+    """Route one factory piece: drain-land, rerun+drain, disarm, or leave."""
     del auto_merge
     names = set(labels)
     if not is_factory_pr(names, head_ref):
@@ -132,11 +128,13 @@ def auto_merge_arm_decision(
         return {"action": "disarm", "reason": "no checks reported at this head; not arming"}
     if base_contains is None:
         return {"action": "leave", "reason": "base containment could not be verified; not arming"}
+    # Run-independent drain routing: reaching here means exact-head approval
+    # verified, so this is an approval-gated ready PR however it became ready
+    # (promoted this run, by the state reconciler, or carried over). It always
+    # queues for the serialized drain; native GitHub auto-merge never arms it.
     if checks == "cancelled":
-        return {"action": "rerun_and_arm", "reason": "latest run cancelled; rerunning it and arming auto-merge to wait for checks"}
-    if checks == "success":
-        return {"action": "arm", "reason": "checks succeed; arming auto-merge at the approved head"}
-    return {"action": "arm", "reason": "eligible: approved, mergeable, no holds or owner, checks pending; auto waits"}
+        return {"action": "rerun_drain", "reason": "latest run cancelled; rerunning it, serialized drain will land it"}
+    return {"action": "drain", "reason": "eligible: approved, mergeable, no holds or owner; serialized drain will land it"}
 
 def _gh(args: Sequence[str]) -> str:
     proc = subprocess.run(["gh", *args], text=True, capture_output=True, check=False)
@@ -206,16 +204,6 @@ def _disable_auto_merge(node_id: str, gh=_gh) -> bool:
         return True
     except RuntimeError as exc:
         if re.fullmatch(r"(?:gh: (?:graphql: )?)?(?:pull request )?auto[- ]merge is (?:already disabled|not enabled)(?: for this pull request)?[.!]?(?: \(disablepullrequestautomerge\))?", str(exc).strip(), re.I):
-            return False
-        raise
-
-def _enable_auto_merge(node_id: str, merge_method: str, gh=_gh) -> bool:
-    args = ["api", "graphql", "-f", f"query={ENABLE_AUTO_MERGE}", "-f", f"pullRequestId={node_id}"]
-    try:
-        gh([*args, "-f", f"mergeMethod={merge_method.upper()}"])
-        return True
-    except RuntimeError as exc:
-        if re.fullmatch(r"(?:gh: (?:graphql: )?)?(?:pull request is already in auto[- ]merge|auto[- ]merge is already enabled)[.!]?(?: \(enablepullrequestautomerge\))?", str(exc).strip(), re.I):
             return False
         raise
 
@@ -332,7 +320,7 @@ def _facts(repo, number, head, checks, mergeable, base_contains, main_sha, gh, a
 
 def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
               summary_path: str | None = None, gh=_gh, authorize=None) -> dict[str, object]:
-    """Arm eligible pieces, disarm held/failed ones, and report every piece."""
+    """Queue eligible pieces for the drain, disarm held/failed, report all."""
     if merge_method.lower() not in {"squash", "merge"}:
         raise ValueError(f"unsupported merge method: {merge_method}")
     armed: list[dict[str, object]] = []
@@ -342,7 +330,6 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
     skipped: list[dict[str, object]] = []
     errors: list[dict[str, object]] = []
     comments: list[dict[str, object]] = []
-    armed_now: list[int] = []
     main_sha: list[str | None] = [None]
     for row in open_pulls(repo, gh=gh):
         labels = row.get("labels")
@@ -379,47 +366,49 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
         action, reason = decision["action"], decision["reason"]
         if action == "leave":
             skipped.append({"pr": number, "reason": reason})
-        elif action == "drain":
-            if not attached or _try_disable(number, node_id, dry_run, gh, errors):
-                drain_land.append({"pr": number, "reason": reason, "was_armed": attached})
+        elif action in {"drain", "rerun_drain"}:
+            entry: dict[str, object] = {"pr": number, "reason": reason, "was_armed": attached}
+            # Detach first: an attached native auto-merge request must be
+            # removed before any rerun, so a rerun error can never skip it
+            # and leave the PR armed outside the drain. A failed detach on
+            # the rerun path aborts fail-closed: no rerun, no queueing, and
+            # no later piece is touched this run.
+            if attached and not _try_disable(number, node_id, dry_run, gh, errors):
+                if action == "rerun_drain":
+                    break
+                continue
+            if action == "rerun_drain":
+                try:
+                    run_id = latest_cancelled_run_id(_workflow_run_rows(repo, head, gh=gh) if head else [])
+                    entry["run_id"] = run_id
+                    if run_id is not None and not dry_run:
+                        gh(["run", "rerun", str(run_id), "--repo", repo])
+                except RuntimeError as exc:
+                    errors.append({"pr": number, "error": str(exc)})
+                    continue
+            drain_land.append(entry)
         elif action == "disarm":
             if not attached:
                 skipped.append({"pr": number, "reason": reason})
             elif _try_disable(number, node_id, dry_run, gh, errors):
                 disarmed.append({"pr": number, "reason": reason})
-        else:
-            entry: dict[str, object] = {"pr": number, "reason": reason, "was_armed": attached}
-            try:
-                if action == "rerun_and_arm":
-                    run_id = latest_cancelled_run_id(_workflow_run_rows(repo, head, gh=gh) if head else [])
-                    entry["run_id"] = run_id
-                    if run_id is not None and not dry_run:
-                        gh(["run", "rerun", str(run_id), "--repo", repo])
-                if not attached and not dry_run:
-                    if not node_id:
-                        raise RuntimeError("pull request has no node id")
-                    if _enable_auto_merge(node_id, merge_method, gh=gh):
-                        armed_now.append(number)
-                    else:
-                        entry["was_armed"] = "race-already-armed"
-                (rerun_armed if action == "rerun_and_arm" else armed).append(entry)
-            except RuntimeError as exc:
-                errors.append({"pr": number, "error": str(exc)})
         if action in {"leave", "disarm"} and ready_clean and approved is True and head:
             try:
                 if _post_blocker_comment(repo, number, head, reason, dry_run=dry_run, gh=gh):
                     comments.append({"pr": number, "head": head, "reason": reason})
             except RuntimeError as exc:
                 errors.append({"pr": number, "error": f"comment: {exc}"})
-    if armed_now and not dry_run:
-        reason = f"Factory auto-merge armed PR(s): {', '.join(f'#{n}' for n in armed_now)}"
-        factory_dispatch_production_deploy(repo, reason, gh=gh)
     result: dict[str, object] = {"armed": armed, "rerun_armed": rerun_armed, "disarmed": disarmed,
         "drain_land": drain_land, "skipped": skipped, "comments": comments, "errors": errors, "dry_run": dry_run}
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as handle:
             handle.write("\n".join(_summary_lines(result)) + "\n")
     return result
+
+def strip_stale_approved(repo: str, gh=_gh) -> dict[str, object]:
+    """Strip ``factory:approved`` labels no formal approval backs (see factory_approval)."""
+    return factory_approval.strip_stale_approved(repo, open_pulls(repo, gh=gh), gh=gh)
+
 
 def hold_state(repo: str, pr: int, gh=_gh) -> dict[str, object]:
     """The live hold labels of one PR, read at merge time (fail closed)."""
@@ -439,6 +428,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     bc = sub.add_parser("base-contains"); bc.add_argument("--repo", required=True)
     bc.add_argument("--main", required=True); bc.add_argument("--head", required=True)
     h = sub.add_parser("holds"); h.add_argument("--repo", required=True); h.add_argument("--pr", required=True, type=int)
+    s = sub.add_parser("strip-stale-approved"); s.add_argument("--repo", required=True)
     args = parser.parse_args(argv)
     if args.command == "disarm":
         result = disarm(args.repo); code = 1 if result.get("errors") else 0
@@ -446,12 +436,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = reconcile(args.repo, args.merge_method, dry_run=args.dry_run,
                            summary_path=os.environ.get("GITHUB_STEP_SUMMARY") or None)
         code = 1 if result.get("errors") else 0
+    elif args.command == "strip-stale-approved":
+        result = strip_stale_approved(args.repo); code = 1 if result.get("errors") else 0
     elif args.command == "base-contains":
         try:
             contains = head_contains_main(args.repo, args.main, args.head)
             if not contains:
                 # Only the serialized drain may substitute an integration proof.
-                # Auto-merge above continues to require actual ancestry.
+                # Drain-queue routing above continues to require actual ancestry.
                 from factory_serialized_integration import validated
                 try:
                     contains = validated(args.repo, args.main, args.head)

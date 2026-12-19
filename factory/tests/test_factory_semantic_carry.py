@@ -392,6 +392,7 @@ def test_reconcile_ci_promotes_a_carried_approval_on_the_new_head(
     monkeypatch.setattr(controller, "model_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(controller, "head_has_cross_model_review", lambda *_a, **_kw: True)
     _stub_carry(monkeypatch, controller, {"82"})
+    monkeypatch.setattr(controller, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(controller, "set_review_approval_visibility", lambda *_a: None)
     writes: list[tuple[object, ...]] = []
     monkeypatch.setattr(controller, "replace_factory_labels", lambda *args: writes.append(args))
@@ -442,6 +443,7 @@ def test_reconcile_ci_returns_to_review_when_the_carry_is_vetoed(
 
 def test_authorize_ready_accepts_a_carried_approver(monkeypatch: MonkeyPatch) -> None:
     controller = load_controller()
+    monkeypatch.setattr(controller, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(controller, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "ok"})
     monkeypatch.setattr(
         controller,

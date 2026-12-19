@@ -19,6 +19,7 @@ from typing import Any, Literal, TypedDict, cast
 sys.path.insert(0, os.path.dirname(__file__))
 from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
 from factory_review_findings import advisory_review_thread  # noqa: E402
+import factory_approval  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
 import factory_merge_authority  # noqa: E402
@@ -241,7 +242,7 @@ def replace_factory_labels(number: int, owner: str, stage: str) -> None:
                 for label in current
                 if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label != "factory"
                 and label != "factory:available"
-                and not (label == "factory:approved" and stage != "factory:ready")
+                and label != "factory:approved"
             }
             labels.update({"factory", owner, stage})
             run_gh(
@@ -989,31 +990,21 @@ def post_review_comment(
     run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", "\n\n".join(parts)])
 
 
-def set_review_approval_visibility(pr_number: int, head: str) -> None:
-    """Project a validated semantic approval without relying on bot comment events.
+def formal_head_approval(pr_number: int, head: str) -> bool:
+    """Sole merge-approval signal: formal APPROVED on exact head, reviewer != author."""
+    return factory_approval.formal_head_approval(REPO, pr_number, head, repo_fetch)
 
-    GitHub does not dispatch issue_comment workflows for comments written using
-    its GITHUB_TOKEN. This is called only after the controller has verified
-    independent review, exact-head linked-issue acceptance, cross-model
-    provenance, and every mechanical readiness gate. The label never grants
-    merge authorization or replaces any of those checks.
-    """
+
+def set_review_approval_visibility(pr_number: int, head: str) -> None:
+    """Strip the legacy ``factory:approved`` label; never set it (labels never grant approval)."""
     live = pr_json(pr_number)
     if live.get("state") != "OPEN" or live.get("headRefOid") != head:
         return
-    target = target_json(pr_number)
-    if eligibility.is_manual_only(str(target.get("body") or "")) or any(l.startswith("agent:") for l in labels_of(target)):
+    labels = labels_of(live)
+    if "factory:approved" not in labels:
         return
-    labels = labels_of(target)
-    if ("factory:building" in labels or
-            "factory:changes-requested" in labels or
-            "factory:approved" in labels):
-        return
-    run_gh(
-        ["api", "--method", "PUT", f"repos/{REPO}/issues/{pr_number}/labels",
-         "--input", "-", "--silent"],
-        input_json={"labels": sorted(labels | {"factory:approved"})},
-    )
+    run_gh(["api", "--method", "DELETE",
+            f"repos/{REPO}/issues/{pr_number}/labels/factory:approved", "--silent"])
 
 
 def interpret_required_checks(
@@ -1378,7 +1369,10 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
         authorized=True,
         mechanical_decision=mechanical["decision"],
     )
-    if status == "ready":
+    if status == "ready" and not formal_head_approval(pr_number, head):
+        # Park at factory:ci until the formal approval posts; never ready without it.
+        status = "approved-awaiting-formal"
+    elif status == "ready":
         replace_factory_labels(pr_number, "factory:unowned", "factory:ready")
         try:
             set_review_approval_visibility(pr_number, head)
@@ -2340,53 +2334,36 @@ def handle_review(
             head=latest_head or reviewed_head,
             producer=producer,
         )
+    # Park at factory:ci (semantic approval preserved) when mechanical gates
+    # are undecidable or the formal approval has not posted; deny goes to repair.
+    defer_status, defer_note, defer_excerpt = "", "", excerpt
     if mechanical["decision"] == "retry":
-        # CI is pending or otherwise undecidable at this exact head. Park the
-        # approved PR at factory:ci where the dispatcher's reconcile-ci polls
-        # cheaply, instead of burning another semantic review pass on the
-        # same code.
+        defer_status = "approved-deferred"
+        defer_excerpt = ""
+        defer_note = f"Mechanical gates not yet decidable: {mechanical['reason']}."
+    elif mechanical["decision"] != "pass":
+        persist_repair_handoff(
+            pr_number=pr_number, findings=str(mechanical["reason"]), branch=branch,
+            worker=worker, reviewer=worker,
+            note="Semantic approval recorded, but exact-head mechanical gates failed. "
+                 "The PR is returning to repair.",
+        )
+        return {"status": "approved-mechanical-failure",
+                "head": latest_head or reviewed_head, "producer": producer,
+                "mechanical": mechanical}
+    elif not formal_head_approval(pr_number, reviewed_head):
+        defer_status = "approved-awaiting-formal"
+        defer_note = "No formal APPROVED review on this head yet; parked at factory:ci."
+    if defer_status:
         result = return_to_review(
-            pr_number=pr_number,
-            branch=branch,
-            worker=worker,
-            reviewer=worker,
-            verdict=verdict,
-            excerpt="",
-            note=(
-                "Semantic approval is preserved for this exact head, but mechanical gates "
-                f"are not yet decidable: {mechanical['reason']}. Parked at factory:ci for "
-                "cheap reconciliation instead of another review pass."
-            ),
-            status="approved-deferred",
-            head=latest_head or reviewed_head,
-            producer=producer,
-            marker=marker,
-            acceptance_marker=accepted_contract_marker,
-            stage="factory:ci",
+            pr_number=pr_number, branch=branch, worker=worker, reviewer=worker,
+            verdict=verdict, excerpt=defer_excerpt, note=defer_note,
+            status=defer_status, head=latest_head or reviewed_head,
+            producer=producer, marker=marker,
+            acceptance_marker=accepted_contract_marker, stage="factory:ci",
         )
         result["mechanical"] = mechanical
         return result
-    if mechanical["decision"] != "pass":
-        # Mechanical gates genuinely failed (mergeability conflict or failing
-        # required checks). Route to the repair stage rather than re-reviewing
-        # identical code with another expensive model session.
-        persist_repair_handoff(
-            pr_number=pr_number,
-            findings=str(mechanical["reason"]),
-            branch=branch,
-            worker=worker,
-            reviewer=worker,
-            note=(
-                "Semantic approval recorded, but exact-head mechanical gates failed. "
-                "The PR is returning to repair."
-            ),
-        )
-        return {
-            "status": "approved-mechanical-failure",
-            "head": latest_head or reviewed_head,
-            "producer": producer,
-            "mechanical": mechanical,
-        }
     post_review_comment(
         pr_number=pr_number,
         marker=marker,
@@ -2403,10 +2380,7 @@ def handle_review(
         worker=worker,
         pr_stage="factory:ready",
     )
-    # The controller has now validated independent exact-head acceptance,
-    # cross-model provenance, contributor independence, and mechanical gates.
-    # GitHub does not dispatch issue_comment workflows for GITHUB_TOKEN posts,
-    # so project informational approval in this same trusted controller run.
+    # Validated above; strip any legacy approved label (never set one).
     try:
         set_review_approval_visibility(pr_number, reviewed_head)
     except RuntimeError as exc:
@@ -2531,12 +2505,14 @@ def authorize_ready(
                 "reason": public["reason"], "outside_claim": True}
     if early is None and public.get("authorized") is True:
         fields = ("authorized", "decision", "reason", "head", "producer", "contributors",
-                  "provenance_complete", "approvers", "cross_model_review", "outside_approval")
+                  "provenance_complete", "approvers", "cross_model_review", "outside_approval",
+                  "formal_approval")
         return {key: public[key] for key in fields if key in public}
     if demote and public.get("decision") == "deny":
         pr = pr_json(pr_number)
         if str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr):
-            replace_factory_labels(pr_number, "factory:unowned", "factory:review")
+            stage = factory_merge_authority.demote_stage(str(public.get("reason") or ""))
+            replace_factory_labels(pr_number, "factory:unowned", stage)
             issue = linked_issue_for_pr(pr_number, str(pr.get("headRefName") or ""))
             if issue is not None:
                 try:
@@ -2548,9 +2524,10 @@ def authorize_ready(
                     and issue_target.get("state") == "open"
                     and "factory:ready" in labels_of(issue_target)
                 ):
-                    replace_factory_labels(issue, "factory:unowned", "factory:review")
+                    replace_factory_labels(issue, "factory:unowned", stage)
     fields = ("authorized", "head", "producer", "contributors", "provenance_complete",
-              "approvers", "cross_model_review", "outside_approval", "decision", "reason")
+              "approvers", "cross_model_review", "outside_approval", "formal_approval",
+              "decision", "reason")
     return {key: public[key] for key in fields if key in public}
 
 

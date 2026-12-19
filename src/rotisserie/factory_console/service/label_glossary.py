@@ -98,10 +98,10 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:ready",
         "stage",
-        "Every exact-head merge gate passes.",
-        "The controllers when the last gate passes.",
+        "Every exact-head merge gate passes, incl. formal APPROVED on this head.",
+        "The controllers when the last gate passes; formal-approval promotion.",
         "The controllers; the merge closes the item.",
-        "The pool sends no worker to it. It waits for the merge.",
+        "The pool sends no worker to it. It waits for the merge; label grants nothing.",
     ),
     (
         "factory:blocked",
@@ -114,10 +114,10 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:approved",
         "review",
-        "Code review passed at this head. The merge gates still apply.",
-        "The review controller after it validates an approval.",
-        "The review controller when the stage goes back to building or changes-requested.",
-        "Information only. It is not a stage and never grants a merge.",
+        "Legacy visibility only: code review passed at some head. It is never approval evidence.",
+        "Nobody. The controllers no longer set it.",
+        "The merge drain strips it whenever no formal APPROVED review stands on the exact head.",
+        "Information only; approval is solely the formal APPROVED review on the exact head.",
     ),
     (
         "factory:merge-conflict",

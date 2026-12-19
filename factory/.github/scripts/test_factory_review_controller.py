@@ -315,9 +315,8 @@ def test_reconcile_ci_promotes_green_authorized_pr_without_worker(monkeypatch):
         lambda _pr, _head: {"decision": "pass", "reason": "green"},
     )
     monkeypatch.setattr(controller, "model_comment_bodies", lambda _pr: [])
-    monkeypatch.setattr(
-        controller, "head_has_cross_model_review", lambda *_a, **_kw: True
-    )
+    monkeypatch.setattr(controller, "head_has_cross_model_review", lambda *_a, **_kw: True)
+    monkeypatch.setattr(controller, "formal_head_approval", lambda *_a: True)
     writes = []
     monkeypatch.setattr(controller, "replace_factory_labels", lambda *args: writes.append(args))
 
@@ -472,6 +471,7 @@ def configure_review_handoff(
     ))
     monkeypatch.setattr(controller, "attest_exact_head_author", lambda **_kwargs: None)
     monkeypatch.setattr(controller, "persist_cross_model_review_marker", lambda **_kwargs: None)
+    monkeypatch.setattr(controller, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(
         controller,
         "roster_model_for_worker",

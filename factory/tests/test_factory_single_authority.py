@@ -53,6 +53,7 @@ def wire(
         },
     )
     monkeypatch.setattr(controller, "outside_claim", lambda *_args: None)
+    monkeypatch.setattr(controller, "formal_head_approval", lambda *_args: True)
     monkeypatch.setattr(controller, "review_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(controller, "model_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(

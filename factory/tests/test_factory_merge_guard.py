@@ -2,10 +2,10 @@
 
 An auto-merge request armed while a PR was ``factory:ready`` keeps firing after
 the PR is moved to blocked/migration-wait/changes-requested: GitHub never reads
-factory labels. The drain therefore reconciles every attached request before
-deciding anything: held/failed/stale pieces are disarmed, and every eligible
-approved piece (pending, cancelled or checks-green) is (re)armed so the PR
-carries auto-merge at its exact approved head.
+factory labels. The drain therefore reconciles every attached request after
+verifying exact-main health: held/failed/stale pieces are disarmed, and
+every eligible approval-gated piece queues for the serialized drain
+(never native auto-merge), whichever run or process promoted it.
 """
 
 from __future__ import annotations
@@ -181,14 +181,19 @@ def test_head_contains_main_reads_the_exact_compare() -> None:
     assert calls == [["api", f"repos/owner/repo/compare/{main}...{head}"]]
 
 
-def test_drain_reconciles_auto_merge_before_deciding_anything() -> None:
-    """GitHub --auto ignores factory labels, so it is reconciled, not trusted."""
+def test_drain_verifies_main_health_before_reconciling_auto_merge() -> None:
+    """GitHub --auto ignores factory labels, so it is reconciled, not trusted;
+    and reconcile never arms: routing to the serialized drain is state-based
+    (no run-dependent promoted list), after exact-main health is verified."""
     drain = adopter_view("factory-ready-merge-drain.yml")
     guard = drain.index("Reconcile factory auto-merge requests")
-    assert guard < drain.index("Check main health before merging")
-    assert guard < drain.index("Drain exact-head ready factory PRs")
+    health = drain.index("Check main health before merging")
+    sweep = drain.index("factory_outside_approval.py sweep")
+    assert sweep < health < guard < drain.index("Drain exact-head ready factory PRs")
     assert "factory_merge_guard.py reconcile" in drain
     assert "--merge-method" in drain
+    assert "--main-health" not in drain and "--drain-only" not in drain
+    assert "steps.main_health.outputs.state" in drain
     assert "factory_merge_guard.py disarm --repo" not in drain
 
 

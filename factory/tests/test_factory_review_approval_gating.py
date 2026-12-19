@@ -284,6 +284,7 @@ def test_real_mechanical_gate_sees_acceptance_attestation(
         module, "transition_pr_and_linked_issue", lambda **kw: transitions.append(kw)
     )
     monkeypatch.setattr(module, "set_review_approval_visibility", lambda *_a: None)
+    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
 
     result = module.handle_review(
         worker="17",

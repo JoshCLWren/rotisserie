@@ -158,6 +158,9 @@ def wire_controller(
     monkeypatch.setattr(
         module, "set_review_approval_visibility", lambda _pr, _head: None,
     )
+    # Fixtures represent a head that already carries the formal approval;
+    # dedicated tests flip this to False for the awaiting-formal park.
+    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
 
     class Result:
         returncode = 0
@@ -1855,24 +1858,6 @@ def test_current_head_review_gate_never_authorizes_from_approved(
     assert '== "CHANGES_REQUESTED"' in gate_src
 
 
-def test_authorization_paths_do_not_read_pull_reviews() -> None:
-    """authorize_ready / review_comment_bodies never consult pulls/.../reviews."""
-    module = load_review_controller()
-    import inspect
-
-    records_src = inspect.getsource(module.issue_comment_records)
-    bodies_src = inspect.getsource(module.review_comment_bodies)
-    model_src = inspect.getsource(module.model_comment_bodies)
-    auth_src = inspect.getsource(module.authorize_ready)
-    assert "issues/" in records_src and "/comments" in records_src
-    assert "/reviews" not in records_src
-    assert "/reviews" not in bodies_src
-    assert "/reviews" not in model_src
-    assert "review_comment_bodies" in auth_src
-    assert "model_comment_bodies" in auth_src
-    assert "/reviews" not in auth_src
-
-
 def test_trusted_native_changes_requested_routes_to_repair_only() -> None:
     """Native review feedback can request repairs, not bypass merge authorization."""
     workflow = adopter_view("factory-issue-pr-state-reconciler.yml")
@@ -1888,18 +1873,6 @@ def test_trusted_native_changes_requested_routes_to_repair_only() -> None:
     controller = (SCRIPTS / "factory-review-controller.py").read_text(encoding="utf-8")
     assert "head_has_cross_model_review" in controller
     assert "def authorize_ready" in controller
-
-def test_merge_drain_never_reads_native_review_state_for_merge() -> None:
-    """factory-ready-merge-drain merges only via the single controller authority."""
-    content = adopter_view("factory-ready-merge-drain.yml")
-    assert 'authorized --pr' in content
-    assert 'gates --pr' not in content
-    assert "factory-visibility" not in content
-    assert "review.state" not in content
-    assert "author_association" not in content
-    # Drain must not treat a native APPROVED event as merge authority.
-    assert "pull_request_review" not in content
-
 
 def test_every_scheduled_auto_merge_route_runs_the_controller_gate_first() -> None:
     """Each scheduled factory merge route checks gates before it can merge."""
@@ -2015,6 +1988,7 @@ def test_authorize_ready_requires_cross_model_review(
 ) -> None:
     """The merge-drain authorization command refuses same-model or missing reviews."""
     module = load_review_controller()
+    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(module, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "fixture"})
     writes: list[tuple[object, ...]] = []
     monkeypatch.setattr(
@@ -2557,6 +2531,7 @@ def test_handmade_head_is_promotable_by_one_independent_review(
         },
     )
     monkeypatch.setattr(module, "run_gh", fake_run_gh)
+    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(module, "roster_model_for_worker", lambda _worker: "roster-model-17")
     monkeypatch.setattr(
         module,

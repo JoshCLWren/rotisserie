@@ -5,6 +5,11 @@ Semantic review, issue acceptance, ownership claims, holds, and mechanical
 gates are evaluated together here. Promotion labels, the merge drain, the
 canonical merge route and the auto-merge guard consume this decision instead of
 re-deriving approval from labels or review markers.
+
+Approval itself is formal only: the designated formal reviewer's APPROVED
+review on the exact head is required. Semantic markers and outside verdicts
+remain review evidence (and can waive acceptance via the outside-approval
+reader), but they never authorize a merge on their own, and no label does.
 """
 
 from __future__ import annotations
@@ -151,6 +156,25 @@ def evaluate(
         "approvers": sorted(approvers),
         "cross_model_review": cross_model,
     }
+    # Formal approval is the only merge-approval signal: labels and semantic
+    # markers are evidence, never authorization. The designated formal
+    # reviewer's APPROVED review on this exact head (reviewer != PR author,
+    # enforced by the controller reader) must be present before any merge.
+    formal_fn = getattr(controller, "formal_head_approval", None)
+    formal = bool(formal_fn(pr_number, head)) if callable(formal_fn) else False
+    result["formal_approval"] = formal
+    if not formal:
+        result.update(
+            {
+                "decision": "deny",
+                "reason": (
+                    "no formal reviewer APPROVED review on the exact head "
+                    "(labels and semantic markers never grant approval)"
+                ),
+                "_early": "unauthorized",
+            }
+        )
+        return result
     if not semantic and not outside_approval:
         result.update(
             {
@@ -176,6 +200,14 @@ def evaluate(
     if mechanical["decision"] == "pass":
         result["authorized"] = True
     return result
+
+
+def demote_stage(reason: str) -> str:
+    """Repair for conflicts/red checks; review for stale approval or acceptance."""
+    text = reason.lower()
+    return ("factory:changes-requested" if "merge conflict" in text
+            or "checks failed" in text or "required checks failed" in text
+            else "factory:review")
 
 
 def without_internal(result: Mapping[str, Any]) -> dict[str, Any]:

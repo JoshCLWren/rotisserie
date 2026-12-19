@@ -67,7 +67,18 @@ Atomically replace full issue/PR label sets, preserving unrelated labels, with
 while actual local review runs. Post a truthful start comment with coordinator
 identity, independent reviewer/model, confirmed ACP session, exact head, timestamp
 and evidence directory. Verify independence from every head contributor. Never
-invent a numbered worker, trusted controller marker or native approval.
+invent a numbered worker or trusted controller marker.
+
+Before posting any formal approval: re-read live PR facts on the exact head and
+confirm `mergeable == MERGEABLE` and required checks green, with bounded
+rechecks while GitHub reports `UNKNOWN` (never approve into `UNKNOWN`,
+conflicting, or red). Post formal reviews only as `RotisserieOven` via a
+per-command token (never printed or logged, never switching the global active
+account), naming the exact head and your `Model:` line, then verify author,
+state, and commit via the API. A blocked or not-yet-mergeable head gets a formal
+`CHANGES_REQUESTED` (code verdict) or a hold with no approval (pending state
+named) — never an approval. Labels never grant approval; a formal `APPROVED`
+review on the exact head is the only merge trigger.
 
 Crouton uses two independent eligible lanes: live-model ACP and Codex. Re-read remote
 head before recording real results. Preserve reviewer identities and exact-head
