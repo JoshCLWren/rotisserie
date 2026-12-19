@@ -14,6 +14,7 @@ from test_factory_console import START, FakeGitHub, fake, invoke  # type: ignore
 from test_factory_turning import evidence, stalled_routes  # type: ignore[import-not-found]
 
 from rotisserie import control_contract as contract
+from rotisserie import web_ui_assets
 from rotisserie.control_parity import CONTROLS
 from rotisserie.factory_console.service import crashes, turning
 
@@ -202,7 +203,7 @@ def test_both_control_rooms_read_crashes_and_a_traceback() -> None:
         contract.read_command("crash-trace", {"fingerprint": "; rm -rf /"})
     assert "crashes" in contract.PUBLIC_READS and "crash-trace" in contract.LIVE_READS
     assert CONTROLS["crashes"] == ("read:crashes", "read:crash-trace")
-    ui = (ROOT / "src/rotisserie/web_ui.js").read_text()
+    ui = web_ui_assets.script_text()
     assert 'get("crashes")' in ui and 'get("crash-trace"' in ui
     hosted = (ROOT / "factory/scripts/hosted/public_reads.js").read_text()
     assert 'name === "crashes"' in hosted and "stats.crashes" in hosted

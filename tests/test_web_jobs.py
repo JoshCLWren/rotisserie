@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from rotisserie import web, web_jobs
+from rotisserie import web, web_jobs, web_ui_assets
 
 FAKE_CLI = """
 import json, sys, time
@@ -175,6 +175,7 @@ def test_the_script_is_served_with_the_page_checks_and_a_script_type(
     assert status == 200
     assert kind == "text/javascript; charset=utf-8"
     assert body.startswith('"use strict";')
+    assert body == web_ui_assets.script_text()
     assert "secret-session" not in body
     assert get(port, "/web_ui.js", {"Host": "evil.test"})[0] == 403
     assert get(port, "/web_ui.js", {"Origin": "https://evil.test"})[0] == 403
@@ -184,6 +185,19 @@ def test_the_script_is_served_with_the_page_checks_and_a_script_type(
 
 def test_the_script_is_package_data_next_to_the_page() -> None:
     assert files("rotisserie").joinpath("web_ui.js").is_file()
+
+
+def test_the_script_is_collected_from_per_view_module_files() -> None:
+    entry = files("rotisserie").joinpath("web_ui.js").read_text(encoding="utf-8")
+    names = web_ui_assets.module_names()
+    assert len(names) > 1
+    assert len(entry.splitlines()) < 100
+    collected = web_ui_assets.script_text()
+    assert collected.startswith('"use strict";')
+    for name in names:
+        module = files("rotisserie").joinpath(name).read_text(encoding="utf-8")
+        assert module in collected
+        assert len(module.splitlines()) <= 500
 
 
 def test_a_background_read_returns_a_job_that_needs_the_session(

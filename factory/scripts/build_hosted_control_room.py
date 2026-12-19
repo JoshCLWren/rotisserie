@@ -19,7 +19,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "src" / "rotisserie" / "web_ui.html"
-SCRIPT = ROOT / "src" / "rotisserie" / "web_ui.js"
 SCRIPT_TAG = '<script src="/web_ui.js"></script>'
 CONTRACT = ROOT / "src" / "rotisserie" / "control_contract.py"
 ADAPTER = Path(__file__).with_name("hosted_control_room.js")
@@ -61,6 +60,13 @@ def contract_tables() -> dict[str, object]:
     }
 
 
+def script_source() -> str:
+    """The canonical control-room script, collected from its entry and modules."""
+    sys.path.insert(0, str(ROOT / "src"))
+    module = importlib.import_module("rotisserie.web_ui_assets")
+    return str(module.script_text())
+
+
 def adapter(auth_url: str) -> str:
     script = "\n".join(part.read_text(encoding="utf-8") for part in (*PARTS, ADAPTER))
     script = script.replace('"__AUTH_BASE__"', json.dumps(auth_url))
@@ -79,7 +85,7 @@ def render(repo: str, auth_url: str = "") -> str:
     page = page.replace("__SESSION_TOKEN__", "null").replace("__REPOSITORY__", json.dumps(repo))
     script, count = REQUEST.subn(
         "async function request(path,body){return window.hostedRequest(path,body)}",
-        SCRIPT.read_text(encoding="utf-8"),
+        script_source(),
     )
     if count != 1 or page.count(SCRIPT_TAG) != 1 or not script.startswith('"use strict";'):
         raise RuntimeError("Local control-room request contract changed; refusing to publish")

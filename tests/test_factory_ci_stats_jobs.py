@@ -19,7 +19,7 @@ from typing import Any, cast
 
 import pytest
 
-from rotisserie import cli
+from rotisserie import cli, web_ui_assets
 from rotisserie.factory_console import commands
 from rotisserie.factory_console.github import GitHub, GitHubNotFoundError
 from rotisserie.factory_console.service import ci_job_stats, ci_stats
@@ -298,6 +298,6 @@ def test_cli_text_omits_the_breakdown_when_no_run_decomposed(
 
 def test_web_ui_renders_the_job_breakdown() -> None:
     """The local web UI surfaces the same ranked jobs from the payload."""
-    script = (ROOT / "src" / "rotisserie" / "web_ui.js").read_text(encoding="utf-8")
+    script = web_ui_assets.script_text()
     assert "d.jobs" in script
     assert "Longest jobs:" in script

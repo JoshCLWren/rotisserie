@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from rotisserie import control_contract as contract
+from rotisserie import web_ui_assets
 from rotisserie.control_parity import CONTROLS
 from rotisserie.factory_console import commands, runtime
 from rotisserie.factory_console.github import GitHub
@@ -320,9 +321,7 @@ def test_both_control_rooms_serve_db_usage_without_sign_in() -> None:
     assert contract.read_command("db-usage", {}) == ["db-usage"]
     assert "db-usage" in contract.PUBLIC_READS and "db-usage" not in contract.LIVE_READS
     assert CONTROLS["db-usage"] == ("read:db-usage",)
-    ui = "".join(
-        (ROOT / "src/rotisserie" / name).read_text() for name in ("web_ui.html", "web_ui.js")
-    )
+    ui = (ROOT / "src/rotisserie" / "web_ui.html").read_text() + web_ui_assets.script_text()
     assert 'get("db-usage")' in ui and 'id="db-usage-read"' in ui
 
 

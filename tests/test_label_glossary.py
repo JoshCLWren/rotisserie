@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from rotisserie import control_contract as contract
+from rotisserie import web_ui_assets
 from rotisserie.control_parity import CONTROLS
 from rotisserie.factory_console import commands, runtime
 from rotisserie.factory_console.commands import labels as labels_command
@@ -211,9 +212,7 @@ def test_both_control_rooms_serve_the_glossary_and_the_item_form() -> None:
         contract.read_command("labels", {"target": "4; rm"})
     assert "labels" in contract.LIVE_READS and "labels" in contract.WRITE_OPERATIONS
     assert CONTROLS["labels"] == ("read:labels", "write:labels")
-    ui = "".join(
-        (ROOT / "src/rotisserie" / name).read_text() for name in ("web_ui.html", "web_ui.js")
-    )
+    ui = (ROOT / "src/rotisserie" / "web_ui.html").read_text() + web_ui_assets.script_text()
     assert 'get("labels")' in ui and 'data-item-read="labels"' in ui
     assert "labels:renderItemLabels" in ui
 

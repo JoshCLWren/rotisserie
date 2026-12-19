@@ -1,0 +1,32 @@
+async function loadReport(){try{const d=await get("report",{since:"12h"});state.report=d;setText("k-merged",(d.merged||[]).length);el("overview-merged").innerHTML=asOf(d)+((d.merged||[]).slice(0,3).map(x=>'<div class="item"><div class="item-title">'+link("https://github.com/"+REPO+"/pull/"+x.number,"#"+x.number)+" "+h(x.title)+"</div></div>").join("")||empty("No recent merges."))}catch(err){setText("k-merged","?");el("overview-merged").innerHTML=empty(err.message)}}
+function renderFindings(d){if(!Array.isArray(d.findings))return raw(d);return d.findings.map(f=>'<div class="item"><div class="item-head"><div><div class="item-title">'+h(f.check)+'</div><div class="meta">'+h(f.check==="work turning"?decorate(f.text):(f.text||f.hint||""))+'</div></div>'+badge(f.status,f.status==="ok"?"good":f.status==="fail"?"bad":"")+'</div></div>').join("")||empty("No diagnostic findings.")}
+const recapPart=(title,rows)=>rows.length?'<h3 class="recap-h">'+h(title)+'</h3>'+rows.join(""):"";
+const recapRow=(text,meta,url)=>'<div class="item"><div class="item-title">'+(url?link(url,text):h(text))+'</div>'+(meta?'<div class="meta">'+h(meta)+'</div>':"")+'</div>';
+function renderRecap(d){const m=d.merged||{},w=d.went_wrong||{},p=d.providers||{};const merged=g=>(m[g]||[]).map(x=>recapRow(x.title,"#"+x.number,x.url));const wrongTitle="What went wrong"+(w.read!==w.failed_runs?" (newest "+w.read+" of "+w.failed_runs+" failed runs)":"");
+ return sourceNote(d)+'<div class="item-head"><div class="item-title recap-verdict">'+h(d.verdict)+'</div>'+badge(d.tone,d.tone==="good"?"good":d.tone==="rough"?"bad":"")+'</div>'+(d.burning?'<div class="hint">'+h(decorate(d.burning.text))+' ('+h(fmtDate(d.burning.from))+' to '+h(fmtDate(d.burning.to))+')</div>':"")+'<div class="hint">Since '+h(fmtDate(d.since))+'</div>'
+ +recapPart("Merged: product",merged("product"))+recapPart("Merged: factory",merged("factory"))
+ +recapPart("Needs you",(d.needs_you||[]).map(x=>recapRow(x.text,x.action,x.url)))
+ +recapPart("Fixed by itself",(d.healed||[]).map(x=>recapRow(x.text,fmtDate(x.at),x.url)))
+ +recapPart("The factory clears these on its next pass",(d.clearing||[]).map(x=>recapRow(x.text,"",x.url)))
+ +recapPart(wrongTitle,(w.causes||[]).map(c=>recapRow(c.count+"× "+c.words+((c.providers||[]).length?" ("+c.providers.join(", ")+")":""),[c.example,c.fix?"Fix: "+c.fix:""].filter(Boolean).join(" · "))))
+ +recapPart("Providers (last 24 hours)",[...(p.delivered||[]).map(x=>recapRow(x.provider+" delivered "+x.delivered+" of "+x.runs+" runs")),...(p.wasted||[]).map(x=>recapRow(x.provider+" delivered nothing: "+x.failed+" of "+x.runs+" runs failed")),...(p.off||[]).map(x=>recapRow((x.model?x.provider+" "+x.model:x.provider)+" is switched off",x.reason||"no reason given")),...(p.kept_hot||[]).map(x=>recapRow(x.provider+" kept hot: "+(x.models||[]).join(", "))),...(p.paused||[]).map(x=>recapRow(x.provider+": "+x.models+" model(s) paused"+(x.why?" after "+x.why:""),"until "+fmtDate(x.until)))])
+ +recapPart("Stuck",(d.stuck||[]).map(x=>recapRow(x.text,"",x.url)))
+ +(d.database?recapPart("Database",[recapRow(d.database.text,d.database.status)]):"")+(d.github?recapPart("GitHub requests",(d.github.lines||[d.github.text]).map(t=>recapRow(t,d.github.status))):"")
+ +((d.unread||[]).length?'<div class="hint">Could not read: '+h(d.unread.join(", "))+'</div>':"")}
+async function loadHeal(){loading("overview-heal","Reading what the factory fixed by itself…","heal",{since:"24h"});try{const d=await get("heal",{since:"24h"});const rows=(d.healed||[]).map(x=>recapRow(x.text,fmtDate(x.at),x.url));el("overview-heal").innerHTML=asOf(d)+(rows.length?rows.join(""):empty("The factory cleared no stall by itself in the last 24 hours."))}catch(err){el("overview-heal").innerHTML=empty(err.message)}}
+async function loadRecap(){loading("overview-recap","Reading what the factory did…","recap",{since:"12h"});try{const d=await get("recap",{since:"12h"});state.recap=d;el("overview-recap").innerHTML=renderRecap(d)}catch(err){el("overview-recap").innerHTML=empty(err.message)}}
+const FACES={turning:"🍗🔄 Turning",slowing:"🐢 Slowing",burning:"🔥🔥 Burning",unknown:"❔ Unknown"};
+const decorate=t=>{const m=/^(\w+):([\s\S]*)$/.exec(String(t||""));const f=m&&FACES[m[1].toLowerCase()];return f?f+":"+m[2]:String(t||"")};
+const reasonWords=r=>Object.entries(r||{}).map(([k,v])=>(k==="not logged"?"reason not logged":k)+" "+v).join(", ");
+function renderTurning(d){const e=d.evidence||{},p=e.dispatcher_passes||[],f=e.control_failures||[],lp=e.item_loops||[],b=e.backlog||{},s=e.store||{},pr=e.providers||{};
+ return sourceNote(d)+'<div class="item-head"><div class="item-title recap-verdict">'+h(FACES[d.verdict]||d.verdict)+'</div>'+badge(d.verdict,d.verdict==="turning"?"good":d.verdict==="burning"?"bad":"")+'</div><div class="meta">'+h(d.text||"")+'</div>'+(d.next?'<div class="hint">👉 '+h(d.next)+'</div>':"")
+ +recapRow("🧑‍🍳 Last worker started: "+fmtDate(e.last_worker_started),e.workers_running?e.workers_running+" running now":"")
+ +recapRow("🍽️ Last outcome served: "+fmtDate(e.last_outcome_recorded))
+ +p.map(x=>recapRow("🎛️ Dispatcher pass: "+x.eligible+" eligible, "+x.assigned+" assigned, "+x.none+" none",[fmtDate(x.at),reasonWords(x.none_reasons)].filter(Boolean).join(" · "),x.url)).join("")
+ +recapRow("💥 Control failures in the last "+e.failure_window_minutes+"m: "+f.length,"Slowing at "+e.failure_threshold)+f.slice(0,5).map(x=>recapRow(x.workflow+(x.step?" at "+x.step:""),fmtDate(x.at),x.url)).join("")
+ +recapRow("🔁 Looping items: "+lp.length)+lp.slice(0,5).map(x=>recapRow((x.title||x.target)+" (#"+x.number+")"+(x.incident?" [incident]":"")+": "+x.text,x.next,x.url)).join("")
+ +(pr.read?recapRow("🧊 Providers cooling: "+(pr.cooling||[]).length+" of "+pr.sources,(pr.cooling||[]).join(", ")):"")
+ +(b.open_prs!=null?recapRow("📦 Backlog: "+b.eligible_issues+" eligible issues, "+b.open_prs+" open factory PRs",b.limit_text||""):"")
+ +(e.holds?recapRow("⏰ Expired holds: "+(e.holds.expired==null?"not readable here":e.holds.expired),e.holds.note||""):"")
+ +recapRow("🗄️ Store: last dispatcher pass "+(s.dispatcher_store_step||"unknown"),"db usage "+(s.db_usage_status||"unknown")+", published "+fmtDate(s.db_usage_checked_at)+(s.blocked?" · Turso reports BLOCKED":""))}
+async function loadTurning(){loading("overview-turning","Checking whether the factory is turning…","turning");try{const d=await get("turning");el("overview-turning").innerHTML=renderTurning(d)}catch(err){el("overview-turning").innerHTML=empty(err.message)}}

@@ -29,6 +29,7 @@ from rotisserie.control_contract import (
 )
 from rotisserie.factory_console.context import UsageError, find_repository
 from rotisserie.web_jobs import JobRefused, Jobs, shared
+from rotisserie.web_ui_assets import script_bytes
 
 # Panels of one page load share GitHub answers this young; a cold load takes about 45 seconds.
 SHARED_READ_SECONDS = 60
@@ -159,7 +160,7 @@ def make_handler(
             parsed = urlsplit(self.path)
             if parsed.path == "/web_ui.js":
                 if self._local():
-                    script = files("rotisserie").joinpath("web_ui.js").read_bytes()
+                    script = script_bytes()
                     self._headers(200, "text/javascript; charset=utf-8")
                     self._write_body(script)
                 return

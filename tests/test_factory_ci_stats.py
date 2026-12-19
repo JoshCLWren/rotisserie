@@ -21,7 +21,7 @@ from typing import Any, cast
 
 import pytest
 
-from rotisserie import cli, control_contract
+from rotisserie import cli, control_contract, web_ui_assets
 from rotisserie.factory_console import commands
 from rotisserie.factory_console.github import GitHub, GitHubNotFoundError
 from rotisserie.factory_console.service import ci_stats
@@ -393,7 +393,7 @@ def test_the_control_contract_builds_the_ci_stats_read() -> None:
 def test_both_control_rooms_have_a_ci_stats_control() -> None:
     """Local web UI carries the ci-stats button and its read call."""
     page = (ROOT / "src" / "rotisserie" / "web_ui.html").read_text(encoding="utf-8")
-    script = (ROOT / "src" / "rotisserie" / "web_ui.js").read_text(encoding="utf-8")
+    script = web_ui_assets.script_text()
     assert 'id="ci-stats-read"' in page
     assert 'id="ci-stats-event"' in page
     assert 'id="ci-stats-branch"' in page
