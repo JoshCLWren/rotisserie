@@ -207,6 +207,11 @@ def _reconcile_fake() -> tuple[object, list[str]]:
             return '{"status": "ahead"}'
         if args[:2] == ["run", "list"]:
             return "0"  # no manual Deploy Production run already queued
+        if len(args) >= 2 and args[0] == "api" and "/issues/" in args[1] and args[1].endswith("/comments?per_page=100"):
+            return ""
+        if args[:2] == ["pr", "comment"]:
+            mutations.append(joined)
+            return "{}"
         if args[:2] in (["api", "graphql"], ["run", "rerun"], ["workflow", "run"]):
             mutations.append(joined)
             return "{}"
