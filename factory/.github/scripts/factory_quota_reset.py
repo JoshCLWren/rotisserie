@@ -85,8 +85,8 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
     "aion-free": ResetPolicy(DAILY, "account", "inference"),
     "cohere-eval": ResetPolicy(MONTHLY, "account", "inference"),
     "typhoon-free": ResetPolicy(DAILY, "account", "inference"),
-    # Experiential Free shares one token pool per day, reset at 00:00 UTC.
-    "experiential-free": ResetPolicy(DAILY, "account", "inference"),
+    # Experiential Free states a per-model daily free limit, reset at 00:00 UTC.
+    "experiential-free": ResetPolicy(DAILY, "model", "inference"),
     # Runcrate's free allowance is weekly (Monday 00:00 UTC); cooling at the
     # next UTC midnight is conservative.
     "runcrate-free": ResetPolicy(DAILY, "account", "inference"),
@@ -131,6 +131,11 @@ WAIT_RE = re.compile(
     r"(?:try again|retry) in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:(\d+(?:\.\d+)?)s)?",
     re.I,
 )
+STATED_RESET_RE = re.compile(
+    r"\bresets?\s+at\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*UTC\s+on\s+"
+    r"([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?\b", re.I
+)
+MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
 # A refusal may relay the provider's own Retry-After. The OpenCode audit plugin
 # prints retry_after_ms; JSON error events may carry a retry-after header.
 RETRY_AFTER_MS_RE = re.compile(
@@ -341,11 +346,29 @@ def kind_for_hint(source: str, kind: str, seconds: float) -> str:
     return kind
 
 
+def stated_reset(text: str, observed: datetime) -> datetime | None:
+    """The future reset a provider states in its refusal text, if any."""
+    for m in STATED_RESET_RE.finditer(text):
+        try:
+            year = int(m.group(6) or observed.year)
+            reset = datetime(year, MONTHS[m.group(4)[:3].lower()], int(m.group(5)),
+                             int(m.group(1)), int(m.group(2)), int(m.group(3) or 0), tzinfo=UTC)
+            if not m.group(6) and reset <= observed:
+                reset = reset.replace(year=year + 1)
+        except (KeyError, ValueError):
+            continue
+        if 0 < (reset - observed).total_seconds() <= MAX_RESET_SECONDS:
+            return reset
+    return None
+
+
 def from_text(source: str, outcome: str, text: str, observed: datetime) -> Reset:
     """The cooldown a refusal's own text or relayed headers support."""
     kind = refusal_kind(outcome, text) or THROTTLE
     if kind == OVERSIZE:
         return Reset(OVERSIZE, None, "text")
+    if kind in {DAILY, MONTHLY} and (stated := stated_reset(text, observed)) is not None:
+        return Reset(kind, clamp(observed, stated, kind), "text")
     hinted, _basis = header_hint(text, observed)
     if hinted is not None and kind in {THROTTLE, DAILY, MONTHLY}:
         seconds = (hinted - observed).total_seconds()

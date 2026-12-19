@@ -189,8 +189,9 @@ Reset policies per source (`RESET_POLICIES`):
   sets the time.
 - `gemini-free`: daily, per model, next midnight in America/Los_Angeles (the
   Gemini rate-limit page; unverified from this repository).
-- `experiential-free`: daily, account. Experiential Free shares one
-  1M-token daily pool across its core models, reset at 00:00 UTC.
+- `experiential-free`: daily, per model, next UTC midnight. The provider
+  refusal states the daily free limit and reset for the exact model, so only
+  that pair cools.
 - `runcrate-free`: daily, account. The free weekly allowance resets Monday
   00:00 UTC; cooling at the next UTC midnight is conservative.
 - `tokenharbor-free`: daily, account. The free allowance is a rolling 7-day
