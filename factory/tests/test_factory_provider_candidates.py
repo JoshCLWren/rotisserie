@@ -30,7 +30,7 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
     for source in PROVIDERS:
         model = "example/new-upstream-model"
         row: dict[str, object] = {"id": model}
-        if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free"):
+        if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free", "anyapi", "bazaarlink"):
             model = f"{model}:free"
             row["id"] = model
         elif source == "runcrate-free":
@@ -47,6 +47,9 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
             row["billing_mode"] = "free"
         elif source == "kilo-gateway":
             row["isFree"] = True
+        elif source == "mixlayer":
+            model = f"{model}-free"
+            row["id"] = model
         catalog = json.dumps({"data": [row]})
         result = CANDIDATES.discover(source, catalog)
         assert result.status == "available", source
@@ -227,3 +230,54 @@ def test_kilo_gateway_free_adapter_requires_is_free_or_zero_price() -> None:
     ]})
     result = CANDIDATES.discover("kilo-gateway", catalog)
     assert {item.model for item in result.candidates} == {"free/model", "zero/model"}
+
+
+def test_anyapi_free_adapter_requires_published_free_routes() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid/model", "pricing": {"prompt": "1", "completion": "2"}},
+        {"id": "vendor/free:free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "vendor/zero", "pricing": {"prompt": "0", "completion": "0"}},
+    ]})
+    result = CANDIDATES.discover("anyapi", catalog)
+    assert {item.model for item in result.candidates} == {"vendor/free:free", "vendor/zero"}
+
+
+def test_ai21_gateway_accepts_anthropic_model_type_catalog() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "claude-haiku-4-5-20251001", "type": "model"},
+        {"id": "gpt-4o-mini", "type": "model"},
+    ]})
+    result = CANDIDATES.discover("ai21", catalog)
+    assert {item.model for item in result.candidates} == {
+        "claude-haiku-4-5-20251001", "gpt-4o-mini",
+    }
+
+
+def test_ai21_gateway_accepts_codex_model_catalog_shape() -> None:
+    catalog = json.dumps({"models": [
+        {"slug": "gpt-6.2-astra", "visibility": "list", "supported_in_api": True},
+        {"slug": "gpt-reserve", "visibility": "hide", "supported_in_api": True},
+        {"slug": "disabled-model", "visibility": "list", "supported_in_api": False},
+    ]})
+    result = CANDIDATES.discover("ai21", catalog)
+    assert {item.model for item in result.candidates} == {"gpt-6.2-astra"}
+
+
+def test_bazaarlink_free_adapter_requires_published_free_routes() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "paid/model", "pricing": {"prompt": "1", "completion": "2"}},
+        {"id": "vendor/free:free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "vendor/zero", "pricing": {"prompt": "0", "completion": "0"}},
+    ]})
+    result = CANDIDATES.discover("bazaarlink", catalog)
+    assert {item.model for item in result.candidates} == {"vendor/free:free", "vendor/zero"}
+
+
+def test_owner_held_providers_discover_published_models_without_price_filter() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "vendor/priced-model", "pricing": {"prompt": "9", "completion": "9"}},
+    ]})
+    for source in ("deepseek", "huggingface", "sambanova"):
+        result = CANDIDATES.discover(source, catalog)
+        assert result.status == "available", source
+        assert [item.model for item in result.candidates] == ["vendor/priced-model"]

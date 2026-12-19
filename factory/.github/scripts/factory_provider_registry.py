@@ -30,6 +30,11 @@ class ProviderSpec:
     # Keyless integrations (BlockRun, OVHcloud, AI Horde, VLM Run, Kilo
     # gateway) accept unauthenticated calls; their credential is optional.
     anonymous: bool = False
+    # Provider-required request body fields (e.g. Kado safety_identifier).
+    body: tuple[tuple[str, str], ...] = ()
+    # OpenCode provider package; defaults to OpenAI Chat Completions. The AI21
+    # Gateway Codex upstream speaks Responses API instead.
+    package: str = "@opencode/ai/providers/openai-compatible"
 
 
 
@@ -103,7 +108,7 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "inception-labs": ProviderSpec("inception-labs", "INCEPTION_API_KEY", "https://api.inceptionlabs.ai/v1", "Inception Labs"),
     "inferbase": ProviderSpec("inferbase", "INFERBASE_API_KEY", "https://api.inferbase.ai/v1", "Inferbase"),
     "infercom": ProviderSpec("infercom", "INFERCOM_API_KEY", "https://api.infercom.ai/v1", "Infercom (SambaNova EU)"),
-    "kado": ProviderSpec("kado", "KADO_API_KEY", "https://api.kado.so/v1", "Kado"),
+    "kado": ProviderSpec("kado", "KADO_API_KEY", "https://api.kado.so/v1", "Kado", body=(("safety_identifier", "rotisserie-factory"),)),
     "kilo-gateway": ProviderSpec("kilo-gateway", "KILO_GATEWAY_API_KEY", "https://ai-gateway.kilo.ai/api/v1", "Kilo AI Gateway", anonymous=True),
     "kiosapi-id": ProviderSpec("kiosapi-id", "KIOSAPI_API_KEY", "https://api.kiosapi.id/v1", "Kiosapi.id"),
     "krafton-raon": ProviderSpec("krafton-raon", "KRAFTON_API_KEY", "https://raon-api.krafton.ai/v1", "KRAFTON Raon"),
@@ -135,7 +140,25 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "vlm-run-gateway": ProviderSpec("vlm-run-gateway", "VLM_RUN_API_KEY", "https://gateway.vlm.run/v1/openai", "VLM Run Gateway", anonymous=True),
     "zhipu-bigmodel": ProviderSpec("zhipu-bigmodel", "ZHIPU_API_KEY", "https://open.bigmodel.cn/api/paas/v4", "Zhipu BigModel (China)"),
     "zro": ProviderSpec("zro", "ZRO_API_KEY", "https://zro.moonmath.ai/v1", "Zro (MoonMath)"),
-    "ai21": ProviderSpec("ai21", "AI21_API_KEY", "https://api.ai21.com/studio/v1", "AI21 Studio"),
+    # The retired AI21 Studio API returned HTTP 410. The Gateway proxies the
+    # caller's own upstream credential (Authorization: Bearer via `env`), while
+    # gateway identity travels in secret-driven headers that OpenCode resolves
+    # from its environment. The Codex upstream speaks Responses API and uses
+    # the ChatGPT sign-in token instead of an OpenAI API key.
+    "ai21": ProviderSpec(
+        "ai21",
+        "AI21_API_KEY",
+        "https://api.ai21.com/gateway/v1",
+        "AI21 Gateway",
+        additional_credentials=("AI21_GATEWAY_KEY", "AI21_GATEWAY_USER_ID"),
+        headers=(
+            ("x-ai21-key", "{env:AI21_GATEWAY_KEY}"),
+            ("x-agent-id", "factory"),
+            ("x-ai21-user-id", "{env:AI21_GATEWAY_USER_ID}"),
+            ("x-upstream", "openai-codex"),
+        ),
+        package="@opencode/ai/providers/openai/responses",
+    ),
     "baidu-qianfan": ProviderSpec("baidu-qianfan", "BAIDU_QIANFAN_API_KEY", "https://qianfan.baidubce.com/v2", "Baidu Qianfan"),
     "hpc-ai-model-apis": ProviderSpec("hpc-ai-model-apis", "HPC_AI_API_KEY", "https://api.hpc-ai.com/v1", "HPC-AI Model APIs"),
     "llmtr": ProviderSpec("llmtr", "LLMTR_API_KEY", "https://llmtr.com/v1", "LLMTR"),
@@ -143,9 +166,13 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "sarvam": ProviderSpec("sarvam", "SARVAM_API_KEY", "https://api.sarvam.ai/v1", "Sarvam AI"),
     "volcengine-ark": ProviderSpec("volcengine-ark", "VOLCENGINE_ARK_API_KEY", "https://ark.cn-beijing.volces.com/api/v3", "Volcengine Ark (ByteDance Doubao)"),
     "wallaby": ProviderSpec("wallaby", "WALLABY_API_KEY", "https://api.wallabytoken.com/v1", "Wallaby"),
+    "deepseek": ProviderSpec("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/v1", "DeepSeek API"),
+    "huggingface": ProviderSpec("huggingface", "HUGGING_FACE_API_KEY", "https://router.huggingface.co/v1", "Hugging Face Inference Providers"),
+    "sambanova": ProviderSpec("sambanova", "SAMBA_NOVA_API_KEY", "https://api.sambanova.ai/v1", "SambaNova Cloud"),
 }
 
 MODEL_ID_RE = re.compile(r"^[^\s\x00-\x1f]+$")
+ENV_PLACEHOLDER_RE = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
 ENDPOINT_SUBSTITUTIONS = (
     ("{account_id}", "CLOUDFLARE_ACCOUNT_ID"),
     ("{WorkspaceId}", "ALIBABA_WORKSPACE_ID"),
@@ -159,6 +186,18 @@ def resolved_endpoint(spec: ProviderSpec, env: Mapping[str, str]) -> str:
         if placeholder in endpoint:
             endpoint = endpoint.replace(placeholder, env.get(key, ""))
     return endpoint
+
+
+def resolved_headers(spec: ProviderSpec, env: Mapping[str, str]) -> dict[str, str]:
+    """Expand secret-backed {env:NAME} headers for direct provider HTTP calls.
+
+    OpenCode resolves the same placeholders in its own generated config, so
+    committed metadata never contains a secret value.
+    """
+    return {
+        name: ENV_PLACEHOLDER_RE.sub(lambda match: env.get(match.group(1), ""), value)
+        for name, value in spec.headers
+    }
 
 
 def get_spec(source: str, model: str) -> ProviderSpec:
@@ -193,13 +232,16 @@ def compatible_config(source: str, model: str, env: Mapping[str, str]) -> dict[s
     if missing:
         raise ValueError(f"missing provider configuration: {missing[0]}")
     endpoint = resolved_endpoint(spec, env)
+    model_config: dict[str, object] = {"name": model, "modelID": model}
+    if spec.body:
+        model_config["body"] = dict(spec.body)
     return {"providers": {spec.provider: {
         "name": spec.name,
-        "package": "@opencode/ai/providers/openai-compatible",
+        "package": spec.package,
         "env": [spec.credential],
         "settings": {"baseURL": endpoint},
         "headers": dict(spec.headers),
-        "models": {model: {"name": model, "modelID": model}},
+        "models": {model: model_config},
     }}}
 
 

@@ -147,7 +147,7 @@ def _inference(
     daily end is preserved; this automatic path keeps its existing one-hour
     throttle ceiling by design.
     """
-    from factory_provider_registry import PROVIDERS, missing_credentials, resolved_endpoint
+    from factory_provider_registry import PROVIDERS, missing_credentials, resolved_endpoint, resolved_headers
 
     spec = PROVIDERS.get(source)
     if spec is None or missing_credentials(spec, env):
@@ -163,7 +163,7 @@ def _inference(
     headers = {
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
-        **dict(spec.headers),
+        **resolved_headers(spec, env),
         **OPENCODE_HEADERS.get(source, {}),
     }
     key = env.get(spec.credential)
@@ -243,13 +243,13 @@ def _probe_target(
         if not key:
             return None
         return OPENCODE_INFERENCE[provider], key, {}, bare
-    from factory_provider_registry import PROVIDERS, missing_credentials, resolved_endpoint
+    from factory_provider_registry import PROVIDERS, missing_credentials, resolved_endpoint, resolved_headers
 
     spec = PROVIDERS.get(source)
     if spec is None or missing_credentials(spec, env):
         return None
     endpoint = resolved_endpoint(spec, env)
-    return endpoint, env.get(spec.credential, ""), dict(spec.headers), model
+    return endpoint, env.get(spec.credential, ""), resolved_headers(spec, env), model
 
 
 def probe_once(

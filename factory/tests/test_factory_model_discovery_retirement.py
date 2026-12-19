@@ -36,7 +36,7 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
         assert {m.model for m in parsed.candidates} == set(free)
     else:
         # A free-route source accepts only the rows its provider marks free.
-        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free") else ""
+        suffix = ":free" if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free", "anyapi", "bazaarlink") else ""
         free = {"free_tier": True} if source == "runcrate-free" else {}
         if source == "requesty-free":
             free = {"pricing": {"prompt": "0", "completion": "0"}}
@@ -44,6 +44,8 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
             free = {"billing_mode": "free"}
         if source == "kilo-gateway":
             free = {"isFree": True}
+        if source == "mixlayer":
+            suffix = "-free"
         payload = json.dumps({"data": [
             {"id": f"synthetic/a{suffix}", "pricing": {"input": 9, "output": 2}, **free},
             {"id": f"synthetic/b{suffix}", **free},
