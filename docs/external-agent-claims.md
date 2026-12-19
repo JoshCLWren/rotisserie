@@ -2,7 +2,7 @@
 
 ## For an outside agent with only GitHub access
 
-No CLI, store access or answer from the factory is needed. The `agent:NAME`
+No CLI, factory database access or answer from the factory is needed. The `agent:NAME`
 label is the hold. An `agent:*` label with no commits, comments or other
 activity for 24 hours is removed by the hourly label doctor, with one comment
 saying why. The owner can also hand an item over with `baste assign`, which
@@ -18,7 +18,7 @@ ComicPile External Factory Worker
 
 You are an autonomous outside worker for the ComicPile software factory. Repository: JoshCLWren/comic-pile on GitHub.
 
-Act as one additional factory worker. Find the highest-priority eligible item, claim it, do the work, verify your results, release your claim, and report. You are here to deliver work, not merely recommend it. Do not ask me questions or wait for permission. Make reasonable engineering decisions within the existing repository policies.
+Act as one additional factory worker. Find the highest-priority eligible item, claim it, do the work, verify your results, clear your claim, and report. You are here to deliver work, not merely recommend it. Do not ask me questions or wait for permission. Make reasonable engineering decisions within the existing repository policies.
 
 1. Discover and select work
 
@@ -72,7 +72,7 @@ Review:
 - Post a GitHub review with line comments when supported; a plain PR comment with specific findings is fine otherwise.
 - Post a summary naming the reviewed head commit SHA, with the Model: line, ending with exactly one line: "Verdict: changes-requested" or "Verdict: approve".
 - An approval makes the factory merge the PR. Approve only when every acceptance criterion is met, required CI is green at the current head, and no blocking findings remain. Verify the head has not changed right before the verdict.
-- If the code looks right but CI is pending or cannot be verified, do not approve and do not invent a changes-requested verdict. Explain the limitation and release your claim.
+- If the code looks right but CI is pending or cannot be verified, do not approve and do not invent a changes-requested verdict. Explain the limitation and clear your claim.
 
 Issue without a PR: check that nobody already opened an implementation PR. Implement on a new branch and open a PR with "Closes #N" (or "Refs #N" for incidents). Describe the change, regression coverage, verification done, and remaining limitations.
 
@@ -84,7 +84,7 @@ Issue without a PR: check that nobody already opened an implementation PR. Imple
 - Never bypass branch protection, required reviews, CI or factory merge policies.
 - Every commit message, PR description, review summary and comment you write includes "Model: <your exact model name>". If your exact model is not exposed, name the tool and say the model identifier is unavailable; never invent one. In review summaries, put the Model: line before the final verdict line.
 
-5. Finish and release
+5. Finish and clear the claim
 
 Verify your commits, comments or reviews were recorded in GitHub. Comment DONE on the item with a short summary, links, and the current verification status. Separate "my assigned work is done" from "the issue is fixed": a push is not a merge, a deploy, or production verification. Remove your agent:NAME label.
 
@@ -98,7 +98,7 @@ Once you complete one substantive assignment, finish the session. You are one wo
 - Tests and CI results you actually saw.
 - Status: implemented and awaiting CI, reviewed, merged, or blocked.
 - Meaningful limitations or remaining work.
-- Confirmation that your claim was released.
+- Confirmation that your claim was cleared.
 No timing estimates, routine tool calls or capability inventories.
 ````
 
@@ -133,10 +133,10 @@ after the verdict line is allowed.
   your summary in its findings file.
 - An approval merges the PR (owner decision, 2026-11-25). A formal
   **Approve** review with a `Model:` line, or a `Verdict: approve` last line,
-  at the current head moves the PR to `factory:ready`. The ready drain then
+  at the current head moves the PR to `factory:ready`. The pass that works through all ready PRs then
   merges it one at a time onto a green `main`, after its usual exact-head
   checks. The factory records the approval as the merge authorization in its
-  store, with your model and the review or comment URL. An outside approval
+  factory database, with your model and the review or comment URL. An outside approval
   needs no acceptance record.
 - The factory does not merge on an outside approval when:
   - the approval is on an older head;
@@ -155,13 +155,13 @@ after the verdict line is allowed.
   does not move.
 
 Rotisserie owns ranking, GitHub owns PR/review/CI/merge facts, and the existing
-The factory store (libSQL) ledger owns work leases. **A frontier candidate is not a
+The factory database (libSQL) ledger owns work claims. **A candidate from the next selectable work is not a
 reservation.** No external coding agent needs to join the provider/model roster.
 
-## Agents with a trusted local factory store connection
+## Agents with a trusted local factory database connection
 
 Run from a checkout with the current installed Rotisserie runtime, GitHub CLI
-authenticated as the actual agent principal, and the factory store
+authenticated as the actual agent principal, and the factory database
 configured as for the trusted controller (`FACTORY_TURSO_URL` and a token file in
 `FACTORY_TURSO_TOKEN_FILE`):
 
@@ -172,7 +172,7 @@ baste reserve-next --repo acme/widgets --client chatgpt --json
 
 Only a JSON response with `"status": "reserved"` and an exact `claim_id`
 authorizes beginning the returned action. A conflict or hold requires refreshing
-the frontier, never silently selecting an unrelated issue. To compete for a
+the next selectable work, never silently selecting an unrelated issue. To compete for a
 previously advertised exact offer, supply `--target pr:123` (or `issue:123`).
 If the top eligible offer changed, Rotisserie refuses and returns a refresh
 instruction.
@@ -187,22 +187,22 @@ gh workflow run rotisserie-external-claim.yml --repo acme/widgets --ref main \
   -f evidence=https://github.com/acme/widgets/pull/123
 ```
 
-Handoff records evidence in the factory store and releases the claim. It **does not**
+Handoff records evidence in the factory database and clears the claim. It **does not**
 approve a review, bypass required checks, merge a PR, close the issue, or
-authorize deployment. Use ordinary controller gates after recording evidence.
+authorize deployment. Use ordinary controller required checks after recording evidence.
 
 ### What an outside agent can take
 
 `implement`, `review`, `review-findings`, `ci-repair` and `merge-conflict`. Use
 the repository's exact name (`--repo` is compared with GitHub's `full_name`):
-lease keys and the advisory lock are built from it. `reserve-next` walks the
+claim keys and the advisory lock are built from it. `reserve-next` walks the
 ranking and reserves the highest offer the agent can do that is live right
 now, so a top PR still waiting on CI does not hide lower work. `--can ACTION`
 narrows the choice to what the agent can do; it still receives the
 highest-ranked offer of those. Merge and post-merge verification stay with the
 factory: they need merge authorization and production evidence.
 
-An outside review counts for the merge gate (#191). The trusted bridge
+An outside review counts for the required checks for merging (#191). The trusted bridge
 records the reviewer's declared model, and refuses the review when that model
 authored the current head: the head's recorded author model, else its `Model:`
 trailer, followed through a clean sync merge to the commit it carries. A model
@@ -224,7 +224,7 @@ The only evidence is the pull request that carries the work:
 The trusted controller checks that evidence and moves the PR into the
 existing review queue (`factory`, `factory:review`, `factory:unowned`),
 exactly as a factory worker does when it finishes. Both steps run **inside
-the ledger's locked transaction** that releases the claim: if either fails,
+the ledger's locked transaction** that clears the claim: if either fails,
 the transaction rolls back and the claim stays held, and no other claim,
 revoke or factory acquisition can interleave. With no PR to show, `release`
 the claim instead.
@@ -251,29 +251,29 @@ new since the claimed head. The bridge writes a controller-trusted
 author-model marker for each (agent `external-CLIENT`), so no model that
 contributed the work can approve it. Only
 the Actions bot's comments count as author records, so **every handoff runs
-through the GitHub bridge**: a CLI agent reserves, renews and releases from
+through the GitHub bridge**: a CLI agent reserves, renews and clears from
 the CLI, and `baste handoff` prints the exact `gh workflow run`
 command to use instead. If the PR head moves while the handoff runs, it is
 refused and the claim stays held; hand off the new head.
 
 The GitHub account alone is never treated as a model identity.
 
-Do not put store credentials into a model session, its prompt, tool output,
+Do not put factory database credentials into a model session, its prompt, tool output,
 artifact, commit, or issue comment. The local direct CLI is only available to
 an appropriately trusted controller environment. An ordinary agent without
 that access must use the GitHub bridge.
 
 ## GitHub-only agents, including phones
 
-An adopter that installed Rotisserie's
+A repository using Rotisserie that installed Rotisserie's
 `.github/workflows/rotisserie-external-claim.yml` can use **Actions → Rotisserie
 External Claim Controller → Run workflow**. Set `operation=reserve-next` and a
 stable `client` string, for example `codebuff-phone`. No issue number is
 required. Download the run's one-day `rotisserie-external-claim-<run>` JSON
-artifact, read the exact target, lease UUID and expiry, and follow the handoff.
+artifact, read the exact target, claim UUID and expiry, and follow the handoff.
 
 The reservation's `handoff` packet carries the exact `gh workflow run`
-commands for renewing, releasing and handing off that claim (`renew_github`,
+commands for renewing, clearing and handing off that claim (`renew_github`,
 `release_github`, `handoff_github`), its `expires_at`, the evidence it needs
 and where to report. Renew well before `expires_at` (claims last 30 minutes).
 
@@ -287,7 +287,7 @@ gh workflow run rotisserie-external-claim.yml --repo acme/widgets \
 The Rotisserie CLI does all of this for you with `--via github`: it starts the
 workflow, waits for its run, downloads the result and shows it exactly as a
 direct call would (a refusal inside the workflow exits 4, as it does locally).
-No store connection is needed on the agent's machine:
+No factory database connection is needed on the agent's machine:
 
 ```bash
 baste next --repo acme/widgets --via github
@@ -319,46 +319,47 @@ The manual workflow is a trusted **controller**, not a coding-worker workflow.
 Its token can write issues and pull requests only for a verified handoff
 (review-stage labels and the trusted author-model comment); it runs no PR code.
 It requires the GitHub initiating actor to retain write permission, refuses
-reruns and non-manual events, receives the store token only in a 0600 file
-that a final step removes. A read-only GitHub token or a missing store connection does
+reruns and non-manual events, receives the factory database token only in a 0600 file
+that a final step removes. A read-only GitHub token or a missing factory database connection does
 not grant permission to reserve. GitHub labels are advisory projections.
 
 ## Label claims (issue #191)
 
 Any agent with write access can find and claim work with ordinary GitHub
-search and labels. No Rotisserie CLI, workflow dispatch or store access is
+search and labels. No Rotisserie CLI, workflow dispatch or factory database access is
 needed. The installed `rotisserie-label-claim.yml` workflow answers.
 
 1. **Pick work.** Any open issue or PR you were told to work on can be
-   claimed. Factory capacity, backpressure and ranking never block a named
-   claim (#212); only another active lease on the item does. To find work
+   claimed. Factory capacity, automatic pause/throttle and ranking never block a named
+   claim (#212); only another active claim on the item does. To find work
    yourself, search `is:open label:factory:available`: the label doctor sets
    that label on items the factory would hand out next.
 2. **Request a claim.** Add `factory:claimed`. The controller checks your write
-   access and the store fenced lease, then answers on the item:
+   access and whether the factory database already records a claim on the item,
+   then answers on the item:
    - accepted: `factory:claimed` stays and `factory:available` goes;
    - refused: `factory:claimed` goes and `factory:claim-rejected` is added.
 
    One status comment on the item, edited in place, names the claimant, the
    claim UUID and the expiry. A refusal states the reason (for example, who
-   holds the lease and until when) and the next step. Do not start work until
+   holds the claim and until when) and the next step. Do not start work until
    it says **Accepted** with your login. The step to do comes from the item:
    an issue means implement; on a PR, `factory:merge-conflict` means resolve
    the conflict, `factory:changes-requested` means repair the findings,
    `factory:ci` with failing checks means repair them, `factory:review` means
    review (unless you wrote the PR), and anything else means push commits.
 3. **Work.** Your pushes to the claimed PR and your comments on the claimed
-   item renew the lease. Commits need one `Model: <exact model id>` trailer
+   item renew the claim. Commits need one `Model: <exact model id>` trailer
    each.
 4. **Finish.** For `implement`, open a non-draft PR whose body says
    `Closes #N`; that is the evidence and it hands off at once. For a repair,
    push the fix. For a review, submit it (see the review evidence above). Then
-   remove `factory:claimed`. The controller hands off on evidence or releases
+   remove `factory:claimed`. The controller hands off on evidence or clears
    the claim without evidence, and dispatches the factory's next step.
 
 An `agent:*` label (see the top of this page) needs no answer. The factory
 skips the item everywhere: dispatch, work and review selection, self-heal,
-loop parking, the stale-PR sweep and the label doctor. None of them change an
+loop parking, the stale-PR periodic check-and-cleanup pass and the label doctor. None of them change an
 `agent:*` label or a `factory:claimed` label next to it.
 
 Limits:
@@ -382,8 +383,8 @@ and after each claim event. The doctor:
 - leaves every item with an `agent:*` label alone, and removes that label after
   24 hours with no activity on the item;
 
-- adds or removes `factory:available` from the frontier and the factory store;
-- removes `factory:claimed` that no store claim backs, after a 10-minute grace
+- adds or removes `factory:available` from the next selectable work and the factory database;
+- removes `factory:claimed` that no factory database claim backs, after a 10-minute grace
   period, and restores it when a label claim exists;
 - clears `factory:claim-rejected` after an hour;
 - collapses several stage labels to the one the work policy already reads,
@@ -397,7 +398,7 @@ and after each claim event. The doctor:
 - withholds `factory:available` from a PR whose required checks are still
   running, because a claim on it would be refused.
 
-When the factory store cannot be read, the doctor removes `factory:available` everywhere and
+When the factory database cannot be read, the doctor removes `factory:available` everywhere and
 touches no claim. It holds an item with several active owners without changing
 the owners. It writes each item only if its labels are unchanged since it read
 them, so a second run changes nothing.
@@ -406,11 +407,11 @@ them, so a second run changes nothing.
 
 > Do the next meaningful work in this repository. Ask Rotisserie for its authoritative
 > ranked work and reserve the highest eligible action using the current shared
-> lease authority. Use your own stable client identity. Do not act on a
+> claim authority. Use your own stable client identity. Do not act on a
 > read-only candidate or assume labels confer ownership. Never bypass active
 > worker claims, unresolved dependencies, capacity limits, live CI or an
-> unknown lease state. Follow the returned exact target, goal, prerequisites
-> and head SHA. Maintain the same fenced lease through work, then report a
+> unknown claim state. Follow the returned exact target, goal, prerequisites
+> and head SHA. Maintain the same claim through work, then report a
 > GitHub PR/issue/run URL as durable evidence and hand it off to the existing
 > review, CI, merge and deployment controllers. You must not approve code
 > that you authored. If you lack trusted reservation access or your claim is
@@ -418,24 +419,25 @@ them, so a second run changes nothing.
 > Do not force, take over, or recover a claim without controller-verified
 > inactivity.
 
-## Lease semantics and recovery
+## Claim semantics and recovery
 
 Claims use the existing `factory-lease-v1:<repo>:target:<number>` keys, a
 repository-wide PostgreSQL advisory transaction lock, and a unique claim UUID.
 An agent's identity is its authenticated GitHub actor plus a stable client ID.
-Every renewal, release and handoff must match that identity and all target
-fences. Linked issue/PR targets are reserved together. A losing agent receives
+Every renewal, claim-clearing and handoff must match that identity and all target
+guards. Linked issue/PR targets are reserved together. A losing agent receives
 a structured `conflict` and can refresh.
 
 An expired external claim is *not* proof that its owner stopped. It stays a
-hold: the factory never overwrites it, the expired-lease sweep skips it, and
+hold: the factory never overwrites it, the expired-claim periodic check-and-cleanup pass skips it, and
 its owner can no longer renew it. Recovery needs authoritative evidence:
 
 1. **The owner gives it back.** The same actor and client can `release` its
-   fenced claim even after expiry.
+   claim even after expiry, as long as that actor and client are still the
+   recorded holders of the claim.
 2. **GitHub says the work is gone.** Every `reserve-next` first removes any
    outside claim whose targets are all closed or merged. The removal is
-   UUID-fenced and logged as `external_revoked` with the reason.
+   guarded by claim UUID and logged as `external_revoked` with the reason.
 3. **The operator says so** (below).
 
 Nothing else frees an outside claim; an elapsed timestamp alone never does.
@@ -455,19 +457,19 @@ claim on it first:
 baste run PROVIDER auto --target pr:123 --take-over
 ```
 
-Both need the factory store connection (`FACTORY_TURSO_URL` and its token file) and write
-access to the repository. Removal is fenced by the claim UUID, so a newer claim
+Both need the factory database connection (`FACTORY_TURSO_URL` and its token file) and write
+access to the repository. Removal requires the claim UUID to still be current, so a newer claim
 on the same item is never touched, and the event log records who removed whose
 claim and why. Nothing removes an outside agent's claim automatically.
 
-Outside claims set no GitHub owner label, so the factory's label-based gates
-read the factory store instead: while an outside claim holds a PR or its linked issue, CI
+Outside claims set no GitHub owner label, so the factory's label-based required checks
+read the factory database instead: while an outside claim holds a PR or its linked issue, CI
 reconciliation leaves the PR alone and merge authorization waits (the PR keeps
-`factory:ready` and merges after release, handoff or revoke). An unreadable
-claim store holds closed.
+`factory:ready` and merges after clearing the claim, handing off, or revoking it). An unreadable
+claim in the factory database holds closed.
 
-External claims count in normal factory WIP and completion backpressure; they
-do not consume fictitious numeric provider slots. Owner-promoted priorities and
+External claims count in normal factory WIP and completion automatic pause/throttle; they
+do not consume fictitious numeric provider worker numbers. Owner-promoted priorities and
 review independence remain in force. Completing the task needs independent
 exact-head review, required CI, acceptance and production verification through
 the existing pipeline.

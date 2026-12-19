@@ -1,12 +1,12 @@
 # Factory execution and coordination state
 
 GitHub is authoritative for issues, PRs, labels, ownership at mutation boundaries,
-commit SHAs, reviews, CI, merges and closure. The factory store never
-authorizes a merge. The store is a libSQL (Turso) database on the free plan.
+commit SHAs, reviews, CI, merges and closure. The factory database never
+authorizes a merge. The factory database is a libSQL (Turso) database on the free plan.
 Only trusted control-plane jobs receive its URL and a token file (the
-`factory-store` action); model jobs receive no store credential. Jobs that only
+`factory-store` action); model jobs receive no factory database credential. Jobs that only
 read get `FACTORY_TURSO_READ_TOKEN`. The factory no longer uses Neon; the
-adopter application database is separate and unaffected.
+repository using Rotisserie application database is separate and unaffected.
 
 ## Execution handoff
 
@@ -21,29 +21,31 @@ rejects head drift too. It does not reconstruct the queue.
 
 Before handing a PR assignment to Entry, the trusted dispatcher attests its
 PR number, exact head and stage on the existing assignment event, in a single
-store transaction fenced by the live claim. Replaying identical context is
+factory database transaction that proceeds only while the live claim is still
+the current claim. Replaying identical context is
 safe; changing the recorded generation is refused. Pre-session review-abort
-cooldowns join release events to this original claim identity. Legacy releases
+automatic pauses join claim-clearing events to this original claim identity. Legacy claim-clearings
 without exact assignment evidence remain historical records but cannot suppress
-a current head. This does not change provider or worker backoff.
+a current head. This does not change provider or worker automatic pause.
 
 The dispatcher sends a claim's complete GitHub label set only once. Replaying
 it after an uncertain response could erase a concurrent owner's labels. If
 the acknowledgement is lost, only a live read of the exact target with the
 intended label set, no hold, and the original active UUID covering the full
 target set permits handoff. A negative read after the CLI's JSON parse error
-can release an otherwise untouched claim. A timeout, unreadable result,
-changed scope, or partly projected pair retains its bounded lease for
+can clear an otherwise untouched claim. A timeout, unreadable result,
+changed scope, or partly projected pair retains its bounded claim for
 reconciliation; no model is launched from that uncertainty. Permission
 errors still fail loudly. Ordinary reads and unrelated writes keep their
 existing retry policy.
 
 Cleanup receives the original claim UUID. A stale completion cannot discover
-and release a newer UUID; an unfenced old cleanup fails closed. Input-driven
+and clear a newer UUID; an old cleanup whose claim UUID is no longer the
+current claim fails closed. Input-driven
 workers never perform broad startup/EXIT ownership scans. Explicit publication
 handoffs and trusted cleanup preserve the existing checkpoint and non-draft PR
 behavior. Controller deployments preserve active sessions; normal liveness and
-lease expiration recover interruptions.
+claim expiration recover interruptions.
 
 The trusted outcome collector also appends separate `checkpoint_evidence`
 events for saved, published and validated work. The event identity includes
@@ -55,9 +57,9 @@ deployment; those require separate authoritative GitHub evidence.
 
 Entry persists its trusted classified outcome before sending a completion run
 ID to the signal-only completion bridge. The bridge performs one Actions
-workflow dispatch with no checkout, store connection, demand/registry discovery,
-model selection or lease mutation. The duplicate refill workflow and five-minute
-completion-demand scan are removed. The canonical hourly dispatcher watchdog
+workflow dispatch with no checkout, factory database connection, demand/registry discovery,
+model selection or claim mutation. The duplicate refill workflow and five-minute
+completion-demand scan are removed. The canonical hourly dispatcher timer
 recovers missed events; productive roster cycles retain their bounded successor.
 Migration-lane reconciliation retains its dedicated event workflow.
 
@@ -65,29 +67,29 @@ Migration-lane reconciliation retains its dedicated event workflow.
 
 Trusted preparation reserves the provider/model pairs a worker may run before
 the model job starts (`factory_model_reservation`). The row is keyed by
-`(repo, source, model)`, tied to the claim UUID and renewed/released with the
+`(repo, source, model)`, tied to the claim UUID and renewed/cleared with the
 claim. The model job receives the ordered list as a job output; it never reads
-or writes the store and may run only those pairs. In-lease failover consumes
+or writes the factory database and may run only those pairs. Failover during a claim consumes
 the next reserved pair and then ends.
 
 Selection prefers the worker's assigned source. OpenCode is no longer a
 universal default for every worker: `opencode-free` remains the OpenCode Go
 free-model lane and is a fallback, not a first choice for OpenRouter, Z.AI,
 NVIDIA, or Kilo. When the trusted job cannot read a source catalog it reserves
-a source-wide slot (`model = '*'`), which serializes that source and therefore
+a source-wide reservation (`model = '*'`), which serializes that source and therefore
 still satisfies the pair invariant.
 
 ## Discovery is per job
 
 `factory_discovery.py` stores only the current trusted job's scheduling memory
 under `RUNNER_TEMP`. It is neither a database nor an artifact cache: no TTL,
-refresh lease, compression, cross-run synchronization or latest-artifact lookup
+refresh claim, compression, cross-run synchronization or latest-artifact lookup
 exists. The runner deletes these files when its job ends. Repo/kind isolation
 prevents accidental inventory reuse. Jev and auxiliary migration/no-progress
 recovery consume the same inventory; sensitive target reads stay live.
 
-PR wakeups pass `pr:<number>` to the dispatcher, which reads that PR and its
-linked issue instead of listing the repository. Issue wakeups pass their exact
+A triggering event for a PR passes `pr:<number>` to the dispatcher, which reads that PR and its
+linked issue instead of listing the repository. A triggering event for an issue passes its exact
 issue. A new issue still requires one open-PR inventory to establish absence of
 an existing canonical PR safely; an issue webhook alone cannot prove that
 absence. Recovery/roster cycles discover the bounded open issue/PR inventories
@@ -102,23 +104,23 @@ API calls and all individual targets/checks/reviews/mutations remain live.
 
 When review backlog pressure admits an urgent overflow issue, the worker and
 external claim paths share one transactional reserve per repository. The
-acquisition checks for an existing overflow claim and leases on observed urgent
-issues. The claim marker lives on the lease anchor. After handoff, the open
+acquisition checks for an existing overflow claim and claims on observed urgent
+issues. The claim marker lives on the claim anchor. After handoff, the open
 urgent PR occupies the reserve in queue policy, including drafts and partial PRs.
 Targeted issue dispatch reads the repository issue inventory so it sees the
 same reserve as scheduled dispatch.
 
 ## Storage mapping
 
-| Responsibility | Store table | Notes |
+| Responsibility | Factory database table | Notes |
 | --- | --- | --- |
-| Worker, target, slot, operation and external claims | `factory_lease` | Typed `kind`; acquired in one write batch, renewed only after live run verification, released by original UUID; an expired external claim still holds |
-| Worker, model, provider and credit-pool backoffs | `factory_backoff` | Fibonacci streaks grow inside the upsert; quota and throttle refusals write reset-timed cooldowns |
+| Worker, target, slot, operation and external claims | `factory_lease` | Typed `kind`; acquired in one write batch, renewed only after live run verification, cleared by original UUID; an expired external claim still holds |
+| Worker, model, provider and credit-pool automatic pauses | `factory_backoff` | Fibonacci streaks grow inside the upsert; quota and throttle refusals write reset-timed automatic pauses |
 | Health reset marker | `factory_repo_state.health_reset_at` | |
 | Model health and retirement | `factory_model_health` | |
 | Operator provider limits | `factory_provider_budget` | Only `concurrency_limit` and `daily_limit`; the daily cap counts today's `worker_assigned` events |
 | Provider capacity | `factory_provider_reservation` | Written in the same batch as the claim |
-| Provider/model pair reservations | `factory_model_reservation` | Trusted preparation reserves an ordered pair list before the model job starts; tied to the claim, renewed and released with it. `model = '*'` serializes a source whose catalog the trusted job cannot read |
+| Provider/model pair reservations | `factory_model_reservation` | Trusted preparation reserves an ordered pair list before the model job starts; tied to the claim, renewed and cleared with it. `model = '*'` serializes a source whose catalog the trusted job cannot read |
 | Exact-head PR retry | `factory_pr_stage_retry` | A new SHA is immediately eligible |
 | Delivery ranking counters | `factory_worker_metrics` | |
 | Runtime projection idempotence | `factory_runtime_event_keys` | A duplicate completion changes nothing |
@@ -126,8 +128,8 @@ same reserve as scheduled dispatch.
 | Model attempt retention | `factory_model_attempt_daily` | |
 | Resumable read cursors | `factory_cursor` | One row per name, added in schema version 3. `attempt-history` keeps the last retry-history read time and only its trusted markers, so the next dispatch job reads one delta page (a full read every 6 hours). `outcome-reconcile` lets one dispatcher job per 15 minutes backfill Entry outcomes. `gh-usage:dispatch` and `gh-usage:merge` keep the last 12 jobs' GitHub request counts and the workflow token budget for `baste recap` and `baste limits`. |
 | Factory crashes | `factory_crash` | One row per uncaught exception in a factory entry point (`fatal = 1`) or per item a pass isolated after a GitHub failure (`fatal = 0`), added in schema version 4. `factory_crash.py` writes it with a fingerprint (exception type, script, function, line), a short scrubbed message, the scrubbed traceback (at most 16 KB, innermost frames kept) and the run. `prune` deletes rows older than 14 days. The status page publishes the last day's groups without tracebacks; `baste crashes --show` reads one traceback in a trusted job. |
-| Dependency links | `factory_dep` | One row per link between two items of a repository, added in schema version 5. `src` blocks `dst`, or `src` is the parent of `dst`; `related`, `duplicates` and `supersedes` never hold work. Rows with origin `body` mirror the `Blocked by #N` and `Depends on #N` lines of open issues and are replaced each dispatcher pass by `factory_deps.reconcile`, which writes only a change. Rows with origin `factory` come from `factory_deps.add(repo, src, dst, kind)`, whose single write refuses a link that would close a cycle; the same reconcile releases (with a `dependency_released` event in `factory_state_events`) a factory `blocks` link whose waiting issue's hydrated body no longer declares it when both items share a stored parent (a split sibling link) or the prerequisite is closed in the snapshot, and never for a leased waiting issue. Rows with origin `operator` are explicit operator decisions added with `add(..., origin="operator")` (superseding body/factory rows for the same edge, never downgraded by a factory write); reconcile never releases them — only `remove(..., origin="operator")` deletes one, audited with a `dependency_released` event (reason `operator-removed`). An unqualified `remove` deletes only body/factory rows. Schema version 10 widened the origin check to include `operator`. `factory_deps.remove`, `read_links` and `blockers(repo, item, open_numbers=...)` complete the API. |
-| Closed-issue memories | `factory_memory` | One row per closed issue, added in schema version 6. `factory_memory.remember_closure` writes it when the merge drain closes the issue: a summary of at most 1,200 characters (merged PR title and body, last review; prose only), the PR numbers and the changed files. A sweep that revisits the PR reads the row first and skips the GitHub read. The trusted `validate_assignment` job reads related rows for an issue worker (`factory_memory.py context`). `prune` keeps one line per row older than 30 days and keeps the file list. |
+| Dependency links | `factory_dep` | One row per link between two items of a repository, added in schema version 5. `src` blocks `dst`, or `src` is the parent of `dst`; `related`, `duplicates` and `supersedes` never hold work. Rows with origin `body` mirror the `Blocked by #N` and `Depends on #N` lines of open issues and are replaced each dispatcher pass by `factory_deps.reconcile`, which writes only a change. Rows with origin `factory` come from `factory_deps.add(repo, src, dst, kind)`, whose single write refuses a link that would close a cycle; the same reconcile clears (with a `dependency_released` event in `factory_state_events`) a factory `blocks` link whose waiting issue's hydrated body no longer declares it when both items share a stored parent (a split sibling link) or the prerequisite is closed in the snapshot, and never for a claimed waiting issue. Rows with origin `operator` are explicit operator decisions added with `add(..., origin="operator")` (superseding body/factory rows for the same edge, never downgraded by a factory write); reconcile never clears them — only `remove(..., origin="operator")` deletes one, audited with a `dependency_released` event (reason `operator-removed`). An unqualified `remove` deletes only body/factory rows. Schema version 10 widened the origin check to include `operator`. `factory_deps.remove`, `read_links` and `blockers(repo, item, open_numbers=...)` complete the API. |
+| Closed-issue memories | `factory_memory` | One row per closed issue, added in schema version 6. `factory_memory.remember_closure` writes it when the serialized pass that works through all ready PRs closes the issue: a summary of at most 1,200 characters (merged PR title and body, last review; prose only), the PR numbers and the changed files. A periodic check-and-cleanup pass that revisits the PR reads the row first and skips the GitHub read. The trusted `validate_assignment` job reads related rows for an issue worker (`factory_memory.py context`). `prune` keeps one line per row older than 30 days and keeps the file list. |
 
 Not carried from Neon: the discovery and projection key families
 (`factory-github-get-v1`, `factory-projection-v1`, open issue and PR lists),
@@ -136,18 +138,18 @@ Not carried from Neon: the discovery and projection key families
 The migration tool (`factory_turso_migrate.py`) copies the live tables and
 reports the skipped families as counts.
 
-Leases and provider reservations must survive independent workflows because
+Claims and provider reservations must survive independent workflows because
 Actions artifacts, outputs and concurrency groups cannot atomically reserve a
 worker, all linked targets and provider capacity. A write batch covers only
-claim/renew/release, never a model session or a GitHub call. GitHub ownership
+claim/renew/clear, never a model session or a GitHub call. GitHub ownership
 is rechecked before label changes; exact-head CI/review/merge gates remain live.
 
 The status job's bounded `factory_state_operations.py prune` step deletes this
 repository's lifecycle events older than 30 days and rolls raw model attempts
 older than 120 days into daily counts, at most 1,000 rows per batch and five
-batches per run. It cannot delete lease, backoff or provider state.
+batches per run. It cannot delete claim, automatic pause or provider state.
 
-## Backoffs: real failures, quota and throttle
+## Automatic pauses: real failures, quota and throttle
 
 A model's own failure grows a streak per worker and per exact source/model
 pair (`factory_track_record_cooldown.py`). Each class has its own curve:
@@ -164,21 +166,21 @@ belong to the per-item loop breaker. Only strikes from the last six hours
 count, and a success clears the streak. A proven model (clearly above the
 fleet rate over seven days) waits nothing for its first two task strikes and
 half of every other curve. For `model_unavailable`, a model with a recent
-success is not benched by its first strike and never for more than 15
+success is not automatically paused by its first strike and never for more than 15
 minutes. Readers clamp every stored row to its class cap, so rows written
 under the old 24-hour curve end without a reset. Each model streak row stores
 the run id and the error text that caused it.
 
 A quota, throttle or empty-balance refusal is provider capacity, not a model
-fault. It never grows a streak. `factory_quota_reset.py` decides one cooldown:
+fault. It never grows a streak. `factory_quota_reset.py` decides one automatic pause:
 
-| Refusal | Cooldown ends | Blocks |
+| Refusal | Automatic pause ends | Blocks |
 | --- | --- | --- |
 | Daily quota | The provider's next daily reset | Whole account, or the pair where limits are per model |
 | Monthly quota | First instant of the next UTC month | Whole account |
 | Empty credit balance ("Insufficient balance", "Add usage credits", "out of credits") | Recheck after 24 hours | Priced models of that source only (`@credit_pool` exclusion) |
 | Throttle (HTTP 429 without a daily limit) | The provider's wait hint, else 5 minutes (at most 1 hour) | Same as the source's scope |
-| Oversized request (input above a per-minute token limit) | No cooldown | Nothing |
+| Oversized request (input above a per-minute token limit) | No automatic pause | Nothing |
 
 Reset policies per source (`RESET_POLICIES`):
 
@@ -193,9 +195,9 @@ Reset policies per source (`RESET_POLICIES`):
   refusal states the daily free limit and reset for the exact model, so only
   that pair cools.
 - `runcrate-free`: daily, account. The free weekly allowance resets Monday
-  00:00 UTC; cooling at the next UTC midnight is conservative.
+  00:00 UTC; being automatically paused at the next UTC midnight is conservative.
 - `tokenharbor-free`: daily, account. The free allowance is a rolling 7-day
-  window; the factory cools at the next UTC midnight.
+  window; the factory is automatically paused at the next UTC midnight.
 - `routeway-free`: daily, account. Only `:free` model ids are eligible.
 - `requesty-free`: daily, account. The free tier is 200 requests/day on
   zero-price models.
@@ -205,7 +207,7 @@ Reset policies per source (`RESET_POLICIES`):
 - Every other source: no documented reset, so the conservative default is the
   next UTC midnight, account scope.
 
-Where the cooldown lives:
+Where the automatic pause lives:
 
 - account: `factory-provider-backoff-v1:<repo>:source:<source>`. The dispatcher
   filter and `export-fleet-failover-sources` skip the source until it expires.
@@ -214,16 +216,16 @@ Where the cooldown lives:
   only the models whose catalog row publishes a positive price.
 - model: `factory_model_health` status `cooling` for the exact pair.
 
-A later refusal never shortens an active account or pool cooldown. On the
+A later refusal never shortens an active account or pool automatic pause. On the
 model health row, a capacity refusal never inherits an end from a different
 cause. The row ends at the later of the new end and the older row's end
 clamped to its own cause's current cap, and `last_outcome` names the cause
 that owns that end. An older `model_unavailable` row counts for at most 15
 minutes on a kept model. A real longer quota or throttle end is kept. Readers
 of `factory_model_health` (dispatcher exclusions, forced runs, `baste
-backoffs`) apply the same clamp (`factory_health_cooldown.py`). A capacity
+automatic pauses`) apply the same clamp (`factory_health_cooldown.py`). A capacity
 row keeps its stored end, because a throttle row can carry a daily reset.
-Old Fibonacci rows whose outcome was quota or throttle no longer gate
+Old Fibonacci rows whose outcome was quota or throttle no longer block selection
 dispatch.
 
 ### Reset hints and the probe
@@ -233,7 +235,7 @@ After a quota or throttle failover the worker writes one trusted marker:
 `reset_source` is `text` (the refusal named the wait), `header` (Retry-After or
 X-RateLimit-Reset from the probe or a relayed plugin line), `key_endpoint`
 (OpenRouter key endpoint), `policy` (the default above) or `unknown` (a free
-lane with no published allowance and no duration: no cooldown is invented). Parsed resets are clamped between now and a
+lane with no published allowance and no duration: no automatic pause is invented). Parsed resets are clamped between now and a
 ceiling per kind: 1 hour for a throttle, 2 days for a daily quota, 7 days for an
 empty balance, 32 days for a monthly quota. Only provider refusal lines of the
 OpenCode log count as text evidence (JSON error events, or lines that start as
@@ -256,7 +258,7 @@ answer is a 429 carrying `Retry-After` (seconds or an HTTP date) or
 `X-RateLimit-Reset`. Two paths use the same `factory_quota_probe.probe_once`
 function:
 
-- Run the adopter's **Factory Model Availability** workflow with `models`
+- Run the repository using Rotisserie's **Factory Model Availability** workflow with `models`
   (`provider/model` ids, comma separated) and/or `providers`. With neither, it
   probes the configured free-promo boosts. It uses the masked Actions secrets,
   one request per model, and uploads `factory-model-availability` JSON.
@@ -279,73 +281,73 @@ in X-RateLimit-Reset (for example 60000 meaning 60 seconds) is read as 60000
 seconds, because magnitude dispatch cannot tell a ms delta from a seconds
 delta; this is inherent to the header's ambiguity and pre-existing. A timed
 answer is written to
-the existing `factory_model_health` cooldown with a capacity cause, whose
+the existing `factory_model_health` automatic pause with a capacity cause, whose
 stored end wins; a 429 without a duration writes health `unknown`, the basis
-suffix in `last_outcome`, and no cooldown. `unknown` is a legitimate answer:
+suffix in `last_outcome`, and no automatic pause. `unknown` is a legitimate answer:
 never read it as "available now". `baste models PROVIDER` publishes the same
 boundary in its Available column, and `baste backoffs` prints it relative to
 now and in local time.
 
 ### Dispatch eligibility
 
-- A catalog slot (no pinned model) is admitted only when its source's live
+- A catalog reservation (no pinned model) is admitted only when its source's live
   published catalog lists a model outside the exported exclusions and any
-  credit-pool cooldown (`factory_state_operations_slots.py`). Sources without a
+  credit-pool automatic pause (`factory_state_operations_slots.py`). Sources without a
   key-free catalog, and unreadable catalogs, stay eligible; the run job checks
   the authenticated catalog before a session.
-- A review PR whose lease ended before a session (for example because every
-  eligible model authored its current head) cools in `cooling_prs` from its second such abort
+- A review PR whose claim ended before a session (for example because every
+  eligible model authored its current head) is automatically paused in `cooling_prs` from its second such abort
   in 24 hours. It waits `FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS` times
   (aborts - 1) after the latest abort, up to 6 hours.
 
 ### Operator commands
 
 - `rotisserie factory backoffs --via github` lists per provider: capacity
-  cooldowns with their reset source, Fibonacci backoffs (old quota-caused
-  streaks are marked), model health cooldowns with the run and error behind
+  automatic pauses with their reset source, Fibonacci automatic pauses (old quota-caused
+  streaks are marked), model health automatic pauses with the run and error behind
   them, and models kept hot by their track record, with next retry in local
   time. It runs `export-backoffs` in the trusted label claim workflow.
 - `rotisserie factory backoffs reset --quota-only --via github` deletes the
-  Fibonacci rows and cooling health rows that quota and throttle refusals wrote,
-  and the account and credit-pool cooldowns (use it after adding credits or when
+  Fibonacci rows and health rows for automatically paused models that quota and throttle refusals wrote,
+  and the account and credit-pool automatic pauses (use it after adding credits or when
   a policy default was wrong). It caps every other Fibonacci row at one day after
   its last update, keeps real streaks, and does not write the full-reset marker.
-  The full reset also clears credit-pool cooldowns. It runs
+  The full reset also clears credit-pool automatic pauses. It runs
   `reset-model-health --quota-only` in the Factory Model Health Reset workflow.
 
-## Slot leases (several holders on one target)
+## Multiple holders on one target
 
-A normal lease lets one worker hold an issue or PR. Incident racing (#239)
+A normal claim lets one worker hold an issue or PR. Incident racing (#239)
 needs several separate attempts on one issue, and a planned collaborative mode
-needs one lease per piece. Both use slots of one target:
+needs one claim per piece. Both use slots of one target:
 
 - key `factory-lease-v1:<repo>:slot:<number>:<slot>`, where `<slot>` is
   `attempt-K` or `piece-<id>`. Slot keys are outside the `target:` namespace,
-  so the single-holder readers (frontier, external claims) never see them;
+  so the single-holder readers (next selectable work, external claims) never see them;
 - `acquire_slot(repo, worker, number, slots)` in
   `factory_turso_slots.py` is the only allocator. In one write batch it takes
   the first free slot from the ordered list, writes the slot row and the worker
-  row with one claim UUID, and reserves provider capacity like a normal lease;
+  row with one claim UUID, and reserves provider capacity like a normal claim;
 - one claim per worker; siblings on one target use distinct providers unless
   the caller passes `distinct="none"`;
-- an expired slot is free again, like an expired worker lease. Renewal of
+- an expired slot is free again, like an expired worker claim. Renewal of
   verified running workers keeps a live attempt's slot;
-- `release_lease` and `renew_verified_workers` release and renew slot rows by
-  claim UUID, so a slot claim has no separate release path.
+- `release_lease` and `renew_verified_workers` clear and renew slot rows by
+  claim UUID, so a slot claim has no separate clear path.
 
-Nothing assigns slots yet: the dispatcher still leases one worker per item.
+Nothing assigns slots yet: the dispatcher still claims one worker per item.
 
 ## CI and review completion routing
 
-The check-completion workflow sends an explicit `pr:<number>` wakeup only for
+The check-completion workflow sends an explicit `pr:<number>` triggering event only for
 an open, non-draft PR on its current exact head. It never uses an advisory
 database snapshot to authorize a merge. Ordinary CI/guard/review success and
-failure events do **no store lookup or write**. A failed trusted review transports
+failure events do **no factory database lookup or write**. A failed trusted review transports
 only its exact head and workflow-run ID into the retained
 `factory_pr_stage_retry` table, idempotently, so a broken reviewer does not
 immediately spin. The lightweight event job still verifies live GitHub PR
 state before dispatch. This replaces the old per-check projection writer and
-its additional coalesced-database wakeup.
+its additional coalesced-database triggering event.
 
 The old `factory_check_projection` relation is no longer created by fresh
 schema initialization or consumed by factory readers. Its historical rows
@@ -354,7 +356,7 @@ removes them.
 
 ## Retention
 
-Lifecycle events keep the 30-day, repository-fenced prune. Raw
+Lifecycle events keep the 30-day prune, scoped to the repository. Raw
 `model_attempt` events are kept for 120 days. The status job then moves older
 ones, in one batch, into `factory_model_attempt_daily` (repo, UTC day, source,
 model, outcome: attempts, timed attempts, total duration). The longest raw
@@ -365,7 +367,7 @@ reads 12 hours. A reader that needs per-model history older than 120 days
 reads the daily table. Reliability and runtime-view exports run at most once
 an hour.
 
-## Neon measurements before the store (history)
+## Neon measurements before the factory database (history)
 
 Baseline inspection on 2026-11-15, on the retired Neon database:
 
@@ -375,8 +377,8 @@ Baseline inspection on 2026-11-15, on the retired Neon database:
 | Generic GET payloads | 72 rows; 12,351,733 payload bytes |
 | Repository discovery/registry payloads | 3 rows; 989,729 payload bytes |
 | Target projection payloads | 401 rows; 928,150 payload bytes |
-| Lease payloads | 21 rows; 2,577 payload bytes |
-| Worker/model/provider backoff payloads | 38 rows; 7,494 payload bytes |
+| Claim payloads | 21 rows; 2,577 payload bytes |
+| Worker/model/provider automatic pause payloads | 38 rows; 7,494 payload bytes |
 | Event relation | 13,813 rows; 3,973,120 allocated bytes |
 | Dispatcher 43770738388 artifacts | One Jev decision artifact; 444 bytes |
 
@@ -396,7 +398,7 @@ complete live worker/continuation evidence and actual before/after per-cycle
 measurements remain. A green merge or a simulated handoff does not establish
 those acceptance criteria.
 
-## Store schema
+## Factory database schema
 
 `factory-state.sqlite.sql` is the schema. It has typed, indexed columns for the
 properties that queries filter on, a unique `event_id`, epoch-second times
@@ -410,7 +412,7 @@ stores its result, the objects it created and any error in the one-row
 the error is raised. `factory_turso_schema.py status` reads the result and the
 objects without a write, so the read-only token can run it.
 
-## libSQL store
+## libSQL factory database
 
 `factory_libsql.py` and the `factory_turso_*` modules implement the factory
 state. `factory_state_ledger.py` and `factory_state_operations.py` keep the
@@ -422,32 +424,32 @@ row carries this call's claim or event identity. An external handoff marks the
 claim pending with a nonce, verifies on GitHub with no transaction open, then
 finalizes only if the nonce and every target row still match. A lost response
 is reconciled by reading the claim or event back before one resend. An
-unreachable or `BLOCKED` store raises, so acquisition fails closed.
+unreachable or `BLOCKED` factory database raises, so acquisition fails closed.
 
-The trusted environment names the store: `FACTORY_TURSO_URL` with the token
+The trusted environment names the factory database: `FACTORY_TURSO_URL` with the token
 in the file `FACTORY_TURSO_TOKEN_FILE`, or `FACTORY_STATE_SQLITE` for a local
-file. `FACTORY_STATE_REQUIRED=true` makes an unconfigured store fatal; each
-reusable workflow sets it whenever the adopter passes the store URL.
+file. `FACTORY_STATE_REQUIRED=true` makes an unconfigured factory database fatal; each
+reusable workflow sets it whenever the repository using Rotisserie passes the factory database URL.
 
 New factory claims pause while live Turso usage is critical:
 `claims_paused` reads the Platform API (`factory_turso_usage.from_env`)
 at claim time, and `acquire_lease` and `acquire_slot` raise
 `ClaimsPaused`. The published `db_usage` in `factory-stats.json` is a
 display-only projection (shown with its snapshot age); it never
-decides. When a Turso store is configured but usage cannot be read
+decides. When a Turso factory database is configured but usage cannot be read
 (no Platform API token in the job, or an error report), new claims
 fail closed with the reason recorded. An operator's explicit target
-is not paused by usage. Renewal and release never pause. A `BLOCKED`
-store refuses every request on its own. Store faults precede the pause:
-an unreachable store raises `StoreUnavailable` (a loud failure), never a
-graceful `ClaimsPaused` skip; on a reachable store the pause still
+is not paused by usage. Renewal and claim-clearing never pause. A `BLOCKED`
+factory database refuses every request on its own. Factory database faults precede the pause:
+an unreachable factory database raises `StoreUnavailable` (a loud failure), never a
+graceful `ClaimsPaused` skip; on a reachable factory database the pause still
 grants and writes nothing.
 
-Track-record decisions (model picks, proven-bad skips, cooldown
-relief) likewise read trusted outcomes from the store
+Track-record decisions (model picks, proven-bad skips, automatic pause
+relief) likewise read trusted outcomes from the factory database
 (`export_reliability`) whenever the deciding process can read the
-store; an unreadable consulted store fails closed. Only a process
-with no store access (the run job's advisory pick) falls back to the
+factory database; an unreadable consulted factory database fails closed. Only a process
+with no factory database access (the run job's advisory pick) falls back to the
 published snapshot, and its age is named in the pick reason.
 
 
@@ -457,10 +459,10 @@ The trusted roster step keeps three **advisory** query results inside its
 private job temp directory for at most 60 seconds: historical review-abort
 rows, exact-head stage-retry cooling rows, and the loop breaker's raw
 terminal-run and park rows. New evidence can take that long to affect
-advisory cooling or a loop hold; each worker still matches its exact current
-head, stage, lookback, cooldown deadline, window and exemptions against the
-raw rows. Other jobs and standalone calls read the store directly. Claims,
-budgets, WIP, eligibility, lease acquisition and park release are never
+advisory automatic pause or a loop hold; each worker still matches its exact current
+head, stage, lookback, automatic pause deadline, window and exemptions against the
+raw rows. Other jobs and standalone calls read the factory database directly. Claims,
+budgets, WIP, eligibility, claim acquisition and park clear are never
 served by these caches. Backlog stamping queries loop and park evidence only.
 The same ≤60-second roster-step sharing serves today's assignment rows for
 daily-usage counts (`FACTORY_ROSTER_DAILY_USAGE_CACHE`): counts are recomputed
@@ -468,28 +470,28 @@ per call against the caller's UTC day, and the atomic claim batch still
 revalidates daily caps live.
 
 The roster job likewise shares raw `factory_model_health` rows and active
-provider backoffs for at most 60 seconds across its Jev stats steps,
+provider automatic pauses for at most 60 seconds across its Jev stats steps,
 targeted dispatch candidate evidence and the recovery view. Candidate
-health and the stats cooling list recompute their deadline filters from
-the shared rows per call; eligibility and lease acquisition read health
+health and the stats list of automatically paused models recompute their deadline filters from
+the shared rows per call; eligibility and claim acquisition read health
 live per pair.
 
-The same roster step also shares raw provider/pool capacity-cooldown rows
+The same roster step also shares raw provider/pool rows for capacity automatic pauses
 for at most 60 seconds; the bucket/state conversion and expiry recheck run
-per call, and eligibility reads provider backoffs live. Plan steps 2–3
-(write-time aggregates and one fleet snapshot row) remain gated on the
+per call, and eligibility reads provider automatic pauses live. Plan steps 2–3
+(write-time aggregates and one fleet snapshot row) remain blocked until the required checks pass on the
 production residual measurement in #273, not on further memoization.
 
 The roster job likewise shares raw `factory_worker_metrics` rows for at most
 60 seconds across its Jev stats steps and the dispatch step's rank. Worker
 scores and the stats top-100 are recomputed from the shared rows per call;
-lease acquisition never reads worker metrics.
+claim acquisition never reads worker metrics.
 
 The same roster step also shares the model-exclusion snapshot rows (blocking
-`factory_model_health` rows and active model backoffs) for at most 60
-seconds. Each worker recomputes the cooldown/backoff deadlines from the raw
-rows; the exact-model override pair read and lease acquisition always read
-live. Provider/pool capacity-cooldown reads use their own separate cache.
+`factory_model_health` rows and active model automatic pauses) for at most 60
+seconds. Each worker recomputes the automatic pause deadlines from the raw
+rows; the exact-model override pair read and claim acquisition always read
+live. Provider/pool reads of capacity automatic pauses use their own separate cache.
 
 The dispatch step also shares today's per-source assignment counts for at
 most 60 seconds and only within the same UTC day. That count is advisory
@@ -503,7 +505,7 @@ moment any cached row crosses the seven-day window boundary.
 
 Use the dispatch job’s per-statement metrics to check review-abort joins,
 stage-retry reads, loop-evidence reads, model-exclusion reads,
-capacity-cooldown reads, worker-metrics reads, daily assignment counts and
+reads of capacity automatic pauses, worker-metrics reads, daily assignment counts and
 runtime-view reads per
 roster, then compare 24-hour reads and writes alongside assignments and
 completed work. A lower statement count in a local fixture is not a

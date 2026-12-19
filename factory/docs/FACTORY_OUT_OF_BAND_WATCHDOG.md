@@ -1,19 +1,19 @@
-# Factory out-of-band watchdog
+# Factory out-of-band timer
 
 The factory has one actuator family: GitHub Actions. Worker sessions start from
-`fixed-model-factory-dispatch.yml`, and the roster chain wakes itself with
+`fixed-model-factory-dispatch.yml`, and the roster chain triggers itself with
 `gh workflow run`. When GitHub's dispatch API or scheduler degrades, both paths
-stop together and the factory goes dark even though the adopter repository is
+stop together and the factory goes dark even though the repository using Rotisserie is
 healthy.
 
-The watchdog is a workstation timer that does not depend on GitHub's scheduler:
+The out-of-band timer is a workstation timer that does not depend on GitHub's scheduler:
 
 - `factory/scripts/factory_watchdog.py` reads the factory heartbeat from the
-  adopter's Actions API.
-- If a factory run is in flight, or one succeeded within the staleness window
+  repository using Rotisserie's Actions API.
+- If a factory run is already being worked on, or one succeeded within the staleness window
   (35 minutes by default), it exits without changing anything.
 - If the heartbeat is stale, it retries a roster dispatch with exponential
-  backoff for a bounded budget.
+  automatic pause for a bounded budget.
 - After a dispatch is accepted, it waits for a `Fixed Model Factory Dispatcher`
   run to appear and treats `startup_failure` as a failed recovery, because an
   accepted dispatch is not proof that the run started.
@@ -26,7 +26,7 @@ after one issue.
 
 ## Install
 
-Run the installer from a Rotisserie checkout, passing the adopter checkout:
+Run the installer from a Rotisserie checkout, passing the checkout of the repository using Rotisserie:
 
 ```bash
 # heartbeat detection + dispatch retries only
@@ -43,7 +43,7 @@ The installer writes `rotisserie-factory-watchdog.service` and
 `rotisserie-factory-watchdog.timer` into
 `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`, runs `daemon-reload`, and
 enables the timer. The timer fires five minutes after boot and then every ten
-minutes. The service runs with the adopter checkout as its working directory
+minutes. The service runs with the checkout of the repository using Rotisserie as its working directory
 and derives `owner/repo` from that checkout's `origin` remote.
 
 ## Manual use
@@ -64,30 +64,30 @@ Useful flags: `--repo`, `--stale-minutes`, `--retry-seconds`, `--local-model`,
 
 ## Safety boundaries
 
-- The watchdog never claims work itself. The local lane follows the normal
+- The timer never claims work itself. The local lane follows the normal
   local factory protocol: atomic label claim with `factory:local` and
   `via:local/<model>`, a private worktree, targeted gates, exact-head review,
-  and a gated merge. Remote workers ignore `factory:local` work.
+  and a merge that waits for the required checks. Remote workers ignore `factory:local` work.
 - The local lane runs in an archived OpenCode session with `--auto`; it is
   bounded by `--local-timeout-seconds` and stops after one issue.
-- The timer is idle in normal operation: any in-flight factory run counts as a
+- The timer is idle in normal operation: any factory run already being worked on counts as a
   healthy heartbeat.
 - Exit codes: `0` healthy or recovered, `2` heartbeat/repository undetectable,
   `3` dispatch failed without local lane, `4` local lane returned non-zero.
 
-## Wake dispatch retries
+## Triggering-run dispatch retries
 
-Every factory wake treats `gh workflow run` as an advisory dispatch:
+Every factory triggering run treats `gh workflow run` as an advisory dispatch:
 
 - A transient failure (HTTP 5xx, timeout, network error) retries with bounded
-  exponential backoff. The shared helper is
+  exponential automatic pause. The shared helper is
   `factory/.github/scripts/factory-wake-dispatch.sh`; the credential-minimal
   signal jobs that cannot install the runtime keep the same classifier inline.
 - HTTP 422/404 (unknown workflow or missing `workflow_dispatch`) and bad
   credentials are reported once and never retried.
 - A transient failure that exhausts the budget leaves an otherwise successful
   worker/entry session green but records a warning and a step-summary handoff
-  for the roster successor or hourly watchdog, so the heartbeat never looks
+  for the roster successor or hourly timer, so the heartbeat never looks
   successful.
 - `fixed-model-factory-dispatch.yml` retries without sleeping while it holds a
   per-lane dispatch concurrency group.
@@ -95,6 +95,6 @@ Every factory wake treats `gh workflow run` as an advisory dispatch:
 ## What this does not replace
 
 This is a recovery net, not a second factory. The durable fixes stay in the
-wake steps themselves: retry transient dispatch failures and record a wake
-handoff instead of failing the whole entry. The watchdog exists so a platform
-outage does not strand an adopter until the next scheduled tick.
+triggering steps themselves: retry transient dispatch failures and record a triggering-run
+handoff instead of failing the whole entry. The timer exists so a platform
+outage does not strand a repository using Rotisserie until the next scheduled tick.
