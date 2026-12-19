@@ -36,6 +36,14 @@ def test_config_supplies_identity_without_the_environment(monkeypatch: pytest.Mo
     assert factory_adopter.repository() == "acme/gears"
 
 
+def test_committed_repo_config_identifies_rotisserie(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rotisserie's own tracked config wins when Actions supplies no identity."""
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(root / ".rotisserie" / "config.toml"))
+    assert factory_adopter.repository() == "JoshCLWren/rotisserie"
+
+
 @pytest.mark.parametrize("text", ["", "[repository]\nowner = \"acme\"\n", "[markers]\nnamespace = \"x\"\n"])
 def test_unknown_identity_fails_loudly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str) -> None:
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
