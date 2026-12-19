@@ -840,6 +840,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          OPENROUTER_JEV_API_KEY: ${{ secrets.OPENROUTER_JEV_API_KEY }}
           FACTORY_SYNC_GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN || github.token }}
           MAIN_STATE: ${{ steps.main_health.outputs.state }}
         run: |
@@ -901,60 +902,6 @@ jobs:
           set -Eeuo pipefail
           python3 .github/scripts/factory-work-controller.py stale
 
-      # Rank once before worker leases. Issue selection is preferred while
-      # interchangeable issues are leasable; under WIP/backlog saturation the
-      # pass ranks an existing completion action instead. The controller uses
-      # the decision only within existing interchangeable classes and otherwise
-      # falls back.
-      - name: Rank factory work selection with Jev (active selection)
-        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OPENROUTER_JEV_API_KEY: ${{ secrets.OPENROUTER_JEV_API_KEY }}
-        run: |
-          set -Eeuo pipefail
-          if [[ -z "${OPENROUTER_JEV_API_KEY:-}" ]]; then
-            echo 'Jev selection skipped: dedicated key not configured' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          issues="$RUNNER_TEMP/jev-shadow-issues.json"
-          prs="$RUNNER_TEMP/jev-shadow-prs.json"
-          jq '.issues' "$RUNNER_TEMP/factory-discovery.json" > "$issues"
-          jq '.prs' "$RUNNER_TEMP/factory-discovery.json" > "$prs"
-          health="$RUNNER_TEMP/jev-factory-health.json"
-          # Worker-metrics rows are shared with the dispatch step below for
-          # at most 60 seconds (raw rows; ranking/stats recomputed per call).
-          mkdir -p "$RUNNER_TEMP/factory-roster-cache"
-          export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"
-          export FACTORY_ROSTER_METRICS_CACHE="$RUNNER_TEMP/factory-roster-cache/worker-metrics.json"
-          if [[ -n "${FACTORY_TURSO_TOKEN_FILE:-}" ]]; then
-            python3 .github/scripts/factory_state_operations.py stats \
-              --repo "$GITHUB_REPOSITORY" > "$health" || rm -f "$health"
-          fi
-          health_args=()
-          if [[ -s "$health" ]]; then
-            health_args=(--factory-health "$health")
-          fi
-          python3 .github/scripts/factory_jev_shadow.py \
-            --issues "$issues" --prs "$prs" "${health_args[@]}" \
-            --output "$RUNNER_TEMP/jev-shadow.json" >> "$GITHUB_STEP_SUMMARY"
-          # Make the report available only to later steps of this same trusted
-          # dispatcher job. A failed/abstaining report is safe to pass through:
-          # the controller validates status, class and current eligibility.
-          echo "FACTORY_JEV_RANKING_FILE=$RUNNER_TEMP/jev-shadow.json" >> "$GITHUB_ENV"
-
-      - name: Preserve Jev selection decision for later evaluation
-        if: always() && !(inputs.target || inputs.provider) && hashFiles('.github/scripts/factory_jev_shadow.py') != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: jev-shadow-${{ github.run_id }}
-          path: ${{ runner.temp }}/jev-shadow.json
-          if-no-files-found: ignore
-          retention-days: 14
-
       - name: Resolve and dispatch fixed workers
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
         id: dispatch_workers
@@ -965,7 +912,6 @@ jobs:
           DEPLOY_SHA: ${{ github.sha }}
           DISPATCH_WORKER: ${{ inputs.worker }}
           DISPATCH_MODE: ${{ inputs.mode }}
-          OPENROUTER_JEV_API_KEY: ${{ secrets.OPENROUTER_JEV_API_KEY }}
           FACTORY_HAS_OPENCODE_GO_CLIENT_ID: ${{ secrets.OPENCODE_GO_CLIENT_ID != '' }}
           FACTORY_HAS_NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY != '' }}
           FACTORY_HAS_OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY != '' }}
@@ -1239,24 +1185,6 @@ jobs:
             echo "dispatched_count=0" >> "$GITHUB_OUTPUT"
             echo "dispatch_failed=false" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-
-          # Jev may promote one already-eligible worker. This cannot bypass
-          # quota, cooldown, source budgets, or the trusted capacity cap.
-          # Provider failure or abstention retains the existing roster order.
-          if [[ -n "${OPENROUTER_JEV_API_KEY:-}" ]] && (( $(jq 'length' <<< "$workers") > 1 )); then
-            worker_file="$RUNNER_TEMP/jev-eligible-workers.json"
-            health_file="$RUNNER_TEMP/jev-worker-health.json"
-            printf '%s\n' "$workers" > "$worker_file"
-            if python3 .github/scripts/factory_state_operations.py stats \
-                --repo "$GITHUB_REPOSITORY" > "$health_file"; then
-              selected="$(python3 .github/scripts/factory_jev_shadow.py \
-                --workers "$worker_file" --factory-health "$health_file")" || selected=""
-              if [[ -n "$selected" ]] && jq -e --argjson old "$workers" \
-                  'length == ($old | length) and (sort == ($old | sort))' <<< "$selected" >/dev/null; then
-                workers="$selected"
-              fi
-            fi
           fi
 
           echo "Dispatching workers through centralized assignment: $workers"

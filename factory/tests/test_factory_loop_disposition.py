@@ -30,6 +30,7 @@ def evidence(**overrides: Any) -> disposition.Evidence:
 def answer(choice: str, probabilities: dict[str, float], confidence: float) -> dict[str, Any]:
     return {
         "model": disposition.MODEL,
+        "usage": {"cost": 0.0001},
         "answers": {
             "dispose_1": {
                 "type": "choice",
@@ -66,7 +67,7 @@ def test_a_confident_jev_choice_wins() -> None:
     def client(_payload: dict[str, Any], _key: str) -> dict[str, Any]:
         return answer("repair", {"repair": 0.8, "close_requeue": 0.2}, 0.8)
 
-    chosen = disposition.choose({1: evidence()}, api_key="key", client=client)
+    chosen = disposition.choose({1: evidence()}, api_key="key", client=client, budget_cents=100)
     assert chosen[1].choice == disposition.REPAIR
     assert chosen[1].source == "jev"
     assert chosen[1].confidence == 0.8
@@ -76,7 +77,7 @@ def test_low_confidence_falls_back_to_evidence() -> None:
     def client(_payload: dict[str, Any], _key: str) -> dict[str, Any]:
         return answer("close_requeue", {"repair": 0.3, "close_requeue": 0.7}, 0.2)
 
-    chosen = disposition.choose({1: evidence()}, api_key="key", client=client)
+    chosen = disposition.choose({1: evidence()}, api_key="key", client=client, budget_cents=100)
     assert chosen[1].source == "evidence" and chosen[1].choice == disposition.REPAIR
 
 
@@ -88,7 +89,7 @@ def test_an_unoffered_choice_falls_back_to_evidence() -> None:
             0.8,
         )
 
-    chosen = disposition.choose({1: evidence()}, api_key="key", client=client)
+    chosen = disposition.choose({1: evidence()}, api_key="key", client=client, budget_cents=100)
     assert chosen[1].source == "evidence"
 
 
@@ -106,5 +107,8 @@ def test_an_unavailable_client_falls_back_to_evidence() -> None:
     def broken(_payload: dict[str, Any], _key: str) -> dict[str, Any]:
         raise RuntimeError("Jev unavailable")
 
-    chosen = disposition.choose({1: evidence(real_files=20, real_lines=900)}, api_key="key", client=broken)
+    chosen = disposition.choose(
+        {1: evidence(real_files=20, real_lines=900)}, api_key="key",
+        client=broken, budget_cents=100,
+    )
     assert chosen[1].source == "evidence" and chosen[1].choice == disposition.REQUEUE

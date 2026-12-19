@@ -203,6 +203,7 @@ def test_jev_chooses_only_an_exact_target_slot(monkeypatch: pytest.MonkeyPatch) 
         choice = next(iter(seen["criteria"]))
         return {
             "model": shadow.MODEL,
+            "usage": {"cost": 0.0001},
             "answers": {
                 "next_action": {
                     "type": "choice",
@@ -214,7 +215,8 @@ def test_jev_chooses_only_an_exact_target_slot(monkeypatch: pytest.MonkeyPatch) 
         }
 
     ordered, report = shadow.choose_worker_order(
-        [sibling, nvidia, opencode], {"workers": []}, "key", client=choose
+        [sibling, nvidia, opencode], {"workers": []}, "key", client=choose,
+        budget_cents=100,
     )
     assert report["status"] == "chosen"
     assert ordered[0] == opencode

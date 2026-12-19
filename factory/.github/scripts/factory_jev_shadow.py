@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Bounded Jev decisions for live factory selection within hard policy boundaries."""
+"""Selective Jev decisions inside hard deterministic factory policy boundaries.
+
+Deterministic policy and historical action/model performance (see
+``factory_model_track_record``) are the primary decision mechanism. Routine
+dispatch never calls Jev: ordinary work selection, completion-action ordering,
+worker ordering and stale-PR recovery all run deterministically with zero
+provider requests. Jev is available only for genuinely ambiguous recovery,
+model-suitability or decomposition decisions that the owner explicitly authorizes
+with a positive ``FACTORY_JEV_SELECTIVE_BUDGET_CENTS`` budget. Missing key,
+missing or unusable budget, cost uncertainty, provider failure, invalid or
+low-confidence answers, and stale heads fall back to deterministic behavior.
+"""
 
 from __future__ import annotations
 
@@ -11,13 +22,17 @@ import os
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from factory_jev_completion_actions import (  # noqa: F401 - re-exported
+    MAX_COMPLETION_ACTIONS,
+    CompletionAction,
+    completion_actions,
+    select_action_window,
+)
 from factory_work_policy import (
     FACTORY_PR_WIP_LIMIT,
     FACTORY_REVIEW_BACKLOG_LIMIT,
@@ -33,12 +48,10 @@ MODEL = "typesafe/jev-1.14"
 ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
 MAX_CANDIDATES = 4
 MIN_CONFIDENCE = 0.55
-MAX_COMPLETION_ACTIONS = 8
-ACTIONS_PER_TYPE = 2
 MIN_CHOICE_PROBABILITY = 0.55
 MIN_CHOICE_MARGIN = 0.15
-COMPLETION_TYPES = ("merge-conflict", "ci-repair", "review-findings", "review")
-PRIORITY_NAMES = {0: "unprioritized", 1: "low", 2: "medium", 3: "high", 4: "critical"}
+SELECTIVE_BUDGET_ENV = "FACTORY_JEV_SELECTIVE_BUDGET_CENTS"
+SELECTIVE_ENABLE_ENV = "FACTORY_JEV_SELECTIVE"
 ACTION_INSTRUCTIONS = (
     "Which action should a factory coding worker execute next to reach a verified "
     "mergeable change fastest? Prefer actions that can complete in one bounded "
@@ -56,6 +69,50 @@ FEASIBILITY_LEVELS = [
     "Moderate scope with identifiable work and some integration risk",
     "Clear independent change with specific tests and practical acceptance criteria",
 ]
+
+
+def selective_budget_cents(environ: Any = None) -> int:
+    """Return the owner-authorized selective Jev budget in cents.
+
+    Absent, zero, negative or unparseable values mean the authorized budget is
+    $0: selective Jev is not called and deterministic behavior is preserved.
+    """
+    source = environ if environ is not None else os.environ
+    raw = str(source.get(SELECTIVE_BUDGET_ENV, "")).strip()
+    if not raw.isdecimal() or int(raw) <= 0:
+        return 0
+    return int(raw)
+
+
+def selective_enabled(environ: Any = None) -> bool:
+    """Return whether the owner has enabled selective Jev for this pass."""
+    source = environ if environ is not None else os.environ
+    return str(source.get(SELECTIVE_ENABLE_ENV, "")).strip() == "1"
+
+
+def response_cost_cents(
+    response: dict[str, Any], budget_cents: int | None = None
+) -> float | None:
+    """Return the reported cost in cents, or None when cost is uncertain.
+
+    A missing, malformed or over-budget reported cost is cost uncertainty; the
+    caller must retain deterministic behavior instead of trusting the answer.
+    """
+    usage = response.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    cost = usage.get("cost")
+    if (
+        not isinstance(cost, (int, float))
+        or isinstance(cost, bool)
+        or not math.isfinite(cost)
+        or cost < 0
+    ):
+        return None
+    value = float(cost) * 100
+    if budget_cents is not None and value > budget_cents:
+        return None
+    return value
 
 
 def _eligible_issue_peers(
@@ -192,6 +249,7 @@ def shadow_report(
     api_key: str,
     *,
     client: Callable[[dict[str, Any], str], dict[str, Any]] = call_jev,
+    budget_cents: int | None = None,
 ) -> dict[str, Any]:
     """Score interchangeable issues and preserve policy order for uncertain peers."""
     candidates = comparable_issues(issues, prs)
@@ -212,6 +270,9 @@ def shadow_report(
     started = time.monotonic()
     try:
         response = client(make_request(candidates, issues), api_key)
+        cost_cents = response_cost_cents(response, budget_cents)
+        if cost_cents is None:
+            return {**report, "reason": "cost uncertainty; deterministic order retained"}
         scores = validated_scores(candidates, response)
         # Only confident candidates may be promoted. Uncertain ones retain
         # their original positions; do not throw away other reliable scores.
@@ -256,6 +317,7 @@ def shadow_report(
                 if name in usage and isinstance(usage[name], (float, int))
             },
             "latency_ms": round((time.monotonic() - started) * 1000),
+            "cost_cents": cost_cents,
         }
     except (HTTPError, URLError, OSError, ValueError, TypeError, KeyError):
         return {**report, "reason": "provider unavailable, uncertain or invalid response"}
@@ -313,160 +375,6 @@ def apply_jev_ranking(
         result[index] = candidate
     return result, True
 
-
-@dataclass(frozen=True)
-class CompletionAction:
-    """One deterministic, already-eligible PR completion action."""
-
-    action_id: str
-    pr: int
-    action: str
-    stage: str | None
-    priority: int
-    created_at: str
-    head: str
-    merge_state: str
-    linked_issue: int | None
-
-    def evidence(self) -> dict[str, Any]:
-        """Return trusted, normalized fields safe to send to the decision model."""
-        return {
-            "pr": self.pr,
-            "action": self.action,
-            "stage": self.stage,
-            "priority": PRIORITY_NAMES.get(self.priority, "unprioritized"),
-            "age_days": round(action_age_days(self.created_at), 1),
-            "merge_state": self.merge_state,
-            "linked_issue": self.linked_issue,
-            "head": self.head[:12] or "unknown",
-        }
-
-    def description(self) -> str:
-        """Render one trusted action summary for a choice criterion."""
-        return (
-            f"PR #{self.pr}: {self.action}; factory stage {self.stage or 'none'}; "
-            f"merge state {self.merge_state}; "
-            f"priority {PRIORITY_NAMES.get(self.priority, 'unprioritized')}; "
-            f"open {action_age_days(self.created_at):.1f} days; "
-            f"linked issue #{self.linked_issue if self.linked_issue is not None else 'none'}."
-        )
-
-
-def action_age_days(created_at: str) -> float:
-    """Return a bounded age in days from a trusted GitHub timestamp."""
-    try:
-        created = datetime.fromisoformat(str(created_at).replace("Z", "+00:00")).timestamp()
-    except (AttributeError, ValueError):
-        return 0.0
-    return max(0.0, (time.time() - created) / 86400)
-
-
-FAILED_CHECK_STATES = {
-    "FAILURE",
-    "ERROR",
-    "CANCELLED",
-    "TIMED_OUT",
-    "ACTION_REQUIRED",
-    "STARTUP_FAILURE",
-    "STALE",
-}
-
-
-def has_failed_check(pr: dict[str, Any]) -> bool:
-    """Return whether trusted check metadata proves a failure needs repair.
-
-    ``factory:ci`` can mean CI is still pending. Offering a repair action without
-    failing-check evidence would spend a model decision on work the deterministic
-    controller refuses to execute.
-    """
-    rollup = pr.get("statusCheckRollup")
-    if not isinstance(rollup, list):
-        return False
-    for check in rollup:
-        if not isinstance(check, dict):
-            continue
-        conclusion = str(check.get("conclusion") or "").upper()
-        state = str(check.get("state") or "").upper()
-        if conclusion in FAILED_CHECK_STATES or state in {"FAILURE", "ERROR"}:
-            return True
-    return False
-
-
-def _completion_type(candidate: Candidate, pr: dict[str, Any]) -> str | None:
-    """Derive the legitimate next operation from existing factory state."""
-    if candidate.conflicted:
-        return "merge-conflict"
-    if candidate.stage == "factory:ci":
-        return "ci-repair" if has_failed_check(pr) else None
-    if candidate.stage == "factory:changes-requested":
-        return "review-findings"
-    if candidate.stage == "factory:review":
-        return "review"
-    return None
-
-
-def completion_actions(
-    issues: list[dict[str, Any]], prs: list[dict[str, Any]]
-) -> list[CompletionAction]:
-    """Return eligible ordinary-PR completion actions in canonical order.
-
-    The action type is derived from the existing stage machine, never inferred by
-    the model. Protected lanes (main-breakage, user-reported) stay out of the
-    promotable set so a model cannot displace them; ranking ignores backpressure.
-    """
-    pr_by_number = {int(pr["number"]): pr for pr in prs if "number" in pr}
-    actions: list[CompletionAction] = []
-    for candidate in build_candidates(issues, prs, include_backpressured_issues=True):
-        if candidate.kind != "pr" or candidate.lane != 3:
-            continue
-        pr = pr_by_number.get(candidate.number)
-        if pr is None:
-            continue
-        action = _completion_type(candidate, pr)
-        if action is None:
-            continue
-        head = str(pr.get("headRefOid") or "")
-        if not head:
-            # Exact-head provenance is required to lease a completion action.
-            continue
-        actions.append(
-            CompletionAction(
-                action_id=f"pr-{candidate.number}",
-                pr=candidate.number,
-                action=action,
-                stage=candidate.stage,
-                priority=candidate.priority,
-                created_at=candidate.created_at,
-                head=head,
-                merge_state=str(pr.get("mergeStateStatus") or "UNKNOWN").upper(),
-                linked_issue=candidate.linked_issue,
-            )
-        )
-    return actions
-
-
-def select_action_window(actions: list[CompletionAction]) -> list[CompletionAction]:
-    """Cover every action class before filling the bounded candidate window."""
-    if not actions:
-        return []
-    grouped: dict[str, list[CompletionAction]] = {}
-    for action in actions:
-        grouped.setdefault(action.action, []).append(action)
-    window: list[CompletionAction] = []
-    for action_type in COMPLETION_TYPES:
-        window.extend(grouped.get(action_type, [])[:ACTIONS_PER_TYPE])
-    if len(window) < min(MAX_COMPLETION_ACTIONS, len(actions)):
-        seen = {action.action_id for action in window}
-        for action in actions:
-            if action.action_id in seen:
-                continue
-            window.append(action)
-            seen.add(action.action_id)
-            if len(window) >= MAX_COMPLETION_ACTIONS:
-                break
-    return window[:MAX_COMPLETION_ACTIONS]
-
-
 def make_action_request(actions: list[CompletionAction]) -> dict[str, Any]:
     """Ask one bounded choice question over already-eligible completion actions."""
     return {
@@ -480,7 +388,6 @@ def make_action_request(actions: list[CompletionAction]) -> dict[str, Any]:
             }
         },
     }
-
 
 def validated_choice(
     actions: list[CompletionAction], response: dict[str, Any]
@@ -534,6 +441,7 @@ def completion_report(
     api_key: str,
     *,
     client: Callable[[dict[str, Any], str], dict[str, Any]] = call_jev,
+    budget_cents: int | None = None,
 ) -> dict[str, Any]:
     """Select one eligible PR completion action within deterministic boundaries."""
     actions = completion_actions(issues, prs)
@@ -577,6 +485,11 @@ def completion_report(
     try:
         payload = make_action_request(window)
         response = client(payload, api_key)
+        cost_cents = response_cost_cents(response, budget_cents)
+        if cost_cents is None:
+            report["reason"] = "cost uncertainty; deterministic order retained"
+            report["latency_ms"] = round((time.monotonic() - started) * 1000)
+            return report
         choice, confidence, probabilities = validated_choice(window, response)
         top = probabilities[choice]
         second = max(
@@ -614,6 +527,7 @@ def completion_report(
                     if name in usage and isinstance(usage[name], (int, float))
                 },
                 "latency_ms": latency,
+                "cost_cents": cost_cents,
                 "request_id": response.get("id"),
                 "state_hash": hashlib.sha256(
                     json.dumps(payload, sort_keys=True).encode()
@@ -790,25 +704,80 @@ def backpressure_snapshot(issues: list[dict[str, Any]], prs: list[dict[str, Any]
     }
 
 
+def deterministic_report(
+    issues: list[dict[str, Any]], prs: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Return the deterministic policy order without making any Jev request."""
+    peers = comparable_issues(issues, prs)
+    if len(peers) >= 2:
+        baseline = [candidate.number for candidate in peers]
+        report: dict[str, Any] = {
+            "mode": "deterministic",
+            "surface": "issue-selection",
+            "model": MODEL,
+            "baseline": baseline,
+            "shadow": baseline[:],
+            "status": "unchanged",
+            "reason": "deterministic policy primary; Jev not called",
+        }
+    else:
+        actions = completion_actions(issues, prs)
+        window = select_action_window(actions)
+        ids = [action.action_id for action in window]
+        report = {
+            "mode": "deterministic",
+            "surface": "pr-completion",
+            "model": MODEL,
+            "status": "unchanged",
+            "baseline": ids,
+            "chosen": None,
+            "reason": "deterministic policy primary; Jev not called",
+            "eligible_actions": len(actions),
+            "window": len(ids),
+            "wip_saturated": factory_pr_wip_count(prs) >= FACTORY_PR_WIP_LIMIT,
+            "review_backlog_saturated": intake_backlog_count(prs)
+            >= FACTORY_REVIEW_BACKLOG_LIMIT,
+            "action_map": {
+                action.action_id: {
+                    "pr": action.pr,
+                    "action": action.action,
+                    "stage": action.stage,
+                    "head": action.head,
+                    "linked_issue": action.linked_issue,
+                    "merge_state": action.merge_state,
+                }
+                for action in window
+            },
+        }
+    return {**report, "backpressure": backpressure_snapshot(issues, prs)}
+
+
 def select_report(
     issues: list[dict[str, Any]],
     prs: list[dict[str, Any]],
     api_key: str,
     *,
     client: Callable[[dict[str, Any], str], dict[str, Any]] = call_jev,
+    selective: bool = False,
+    budget_cents: int | None = None,
 ) -> dict[str, Any]:
-    """Choose one bounded decision surface and make at most one provider call.
+    """Return deterministic order; call selective Jev only when authorized.
 
-    Issue selection is the owner objective and takes precedence whenever at
-    least two interchangeable issues are actually leasable. While PR WIP or the
-    review backlog saturates the fleet, no issue is leasable, so the pass ranks
-    an existing completion action instead. Both surfaces remain subordinate to
-    deterministic eligibility, leases, priorities, and review rules.
+    Routine dispatch leaves ``selective`` false and makes zero provider calls.
+    Selective mode is reserved for ambiguous recovery, model suitability or
+    decomposition and requires an explicit positive owner-authorized budget.
     """
+    budget = selective_budget_cents() if budget_cents is None else budget_cents
+    if not selective or budget <= 0:
+        return deterministic_report(issues, prs)
     if len(comparable_issues(issues, prs)) >= 2:
-        report = shadow_report(issues, prs, api_key, client=client)
+        report = shadow_report(
+            issues, prs, api_key, client=client, budget_cents=budget
+        )
     else:
-        report = completion_report(issues, prs, api_key, client=client)
+        report = completion_report(
+            issues, prs, api_key, client=client, budget_cents=budget
+        )
     return {**report, "backpressure": backpressure_snapshot(issues, prs)}
 
 
@@ -818,8 +787,9 @@ def choose_worker_order(
     api_key: str,
     *,
     client: Callable[[dict[str, Any], str], dict[str, Any]] = call_jev,
+    budget_cents: int | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Let Jev promote one eligible worker; never create or bypass eligibility."""
+    """Selective model-suitability help; never creates or bypasses eligibility."""
     window = workers[:8]
     report: dict[str, Any] = {
         "surface": "worker-dispatch", "baseline": window,
@@ -829,6 +799,9 @@ def choose_worker_order(
         return workers, report
     if not api_key:
         return workers, {**report, "reason": "missing dedicated key"}
+    budget = selective_budget_cents() if budget_cents is None else budget_cents
+    if budget <= 0:
+        return workers, {**report, "reason": "selective Jev budget not authorized"}
     from factory_model_boost import worker_evidence
 
     evidence, options = worker_evidence(window, health)
@@ -850,6 +823,9 @@ def choose_worker_order(
     }
     try:
         response = client(payload, api_key)
+        cost_cents = response_cost_cents(response, budget)
+        if cost_cents is None:
+            return workers, {**report, "reason": "cost uncertainty; deterministic order retained"}
         choice, confidence, probabilities = validated_choice(
             [type("WorkerOption", (), {"action_id": worker})() for worker in options],
             response,
@@ -860,7 +836,8 @@ def choose_worker_order(
             return workers, {**report, "status": "abstained", "reason": "confidence gate"}
         return [choice, *[worker for worker in workers if worker != choice]], {
             **report, "status": "chosen", "chosen": choice,
-            "confidence": confidence, "reason": "Jev promoted eligible worker",
+            "confidence": confidence, "cost_cents": cost_cents,
+            "reason": "Jev promoted eligible worker",
         }
     except (HTTPError, URLError, OSError, ValueError, TypeError, KeyError):
         return workers, {**report, "reason": "provider unavailable or invalid response"}
@@ -885,8 +862,10 @@ def main() -> int:
                 health = json.loads(args.factory_health.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pass
+        budget = selective_budget_cents() if selective_enabled() else 0
         ordered, decision = choose_worker_order(
-            workers, health, os.environ.get("OPENROUTER_JEV_API_KEY", "")
+            workers, health, os.environ.get("OPENROUTER_JEV_API_KEY", ""),
+            budget_cents=budget,
         )
         print(json.dumps(ordered))
         print(json.dumps(decision), file=sys.stderr)
@@ -920,8 +899,10 @@ def main() -> int:
             payload = {**payload, "state": {**payload["state"], "factory_health": health_summary}}
         return call_jev(payload, api_key)
 
+    budget = selective_budget_cents() if selective_enabled() else 0
     report = select_report(
-        issues, prs, os.environ.get("OPENROUTER_JEV_API_KEY", ""), client=informed_jev
+        issues, prs, os.environ.get("OPENROUTER_JEV_API_KEY", ""),
+        client=informed_jev, selective=selective_enabled(), budget_cents=budget,
     )
     if health_summary is not None:
         report["factory_health"] = health_summary
