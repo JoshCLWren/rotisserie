@@ -113,6 +113,8 @@ class Facts:
     rejected_age: int | None = None
     # State label -> whether the store says it applies; a missing name is unknown.
     state: Mapping[str, bool] = field(default_factory=dict)
+    # Who last added factory:override: True=bot (auto), False=human, None=unknown.
+    override_bot_added: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,7 @@ def plan(facts: Facts) -> Plan:
                 draft.put(stage, f"normalized stage is {stage}")
 
     _claim_labels(facts, draft)
+    _override_label(facts, draft)
     for name, wanted in sorted(facts.state.items()):
         if wanted:
             draft.put(name, f"the factory store holds {name}")
@@ -274,6 +277,24 @@ def _claim_labels(facts: Facts, draft: _Draft) -> None:
         draft.put(AVAILABLE, why)
     else:
         draft.drop(AVAILABLE, f"not available: {why}")
+
+
+def _override_label(facts: Facts, draft: _Draft) -> None:
+    if OVERRIDE not in draft.labels:
+        return
+    if facts.override_bot_added is False:
+        return  # explicit human override: preserve
+    if facts.override_bot_added is None:
+        draft.holds.append("factory:override provenance unknown: left as is")
+        return
+    # Provenance: bot added it (auto). Current claim state decides if it's safe to clear.
+    if facts.holder.kind == "unknown":
+        draft.holds.append("Factory store unavailable: bot-added factory:override left as is")
+        return
+    draft.drop(
+        OVERRIDE,
+        "bot-added factory:override is stale auto override; claims do not confer override",
+    )
 
 
 def facts_from_item(
