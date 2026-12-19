@@ -13,6 +13,9 @@ on:
       NEON_API_KEY:
         required: false
 
+  # Let baste read the frontier in Rotisserie itself, without an adopter caller.
+  workflow_dispatch:
+
 env:
   # The store is required wherever the adopter configured one; missing
   # credentials then fail the job instead of running without coordination.

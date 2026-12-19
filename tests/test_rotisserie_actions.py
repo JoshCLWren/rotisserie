@@ -7,11 +7,8 @@ from rotisserie.adapters.github.canary import CanaryScope
 
 WORKFLOWS = Path(".github/workflows")
 ALLOWED_WORKFLOWS = {"ci.yml", "canary-merge.yml"}
-# One reusable workflow is also triggered in Rotisserie's own repository: the
-# label claim controller answers the same claim events as its adopter caller and
-# may be dispatched directly, read-only, so the trusted store lease report stays
-# reachable where no adopter caller is installed (self-dogfood, #233). Every
-# other reusable workflow stays workflow_call-only.
+# The label claim controller answers its adopter's claim events. The external
+# frontier can also be dispatched directly, but never on claim events.
 SELF_TRIGGERED_WORKFLOWS = {"rotisserie-label-claim.yml"}
 SELF_TRIGGERED_TRIGGERS = {
     "workflow_call",
@@ -58,6 +55,8 @@ def test_only_approved_rotisserie_workflows_are_active() -> None:
         triggers = _triggers(path.read_text(encoding="utf-8"))
         if path.name in SELF_TRIGGERED_WORKFLOWS:
             assert triggers == SELF_TRIGGERED_TRIGGERS, path.name
+        elif path.name == "rotisserie-external-frontier.yml":
+            assert triggers == {"workflow_call", "workflow_dispatch"}, path.name
         else:
             assert triggers == {"workflow_call"}, path.name
 

@@ -48,8 +48,9 @@ def _triggers(workflow: dict) -> dict:
 CALLERS = sorted((FACTORY / "install" / "callers").glob("*.yml"))
 # Rotisserie's own repository installs no adopter caller, so its label claim
 # reusable workflow also answers the caller's claim events and accepts a
-# read-only direct dispatch (self-dogfood, #233).
+# read-only direct dispatch, as does the external frontier (self-dogfood, #233).
 SELF_TRIGGERED = {
+    "rotisserie-external-frontier.yml": {"workflow_dispatch"},
     "rotisserie-label-claim.yml": {
         "workflow_dispatch",
         "issues",
