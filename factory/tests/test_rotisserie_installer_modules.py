@@ -91,6 +91,19 @@ def test_overlay_record_publishes_only_after_verified_install(tmp_path: Path) ->
     assert _run_overlay(repo, tmp_path).returncode == 0
     assert not (repo / ".github/scripts/free-model-factory-worker/99-new-dummy.sh").exists()
     assert record.read_bytes() == published
+def test_overlay_leftover_scan_spares_unrelated_untracked_files(tmp_path: Path) -> None:
+    """Cleanup covers overlay-owned module dirs only; unrelated untracked work survives."""
+    repo = _adopter(tmp_path)
+    assert _run_overlay(repo, tmp_path).returncode == 0
+    unrelated = repo / ".github/scripts/adopter-tools/local-note.sh"
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_text("# adopter-local, untracked, unrelated stem\n", encoding="utf-8")
+    with (repo / ".git/info/exclude").open("a", encoding="utf-8") as fh:
+        fh.write("/.github/scripts/adopter-tools/\n")
+    assert _run_overlay(repo, tmp_path).returncode == 0
+    assert unrelated.is_file()
+
+
 def test_overlay_first_install_refusal_leaves_exclude_and_record_untouched(tmp_path: Path) -> None:
     """A refused first install appends nothing to .git/info/exclude and creates no record."""
     repo = _adopter(tmp_path)

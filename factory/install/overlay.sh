@@ -167,14 +167,17 @@ fi
 
 # A module copied by an install that then failed verification is on disk
 # but unrecorded, so the manifest above cannot retire it. Prune untracked
-# module-pattern leftovers that no successful install recorded and the
-# current source no longer ships. Tracked files (adopter-owned) survive,
-# as does everything outside the module pattern; files copied by this
-# install are in current_modules and are skipped.
+# leftovers in module directories the overlay owns (stems shipped now or
+# recorded by a previous install) that the current source no longer
+# ships. Directories the overlay does not own are never scanned, tracked
+# files (adopter-owned) survive, and files copied by this install are in
+# current_modules and are skipped.
+owned_stems="$(printf '%s\n%s\n' "$current_modules" "$previous_modules" | sed -n 's|^\.github/scripts/\([^/]*\)/.*|\1|p' | sort -u)"
 if [[ -d "$adopter/.github/scripts" ]]; then
   while IFS= read -r leftover; do
     relative=".github/scripts/$leftover"
     [[ "$relative" =~ ^\.github/scripts/[^/]+/[^/]+\.(py|sh|cjs|mjs)$ ]] || continue
+    printf '%s\n' "$owned_stems" | grep -qxF "${leftover%%/*}" || continue
     if printf '%s\n' "$current_modules" | grep -qxF "$relative"; then
       continue
     fi
