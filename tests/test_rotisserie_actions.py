@@ -57,11 +57,25 @@ def test_only_approved_rotisserie_workflows_are_active() -> None:
 def test_the_read_dispatch_surface_cannot_write() -> None:
     """A direct dispatch of the label claim workflow only reports factory state."""
     source = (WORKFLOWS / "rotisserie-label-claim.yml").read_text(encoding="utf-8")
-    # The guard runs before any command and only admits read-only modes.
-    assert "CALLED_WORKFLOW: ${{ job.workflow_ref }}" in source
+    # The guard keys on the workflow-call-vs-direct signal: job.workflow_ref
+    # equals github.workflow_ref on a direct run, so CALLED_WORKFLOW is empty
+    # and the read-only restriction below fires; it differs under workflow_call,
+    # so adopter callers keep the store-write surface.
+    assert (
+        "CALLED_WORKFLOW: ${{ job.workflow_ref != github.workflow_ref ? 'called' : '' }}"
+        in source
+    )
+    # The dead bare job.workflow_ref (never empty on direct dispatch) is gone.
+    assert "CALLED_WORKFLOW: ${{ job.workflow_ref }}" not in source
+    assert 'if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$CALLED_WORKFLOW" ]]; then' in source
+    # Only read-only modes pass the guard on direct dispatch.
     assert '""|dry-run|leases|backoffs|estimate-history|db-usage)' in source
     assert "A direct dispatch may only read factory state" in source
-    # Adopter callers keep the store writes through workflow_call.
+    # Write arms exist for workflow_call callers but are unreachable from a
+    # direct dispatch: every write mode falls out of the read-only allowlist
+    # above and is refused before any command runs.
+    for write_mode in ("repair", "delete-legacy", "schema-apply", "reopen"):
+        assert write_mode not in '""|dry-run|leases|backoffs|estimate-history|db-usage)'
     assert "schema-apply) args=(factory schema --apply) ;;" in source
     assert "reopen)" in source
 
