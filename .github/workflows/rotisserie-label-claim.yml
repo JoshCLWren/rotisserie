@@ -37,6 +37,16 @@ on:
         description: For leases, space-separated issue:N / pr:N (blank means every lease)
         type: string
         required: false
+  # In Rotisserie's own repository no adopter caller is installed, so the claim
+  # events that caller forwards must start this controller here too. Transcribed
+  # from factory/install/callers/rotisserie-label-claim.yml; the hourly schedule
+  # stays out until the store secrets are configured for this repository.
+  issues:
+    types: [labeled, unlabeled, closed]
+  pull_request_target:
+    types: [labeled, unlabeled, opened, ready_for_review, edited, synchronize]
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
@@ -77,6 +87,14 @@ jobs:
          !github.event.pull_request.draft)))
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Same per-target serialisation as the adopter caller, at job level so it
+    # also covers Rotisserie's own event runs. The suffix keeps this group
+    # distinct from the caller's workflow-level group: reusing that exact name
+    # inside the called workflow deadlocks the job against its own run. Never
+    # cancel: a pending claim event must still be answered after this one.
+    concurrency:
+      group: rotisserie-label-claim-job-${{ github.event.issue.number || github.event.pull_request.number || 'doctor' }}
+      cancel-in-progress: false
     steps:
       - name: Refuse reruns and impersonated triggers
         env:
