@@ -22,7 +22,11 @@ from factory_state_operations_backoff import (
     legacy_capacity_backoff,
 )
 from factory_state_operations_quota import CREDIT_POOL_KEY
-from factory_state_operations_reliability import RELIABILITY_WINDOWS, summarize_reliability
+from factory_state_operations_reliability import (
+    RELIABILITY_WINDOWS,
+    attempt_timings_query,
+    summarize_reliability,
+)
 from factory_track_record_cooldown import strike_delay
 from factory_turso_backoff import active_capacity_cooldowns, state
 from factory_turso_core import REPO_RE
@@ -463,11 +467,15 @@ def export_reliability(repo: str) -> dict[str, Any]:
             {"repo": repo},
         )
     )
+    statements.append(attempt_timings_query(repo))
     results = core.store().reads(statements)
     rows = [
         {**row, "window": name}
         for name, found in zip(RELIABILITY_WINDOWS, results, strict=False)
         for row in found
     ]
-    health = [{**row, "cooldown_until": _when(row["cooldown_until"])} for row in results[-1]]
-    return summarize_reliability(rows, health, datetime.now(UTC))
+    health = [{**row, "cooldown_until": _when(row["cooldown_until"])} for row in results[-2]]
+    return {
+        **summarize_reliability(rows, health, datetime.now(UTC)),
+        "attempt_timings": results[-1],
+    }
