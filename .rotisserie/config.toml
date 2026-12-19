@@ -1,0 +1,11 @@
+schema_version = 1
+
+[repository]
+owner = "JoshCLWren"
+name = "rotisserie"
+
+[issues]
+reserved = []
+
+[dashboard]
+auth_url = ""
