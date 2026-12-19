@@ -287,6 +287,6 @@ def test_drain_wires_batch_planner_probe_and_cas_landing() -> None:
     # the single-candidate finish_merge and the one batch-end dispatch.
     assert "after-merge" not in landing
     assert drain.count("after-merge --repo") == 2
-    # Candidate checks are defined before the merge attempt (gate first).
+    # Candidate checks use the single canonical authorization before any merge.
     assert drain.index("authorized --pr") < drain.index('gh pr merge "$pr"')
-    assert drain.index("gates --pr") < drain.index('gh pr merge "$pr"')
+    assert "gates --pr" not in drain

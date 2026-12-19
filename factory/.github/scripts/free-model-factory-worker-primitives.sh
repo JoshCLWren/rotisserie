@@ -339,7 +339,7 @@ stage_trusted_review_controller() {
     local trusted_dir
     trusted_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/factory-review-controller.XXXXXX")"
     cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"
-    cp .github/scripts/factory_adopter.py "$trusted_dir/factory_adopter.py"
+    cp .github/scripts/factory_adopter.py .github/scripts/factory_merge_authority.py "$trusted_dir/"
     cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"
   cp .github/scripts/factory_issue_acceptance.py .github/scripts/factory_acceptance_criteria.py .github/scripts/factory_issue_references.py .github/scripts/factory_owner_provenance.py .github/scripts/factory_acceptance_escalation.py .github/scripts/factory_crash.py "$trusted_dir/"
   cp .github/scripts/factory_implementation_delivery.py "$trusted_dir/factory_implementation_delivery.py"

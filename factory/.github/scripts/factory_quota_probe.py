@@ -147,14 +147,12 @@ def _inference(
     daily end is preserved; this automatic path keeps its existing one-hour
     throttle ceiling by design.
     """
-    from factory_provider_registry import PROVIDERS, missing_credentials
+    from factory_provider_registry import PROVIDERS, missing_credentials, resolved_endpoint, resolved_headers
 
     spec = PROVIDERS.get(source)
     if spec is None or missing_credentials(spec, env):
         return None
-    endpoint = spec.endpoint
-    if spec.additional_credentials:
-        endpoint = endpoint.replace("{account_id}", env["CLOUDFLARE_ACCOUNT_ID"])
+    endpoint = resolved_endpoint(spec, env)
     body = json.dumps(
         {
             "model": model,
@@ -163,12 +161,14 @@ def _inference(
         }
     ).encode()
     headers = {
-        "Authorization": f"Bearer {env[spec.credential]}",
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
-        **dict(spec.headers),
+        **resolved_headers(spec, env),
         **OPENCODE_HEADERS.get(source, {}),
     }
+    key = env.get(spec.credential)
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     request = urllib.request.Request(
         endpoint.rstrip("/") + "/chat/completions",
         data=body,
@@ -243,15 +243,13 @@ def _probe_target(
         if not key:
             return None
         return OPENCODE_INFERENCE[provider], key, {}, bare
-    from factory_provider_registry import PROVIDERS, missing_credentials
+    from factory_provider_registry import PROVIDERS, missing_credentials, resolved_endpoint, resolved_headers
 
     spec = PROVIDERS.get(source)
     if spec is None or missing_credentials(spec, env):
         return None
-    endpoint = spec.endpoint
-    if spec.additional_credentials:
-        endpoint = endpoint.replace("{account_id}", env["CLOUDFLARE_ACCOUNT_ID"])
-    return endpoint, env[spec.credential], dict(spec.headers), model
+    endpoint = resolved_endpoint(spec, env)
+    return endpoint, env.get(spec.credential, ""), resolved_headers(spec, env), model
 
 
 def probe_once(
@@ -297,13 +295,14 @@ def probe_once(
         }
     ).encode()
     headers = {
-        "Authorization": f"Bearer {key_value}",
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
         # Console inference requires a session id; it carries no identity or secret.
         "x-opencode-session": str(uuid.uuid4()),
         **extra_headers,
     }
+    if key_value:
+        headers["Authorization"] = f"Bearer {key_value}"
     request = urllib.request.Request(
         endpoint.rstrip("/") + "/chat/completions", data=body, headers=headers, method="POST"
     )

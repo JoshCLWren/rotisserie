@@ -120,12 +120,9 @@ jobs:
               await visibility.reconcileMissingPrLabels({ github, context });
             }
 
-      - name: Carry a semantic approval across a pure sync head
-        # Visibility just reverted this synchronize event to factory:review.
-        # When the new head's patch is byte-identical to the approved head's
-        # and no safeguard voids it, factory_semantic_carry.py restores
-        # factory:ci + factory:approved instead of forcing a fresh review;
-        # exact-head CI on the new head still gates promotion to ready.
+      - name: Report carry eligibility across a pure sync head
+        # A pure sync still gets exact-head review, acceptance and mechanical
+        # gates; carry only informs review eligibility and never mints labels.
         if: >-
           steps.api_budget.outputs.allow != 'false' &&
           github.event_name == 'pull_request_target' && github.event.action == 'synchronize'

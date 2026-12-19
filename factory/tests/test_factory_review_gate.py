@@ -1890,10 +1890,10 @@ def test_trusted_native_changes_requested_routes_to_repair_only() -> None:
     assert "def authorize_ready" in controller
 
 def test_merge_drain_never_reads_native_review_state_for_merge() -> None:
-    """factory-ready-merge-drain merges only via controller authorized + gates."""
+    """factory-ready-merge-drain merges only via the single controller authority."""
     content = adopter_view("factory-ready-merge-drain.yml")
     assert 'authorized --pr' in content
-    assert 'gates --pr' in content
+    assert 'gates --pr' not in content
     assert "factory-visibility" not in content
     assert "review.state" not in content
     assert "author_association" not in content
@@ -1905,7 +1905,7 @@ def test_every_scheduled_auto_merge_route_runs_the_controller_gate_first() -> No
     """Each scheduled factory merge route checks gates before it can merge."""
     for workflow in ("factory-ready-merge-drain.yml",):
         content = (WORKFLOWS / workflow).read_text(encoding="utf-8")
-        gate_call = content.index('gates --pr')
+        gate_call = content.index('authorized --pr')
         merge_call = content.index('gh pr merge "$pr"')
         assert gate_call < merge_call, f"{workflow} merges before the dependency gate"
         assert '--match-head-commit' in content, f"{workflow} must merge one exact head"
@@ -2015,7 +2015,7 @@ def test_authorize_ready_requires_cross_model_review(
 ) -> None:
     """The merge-drain authorization command refuses same-model or missing reviews."""
     module = load_review_controller()
-    monkeypatch.setattr(module, "issue_acceptance_gate", lambda _pr, _head: {"decision": "pass", "reason": "fixture"})
+    monkeypatch.setattr(module, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "fixture"})
     writes: list[tuple[object, ...]] = []
     monkeypatch.setattr(
         module,
@@ -3042,11 +3042,9 @@ def test_provenance_failure_with_failed_fallback_comment_still_blocks(
 
     writes: list[int] = []
 
-    def failing_fallback_comment(**kwargs: object) -> None:
+    def failing_fallback_comment(**_kwargs: object) -> None:
         writes.append(1)
-        if len(writes) > 1:
-            raise fallback_error
-        posted.append(kwargs)
+        raise fallback_error
 
     monkeypatch.setattr(module, "post_review_comment", failing_fallback_comment)
 
@@ -3054,8 +3052,8 @@ def test_provenance_failure_with_failed_fallback_comment_still_blocks(
         worker="17", pr_number=1390, verdict="approve",
         reviewed_head=REVIEWED_HEAD, review_log="/tmp/model.log",
     )
-    assert len(writes) == 2
-    assert len(posted) == 1
+    assert len(writes) == 1
+    assert posted == []
     assert result["status"] == "provenance-infrastructure-blocked"
     assert result["head"] == REVIEWED_HEAD
     assert transitions[-1]["pr_stage"] == "factory:blocked"

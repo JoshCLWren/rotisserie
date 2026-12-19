@@ -129,8 +129,9 @@ REQUESTY_FREE_MODELS = frozenset({
 
 def _zero_priced(item: dict[str, Any]) -> bool:
     pricing = item.get("pricing")
-    if isinstance(pricing, dict) and all(
-        str(pricing.get(key)) in _ZERO_PRICES for key in ("prompt", "completion")
+    if isinstance(pricing, dict) and (
+        all(str(pricing.get(key)) in _ZERO_PRICES for key in ("prompt", "completion"))
+        or all(str(pricing.get(key)) in _ZERO_PRICES for key in ("input", "output"))
     ):
         return True
     return (
@@ -148,6 +149,18 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     """
     if provider == "openrouter-free":
         return model.endswith(":free")
+    if provider == "blockrun":
+        # BlockRun publishes paid and $0 models in one catalog.
+        return item.get("billing_mode") == "free" or _zero_priced(item)
+    if provider == "kilo-gateway":
+        # The Kilo gateway catalog mixes isFree flags with paid siblings.
+        return item.get("isFree") is True or _zero_priced(item)
+    if provider in ("anyapi", "bazaarlink"):
+        # Both catalogs publish paid siblings beside :free zero-price routes.
+        return model.endswith(":free") or _zero_priced(item)
+    if provider == "mixlayer":
+        # Mixlayer exposes one -free zero-price model beside paid siblings.
+        return model.endswith("-free") or _zero_priced(item)
     if provider == "runcrate-free":
         return item.get("free_tier") is True
     if provider == "experiential-free":
@@ -186,7 +199,7 @@ class OpenAICompatibleAdapter:
     def discover(
         self, raw_catalog: str, configured_models: Sequence[str] = (),
     ) -> Discovery:
-        items = _json_catalog(raw_catalog)
+        items = self._catalog_items(raw_catalog)
         if items is None:
             return Discovery(self.provider, self.mode, "invalid", detail="invalid catalog JSON")
 
@@ -205,7 +218,15 @@ class OpenAICompatibleAdapter:
             supported = item.get("supported_parameters")
             if isinstance(supported, list) and "tools" not in supported:
                 continue
-            if item.get("type") not in (None, "language"):
+            item_type = item.get("type")
+            # AI21 Gateway proxies Anthropic's /v1/models shape, where chat
+            # models are typed "model" instead of OpenAI's "language".
+            allowed_types = (
+                (None, "language", "model")
+                if self.provider == "ai21"
+                else (None, "language")
+            )
+            if item_type not in allowed_types:
                 continue
             if _non_chat_model(model, item):
                 continue
@@ -221,6 +242,34 @@ class OpenAICompatibleAdapter:
             candidates=candidates,
             detail=f"provider published {len(candidates)} candidate(s); execution not yet proven",
         )
+
+    def _catalog_items(self, raw_catalog: str) -> list[dict[str, Any]] | None:
+        if self.provider != "ai21":
+            return _json_catalog(raw_catalog)
+        try:
+            payload = json.loads(raw_catalog)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        if isinstance(payload.get("data"), list):
+            return _json_catalog(raw_catalog)
+        rows = payload.get("models")
+        if not isinstance(rows, list):
+            return None
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            slug = row.get("slug")
+            if not isinstance(slug, str) or not slug:
+                continue
+            if row.get("supported_in_api") is False:
+                continue
+            if row.get("visibility") not in (None, "list"):
+                continue
+            items.append({"id": slug, "type": "model"})
+        return items
 
 
 class OpenCodeFreeAdapter:

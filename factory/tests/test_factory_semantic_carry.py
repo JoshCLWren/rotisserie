@@ -315,12 +315,12 @@ def reconcile_pull(
     return result, written
 
 
-def test_reconcile_mints_approved_and_parks_at_ci_on_a_pure_sync() -> None:
+def test_reconcile_never_mints_approved_on_a_pure_sync() -> None:
     result, written = reconcile_pull(FakeAPI())
-    assert result["minted"] is True
+    assert result["minted"] is False
     assert result["carried"] == ["82"]
-    assert written and "factory:approved" in written[0] and "factory:ci" in written[0]
-    assert "factory:review" not in written[0]
+    assert "exact-head canonical authorization required" in str(result["reason"])
+    assert written == []
 
 
 @pytest.mark.parametrize(
@@ -392,6 +392,7 @@ def test_reconcile_ci_promotes_a_carried_approval_on_the_new_head(
     monkeypatch.setattr(controller, "model_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(controller, "head_has_cross_model_review", lambda *_a, **_kw: True)
     _stub_carry(monkeypatch, controller, {"82"})
+    monkeypatch.setattr(controller, "set_review_approval_visibility", lambda *_a: None)
     writes: list[tuple[object, ...]] = []
     monkeypatch.setattr(controller, "replace_factory_labels", lambda *args: writes.append(args))
 
@@ -441,9 +442,7 @@ def test_reconcile_ci_returns_to_review_when_the_carry_is_vetoed(
 
 def test_authorize_ready_accepts_a_carried_approver(monkeypatch: MonkeyPatch) -> None:
     controller = load_controller()
-    monkeypatch.setattr(
-        controller, "issue_acceptance_gate", lambda _pr, _head: {"decision": "pass", "reason": "ok"}
-    )
+    monkeypatch.setattr(controller, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "ok"})
     monkeypatch.setattr(
         controller,
         "pr_json",

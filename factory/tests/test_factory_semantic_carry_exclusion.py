@@ -84,6 +84,7 @@ def _run(
     monkeypatch.setattr(carry, "_gh_fetch", lambda _repo: fetch)
     monkeypatch.setattr(carry, "_gh_diff_fetch", lambda _repo: api.diff_fetch)
     writes: list[tuple[object, ...]] = []
+    monkeypatch.setattr(controller, "set_review_approval_visibility", lambda *_a: None)
     monkeypatch.setattr(controller, "replace_factory_labels", lambda *args: writes.append(args))
     return controller.reconcile_ci_pr(base.PR), writes
 

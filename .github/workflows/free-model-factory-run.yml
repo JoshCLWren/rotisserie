@@ -43,6 +43,128 @@ on:
         required: false
       OPENROUTER_API_KEY:
         required: false
+      AIHUBMIX_API_KEY:
+        required: false
+      AMD_RADEON_API_KEY:
+        required: false
+      ANYAPI_API_KEY:
+        required: false
+      AXFORGE_API_KEY:
+        required: false
+      BAZAARLINK_API_KEY:
+        required: false
+      BEATAPI_API_KEY:
+        required: false
+      BERGET_API_KEY:
+        required: false
+      BF16_API_KEY:
+        required: false
+      BYTEZ_API_KEY:
+        required: false
+      CEREBRAS_API_KEY:
+        required: false
+      DAHL_API_KEY:
+        required: false
+      DASHSCOPE_API_KEY:
+        required: false
+      DEEPSEEK_API_KEY:
+        required: false
+      FIREWORKS_AI_API_KEY:
+        required: false
+      FREEINFERENCE_API_KEY:
+        required: false
+      GONKA_BROKER_API_KEY:
+        required: false
+      IFLYTEK_API_KEY:
+        required: false
+      INCEPTION_API_KEY:
+        required: false
+      INFERBASE_API_KEY:
+        required: false
+      INFERCOM_API_KEY:
+        required: false
+      KADO_API_KEY:
+        required: false
+      KIOSAPI_API_KEY:
+        required: false
+      KRAFTON_API_KEY:
+        required: false
+      LIQUID_API_KEY:
+        required: false
+      LLM_KIWI_API_KEY:
+        required: false
+      MERKIUM_API_KEY:
+        required: false
+      MIXLAYER_API_KEY:
+        required: false
+      MOARK_API_KEY:
+        required: false
+      MODELSCOPE_API_KEY:
+        required: false
+      MUNITO_API_KEY:
+        required: false
+      NOUS_API_KEY:
+        required: false
+      NOVAI_API_KEY:
+        required: false
+      NOVITA_API_KEY:
+        required: false
+      NSCALE_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      PLAMO_API_KEY:
+        required: false
+      PLUGSKY_API_KEY:
+        required: false
+      PUBLICAI_API_KEY:
+        required: false
+      REGOLO_API_KEY:
+        required: false
+      SAKURA_API_KEY:
+        required: false
+      SEA_LION_API_KEY:
+        required: false
+      SILICONFLOW_API_KEY:
+        required: false
+      SILICONFLOW_CN_API_KEY:
+        required: false
+      SYNAP_API_KEY:
+        required: false
+      TENCENT_TOKENHUB_API_KEY:
+        required: false
+      TINKER_API_KEY:
+        required: false
+      TOGETHER_API_KEY:
+        required: false
+      ZHIPU_API_KEY:
+        required: false
+      ZRO_API_KEY:
+        required: false
+      AI21_API_KEY:
+        required: false
+      AI21_GATEWAY_KEY:
+        required: false
+      AI21_GATEWAY_USER_ID:
+        required: false
+      BAIDU_QIANFAN_API_KEY:
+        required: false
+      HPC_AI_API_KEY:
+        required: false
+      HUGGING_FACE_API_KEY:
+        required: false
+      LLMTR_API_KEY:
+        required: false
+      MEGANOVA_API_KEY:
+        required: false
+      SAMBA_NOVA_API_KEY:
+        required: false
+      SARVAM_API_KEY:
+        required: false
+      VOLCENGINE_ARK_API_KEY:
+        required: false
+      WALLABY_API_KEY:
+        required: false
       Z_AI_API_KEY:
         required: false
       OLLAMA_API_KEY:
@@ -285,6 +407,68 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+          AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
+          AMD_RADEON_API_KEY: ${{ secrets.AMD_RADEON_API_KEY }}
+          ANYAPI_API_KEY: ${{ secrets.ANYAPI_API_KEY }}
+          AXFORGE_API_KEY: ${{ secrets.AXFORGE_API_KEY }}
+          BAZAARLINK_API_KEY: ${{ secrets.BAZAARLINK_API_KEY }}
+          BEATAPI_API_KEY: ${{ secrets.BEATAPI_API_KEY }}
+          BERGET_API_KEY: ${{ secrets.BERGET_API_KEY }}
+          BF16_API_KEY: ${{ secrets.BF16_API_KEY }}
+          BYTEZ_API_KEY: ${{ secrets.BYTEZ_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          DAHL_API_KEY: ${{ secrets.DAHL_API_KEY }}
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          FIREWORKS_AI_API_KEY: ${{ secrets.FIREWORKS_AI_API_KEY }}
+          FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY }}
+          GONKA_BROKER_API_KEY: ${{ secrets.GONKA_BROKER_API_KEY }}
+          IFLYTEK_API_KEY: ${{ secrets.IFLYTEK_API_KEY }}
+          INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY }}
+          INFERBASE_API_KEY: ${{ secrets.INFERBASE_API_KEY }}
+          INFERCOM_API_KEY: ${{ secrets.INFERCOM_API_KEY }}
+          KADO_API_KEY: ${{ secrets.KADO_API_KEY }}
+          KIOSAPI_API_KEY: ${{ secrets.KIOSAPI_API_KEY }}
+          KRAFTON_API_KEY: ${{ secrets.KRAFTON_API_KEY }}
+          LIQUID_API_KEY: ${{ secrets.LIQUID_API_KEY }}
+          LLM_KIWI_API_KEY: ${{ secrets.LLM_KIWI_API_KEY }}
+          MERKIUM_API_KEY: ${{ secrets.MERKIUM_API_KEY }}
+          MIXLAYER_API_KEY: ${{ secrets.MIXLAYER_API_KEY }}
+          MOARK_API_KEY: ${{ secrets.MOARK_API_KEY }}
+          MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY }}
+          MUNITO_API_KEY: ${{ secrets.MUNITO_API_KEY }}
+          NOUS_API_KEY: ${{ secrets.NOUS_API_KEY }}
+          NOVAI_API_KEY: ${{ secrets.NOVAI_API_KEY }}
+          NOVITA_API_KEY: ${{ secrets.NOVITA_API_KEY }}
+          NSCALE_API_KEY: ${{ secrets.NSCALE_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PLAMO_API_KEY: ${{ secrets.PLAMO_API_KEY }}
+          PLUGSKY_API_KEY: ${{ secrets.PLUGSKY_API_KEY }}
+          PUBLICAI_API_KEY: ${{ secrets.PUBLICAI_API_KEY }}
+          REGOLO_API_KEY: ${{ secrets.REGOLO_API_KEY }}
+          SAKURA_API_KEY: ${{ secrets.SAKURA_API_KEY }}
+          SEA_LION_API_KEY: ${{ secrets.SEA_LION_API_KEY }}
+          SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY }}
+          SILICONFLOW_CN_API_KEY: ${{ secrets.SILICONFLOW_CN_API_KEY }}
+          SYNAP_API_KEY: ${{ secrets.SYNAP_API_KEY }}
+          TENCENT_TOKENHUB_API_KEY: ${{ secrets.TENCENT_TOKENHUB_API_KEY }}
+          TINKER_API_KEY: ${{ secrets.TINKER_API_KEY }}
+          TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          ZRO_API_KEY: ${{ secrets.ZRO_API_KEY }}
+          AI21_API_KEY: ${{ secrets.AI21_API_KEY }}
+          AI21_GATEWAY_KEY: ${{ secrets.AI21_GATEWAY_KEY }}
+          AI21_GATEWAY_USER_ID: ${{ secrets.AI21_GATEWAY_USER_ID }}
+          BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY }}
+          HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY }}
+          HUGGING_FACE_API_KEY: ${{ secrets.HUGGING_FACE_API_KEY }}
+          LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY }}
+          MEGANOVA_API_KEY: ${{ secrets.MEGANOVA_API_KEY }}
+          SAMBA_NOVA_API_KEY: ${{ secrets.SAMBA_NOVA_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          VOLCENGINE_ARK_API_KEY: ${{ secrets.VOLCENGINE_ARK_API_KEY }}
+          WALLABY_API_KEY: ${{ secrets.WALLABY_API_KEY }}
+          ALIBABA_WORKSPACE_ID: ${{ vars.ALIBABA_WORKSPACE_ID }}
         run: |
           set -Eeuo pipefail
           # OpenCode Go free models still use the OIDC exchange. A failure only
@@ -420,6 +604,75 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
       OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+      # Keyless integrations declare an env credential for OpenCode; the
+      # provider ignores the value, but the client expects a non-empty key.
+      AI_HORDE_API_KEY: anonymous
+      BLOCKRUN_API_KEY: anonymous
+      KILO_GATEWAY_API_KEY: anonymous
+      OVH_API_KEY: anonymous
+      VLM_RUN_API_KEY: anonymous
+      AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
+      AMD_RADEON_API_KEY: ${{ secrets.AMD_RADEON_API_KEY }}
+      ANYAPI_API_KEY: ${{ secrets.ANYAPI_API_KEY }}
+      AXFORGE_API_KEY: ${{ secrets.AXFORGE_API_KEY }}
+      BAZAARLINK_API_KEY: ${{ secrets.BAZAARLINK_API_KEY }}
+      BEATAPI_API_KEY: ${{ secrets.BEATAPI_API_KEY }}
+      BERGET_API_KEY: ${{ secrets.BERGET_API_KEY }}
+      BF16_API_KEY: ${{ secrets.BF16_API_KEY }}
+      BYTEZ_API_KEY: ${{ secrets.BYTEZ_API_KEY }}
+      CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+      DAHL_API_KEY: ${{ secrets.DAHL_API_KEY }}
+      DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      FIREWORKS_AI_API_KEY: ${{ secrets.FIREWORKS_AI_API_KEY }}
+      FREEINFERENCE_API_KEY: ${{ secrets.FREEINFERENCE_API_KEY }}
+      GONKA_BROKER_API_KEY: ${{ secrets.GONKA_BROKER_API_KEY }}
+      IFLYTEK_API_KEY: ${{ secrets.IFLYTEK_API_KEY }}
+      INCEPTION_API_KEY: ${{ secrets.INCEPTION_API_KEY }}
+      INFERBASE_API_KEY: ${{ secrets.INFERBASE_API_KEY }}
+      INFERCOM_API_KEY: ${{ secrets.INFERCOM_API_KEY }}
+      KADO_API_KEY: ${{ secrets.KADO_API_KEY }}
+      KIOSAPI_API_KEY: ${{ secrets.KIOSAPI_API_KEY }}
+      KRAFTON_API_KEY: ${{ secrets.KRAFTON_API_KEY }}
+      LIQUID_API_KEY: ${{ secrets.LIQUID_API_KEY }}
+      LLM_KIWI_API_KEY: ${{ secrets.LLM_KIWI_API_KEY }}
+      MERKIUM_API_KEY: ${{ secrets.MERKIUM_API_KEY }}
+      MIXLAYER_API_KEY: ${{ secrets.MIXLAYER_API_KEY }}
+      MOARK_API_KEY: ${{ secrets.MOARK_API_KEY }}
+      MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY }}
+      MUNITO_API_KEY: ${{ secrets.MUNITO_API_KEY }}
+      NOUS_API_KEY: ${{ secrets.NOUS_API_KEY }}
+      NOVAI_API_KEY: ${{ secrets.NOVAI_API_KEY }}
+      NOVITA_API_KEY: ${{ secrets.NOVITA_API_KEY }}
+      NSCALE_API_KEY: ${{ secrets.NSCALE_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      PLAMO_API_KEY: ${{ secrets.PLAMO_API_KEY }}
+      PLUGSKY_API_KEY: ${{ secrets.PLUGSKY_API_KEY }}
+      PUBLICAI_API_KEY: ${{ secrets.PUBLICAI_API_KEY }}
+      REGOLO_API_KEY: ${{ secrets.REGOLO_API_KEY }}
+      SAKURA_API_KEY: ${{ secrets.SAKURA_API_KEY }}
+      SEA_LION_API_KEY: ${{ secrets.SEA_LION_API_KEY }}
+      SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY }}
+      SILICONFLOW_CN_API_KEY: ${{ secrets.SILICONFLOW_CN_API_KEY }}
+      SYNAP_API_KEY: ${{ secrets.SYNAP_API_KEY }}
+      TENCENT_TOKENHUB_API_KEY: ${{ secrets.TENCENT_TOKENHUB_API_KEY }}
+      TINKER_API_KEY: ${{ secrets.TINKER_API_KEY }}
+      TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
+      ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+      ZRO_API_KEY: ${{ secrets.ZRO_API_KEY }}
+      AI21_API_KEY: ${{ secrets.AI21_API_KEY }}
+      AI21_GATEWAY_KEY: ${{ secrets.AI21_GATEWAY_KEY }}
+      AI21_GATEWAY_USER_ID: ${{ secrets.AI21_GATEWAY_USER_ID }}
+      BAIDU_QIANFAN_API_KEY: ${{ secrets.BAIDU_QIANFAN_API_KEY }}
+      HPC_AI_API_KEY: ${{ secrets.HPC_AI_API_KEY }}
+      HUGGING_FACE_API_KEY: ${{ secrets.HUGGING_FACE_API_KEY }}
+      LLMTR_API_KEY: ${{ secrets.LLMTR_API_KEY }}
+      MEGANOVA_API_KEY: ${{ secrets.MEGANOVA_API_KEY }}
+      SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+      SAMBA_NOVA_API_KEY: ${{ secrets.SAMBA_NOVA_API_KEY }}
+      VOLCENGINE_ARK_API_KEY: ${{ secrets.VOLCENGINE_ARK_API_KEY }}
+      WALLABY_API_KEY: ${{ secrets.WALLABY_API_KEY }}
+      ALIBABA_WORKSPACE_ID: ${{ vars.ALIBABA_WORKSPACE_ID }}
       OMNIROUTE_MANAGEMENT_API_KEY: ${{ secrets.OMNIROUTE_MANAGEMENT_API_KEY }}
       OMNIROUTE_BASE_URL: ${{ vars.OMNIROUTE_BASE_URL }}
       # INCIDENT 2026-09-06: OmniRoute stays off; multi-provider Entry is live.

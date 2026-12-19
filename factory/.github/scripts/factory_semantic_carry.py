@@ -388,10 +388,12 @@ def reconcile(
     diff_fetch: DiffFetch | None = None,
     put_labels: Callable[[str, int, list[str]], None] | None = None,
 ) -> dict[str, object]:
-    """Mint ``factory:approved`` (park at ``factory:ci``) for a carried approval.
+    """Report carried approval eligibility without minting labels.
 
-    Only the post-sync ``factory:review`` stage is rewritten; any other
-    stage, a manual-only PR, or an ``agent:`` hold is left untouched.
+    Carry can inform the controller's review-eligibility read, but it never
+    promotes a stage or projects ``factory:approved``: exact-head review,
+    issue acceptance, and mechanical gates must pass through the single
+    authorization decision on the new head first.
     """
     read = fetch or _gh_fetch(repo)
     pull = _obj(_safe(read, f"pulls/{pr}"))
@@ -447,9 +449,12 @@ def reconcile(
     carried -= excluded
     if not carried:
         return {"pr": pr, "minted": False, "reason": "no carried semantic approval"}
-    next_labels = sorted((labels - {"factory:review"}) | {"factory:ci", "factory:approved"})
-    (put_labels or _put_labels)(repo, pr, next_labels)
-    return {"pr": pr, "minted": True, "carried": sorted(carried), "labels": next_labels}
+    return {
+        "pr": pr,
+        "minted": False,
+        "carried": sorted(carried),
+        "reason": "exact-head canonical authorization required",
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
