@@ -325,3 +325,77 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
     assert result.returncode == 0, result.stderr
     assert "review" in result.stdout
     assert "gates" in result.stdout
+
+
+def _issue_mission_line(name: str) -> str:
+    for line in (ROOT / ".github/scripts" / name).read_text().splitlines():
+        if "factory_issue_intake_guard.py" in line and "issue-mission" in line:
+            return line.strip()
+    raise AssertionError(f"{name} has no issue-mission line")
+
+
+def _run_issue_mission(
+    tmp_path: Path, name: str, guard_status: int
+) -> subprocess.CompletedProcess[str]:
+    """Run one worker's real issue-mission line against a trusted and a branch guard."""
+    line = _issue_mission_line(name)
+    trusted = tmp_path / "trusted"
+    branch = tmp_path / "branch/.github/scripts"
+    trusted.mkdir()
+    branch.mkdir(parents=True)
+    marker = tmp_path / "ran"
+    (trusted / "factory_issue_intake_guard.py").write_text(
+        "import pathlib, sys\n"
+        f"pathlib.Path({str(marker)!r}).write_text('trusted ' + ' '.join(sys.argv[1:]))\n"
+        f"raise SystemExit({guard_status})\n"
+    )
+    (branch / "factory_issue_intake_guard.py").write_text(
+        f"import pathlib\npathlib.Path({str(marker)!r}).write_text('branch')\n"
+    )
+    script = (
+        "record_terminal_outcome() { printf '%s\\t%s\\n' \"$1\" \"$2\" > \"$OUTCOME\"; }\n"
+        f'OUTCOME="{tmp_path}/outcome"\n'
+        f'TRUSTED_REVIEW_CONTROLLER="{trusted}/factory-review-controller.py"\n'
+        "GITHUB_REPOSITORY=owner/project\n"
+        "run_mission() {\n"
+        "  local number=8 mission\n"
+        f"  {line}\n"
+        "  printf '%s' \"$mission\"\n"
+        "}\n"
+        "run_mission\n"
+    )
+    return subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path / "branch", text=True, capture_output=True, check=False
+    )
+
+
+def test_issue_mission_executes_the_staged_guard_not_the_branch_copy(tmp_path: Path) -> None:
+    """A pre-PR issue branch lacks issue-mission; only the trusted copy may run."""
+    for name in ("free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh"):
+        case = tmp_path / name
+        case.mkdir()
+        result = _run_issue_mission(case, name, 0)
+        assert result.returncode == 0, (name, result.stderr)
+        assert (case / "ran").read_text().startswith("trusted issue-mission 8"), name
+
+
+def test_stale_reconciliation_releases_instead_of_failing_over(tmp_path: Path) -> None:
+    """Exit 75 turns a stale assignment into a provider failure and fleet failover."""
+    for name in ("free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh"):
+        case = tmp_path / name
+        case.mkdir()
+        result = _run_issue_mission(case, name, 3)
+        assert result.returncode != 0, name
+        assert result.returncode != 75, name
+        outcome = (case / "outcome").read_text()
+        assert outcome.startswith("control_plane_failure\t"), (name, outcome)
+        assert "reacquire" in outcome, (name, outcome)
+
+
+def test_intake_guard_is_staged_and_never_invoked_from_the_branch() -> None:
+    primitives = (ROOT / ".github/scripts/free-model-factory-worker-primitives.sh").read_text()
+    staging = primitives.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
+    assert ".github/scripts/factory_issue_intake_guard.py " in staging
+    for name in ("free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh"):
+        content = (ROOT / ".github/scripts" / name).read_text()
+        assert ".github/scripts/factory_issue_intake_guard.py issue-mission" not in content, name

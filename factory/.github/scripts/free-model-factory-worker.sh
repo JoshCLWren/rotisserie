@@ -183,7 +183,7 @@ run_agent() {
     fi
   else
     target="issue #${number}"
-    mission="$(python3 .github/scripts/factory_issue_intake_guard.py issue-mission "$number" --repo "$GITHUB_REPOSITORY")" || return 75
+    mission="$(python3 "$(dirname "${TRUSTED_REVIEW_CONTROLLER:?}")/factory_issue_intake_guard.py" issue-mission "$number" --repo "$GITHUB_REPOSITORY")" || { record_terminal_outcome control_plane_failure "issue #${number} intake guard deferred the assignment (exit $?); reacquire it" || true; return 1; }
   fi
 
   if [[ "$mode" == 'pr' && -n "${FACTORY_FAST_CHECK_FEEDBACK_FILE:-}" ]]; then
