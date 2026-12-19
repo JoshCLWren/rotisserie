@@ -21,8 +21,9 @@ Detect reviewed PRs whose CI Summary is missing, cancelled, failed, or stalled.
 
 Selects open PRs in the review stage (factory:review), excluding drafts and PRs
 marked factory:building or factory:changes-requested. Retrigger is safe and
-explicit: it only dispatches ci.yml on the PR head branch for missing/cancelled
-CI Summary runs. It never bypasses gates and never closes PRs.
+explicit: it only dispatches ci.yml on a same-repository PR branch for
+missing/cancelled CI Summary runs. Fork workflows are never dispatched.
+It never bypasses gates and never closes PRs.
 """
 
 

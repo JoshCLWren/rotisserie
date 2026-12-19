@@ -32,6 +32,7 @@ class WatchedPR:
     url: str
     head_sha: str
     head_branch: str
+    head_repo: str
     draft: bool
     labels: tuple[str, ...]
 
@@ -46,6 +47,7 @@ class CIProblem:
     url: str
     head_sha: str
     head_branch: str
+    head_repo: str
     problem: str  # missing | cancelled | failed | stalled | unknown
     check_name: str
     check_status: str

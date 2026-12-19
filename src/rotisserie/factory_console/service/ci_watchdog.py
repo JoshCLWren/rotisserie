@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from urllib.parse import quote
 
 from rotisserie.factory_console.github import (
     GitHub,
@@ -179,6 +180,7 @@ def _pull_from_raw(raw: Obj) -> WatchedPR:
         url=string(raw, "html_url"),
         head_sha=string(head, "sha"),
         head_branch=string(head, "ref"),
+        head_repo=string(obj(head.get("repo")), "full_name"),
         draft=bool(raw.get("draft")),
         labels=tuple(label_names(raw)),
     )
@@ -195,9 +197,26 @@ def list_open_pulls(github: GitHub) -> list[WatchedPR]:
     return rows
 
 
+def _dispatch_blocker(row: WatchedPR | CIProblem, repo: str) -> str:
+    if not row.head_branch:
+        return "missing head branch"
+    if not row.head_sha:
+        return "missing head SHA"
+    if not row.head_repo:
+        return "missing head repository"
+    # Dispatch is scoped to the configured repository. Never reinterpret a
+    # fork branch as a local ref or send our token to a fork workflow.
+    if row.head_repo.casefold() != repo.casefold():
+        return "head is in another repository; use the PR's own CI"
+    if row.head_branch == "main":
+        return "refusing to dispatch on main"
+    return ""
+
+
 def _problem_for_pull(
     pull: WatchedPR,
     *,
+    repo: str,
     runs: Sequence[Obj],
     now: datetime,
     stalled_after_seconds: int,
@@ -210,7 +229,12 @@ def _problem_for_pull(
     retriggerable = problem in (PROBLEM_MISSING, PROBLEM_CANCELLED)
     action = ""
     if retriggerable:
-        action = f"dispatch {CI_WORKFLOW} on {pull.head_branch} for head {pull.head_sha[:8]}"
+        blocker = _dispatch_blocker(pull, repo)
+        if blocker:
+            retriggerable = False
+            action = f"CI dispatch unavailable: {blocker}"
+        else:
+            action = f"dispatch {CI_WORKFLOW} on {pull.head_branch} for head {pull.head_sha[:8]}"
     elif problem == PROBLEM_FAILED:
         action = "inspect failing CI Summary / checks; assign a repair lane if needed"
     elif problem == PROBLEM_STALLED:
@@ -221,6 +245,7 @@ def _problem_for_pull(
         url=pull.url,
         head_sha=pull.head_sha,
         head_branch=pull.head_branch,
+        head_repo=pull.head_repo,
         problem=problem,
         check_name=CI_SUMMARY,
         check_status=status,
@@ -271,6 +296,7 @@ def scan_reviewed_pr_ci(
                     url=pull.url,
                     head_sha=pull.head_sha,
                     head_branch=pull.head_branch,
+                    head_repo=pull.head_repo,
                     problem=PROBLEM_UNKNOWN,
                     check_name=CI_SUMMARY,
                     check_status="",
@@ -283,6 +309,7 @@ def scan_reviewed_pr_ci(
             continue
         problem = _problem_for_pull(
             pull,
+            repo=github.repo,
             runs=runs,
             now=now,
             stalled_after_seconds=stalled_after_seconds,
@@ -341,26 +368,28 @@ def retrigger_ci(
 ) -> list[RetriggerAction]:
     """Dispatch CI for missing/cancelled PR heads. Safe and explicit.
 
-    Only problems marked retriggerable are acted on. Dispatch uses the PR head
-    branch ref (never main) so GitHub runs CI for that branch.
+    Only missing/cancelled CI from same-repository heads can be retriggered.
+    Workflow dispatch accepts a branch or tag rather than an expected SHA;
+    recheck the local branch tip immediately before requesting it.
     """
     actions: list[RetriggerAction] = []
     seen: set[tuple[int, str]] = set()
     for row in problems:
-        if not row.retriggerable:
+        if not row.retriggerable or row.problem not in (PROBLEM_MISSING, PROBLEM_CANCELLED):
             continue
         key = (row.pr, row.head_sha.lower())
         if key in seen:
             continue
         seen.add(key)
-        if not row.head_branch:
+        blocker = _dispatch_blocker(row, github.repo)
+        if blocker:
             actions.append(
                 RetriggerAction(
                     pr=row.pr,
                     head_branch=row.head_branch,
                     workflow=workflow,
                     ok=False,
-                    text=f"PR #{row.pr}: cannot retrigger, missing head branch",
+                    text=f"PR #{row.pr}: cannot retrigger, {blocker}",
                 )
             )
             continue
@@ -379,6 +408,12 @@ def retrigger_ci(
             )
             continue
         try:
+            ref = obj(github.repo_api(f"git/ref/heads/{quote(row.head_branch, safe='/')}"))
+            if (
+                string(ref, "ref") != f"refs/heads/{row.head_branch}"
+                or string(obj(ref.get("object")), "sha").lower() != row.head_sha.lower()
+            ):
+                raise ValueError("local branch no longer matches the observed PR head")
             github.repo_api(
                 f"actions/workflows/{workflow}/dispatches",
                 method="POST",

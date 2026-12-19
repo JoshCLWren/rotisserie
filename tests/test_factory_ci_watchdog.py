@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ def pr(
         url=f"https://github.com/acme/widgets/pull/{number}",
         head_sha=head,
         head_branch=branch,
+        head_repo="acme/widgets",
         draft=draft,
         labels=tuple(labels or ["factory", "factory:review", "factory:unowned"]),
     )
@@ -217,7 +219,7 @@ def test_scan_reviewed_pr_ci_reports_missing_cancelled_and_ghosts() -> None:
         "head-building": [],
     }
     report = ci_watchdog.scan_reviewed_pr_ci(
-        object(),  # type: ignore[arg-type]
+        FakeGitHub(),  # type: ignore[arg-type]
         now=NOW,
         stalled_minutes=30,
         ghost_minutes=30,
@@ -233,11 +235,17 @@ def test_scan_reviewed_pr_ci_reports_missing_cancelled_and_ghosts() -> None:
 
 
 class FakeGitHub:
+    repo = "acme/widgets"
+
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict[str, Any] | None]] = []
+        self.tips = {"fix/a": "abc12345", "fix/c": "fff99990"}
 
     def repo_api(self, path: str, method: str = "GET", fields: dict[str, Any] | None = None) -> Any:
         self.calls.append((path, method, fields))
+        if path.startswith("git/ref/heads/"):
+            branch = path.removeprefix("git/ref/heads/")
+            return {"ref": f"refs/heads/{branch}", "object": {"sha": self.tips.get(branch)}}
         return {}
 
 
@@ -250,6 +258,7 @@ def test_retrigger_ci_dispatches_only_retriggerable_missing_cancelled() -> None:
             url="u",
             head_sha="abc12345",
             head_branch="fix/a",
+            head_repo="acme/widgets",
             problem="missing",
             check_name="CI Summary",
             check_status="",
@@ -264,6 +273,7 @@ def test_retrigger_ci_dispatches_only_retriggerable_missing_cancelled() -> None:
             url="u",
             head_sha="def67890",
             head_branch="fix/b",
+            head_repo="acme/widgets",
             problem="failed",
             check_name="CI Summary",
             check_status="completed",
@@ -278,6 +288,7 @@ def test_retrigger_ci_dispatches_only_retriggerable_missing_cancelled() -> None:
             url="u",
             head_sha="fff99990",
             head_branch="fix/c",
+            head_repo="acme/widgets",
             problem="cancelled",
             check_name="CI Summary",
             check_status="completed",
@@ -291,7 +302,9 @@ def test_retrigger_ci_dispatches_only_retriggerable_missing_cancelled() -> None:
     assert [a.pr for a in actions] == [10, 12]
     assert all(a.ok for a in actions)
     assert gh.calls == [
+        ("git/ref/heads/fix/a", "GET", None),
         ("actions/workflows/ci.yml/dispatches", "POST", {"ref": "fix/a"}),
+        ("git/ref/heads/fix/c", "GET", None),
         ("actions/workflows/ci.yml/dispatches", "POST", {"ref": "fix/c"}),
     ]
 
@@ -305,6 +318,7 @@ def test_retrigger_ci_dry_run_does_not_dispatch() -> None:
             url="u",
             head_sha="abc12345",
             head_branch="fix/a",
+            head_repo="acme/widgets",
             problem="missing",
             check_name="CI Summary",
             check_status="",
@@ -330,6 +344,7 @@ def test_retrigger_ci_refuses_missing_head_branch() -> None:
             url="u",
             head_sha="abc12345",
             head_branch="",
+            head_repo="acme/widgets",
             problem="missing",
             check_name="CI Summary",
             check_status="",
@@ -383,7 +398,11 @@ def test_ci_watchdog_command_reports_problems(monkeypatch: pytest.MonkeyPatch) -
                 {"name": "factory:review"},
                 {"name": "factory:unowned"},
             ],
-            "head": {"sha": "abc1234def5678", "ref": "fix/a"},
+            "head": {
+                "sha": "abc1234def5678",
+                "ref": "fix/a",
+                "repo": {"full_name": "acme/widgets"},
+            },
         }
     ]
     check_runs: dict[str, Any] = {"check_runs": []}
@@ -433,3 +452,42 @@ def test_scan_reviewed_pr_ci_reports_unknown_on_check_run_fetch_exception() -> N
     assert report.prs[0].problem == "unknown"
     assert report.prs[0].retriggerable is False
     assert "inspect CI Summary read failure" in report.prs[0].action
+
+
+@pytest.mark.parametrize(
+    ("head_repo", "head_branch", "tip", "reason"),
+    [
+        ("fork/widgets", "main", "head", "another repository"),
+        ("", "fix/a", "head", "missing head repository"),
+        ("acme/widgets", "main", "head", "refusing to dispatch on main"),
+        ("acme/widgets", "fix/a", "moved", "no longer matches"),
+    ],
+)
+def test_wrong_dispatch_target_never_posts(
+    head_repo: str, head_branch: str, tip: str, reason: str
+) -> None:
+    gh = FakeGitHub()
+    gh.tips[head_branch] = tip
+    pull = ci_watchdog._pull_from_raw(
+        {
+            "number": 7,
+            "labels": [{"name": "factory:review"}],
+            "head": {"sha": "head", "ref": head_branch, "repo": {"full_name": head_repo}},
+        }
+    )
+    report = ci_watchdog.scan_reviewed_pr_ci(
+        gh,  # type: ignore[arg-type]
+        now=NOW,
+        pulls=[pull],
+        runs_for_head={"head": []},
+        queued_runs=[],
+    )
+    row = report.prs[0]
+    assert row.head_repo == head_repo
+    assert row.retriggerable is (reason == "no longer matches")
+    # The mutation boundary must also reject a stale/prebuilt eligible row.
+    action = ci_watchdog.retrigger_ci(
+        gh, [replace(row, retriggerable=True)]  # type: ignore[arg-type]
+    )[0]
+    assert not action.ok and reason in action.text
+    assert all(method == "GET" for _, method, _ in gh.calls)
