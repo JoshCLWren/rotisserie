@@ -122,7 +122,7 @@ def test_unknown_checks_block_regardless_of_protection(monkeypatch, attached, pr
 def test_check_reporting_recovers_normal_pending_arm(monkeypatch) -> None:
     monkeypatch.setattr(M, "_canonical_authorization", lambda *a, **k: {"authorized": True})
     gh, calls, posted = _gh_base(rows=[_row()], check_rows=[("in_progress", "")])
-    result = M.reconcile("o/r", gh=gh)
+    result = M.reconcile("o/r", gh=gh, main_health="green")
     assert [r["pr"] for r in result["armed"]] == [7]
     assert [c[3] for c in calls if c[:2] == ["api", "graphql"]] == [f"query={M.ENABLE_AUTO_MERGE}"]
     assert not posted
@@ -184,8 +184,8 @@ def test_already_armed_race_tolerated_no_double_deploy() -> None:
             return "{}"
         raise AssertionError(args)
 
-    result = M.reconcile("o/r", gh=gh)
-    # tolerated race: armed recorded but no deploy dispatch because armed_now not appended? 
+    result = M.reconcile("o/r", gh=gh, main_health="green")
+    # tolerated race: armed recorded but no deploy dispatch because armed_now not appended?
     # our code catches enable RuntimeError in reconcile's try/except and records error
     # but we want tolerant enable. after our fix, enable swallows "already" and returns.
     assert not any("production" in str(c).lower() for c in calls)
@@ -208,7 +208,7 @@ def test_explicit_override_does_not_block() -> None:
     gh, calls, _ = _gh_base(rows=[_row(labels=["factory", "factory:ready", "factory:override"])],
                             check_rows=[("completed", "success")], approved=True,
                             protection={"contexts": ["ci"], "checks": []})
-    result = M.reconcile("o/r", gh=gh)
+    result = M.reconcile("o/r", gh=gh, main_health="green")
     # override is not a hold and not contradictory; normal eligible path proceeds
     assert result["armed"] and result["armed"][0]["pr"] == 7
 

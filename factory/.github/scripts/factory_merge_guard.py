@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Reconcile factory PR auto-merge with factory gates (labels, approval, CI, base).
 
-Arms eligible approved+ready pieces with observed checks; disarms/blocks pieces
-that cannot be armed and reports durable PR comments. Idempotent under
-concurrent runs.
+Arms eligible approved+ready pieces with observed checks only on verified
+green main; approval-promoted and unverified-health pieces queue for the
+serialized drain. Disarms/blocks pieces that cannot be armed and reports
+durable PR comments. Idempotent under concurrent runs.
 """
 
 from __future__ import annotations
@@ -100,6 +101,8 @@ def auto_merge_arm_decision(
     approved_at_head: bool | None = None,
     checks: str = "unknown",
     base_contains: bool | None = None,
+    main_health: str = "unverified",
+    drain_only: bool = False,
 ) -> dict[str, str]:
     """Arm, rerun+arm, drain-land, disarm, or leave one factory piece."""
     del auto_merge
@@ -133,6 +136,10 @@ def auto_merge_arm_decision(
         return {"action": "disarm", "reason": "no checks reported at this head; not arming"}
     if base_contains is None:
         return {"action": "leave", "reason": "base containment could not be verified; not arming"}
+    if drain_only:
+        return {"action": "drain", "reason": "approval-promoted this run; serialized drain will land it"}
+    if main_health != "green":
+        return {"action": "drain", "reason": f"exact-main health is {main_health}; serialized drain will land it after verification"}
     if checks == "cancelled":
         return {"action": "rerun_and_arm", "reason": "latest run cancelled; rerunning it and arming auto-merge to wait for checks"}
     if checks == "success":
@@ -332,7 +339,8 @@ def _facts(repo, number, head, checks, mergeable, base_contains, main_sha, gh, a
     return approved, checks, mergeable.upper(), base_contains
 
 def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
-              summary_path: str | None = None, gh=_gh, authorize=None) -> dict[str, object]:
+              summary_path: str | None = None, gh=_gh, authorize=None,
+              main_health: str = "unverified", drain_only_prs: Iterable[int] = ()) -> dict[str, object]:
     """Arm eligible pieces, disarm held/failed ones, and report every piece."""
     if merge_method.lower() not in {"squash", "merge"}:
         raise ValueError(f"unsupported merge method: {merge_method}")
@@ -344,6 +352,7 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
     errors: list[dict[str, object]] = []
     comments: list[dict[str, object]] = []
     armed_now: list[int] = []
+    drain_only_set = {int(n) for n in drain_only_prs}
     main_sha: list[str | None] = [None]
     for row in open_pulls(repo, gh=gh):
         labels = row.get("labels")
@@ -356,7 +365,8 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
         head = str(row.get("head_sha") or "")
         attached = bool(row.get("auto_merge"))
         try:
-            decision = auto_merge_arm_decision(names, attached, head_ref)
+            decision = auto_merge_arm_decision(names, attached, head_ref, main_health=main_health,
+                drain_only=number in drain_only_set)
             ready_clean = "factory:ready" in names and not hold_labels(names) and not active_owner_labels(names)
             approved = None
             checks = "unknown"
@@ -367,7 +377,8 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
                 approved, checks, mergeable, base_contains = _facts(
                     repo, number, head, checks, mergeable, base_contains, main_sha, gh, authorize or _canonical_authorization)
                 decision = auto_merge_arm_decision(names, attached, head_ref, mergeable=mergeable,
-                    approved_at_head=approved, checks=checks, base_contains=base_contains)
+                    approved_at_head=approved, checks=checks, base_contains=base_contains,
+                    main_health=main_health, drain_only=number in drain_only_set)
             if not needs_facts and decision["action"] == "disarm" and ready_clean and head:
                 try:
                     canonical = (authorize or _canonical_authorization)(repo, number, head)
@@ -442,6 +453,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     rec = sub.add_parser("reconcile"); rec.add_argument("--repo", required=True)
     rec.add_argument("--merge-method", default="squash", choices=("squash", "merge"))
     rec.add_argument("--dry-run", action="store_true")
+    rec.add_argument("--main-health", default="unverified",
+                     choices=("green", "red", "pending", "unverified", "unavailable"))
+    rec.add_argument("--drain-only", default="")
     bc = sub.add_parser("base-contains"); bc.add_argument("--repo", required=True)
     bc.add_argument("--main", required=True); bc.add_argument("--head", required=True)
     h = sub.add_parser("holds"); h.add_argument("--repo", required=True); h.add_argument("--pr", required=True, type=int)
@@ -451,7 +465,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = disarm(args.repo); code = 1 if result.get("errors") else 0
     elif args.command == "reconcile":
         result = reconcile(args.repo, args.merge_method, dry_run=args.dry_run,
-                           summary_path=os.environ.get("GITHUB_STEP_SUMMARY") or None)
+                           summary_path=os.environ.get("GITHUB_STEP_SUMMARY") or None,
+                           main_health=args.main_health,
+                           drain_only_prs=[int(p) for p in args.drain_only.split(",") if p.strip().isdigit()])
         code = 1 if result.get("errors") else 0
     elif args.command == "strip-stale-approved":
         result = strip_stale_approved(args.repo); code = 1 if result.get("errors") else 0

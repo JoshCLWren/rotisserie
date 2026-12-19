@@ -1,4 +1,4 @@
-"""Drain auto-merge re-arm: eligible pieces are armed, held ones disarmed."""
+"""Drain auto-merge re-arm: eligible pieces arm on green main; others queue or disarm."""
 
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ from factory_approval import exact_head_approved
 def test_arm_decision_covers_pending_success_failed_and_stale_base() -> None:
     base = ["factory", "factory:ready", "factory:unowned"]
     eligible = dict(mergeable="MERGEABLE", approved_at_head=True, base_contains=True)
-    arm = MODULE.auto_merge_arm_decision(base, None, checks="pending", **eligible)
+    arm = MODULE.auto_merge_arm_decision(base, None, checks="pending", main_health="green", **eligible)
     assert arm["action"] == "arm"
-    green = MODULE.auto_merge_arm_decision(base, None, checks="success", **eligible)
-    assert green["action"] == "arm"  # approved checks-green PRs get auto-merge too
+    green = MODULE.auto_merge_arm_decision(base, None, checks="success", main_health="green", **eligible)
+    assert green["action"] == "arm"  # approved checks-green PRs arm only on verified green main
     failed = MODULE.auto_merge_arm_decision(base, True, checks="failed", **eligible)
     assert failed == {"action": "disarm", "reason": "checks failed at this head"}
     stale = MODULE.auto_merge_arm_decision(
@@ -28,11 +28,52 @@ def test_arm_decision_covers_pending_success_failed_and_stale_base() -> None:
     )
     assert unapproved["action"] == "disarm"
     owned = MODULE.auto_merge_arm_decision(
-        [*base, "factory:57"], True, checks="pending", **eligible
+        [*base, "factory:57"], True, checks="pending", main_health="green", **eligible
     )
     assert owned["action"] == "disarm" and "factory:57" in owned["reason"]
-    cancelled = MODULE.auto_merge_arm_decision(base, None, checks="cancelled", **eligible)
+    cancelled = MODULE.auto_merge_arm_decision(base, None, checks="cancelled", main_health="green", **eligible)
     assert cancelled["action"] == "rerun_and_arm"
+
+
+def test_approved_green_pr_cannot_arm_while_main_health_unverified() -> None:
+    """Health unverified (or promoted this run): an approved checks-green PR queues for the drain."""
+    base = ["factory", "factory:ready", "factory:unowned"]
+    eligible = dict(mergeable="MERGEABLE", approved_at_head=True, base_contains=True)
+    green = MODULE.auto_merge_arm_decision(base, None, checks="success", **eligible)
+    assert green["action"] == "drain"
+    assert "serialized drain" in green["reason"]
+    explicit = MODULE.auto_merge_arm_decision(
+        base, True, checks="success", main_health="unverified", **eligible
+    )
+    assert explicit["action"] == "drain" and "health is unverified" in explicit["reason"]
+    promoted = MODULE.auto_merge_arm_decision(
+        base, None, checks="success", main_health="green", drain_only=True, **eligible
+    )
+    assert promoted["action"] == "drain" and "approval-promoted" in promoted["reason"]
+
+
+def test_reconcile_routes_approved_green_pr_to_drain_while_main_unverified() -> None:
+    """No health proof, no enable: eligible pieces disarm-and-queue for the drain."""
+    gh, mutations = _reconcile_fake()
+    result = MODULE.reconcile(
+        "owner/repo", "squash", gh=gh, authorize=_authorize
+    )
+    assert result["armed"] == [] and result["rerun_armed"] == []
+    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
+    assert not any("enablePullRequestAutoMerge" in call for call in mutations)
+    assert not any(call.startswith("workflow run") for call in mutations)
+
+
+def test_reconcile_queues_promoted_pr_for_drain_even_on_green_main() -> None:
+    """Approval-promoted this run: never armed same-run; the drain lands it."""
+    gh, mutations = _reconcile_fake()
+    result = MODULE.reconcile(
+        "owner/repo", "squash", gh=gh, authorize=_authorize,
+        main_health="green", drain_only_prs={5},
+    )
+    assert [row["pr"] for row in result["drain_land"]] == [5]
+    assert [row["pr"] for row in result["armed"]] == [1]
+    assert not any("enablePullRequestAutoMerge" in call and "PR_5" in call for call in mutations)
 
 
 def test_interpret_check_runs_folds_conclusions() -> None:
@@ -228,7 +269,8 @@ def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Pa
     gh, mutations = _reconcile_fake()
     summary = tmp_path / "summary.md"
     result = MODULE.reconcile(
-        "owner/repo", "squash", summary_path=str(summary), gh=gh, authorize=_authorize
+        "owner/repo", "squash", summary_path=str(summary), gh=gh, authorize=_authorize,
+        main_health="green",
     )
     assert [row["pr"] for row in result["armed"]] == [1, 5]
     assert [(row["pr"], row["run_id"]) for row in result["rerun_armed"]] == [(4, 99)]
@@ -257,7 +299,8 @@ def test_reconcile_rearms_pending_reruns_cancelled_and_disarms_held(tmp_path: Pa
 def test_reconcile_dry_run_reports_the_plan_without_mutating() -> None:
     gh, mutations = _reconcile_fake()
     result = MODULE.reconcile(
-        "owner/repo", "squash", dry_run=True, gh=gh, authorize=_authorize
+        "owner/repo", "squash", dry_run=True, gh=gh, authorize=_authorize,
+        main_health="green",
     )
     assert [row["pr"] for row in result["armed"]] == [1, 5]
     assert [row["pr"] for row in result["rerun_armed"]] == [4]
