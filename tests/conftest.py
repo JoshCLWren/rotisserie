@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from rotisserie.factory_console import runtime
+from rotisserie.factory_console import runtime, version_check
 
 FAKE_ADOPTER = "acme/widgets"
 # xdist workers inherit the controller's bound prefix; a fresh process would read it
@@ -30,3 +30,9 @@ def private_read_cache(
 ) -> None:
     """No test may read or write the operator's real GitHub read cache."""
     monkeypatch.setenv("ROTISSERIE_CACHE_DIR", str(tmp_path_factory.mktemp("read-cache")))
+
+
+@pytest.fixture(autouse=True)
+def offline_version_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No console test may reach the network for the remote main tip."""
+    monkeypatch.setattr(version_check, "fetch_tip", lambda: None)
