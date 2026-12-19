@@ -21,6 +21,22 @@ on:
         required: false
       FACTORY_TURSO_URL:
         required: false
+  # In Rotisserie's own repository no adopter caller is installed, so this
+  # file is what ``baste ... --via github`` dispatches. Without this trigger
+  # GitHub answers HTTP 422 and the trusted store lease report is unreachable.
+  # A direct run is read-only: the run step refuses store writes when no
+  # caller invoked the workflow. Adopter callers keep the full mode surface
+  # through workflow_call.
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read-only report (leases, backoffs, estimate-history, db-usage or dry-run)
+        type: string
+        default: leases
+      targets:
+        description: For leases, space-separated issue:N / pr:N (blank means every lease)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -105,12 +121,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode }}
           TARGETS: ${{ inputs.targets }}
+          # Empty on a direct dispatch; set when an adopter caller invoked us.
+          CALLED_WORKFLOW: ${{ job.workflow_ref }}
           # The Turso Platform API token reaches only the db-usage read.
           FACTORY_TURSO_API_TOKEN: ${{ inputs.mode == 'db-usage' && secrets.FACTORY_TURSO_API_TOKEN || '' }}
           FACTORY_TURSO_ORG: ${{ vars.FACTORY_TURSO_ORG }}
           FACTORY_TURSO_DATABASE: ${{ vars.FACTORY_TURSO_DATABASE }}
         run: |
           set -Eeuo pipefail
+          # A direct dispatch has no caller, so it may only read. Adopter
+          # callers keep the documented modes, including the store writes.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$CALLED_WORKFLOW" ]]; then
+            case "$MODE" in
+              ""|dry-run|leases|backoffs|estimate-history|db-usage) ;;
+              *) echo "::error::A direct dispatch may only read factory state"; exit 1 ;;
+            esac
+          fi
           test -f .rotisserie/runtime/pyproject.toml
           rotisserie=(uv tool run --from ./.rotisserie/runtime rotisserie)
           case "$GITHUB_EVENT_NAME" in

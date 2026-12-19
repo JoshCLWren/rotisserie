@@ -1724,6 +1724,13 @@ refuses that review. `claim`, `finish` and `labels --via github` take
 GitHub failure now names the request that failed (`failed_request` in
 `--json`), without field values.
 
+Where only the reusable workflow exists (Rotisserie's own repository), the
+label claim workflow can also be dispatched directly, but only for read-only
+store reports (`leases`, `backoffs`, `estimate-history`, `db-usage`); store
+writes stay on the adopter caller path. Store leases are readable only where
+the repository holds the factory store secrets, so without them the report
+falls back to owner labels with a note.
+
 ### Handing an item to an outside agent
 
 ```bash
