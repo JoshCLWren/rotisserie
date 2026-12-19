@@ -109,3 +109,14 @@ def test_owner_held_provider_workers_need_exact_secret_flags():
     for credential in credentials.values():
         assert f"{credential}:" in dispatch
         assert f"FACTORY_HAS_{credential}: ${{{{ secrets.{credential} != '' }}}}" in dispatch
+
+
+def test_owner_held_provider_secrets_reach_factory_job_env():
+    import yaml
+
+    workflow = yaml.safe_load(
+        (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
+    )
+    env = workflow["jobs"]["factory"]["env"]
+    for credential in ("DEEPSEEK_API_KEY", "HUGGING_FACE_API_KEY", "SAMBA_NOVA_API_KEY"):
+        assert env[credential] == f"${{{{ secrets.{credential} }}}}"
