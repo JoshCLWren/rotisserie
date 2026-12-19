@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from factory_turso_core import Statement
+
 
 RELIABILITY_WINDOWS = {"24h": "24 hours", "7d": "7 days"}
 
@@ -81,3 +83,43 @@ def summarize_reliability(rows: list[dict[str, Any]], health: list[dict[str, Any
     for key, heat in hot_models(found, generated_at).items():
         models[key]["kept_hot"] = {"successes": heat.successes, "trials": heat.trials}
     return found
+
+
+def attempt_timings_query(repo: str) -> Statement:
+    """Aggregate at most one recent window; no logs or per-run identities leave the store."""
+    return (
+        """
+        WITH observed AS (
+            SELECT attempt.source, attempt.model, attempt.created_at,
+                   CASE WHEN terminal.detail ->> 'action_kind' IN (
+                       'implement', 'review', 'review-findings', 'ci-repair',
+                       'merge-conflict', 'split', 'pr'
+                   ) THEN terminal.detail ->> 'action_kind' END AS stage,
+                   CASE WHEN json_type(attempt.detail, '$.duration_ms') = 'integer'
+                             AND attempt.detail ->> 'duration_ms' >= 0
+                        THEN attempt.detail ->> 'duration_ms' END AS duration_ms
+              FROM factory_state_events AS attempt
+              LEFT JOIN factory_state_events AS terminal
+                ON terminal.event_id = 'runtime:' || attempt.run_id
+               AND terminal.repo = attempt.repo
+               AND terminal.worker = attempt.worker
+               AND terminal.origin = 'github-actions'
+               AND terminal.event_type IN ('worker_completed', 'worker_idle', 'worker_failed')
+             WHERE attempt.repo = :repo
+               AND attempt.origin = 'github-actions'
+               AND attempt.event_type = 'model_attempt'
+               AND attempt.created_at > unixepoch() - 604800
+               AND attempt.source IS NOT NULL AND attempt.model IS NOT NULL
+        ),
+        windows(label, seconds) AS (VALUES ('24h', 86400), ('7d', 604800))
+        SELECT label AS "window", stage, source, model, count(*) AS attempts,
+               count(duration_ms) AS timed_attempts,
+               count(*) - count(duration_ms) AS unknown_duration_attempts,
+               avg(duration_ms) AS mean_duration_ms
+          FROM observed CROSS JOIN windows
+         WHERE created_at > unixepoch() - seconds
+         GROUP BY label, stage, source, model
+         ORDER BY label, stage, source, model
+        """,
+        {"repo": repo},
+    )
