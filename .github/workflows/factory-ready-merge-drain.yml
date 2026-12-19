@@ -156,6 +156,7 @@ jobs:
           permission-pull-requests: read
 
       - name: Verify and enable read-only factory App token
+        id: verify_reader
         if: ${{ steps.read_token.outputs.token != '' }}
         continue-on-error: true
         shell: bash
@@ -175,7 +176,16 @@ jobs:
             echo "FACTORY_READ_TOKEN=$READ_TOKEN"
             echo "FACTORY_READ_TOKEN_EXPIRES=$((minted + 3000))"
           } >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "Pure GitHub reads use the read-only factory App installation budget"
+
+      # Check only the enabled reader, plus the operator credential used by recovery/merge.
+      - name: Verify merge drain API budgets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_READ_TOKEN: ${{ steps.verify_reader.outputs.enabled == 'true' && steps.read_token.outputs.token || '' }}
+          PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
+        run: python3 .rotisserie/runtime/factory/.github/scripts/factory_drain_quota.py
 
       - name: Self-test post-merge closure logic
         shell: bash
@@ -210,7 +220,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          python3 .github/scripts/factory_migration_lane.py reconcile
+          result="$(python3 .github/scripts/factory_migration_lane.py reconcile)"
+          printf '%s\n' "$result"
+          # An empty, malformed, or deferred result cannot release the next step.
+          if ! jq -e 'type == "object" and (.lanes | type == "object") and (has("status") | not)' <<< "$result" >/dev/null; then
+            echo "::error::Migration reconciliation incomplete (including github_api_rate_limit); stop before merge mutations."
+            echo "Migration reconciliation incomplete; see the result above. No merge attempt." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Recover held or missing workflow runs on factory PR heads
         shell: bash

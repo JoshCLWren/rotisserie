@@ -21,9 +21,17 @@ def registry():
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, spec.name, module)
+        spec.loader.exec_module(module)
+        yield module
+
+
+def test_registry_fixture_does_not_replace_runtime_registry(registry):
+    import factory_provider_registry
+
+    assert registry is not factory_provider_registry
+    assert registry.PROVIDERS is not factory_provider_registry.PROVIDERS
 
 
 def test_every_provider_preserves_discovered_id(registry):
