@@ -243,3 +243,10 @@ requests (`#2951`, `#2960`, `#2953`, and `#2960`); the run emitted no issue
 assignment or fresh issue claim. This is the first observed expanded-stage runtime
 execution and completes the bounded Phase 9 adoption contract without removing the
 original Factory.
+
+## Hosted operator endpoints
+
+The [hosted single-run status boundary](hosted-run-status.md) documents which
+read contract Rotisserie owns and the staging/rollback gate before replacing an
+adopter route. That read does not change the issue-intake cutover or authorize
+any OAuth, dispatch or production configuration change.

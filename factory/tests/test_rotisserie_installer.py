@@ -46,6 +46,9 @@ def _triggers(workflow: dict) -> dict:
 
 
 CALLERS = sorted((FACTORY / "install" / "callers").glob("*.yml"))
+# Rotisserie's own repository installs no adopter caller, so its label claim
+# reusable workflow also accepts a read-only direct dispatch (self-dogfood, #233).
+READ_DISPATCH = {"rotisserie-label-claim.yml"}
 LEVEL = {"none": 0, "read": 1, "write": 2}
 # A called workflow may request cache writes these triggers would not grant.
 LOW_TRUST = {
@@ -107,7 +110,8 @@ def test_caller_is_thin_and_matches_its_reusable_workflow(caller: Path) -> None:
         assert job["cache-mode"] == "read"
     assert job["uses"] == f"JoshCLWren/rotisserie/.github/workflows/{caller.name}@main"
     reusable = _load(REUSABLE / caller.name)
-    assert list(_triggers(reusable)) == ["workflow_call"]
+    extra = {"workflow_dispatch"} if caller.name in READ_DISPATCH else set()
+    assert set(_triggers(reusable)) == {"workflow_call"} | extra
     call = _triggers(reusable)["workflow_call"] or {}
     dispatch = _triggers(workflow).get("workflow_dispatch") or {}
     assert (

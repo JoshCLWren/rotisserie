@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 import factory_crash
 import factory_gh_budget
+import factory_recovery_fence as recovery_fence
 from factory_adopter import MARKER_PREFIX
 from factory_work_policy import (BLOCKED_LABELS, FIXED_OWNER_RE, OWNER_RE, STAGE_LABELS,
                                  agent_hold, is_manual_only, item_is_unowned, labels_of,
@@ -234,6 +235,7 @@ def reconcile_blocked_labels(
         run(["api", "--method", "PUT", f"repos/{repo}/issues/{number}/labels", "--input", "-"],
             {"labels": labels}, True, _GH_TIMEOUT_SECONDS)
 
+    injected_writer = put_labels is not None
     put_labels = put_labels or default_put
     # Snapshot screen first (pure). Then, in issue order: just-in-time
     # target read, live re-decision, write. Only comment reads for
@@ -281,12 +283,18 @@ def reconcile_blocked_labels(
                 continue
 
             def write(n=number, names=projected, live_target=target) -> bool:
-                put_labels(n, names)
+                if injected_writer:
+                    put_labels(n, names)
+                else:
+                    with recovery_fence.reserve(repo, n) as owns:
+                        if not owns() or fetch_target(n) != live_target or not owns():
+                            return False
+                        put_labels(n, names)
                 if refresh is not None:
                     refresh(n, {**live_target, "labels": [{"name": name} for name in names]})
                 return True
 
-            if factory_crash.item(f"blocked label #{number}", write) is factory_crash.SKIPPED:
+            if factory_crash.item(f"blocked label #{number}", write) is not True:
                 continue
             (applied if dep_held else released).append(number)
             outcome = (

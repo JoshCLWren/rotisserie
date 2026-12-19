@@ -132,6 +132,35 @@ def release_lease(repo: str, worker: str, token: str, reason: str) -> bool:
     return bool(result[0]) if result is not None else True
 
 
+def confirmed_review_release(repo: str, worker: str, token: str, number: int, receipt: object) -> bool:
+    """Only the original worker's transactional release event can prove a review handoff."""
+    if not token or type(number) is not int or number <= 0 or not isinstance(receipt, dict):
+        return False
+    if receipt.get("status") == "released":
+        if (receipt.get("claim_id") != token or receipt.get("claim_released") is not True
+                or any(receipt.get(key) != [] for key in ("failed", "deferred", "labels_pending"))
+                or not all(isinstance(receipt.get(k), list) for k in ("released", "already_released"))
+                or number not in receipt["released"] + receipt["already_released"]):
+            return False
+    elif receipt != {"status": "stale_completion", "released": []}:
+        # Includes successful-process quota deferrals and unknown controller responses.
+        return False
+    if not core.enabled():
+        return False
+    # A model-side release can precede cleanup. A stale/no-claim response alone
+    # proves nothing: require the exact transactional event AND no successor lease.
+    return bool(core.store().read(
+        "SELECT 1 FROM factory_state_events AS e WHERE e.repo = :repo AND e.origin = :origin"
+        " AND e.event_type = 'worker_released' AND e.worker = :worker AND e.claim_id = :claim"
+        " AND e.event_id = :event AND EXISTS (SELECT 1 FROM json_each(e.detail, '$.targets')"
+        " WHERE type = 'integer' AND value = :number)"
+        " AND NOT EXISTS (SELECT 1 FROM factory_lease WHERE lease_key IN (:wk, :target)) LIMIT 1",
+        {"repo": repo, "origin": ORIGIN, "worker": worker, "claim": token,
+         "event": f"released:{token}", "number": number, "wk": _keys(repo, worker, [])[0],
+         "target": _target_key(repo, number)},
+    ))
+
+
 def worker_claim(
     repo: str, worker: str, *, active_only: bool = False
 ) -> tuple[str, list[int]] | None:

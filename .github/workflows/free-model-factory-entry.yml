@@ -310,7 +310,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
+      actions: write  # Dispatch after trusted terminal persistence, never from a model job.
       pull-requests: write
       issues: write
     steps:
@@ -347,6 +347,7 @@ jobs:
         run: python3 .github/scripts/factory_verification_controller.py
 
       - name: Classify and persist this completed worker
+        id: persist_worker
         if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' && needs.run.outputs.skip != 'true' }}
         shell: bash
         env:
@@ -456,6 +457,20 @@ jobs:
             echo "::warning::Store terminal write failed; retrying attempt $((attempt + 1))/4" >&2
             sleep "$((1 << attempt))"
           done
+          # Confirm the exact-head ledger record before the generic delivery
+          # classifier can fail this step. A review is not an implementation delivery.
+          if jq -e '.kind == "pr"' <<< "$INPUT_ASSIGNMENT" >/dev/null; then
+            PYTHONPATH=.github/scripts python3 - <<'PY'
+          import json, os
+          from factory_turso_events import recorded_runtime_outcome_for_head
+
+          assignment = json.loads(os.environ["INPUT_ASSIGNMENT"])
+          if recorded_runtime_outcome_for_head(os.environ["GITHUB_REPOSITORY"],
+                  os.environ["GITHUB_RUN_ID"], os.environ["INPUT_WORKER"], assignment["head"], assignment["number"]):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("recorded=true", file=output)
+          PY
+          fi
           # A split run's plan goes to the store once per parent; the dispatcher
           # sweep creates the child issues from it (factory_self_heal_split).
           if jq -e '.action == "split"' <<< "${INPUT_ASSIGNMENT:-null}" >/dev/null 2>&1; then
@@ -527,6 +542,32 @@ jobs:
             echo "::error::$message"
             exit 1
           fi
+
+      - name: Wake canonical merge drain for a persisted review
+        if: >-
+          !cancelled() && needs.run.result == 'success' &&
+          needs.run.outputs.post_session_release == 'true' &&
+          steps.persist_worker.outputs.recorded == 'true' &&
+          fromJSON(inputs.assignment || '{}').kind == 'pr'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_ASSIGNMENT: ${{ inputs.assignment }}
+        run: |
+          set -Eeuo pipefail
+          pr="$(jq -er '.number | tostring | select(test("^[1-9][0-9]*$"))' <<< "$FACTORY_ASSIGNMENT")"
+          head="$(jq -er '.head | select(type == "string" and test("^[0-9a-f]{40}$"))' <<< "$FACTORY_ASSIGNMENT")"
+          pull="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr")"
+          if ! jq -e --arg head "$head" '
+            .state == "open" and .draft == false and .head.sha == $head and
+            ([.labels[].name] | index("factory:ready") != null)
+          ' <<< "$pull" >/dev/null; then
+            echo "PR #$pr is not open and ready on the assigned head; no merge wake."
+            exit 0
+          fi
+          # A GITHUB_TOKEN label/comment write does not fan out. This signal is
+          # not merge authority: the drain rechecks the store, head and gates.
+          gh workflow run factory-ready-merge-drain.yml --repo "$GITHUB_REPOSITORY" --ref main
+          echo "Dispatched canonical drain after persisted outcome: #$pr at $head"
 
       - name: Persist a skipped (not executable) assignment
         if: ${{ fromJSON(inputs.assignment || '{}').action != 'verify' && needs.run.outputs.skip == 'true' }}

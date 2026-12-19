@@ -231,6 +231,9 @@ def record_runtime_outcome(
     # inherit the failures of the head it replaced (#6726).
     observed_head = str(outcome.get("assigned_head") or "")
     entries[0]["head"] = observed_head if HEAD_RE.fullmatch(observed_head) else ""
+    observed_number = str(outcome.get("assigned_number") or "")
+    if observed_number.isdecimal() and int(observed_number) > 0:
+        entries[0]["assigned_number"] = int(observed_number)
     if status == "no_capacity" and str(outcome.get("detail") or "").startswith(NO_REVIEWER):
         head = str(outcome.get("assigned_head") or "")
         number = str(outcome.get("assigned_number") or outcome.get("selected_number") or "")
@@ -253,6 +256,22 @@ def record_runtime_outcome(
 
         project_runtime(core.store(), repo, int(run_id), outcome)
     return inserted
+
+
+def recorded_runtime_outcome_for_head(repo: str, run_id: str, worker: str, head: str, number: int) -> bool:
+    """Prove the trusted terminal event exists; provider classification is not a write receipt."""
+    if (not run_id.isdecimal() or not WORKER_RE.fullmatch(worker)
+            or not HEAD_RE.fullmatch(head) or type(number) is not int or number <= 0 or not core.enabled()):
+        return False
+    return bool(core.store().read(
+        "SELECT 1 FROM factory_state_events WHERE event_id = :event AND repo = :repo"
+        " AND origin = :origin AND run_id = :run AND worker = :worker"
+        " AND event_type IN ('worker_completed', 'worker_failed', 'worker_idle')"
+        " AND json_extract(detail, '$.head') = :head"
+        " AND json_extract(detail, '$.assigned_number') = :number LIMIT 1",
+        {"event": f"runtime:{run_id}", "repo": repo, "origin": ORIGIN, "run": run_id,
+         "worker": worker, "head": head, "number": number},
+    ))
 
 
 def recorded_runtime_runs(repo: str, run_ids: list[str]) -> set[str]:

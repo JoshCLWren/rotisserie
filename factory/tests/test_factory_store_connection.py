@@ -120,7 +120,12 @@ def test_workflows_inject_database_only_into_trusted_jobs():
     needs_set = {needs} if isinstance(needs, str) else set(needs)
     assert "run" in needs_set
     assert collector_job["if"] == "${{ always() }}"
-    assert collector_job["permissions"]["actions"] == "read"
+    # The trusted outcome-to-drain handoff runs only in the collector;
+    # the model job's existing dispatcher permissions are unrelated.
+    assert collector_job["permissions"]["actions"] == "write"
+    handoff_name = "Wake canonical merge drain for a persisted review"
+    assert any(step.get("name") == handoff_name for step in own_steps(collector_job))
+    assert not any(step.get("name") == handoff_name for step in own_steps(model_job))
     # The separate trusted collector can now publish recovery drafts and retire
     # incorporated refs. Its checkout remains main and never executes model code.
     assert collector_job["permissions"]["contents"] == "write"

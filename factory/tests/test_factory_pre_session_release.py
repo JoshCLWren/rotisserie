@@ -80,7 +80,7 @@ def test_post_session_cleanup_runs_under_worker_lock() -> None:
     assert "post-session-exit-run-${GITHUB_RUN_ID}" in release["run"]
     assert "refusing split release" in release["run"]
     assert cleanup["permissions"] == {
-        "contents": "read", "issues": "write", "pull-requests": "write", "actions": "write",
+        "contents": "read", "issues": "write", "pull-requests": "write",
     }
     assert "factory-store" not in json.dumps(workflow["jobs"]["factory"])
 
@@ -96,7 +96,7 @@ def test_post_session_cleanup_executes_token_bound_release(tmp_path: Path) -> No
     result = subprocess.run(
         ["bash", "-c", release["run"]], cwd=tmp_path,
         env={**os.environ, "FACTORY_WORKER": worker, "GITHUB_RUN_ID": "43455638659",
-             "FACTORY_TURSO_TOKEN_FILE": str(dsn), "FACTORY_ASSIGNMENT": '{"claim_id":"test-claim"}'},
+             "RUNNER_TEMP": str(tmp_path), "FACTORY_TURSO_TOKEN_FILE": str(dsn), "FACTORY_ASSIGNMENT": '{"claim_id":"test-claim"}'},
         capture_output=True, text=True, check=True,
     )
     assert json.loads(result.stdout) == [

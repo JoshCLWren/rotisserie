@@ -15,8 +15,12 @@ def facts(
     action: str | None = "review",
     claimed_age: int | None = None,
     rejected_age: int | None = None,
+    override_bot_added: bool | None = None,
 ) -> Facts:
-    return Facts(7, kind, frozenset(labels), holder, status, action, claimed_age, rejected_age)
+    return Facts(
+        7, kind, frozenset(labels), holder, status, action,
+        claimed_age, rejected_age, {}, override_bot_added,
+    )
 
 
 def apply(start: frozenset[str], result: lp.Plan) -> frozenset[str]:
@@ -195,3 +199,45 @@ def test_holder_from_lease_decodes_external_operation():
     assert holder.label_claim
     assert lp.holder_from_lease(None) == lp.NO_HOLDER
     assert lp.holder_from_lease({"worker": "factory:3"}).kind == "factory"
+
+
+# --- override: explicit vs implicit (claims do not confer override) ---
+
+
+def test_bot_added_override_on_label_claim_is_reconciled():
+    # Provenance: bot added it. Current claim state: label-client hold. Stale auto.
+    holder = Holder("external", "octo", lp.LABEL_CLIENT, "u")
+    result = lp.plan(facts("factory", "factory:review", CLAIMED, lp.OVERRIDE,
+                           holder=holder, status="held", action="review", override_bot_added=True))
+    assert result.remove == (lp.OVERRIDE,)
+    assert lp.OVERRIDE not in result.add
+
+
+def test_bot_added_override_without_claim_is_reconciled():
+    # Provenance: bot added it. Current claim state: no holder. Stale auto.
+    result = lp.plan(facts("factory", "factory:review", "factory:unowned", lp.OVERRIDE,
+                           status="held", action="review", override_bot_added=True))
+    assert result.remove == (lp.OVERRIDE,)
+
+
+def test_human_added_override_is_preserved():
+    # Explicit exceptional authorization by a human: never stripped.
+    result = lp.plan(facts("factory", "factory:review", "factory:unowned", lp.OVERRIDE,
+                           status="candidate", action="review", override_bot_added=False))
+    assert lp.OVERRIDE not in result.remove
+    assert lp.OVERRIDE not in result.add
+
+
+def test_override_provenance_unknown_is_held():
+    result = lp.plan(facts("factory", "factory:review", "factory:unowned", lp.OVERRIDE,
+                           status="candidate", action="review", override_bot_added=None))
+    assert lp.OVERRIDE not in result.remove
+    assert "factory:override provenance unknown: left as is" in result.holds
+
+
+def test_bot_added_override_held_when_claim_state_unknown():
+    result = lp.plan(facts("factory", "factory:review", "factory:unowned", lp.OVERRIDE,
+                           holder=lp.UNKNOWN_HOLDER, status="candidate", action="review",
+                           override_bot_added=True))
+    assert lp.OVERRIDE not in result.remove
+    assert "Factory store unavailable: bot-added factory:override left as is" in result.holds
