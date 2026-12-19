@@ -21,7 +21,8 @@ rejects head drift too. It does not reconstruct the queue.
 
 Before handing a PR assignment to Entry, the trusted dispatcher attests its
 PR number, exact head and stage on the existing assignment event, in a single
-factory database transaction blocked unless still current by the live claim. Replaying identical context is
+factory database transaction that proceeds only while the live claim is still
+the current claim. Replaying identical context is
 safe; changing the recorded generation is refused. Pre-session review-abort
 automatic pauses join claim-clearing events to this original claim identity. Legacy claim-clearings
 without exact assignment evidence remain historical records but cannot suppress
@@ -39,7 +40,8 @@ errors still fail loudly. Ordinary reads and unrelated writes keep their
 existing retry policy.
 
 Cleanup receives the original claim UUID. A stale completion cannot discover
-and clear a newer UUID; an old cleanup that is not blocked unless still current fails closed. Input-driven
+and clear a newer UUID; an old cleanup whose claim UUID is no longer the
+current claim fails closed. Input-driven
 workers never perform broad startup/EXIT ownership scans. Explicit publication
 handoffs and trusted cleanup preserve the existing checkpoint and non-draft PR
 behavior. Controller deployments preserve active sessions; normal liveness and

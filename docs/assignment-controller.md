@@ -35,8 +35,9 @@ The planner distinguishes selection, no eligible **fresh** work, capacity,
 automatic pause/throttle, worker busy, unknown liveness, acquisition failure, stale selection
 and required recovery. A fresh-work zero does not mean review/completion is
 empty and must not terminate a full dispatcher session. Every recorded claim
-blocks its target unless still current, including expired claims. Expiry never grants implicit
-clear authority; an expired claim produces `recovery_required`.
+blocks its target, including an expired claim, until it is explicitly cleared.
+Expiry never grants implicit authority to clear a claim; an expired claim
+produces `recovery_required`.
 
 Applying a tick claims only the first ranked target when it matches the trusted
 assignment. The controller reacquires and validates the exact claim, eligibility,
@@ -129,7 +130,9 @@ authority to clear the claim.
 
 Apply reacquires the complete view and repeats the decision before sending one
 `RecoveryRelease`. The durable adapter must atomically compare the full claim
-and observation token, block graph **and activity/liveness changes** unless still current, recheck
+and observation token and reject clearing the claim if the graph, activity, or
+liveness has changed since that observation, leaving the claim unchanged in
+that case; it must also recheck
 current expiry/inactivity/idle with its injected clock, and durably deduplicate
 the content-derived command key. Renewal timestamps are included in that key.
 A new active worker between observation and clearing the claim must conflict even if issue
@@ -170,7 +173,7 @@ Repository using Rotisserie main was refreshed read-only on 2026-10-09 to exact 
 with the same functions in archived baseline
 `2dc9b675e1a828b526f074c5f5c151293dedcdee`.
 
-Both source versions require trusted activity and block fixed workers unless still current when runs
+Both source versions require trusted activity and keep fixed workers blocked when runs
 are active or unresolved; failed activity reads return no activity. Workflow/job
 query failures and ambiguous run identity retain the liveness guard. The source
 staleness policy uses a strict greater-than TTL, with host-specific local/fixed
@@ -200,7 +203,8 @@ the controller does not run a worker or interpret its verdict.
 The adapter supplies an explicit ordered tuple of current review demand.
 Selection follows that tuple deterministically, skipping contributors, workers
 that already semantically approved this head, closed work, unmet explicit
-prerequisites, human required checks, and targets already blocked unless still current. Ordering, review-stage
+prerequisites, human required checks, and targets already blocked by a recorded
+claim. Ordering, review-stage
 translation and product eligibility stay in adapters/configuration. A held
 provenance record is never skipped to widen review eligibility. The selected
 change/work/head must match the trusted assignment; a caller cannot authorize a
@@ -382,8 +386,9 @@ activity. Missing or unknown liveness for configured workers or workers with an 
 an empty queue. Completion participants (owner, contributors and semantic
 approvers) must be idle. Known unrelated activity uses capacity; **any new
 activity after selection** invalidates the observation. Every existing claim,
-including expired claims, blocks its target/owner unless still current. Duplicate implementations of
-one work and durable completion records suppress a second attempt.
+including an expired claim, blocks its target/owner until it is explicitly
+cleared. Duplicate implementations of one work and durable completion records
+suppress a second attempt.
 
 Results distinguish `no_eligible_completion_work`, `acquisition_failed`,
 `provenance_hold`, `review_hold`, `ci_hold`, `readiness_hold`, `human_gate_hold`,
@@ -413,7 +418,7 @@ expiry, observation age, eligibility and all authority conditions. The token
 covers evidence and activity changes as well as graph/ownership changes.
 
 **The actual merge must enforce `expected_revision` in its host transaction.**
-Reacquiring the head immediately before a merge that is not blocked unless still current is insufficient.
+Reacquiring the head immediately before a merge without that guard is insufficient.
 The full-view guard must also remain effective through the mutation: a repository using Rotisserie
 needs serialization/host enforcement that prevents or rejects evidence,
 contributor, liveness and changes to human required checks between CAS and merge. A local CAS

@@ -335,7 +335,8 @@ needed. The installed `rotisserie-label-claim.yml` workflow answers.
    yourself, search `is:open label:factory:available`: the label doctor sets
    that label on items the factory would hand out next.
 2. **Request a claim.** Add `factory:claimed`. The controller checks your write
-   access and the claim in the factory database (blocked unless still current), then answers on the item:
+   access and whether the factory database already records a claim on the item,
+   then answers on the item:
    - accepted: `factory:claimed` stays and `factory:available` goes;
    - refused: `factory:claimed` goes and `factory:claim-rejected` is added.
 
@@ -410,7 +411,7 @@ them, so a second run changes nothing.
 > read-only candidate or assume labels confer ownership. Never bypass active
 > worker claims, unresolved dependencies, capacity limits, live CI or an
 > unknown claim state. Follow the returned exact target, goal, prerequisites
-> and head SHA. Maintain the same claim through work, blocked unless still current, then report a
+> and head SHA. Maintain the same claim through work, then report a
 > GitHub PR/issue/run URL as durable evidence and hand it off to the existing
 > review, CI, merge and deployment controllers. You must not approve code
 > that you authored. If you lack trusted reservation access or your claim is
@@ -432,7 +433,8 @@ hold: the factory never overwrites it, the expired-claim periodic check-and-clea
 its owner can no longer renew it. Recovery needs authoritative evidence:
 
 1. **The owner gives it back.** The same actor and client can `release` its
-   claim (blocked unless still current) even after expiry.
+   claim even after expiry, as long as that actor and client are still the
+   recorded holders of the claim.
 2. **GitHub says the work is gone.** Every `reserve-next` first removes any
    outside claim whose targets are all closed or merged. The removal is
    guarded by claim UUID and logged as `external_revoked` with the reason.
