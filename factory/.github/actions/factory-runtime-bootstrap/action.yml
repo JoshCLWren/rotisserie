@@ -1,0 +1,43 @@
+name: Factory runtime bootstrap
+description: >-
+  Set up factory Python and overlay this Rotisserie runtime checkout into
+  the adopter checkout. Invoke it from the runtime checkout path, right
+  after the runtime checkout step and before any overlay exists.
+
+inputs:
+  python-version:
+    required: false
+    default: '3.14'
+    description: Python version for actions/setup-python
+  python:
+    required: false
+    default: 'true'
+    description: Set up Python here ('false' when the workflow already set it up)
+  overlay:
+    required: false
+    default: 'true'
+    description: Overlay the factory runtime into the adopter checkout
+  runtime-path:
+    required: false
+    default: '.rotisserie/runtime'
+    description: Workspace-relative path of the Rotisserie runtime checkout
+  overlay-target:
+    required: false
+    default: '.'
+    description: Adopter directory the overlay installs into
+
+runs:
+  using: composite
+  steps:
+    - name: Set up factory Python
+      if: ${{ inputs.python == 'true' }}
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Overlay Rotisserie factory runtime
+      if: ${{ inputs.overlay == 'true' }}
+      shell: bash
+      env:
+        ROTISSERIE_RUNTIME_PATH: ${{ inputs.runtime-path }}
+        ROTISSERIE_OVERLAY_TARGET: ${{ inputs.overlay-target }}
+      run: bash "$ROTISSERIE_RUNTIME_PATH/factory/install/overlay.sh" "$ROTISSERIE_OVERLAY_TARGET"

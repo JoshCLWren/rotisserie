@@ -45,10 +45,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Set up factory Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
       - name: Checkout trusted manual-only helper
         uses: actions/checkout@v7
         with:
@@ -61,8 +57,8 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .rotisserie/runtime
           persist-credentials: false
-      - name: Overlay Rotisserie factory runtime
-        run: bash .rotisserie/runtime/factory/install/overlay.sh .
+      - name: Bootstrap factory runtime
+        uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
 
       # Lease-first wake suppression reads store leases (read-only token);
       # this trusted job runs only trusted-main helpers, never PR code.

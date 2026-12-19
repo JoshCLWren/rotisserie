@@ -34,10 +34,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Set up factory Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
       # The publisher runs at the same commit as the observer that writes the
       # samples; a fixed pin drifted from the observer's public alias.
       - name: Checkout the Rotisserie publisher at this workflow's commit
@@ -73,8 +69,11 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: factory-control/.rotisserie/runtime
           persist-credentials: false
-      - name: Overlay Rotisserie factory runtime
-        run: bash factory-control/.rotisserie/runtime/factory/install/overlay.sh factory-control
+      - name: Bootstrap factory runtime
+        uses: ./factory-control/.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
+        with:
+          runtime-path: 'factory-control/.rotisserie/runtime'
+          overlay-target: 'factory-control'
 
       - name: Resolve observability App client ID
         id: app_identity

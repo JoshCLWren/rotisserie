@@ -28,10 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Set up factory Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
       - name: Checkout trusted main
         uses: actions/checkout@v7
         with:
@@ -44,8 +40,8 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .rotisserie/runtime
           persist-credentials: false
-      - name: Overlay Rotisserie factory runtime
-        run: bash .rotisserie/runtime/factory/install/overlay.sh .
+      - name: Bootstrap factory runtime
+        uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
       - name: Configure the factory store
         uses: ./.github/actions/factory-store
         with:

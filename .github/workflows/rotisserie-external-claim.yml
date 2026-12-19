@@ -76,11 +76,8 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .rotisserie/runtime
           persist-credentials: false
-      - name: Overlay Rotisserie factory runtime
-        run: bash .rotisserie/runtime/factory/install/overlay.sh .
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
+      - name: Bootstrap factory runtime
+        uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
       - uses: astral-sh/setup-uv@v7
 
       - name: Configure the shared factory store
