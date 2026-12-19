@@ -277,6 +277,8 @@ def acquire_operation_lease(
     db = core.store()
     token = str(uuid.uuid4())
     key = _target_key(repo, number)
+    key_sql, key_params = core.free_keys_guard([key])
+    slot_sql, slot_params = core.free_slot_targets_guard([number])
     statements = [
         core.lease_upsert(
             key=key,
@@ -287,7 +289,7 @@ def acquire_operation_lease(
             number=number,
             operation=holder,
             targets=[number],
-            guard=core.free_keys_guard([key]),
+            guard=(f"{key_sql} AND {slot_sql}", {**key_params, **slot_params}),
         ),
         core.event_insert(
             repo,

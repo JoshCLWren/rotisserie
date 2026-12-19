@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -176,3 +177,65 @@ def test_slot_rows_list_as_leases_on_their_issue(env) -> None:
     assert row["targets"] == [ISSUE]
     assert row["operation"] == "slot:attempt-2"
     assert not any(key.startswith(f"factory-lease-v1:{repo}:target:") for key in rows)
+
+
+def _reserve_singleton(repo: str, flavor: str, worker: str) -> object:
+    if flavor == "worker":
+        return ledger.acquire_lease(repo, worker, [ISSUE], 600)
+    if flavor == "operation":
+        return ledger.acquire_operation_lease(repo, "test-operation", ISSUE)
+    result = ledger.reserve_external(
+        repo,
+        "operator",
+        "test-agent",
+        [ISSUE],
+        target=f"issue:{ISSUE}",
+        action="implement",
+        head=None,
+        observed_wip=0,
+        wip_limit=100,
+        offer_at=datetime.now(UTC).isoformat(),
+    )
+    return result["claim_id"] if result["status"] == "reserved" else None
+
+
+@pytest.mark.parametrize("flavor", ["worker", "operation", "external"])
+def test_singleton_blocks_attempt(env, flavor: str) -> None:
+    _, db, repo = env
+    worker, sibling = ONE_PER_PROVIDER[:2]
+    assert _reserve_singleton(repo, flavor, worker)
+    assert _acquire(repo, sibling, ["attempt-1"], "provider") == {
+        "status": "conflict",
+        "reason": "target_owned",
+    }
+    assert _slot_rows(db, repo) == []
+
+
+@pytest.mark.parametrize("flavor", ["worker", "operation", "external"])
+def test_attempt_blocks_singleton_until_released(env, flavor: str) -> None:
+    _, _, repo = env
+    worker, sibling = ONE_PER_PROVIDER[:2]
+    claim = _acquire(repo, worker, ["attempt-1"], "provider")
+    assert claim["status"] == "reserved"
+    assert _reserve_singleton(repo, flavor, sibling) is None
+    assert ledger.target_lease(repo, ISSUE) is None
+    assert ledger.release_lease(repo, worker, claim["claim_id"], "complete")
+    assert _reserve_singleton(repo, flavor, sibling)
+
+
+def test_concurrent_slot_and_singleton_writers_cannot_both_reserve(env) -> None:
+    environment, db, repo = env
+    worker, sibling = ONE_PER_PROVIDER[:2]
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=2, mp_context=context) as pool:
+        slot = pool.submit(
+            support.in_child, environment, _acquire, repo, worker, ["attempt-1"], "provider"
+        )
+        target = pool.submit(
+            support.in_child, environment, _reserve_singleton, repo, "worker", sibling
+        )
+        slot_won = slot.result()["status"] == "reserved"
+        target_won = target.result() is not None
+    assert slot_won != target_won
+    assert bool(_slot_rows(db, repo)) == slot_won
+    assert (ledger.target_lease(repo, ISSUE) is not None) == target_won

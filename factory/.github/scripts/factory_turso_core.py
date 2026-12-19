@@ -177,6 +177,16 @@ def free_keys_guard(keys: Sequence[str], prefix: str = "fk") -> tuple[str, dict[
     )
 
 
+def free_slot_targets_guard(numbers: Sequence[int]) -> tuple[str, dict[str, Any]]:
+    """Fence singleton reservations against active slots on any requested target."""
+    marks, params = placeholders("slot_target", numbers)
+    return (
+        "NOT EXISTS (SELECT 1 FROM factory_lease WHERE repo = :repo"
+        f" AND kind = 'slot' AND number IN ({marks}) AND expires_at > unixepoch())",
+        params,
+    )
+
+
 def urgent_reserve_guard(
     repo: str, urgent_targets: Sequence[int], claim_targets: Sequence[int]
 ) -> tuple[str, dict[str, Any]]:
