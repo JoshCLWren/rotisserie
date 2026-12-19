@@ -97,7 +97,9 @@ expanded_paths > "$expanded_file"
 current_modules="$(grep -E '^\.github/scripts/[^/]+/[^/]+\.(py|sh|cjs|mjs)$' "$expanded_file" || true)"
 conflicts=()
 prune_modules=()
+previous_modules=""
 if [[ -f "$modules_manifest" ]]; then
+  previous_modules="$(cat "$modules_manifest")"
   while IFS= read -r previous; do
     [[ -n "$previous" ]] || continue
     [[ "$previous" =~ ^\.github/scripts/[^/]+/[^/]+\.(py|sh|cjs|mjs)$ ]] || continue
@@ -161,6 +163,30 @@ if ((${#prune_modules[@]})); then
     rm -f "${adopter:?}/$relative"
     rmdir --ignore-fail-on-non-empty "$(dirname "${adopter:?}/$relative")" 2>/dev/null || true
   done
+fi
+
+# A module copied by an install that then failed verification is on disk
+# but unrecorded, so the manifest above cannot retire it. Prune untracked
+# module-pattern leftovers that no successful install recorded and the
+# current source no longer ships. Tracked files (adopter-owned) survive,
+# as does everything outside the module pattern; files copied by this
+# install are in current_modules and are skipped.
+if [[ -d "$adopter/.github/scripts" ]]; then
+  while IFS= read -r leftover; do
+    relative=".github/scripts/$leftover"
+    [[ "$relative" =~ ^\.github/scripts/[^/]+/[^/]+\.(py|sh|cjs|mjs)$ ]] || continue
+    if printf '%s\n' "$current_modules" | grep -qxF "$relative"; then
+      continue
+    fi
+    if printf '%s\n' "$previous_modules" | grep -qxF "$relative"; then
+      continue
+    fi
+    if git -C "$adopter" ls-files --error-unmatch -- "$relative" >/dev/null 2>&1; then
+      continue
+    fi
+    rm -f "${adopter:?}/$relative"
+    rmdir --ignore-fail-on-non-empty "$(dirname "${adopter:?}/$relative")" 2>/dev/null || true
+  done < <(cd "$adopter/.github/scripts" && find . -mindepth 2 -maxdepth 2 -type f -print | sed 's|^\./||')
 fi
 
 # The shared eligibility module imports this binary beside the overlaid script.

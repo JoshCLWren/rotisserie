@@ -384,13 +384,11 @@ def test_overlay_prunes_retired_owned_modules_on_reinstall(tmp_path: Path) -> No
     )
     assert probe.returncode == 0, probe.stderr
     assert "ABSENT" in probe.stdout
-
 def _tree_snapshot(repo: Path) -> dict[str, str]:
     import hashlib
     paths = [p for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts]
     paths += [repo / ".git/info/overlay-modules.txt", repo / ".git/info/exclude"]
     return {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
-
 def test_overlay_refuses_before_touching_destination_on_tracked_conflicts(tmp_path: Path) -> None:
     """Preflight: tracked conflicts refuse before any copy, prune, or record change."""
     repo = _adopter(tmp_path)
@@ -408,7 +406,6 @@ def test_overlay_refuses_before_touching_destination_on_tracked_conflicts(tmp_pa
     assert result.returncode == 1
     assert ".github/scripts/free-model-factory-worker-primitives/97-tracked-conflict.sh" in result.stderr
     assert _tree_snapshot(repo) == before
-
 def test_overlay_record_publishes_only_after_verified_install(tmp_path: Path) -> None:
     """A failed install must leave the previous successful record byte-identical."""
     repo = _adopter(tmp_path)
@@ -418,12 +415,19 @@ def test_overlay_record_publishes_only_after_verified_install(tmp_path: Path) ->
     runtime = repo / ".rotisserie/runtime/factory/.github/scripts/free-model-factory-worker"
     (runtime / "99-new-dummy.sh").write_text("# shipped by the failing install\n", encoding="utf-8")
     # Force the final visibility verification to fail with an untracked file.
-    (repo / ".github/scripts/zz-visible-junk.txt").write_text("junk\n", encoding="utf-8")
+    junk = repo / ".github/scripts/zz-visible-junk.txt"
+    junk.write_text("junk\n", encoding="utf-8")
     result = _run_overlay(repo, tmp_path)
     assert result.returncode == 1
     assert "visible to git" in result.stderr
     assert record.read_bytes() == published
-
+    # Third install after upstream removes the copied-but-unrecorded module:
+    # the leftover must be pruned, and the record returns to the A bytes.
+    junk.unlink()
+    (runtime / "99-new-dummy.sh").unlink()
+    assert _run_overlay(repo, tmp_path).returncode == 0
+    assert not (repo / ".github/scripts/free-model-factory-worker/99-new-dummy.sh").exists()
+    assert record.read_bytes() == published
 def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
     """Stray files and a missing scripts directory fail the overlay loudly."""
     repo = _adopter(tmp_path)
@@ -438,7 +442,6 @@ def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
     )
     assert result.returncode != 0
     assert "stray-fixture.bak" in result.stderr
-
     second = tmp_path / "second"
     second.mkdir()
     repo2 = _adopter(second)
@@ -452,7 +455,6 @@ def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
     )
     assert result.returncode != 0
     assert "missing scripts directory" in result.stderr
-
 def test_overlay_refuses_an_adopter_that_still_tracks_factory_code(tmp_path: Path) -> None:
     repo = _adopter(tmp_path)
     tracked = repo / ".github" / "scripts" / "factory_checkpoint_handoff.py"
@@ -472,7 +474,6 @@ def test_overlay_refuses_an_adopter_that_still_tracks_factory_code(tmp_path: Pat
     assert result.returncode == 1
     assert ".github/scripts/factory_checkpoint_handoff.py" in result.stderr
     assert tracked.read_text() == "adopter copy\n"
-
 def test_overlay_first_install_refusal_leaves_exclude_and_record_untouched(tmp_path: Path) -> None:
     """A refused first install appends nothing to .git/info/exclude and creates no record."""
     repo = _adopter(tmp_path)
@@ -489,7 +490,6 @@ def test_overlay_first_install_refusal_leaves_exclude_and_record_untouched(tmp_p
     assert tracked.read_text() == "adopter copy\n"
     assert exclude.read_bytes() == before
     assert not (repo / ".git/info/overlay-modules.txt").exists()
-
 def test_install_writes_callers_under_their_own_names(tmp_path: Path) -> None:
     repo = tmp_path / "adopter"
     repo.mkdir()
