@@ -1,6 +1,6 @@
 ---
 name: crouton-factory-codex
-description: Drive local factory delivery in an adopter repository through CI repair, actual OpenCode ACP independent review, gated merge and production acceptance in the Codex harness. Use for the adopter's local factory or explicit Crouton orchestration; not generic coding.
+description: Drive local factory delivery in a repository using Rotisserie through CI repair, actual OpenCode ACP independent review, merge that waits for the required checks and production acceptance in the Codex harness. Use for the repository using Rotisserie's local factory or explicit Crouton orchestration; not generic coding.
 ---
 
 # Local factory in Codex
@@ -11,11 +11,11 @@ Tracked source: Rotisserie `factory/.agents/skills/crouton-factory-codex/`.
 
 ## Scope and completion
 
-Confirm this is an adopter checkout (it has `.rotisserie/config.toml`). Read repository `AGENTS.md`,
+Confirm this is a checkout of a repository using Rotisserie (it has `.rotisserie/config.toml`). Read repository `AGENTS.md`,
 `docs/OBJECTIVE_FIRST_ENGINEERING_CONTRACT.md`, and applicable local-factory-session
 and github-issue-kanban skills. Those files govern claims, verification and
 current review/merge rules. Local work is exempt from remote factory PR/backlog
-intake limits; preserve leases, provider limits and all engineering gates.
+admitting new issues limits; preserve claims, provider limits and all engineering required checks.
 
 Own the authorized outcome through implementation → focused verification → push →
 exact-head CI/repair → actual independent review → gated merge → authorized
@@ -56,7 +56,7 @@ silently replace it. Missing eligible models or unconfirmed selection is unavail
 review, not approval.
 
 The installed skill includes `scripts/local-factory-acp-review.mjs`; use its
-absolute installed path from any adopter checkout. This works before the
+absolute installed path from any repository using Rotisserie checkout. This works before the
 repository wrapper is merged. No dependency on files in the implementation branch.
 
 Before launch, re-read PR head, every exact-head contributor, live issue/PR labels,
@@ -64,7 +64,7 @@ review threads and CI. Preserve another live owner. Atomically set the complete
 truthful label sets to `factory:review` + `factory:local` only while actual local
 independent review runs. Record coordinator identity, independent reviewer/model,
 confirmed ACP session, head, timestamp and private evidence path. Never invent a
-numbered factory, trusted controller marker or native approval. Release ownership
+numbered factory, trusted controller marker or native approval. Clear ownership
 to `factory:unowned` when the session ends.
 
 Use two eligible independent lanes for Crouton: live-model ACP plus separate Codex
@@ -76,14 +76,14 @@ Only actual normal completion, confirmed model and a captured final report with
 `FACTORY_GATE_READY` establish a passing lane. Inspect actionable findings; a
 marker never overrides them. Timeout, missing context/report, permission failure,
 process exit or moved head is blocked/unavailable. Synthetic protocol tests do
-not count as model review. Preserve canonical controller/native approval gates.
+not count as model review. Preserve canonical controller/native approval required checks.
 
 ## Finish delivery
 
-Repair CI and review findings through scoped local gates, push, and reverify the
+Repair CI and review findings through scoped local required checks, push, and reverify the
 new head. Merge only under existing standing factory/user authorization after
 exact-head CI, independent review, feedback, ownership, conflict and objective
-gates pass; pin the expected head and never enable auto-merge.
+required checks pass; pin the expected head and never enable auto-merge.
 
 When opening or updating a PR intended to repair red `main`, include the
 `main-breakage` label in its complete PR label set and preserve it through
@@ -96,7 +96,7 @@ runtime/revision. Health, rejected login, READY metadata or URL versions alone
 do not prove a migrated product operation. Close only after relevant acceptance;
 policy work instead requires installed/merged instructions and checked references.
 
-For a genuine external blocker, leave one canonical resume packet with exact
+For a genuine external blocker, leave one canonical handoff note with exact
 head, real worker/CI handles, evidence, ownership, blocker and next executable
 action. Distinguish merged, deployed and production-verified. Scheduled review
 not having started is not a reason to stop when local review is available.

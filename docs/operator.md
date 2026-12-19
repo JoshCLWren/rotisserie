@@ -3,7 +3,7 @@
 The simulation commands operate on a repository-scoped local graph snapshot
 without network access or a daemon. The opt-in `execute` command additionally
 runs one explicitly assigned trusted worker process, using a separate execution
-configuration gate. See the [worker process guide](worker-process.md) for its
+configuration check. See the [worker process guide](worker-process.md) for its
 wire protocol, real-process example, authority checks and recovery limits.
 
 ## Configuration
@@ -38,7 +38,7 @@ table; neither the namespace nor the value may contain a colon, so both forms
 canonicalize to the same identity. `expected` lists the active workers and must
 be non-empty when the table is present. `retired` records identities removed
 from rotation; it must be disjoint from `expected` so a later roster entry
-cannot silently re-enroll a retired worker. `scheduled` is a
+cannot silently re-register a retired worker in the factory label system. `scheduled` is a
 declared-but-not-yet-enforced subset of `expected`: it records which workers an
 operator intends for automatic dispatch, but no command consumes it today and
 the WIP ceiling still derives from the full `expected` size. This mirrors the
@@ -59,12 +59,12 @@ All commands emit one versioned JSON object on standard output.
 - `doctor` validates local state and reports operation metrics; `--bundle`
   writes a redacted diagnostic file.
 - `execute --assignment FILE` plans one worker handoff; `--apply` additionally
-  requires `[execution].enabled=true`, an active lease and a verified checkout.
+  requires `[execution].enabled=true`, an active claim and a verified checkout.
 
 Mutating commands are dry-run unless `--apply` is present. A dry-run writes a
 schema-versioned operation record but does not alter graph state. Applying also
-requires `local.mutations_enabled = true`, providing two explicit gates for
-simulation state. Worker execution has its own independent gate described above.
+requires `local.mutations_enabled = true`, providing two explicit checks for
+simulation state. Worker execution has its own independent check described above.
 
 ## Simulated lifecycle
 

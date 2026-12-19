@@ -4,16 +4,16 @@ Factory merges preserve the product change, not the internal checkpoint. The
 final main commit subject is the reviewed pull request title with its number,
 and the body is the concise final-change summary plus PR and issue references.
 Placeholder titles are refused instead of replaced with an invented summary;
-checkpoint assignments, worker names, model names and lease details never enter
+checkpoint assignments, worker names, model names and claim details never enter
 main history.
 
 ## Routes
 
-- **Ready-merge drain and worker-direct merge** use the canonical route in
-  `.github/scripts/factory-canonical-merge-route.sh`. The drain's CLI path, its
+- **Serialized runner that works through all ready PRs and worker-direct merge** use the canonical route in
+  `.github/scripts/factory-canonical-merge-route.sh`. Its CLI path, its
   REST fallback and its workflow-capable-token retry all use the same message
   and configured method.
-- **Adopter-specific automation** that enables native auto-merge (for example a
+- **Automation specific to a repository using Rotisserie** that enables native auto-merge (for example a
   Dependabot or generated-artifact workflow) must request squash. Those routes
   inherit the repository's squash title and body settings, so they need the
   repository settings below.
@@ -24,7 +24,7 @@ main history.
 
 A red default branch admits ready PRs carrying `main-breakage` on the direct
 main-repair fast lane, still under every normal authorization, exact-head and
-hold gate. When no ready PR carries the label, an authorized ready candidate
+hold check. When no ready PR carries the label, an authorized ready candidate
 without it may be preview-validated with a synthetic merged-tree CI run, and
 only a green preview is landed. When opening or updating a PR intended to
 repair red main, add `main-breakage` so it gets the direct fast lane and
@@ -32,7 +32,7 @@ priority instead of preview validation.
 
 ## Repository settings
 
-For a squash-only adopter, set:
+For a squash-only repository using Rotisserie, set:
 
 ```text
 allow_squash_merge: true
@@ -60,11 +60,11 @@ verification or post-merge acceptance.
 
 ## Other merge strategies
 
-Squash is the default. An adopter that needs traditional merge commits sets the
+Squash is the default. A repository using Rotisserie that needs traditional merge commits sets the
 repository variable `FACTORY_MERGE_METHOD=merge` and leaves merge commits
 enabled. The canonical route still supplies the descriptive subject and body.
 Rebase is rejected: it cannot carry one final descriptive message, and a
-rebase-only adopter must use its own documented policy.
+rebase-only repository using Rotisserie must use its own documented policy.
 
 The configured method must be allowed by repository settings. The factory fails
 closed when GitHub refuses the merge; it never retries with a different method.

@@ -8,7 +8,7 @@ handing off **at most one fresh implementation assignment**. The application
 
 ## Classification and source
 
-The read-only audit used adopter main
+The read-only audit used repository using Rotisserie main
 `b83a5a7f2c82eaa4764ade87681c5be5db23d2e7` on 2026-10-08. Sources were
 `.github/scripts/factory-work-controller.py` (`assign`, `assign_candidate`,
 `worker_has_active_lease`, `reconcile_stale_leases`) and
@@ -19,7 +19,7 @@ Selection, worker exclusivity, claim/handoff compensation and fail-closed
 observations are application behavior over existing domain policy. Host
 acquisition, durable compare-and-swap, liveness translation and dispatch are
 adapter responsibilities. Labels, workflow identities, provider routing,
-product exclusions, no-diff retry history and ranking translation remain adopter
+product exclusions, no-diff retry history and ranking translation remain repository using Rotisserie
 configuration/policy. The CLI is an entrypoint over a captured fixture envelope.
 
 ## Observation and effect contract
@@ -28,20 +28,20 @@ A view contains the graph, acquisition version, observation time, active WIP,
 completion backlog and explicit worker liveness. Its version must cover the
 **entire** observation, not just issue labels. Incomplete acquisition raises
 `AcquisitionFailure`; absent worker liveness is unknown. Future or excessively
-old observations hold closed. Unknown configured-worker or leased-worker
+old observations hold closed. Unknown configured-worker or claimed-worker
 liveness holds closed even when the fresh queue is empty.
 
 The planner distinguishes selection, no eligible **fresh** work, capacity,
-backpressure, worker busy, unknown liveness, acquisition failure, stale selection
+automatic pause/throttle, worker busy, unknown liveness, acquisition failure, stale selection
 and required recovery. A fresh-work zero does not mean review/completion is
-empty and must not terminate a full dispatcher session. Every recorded lease
-fences its target, including expired leases. Expiry never grants implicit
-release authority; an expired lease produces `recovery_required`.
+empty and must not terminate a full dispatcher session. Every recorded claim
+blocks its target unless still current, including expired claims. Expiry never grants implicit
+clear authority; an expired claim produces `recovery_required`.
 
 Applying a tick claims only the first ranked target when it matches the trusted
-assignment. The controller reacquires and validates the exact lease, eligibility,
+assignment. The controller reacquires and validates the exact claim, eligibility,
 human boundaries and idle worker before dispatch. A proven refusal triggers a
-second acquisition and exact-lease release. Unknown claim/dispatch results retain
+second acquisition and exact claim-clearing. Unknown claim/dispatch results retain
 ownership. A retry with existing ownership holds closed; automatic resume of a
 partially acknowledged controller tick is deliberately not implemented.
 
@@ -50,12 +50,12 @@ An effect adapter must:
 - Atomically compare the complete view version and suppress duplicate commands
   by their content-derived idempotency keys.
 - On claim, reject a worker already owning any target and enforce current WIP,
-  backpressure, eligibility and human gates.
-- On dispatch, revalidate current time/authority expiry, the exact active lease,
-  worker identity, current graph and human gates, then durably deduplicate the
+  automatic pause/throttle, eligibility and human required checks.
+- On dispatch, revalidate current time/authority expiry, the exact active claim,
+  worker identity, current graph and human required checks, then durably deduplicate the
   handoff before launching it. Return `refused` only with proof no worker started;
   a lost acknowledgement is `unknown`.
-- On release, match the exact lease ID and current authoritative idle liveness.
+- When clearing a claim, match the exact claim ID and current authoritative idle liveness.
   A stale observation token must conflict. Never translate an ambiguous write
   into `EffectFailure`, which denotes a proven unapplied effect.
 
@@ -74,7 +74,7 @@ uv run python examples/controller/caller.py
 
 The caller invokes the public `controller-plan` CLI with the checked-in view and
 trusted assignment. It requires an explicit configured worker inventory,
-repository allowlist, operation/lease identities and observation-age bound.
+repository allowlist, operation/claim identities and observation-age bound.
 The CLI has no apply flag. It records versioned evidence with exact view and
 assignment input digests, the policy inputs and the result. It initializes no
 graph state and accesses no credentials, remote effects or worker executors.
@@ -83,35 +83,35 @@ invalid configuration/input. Local append-only evidence is the only write.
 
 The fixture is a credential-free contract example, **not live parity evidence**.
 Tests use effect fakes to verify stale claims, duplicate suppression, ambiguous
-acknowledgements, changed human gates, dispatch refusal and compensation races.
+acknowledgements, changed human required checks, dispatch refusal and compensation races.
 
 ## Remaining issue #29 work
 
 The portable exact-head review and completion capabilities are described below.
-A public effect/caller boundary backed by concrete adopter CAS enforcement
+A public effect/caller boundary backed by concrete repository using Rotisserie CAS enforcement
 remains follow-on work. Formal
 host approvals alone must never grant that authority. Current product eligibility
-and worker-specific ranking need translation before a real adopter may claim
+and worker-specific ranking need translation before a real repository using Rotisserie may claim
 parity with this fresh-work planner.
 
 Golden same-view comparison against the current live controller, rollback/refusal
-control, provider bridges, bounded execution observation and a pinned adopter
-caller remain required before cutover or duplicate deletion. No adopter file,
+control, provider bridges, bounded execution observation and a pinned repository using Rotisserie
+caller remain required before cutover or duplicate deletion. No repository using Rotisserie file,
 workflow, schedule, credential or control variable changed here; no autonomous
 self-implementation was activated. Issue #29 remains open.
 
 
-## Bounded stale-lease recovery
+## Bounded stale-claim recovery
 
 The second issue #29 slice adds application `LeaseRecoveryController.recover`
 with `RecoveryRequest`, `RecoveryView`, `RecoveryRelease` and schema-version-1
-`RecoveryResult`. It releases at most one expired lease per call, ordered by
-expiry then lease identity. A held first lease is never skipped. Clocks,
+`RecoveryResult`. It clears at most one expired claim per call, ordered by
+expiry then claim identity. A held first claim is never skipped. Clocks,
 observation freshness, inactivity TTL and configured worker identities are
 explicit inputs. The acquired controller view retains explicit capacity and
 backlog inputs, but recovery does not allocate capacity or dispatch work.
 
-A fresh complete acquisition with no expired lease yields `no_expired_lease`.
+A fresh complete acquisition with no expired claim yields `no_expired_lease`.
 Incomplete, failed, stale or future graph acquisition yields
 `observation_failed`. Missing/unknown worker liveness, unconfigured ownership,
 active workers and incomplete global liveness yield `liveness_hold`. The global
@@ -119,20 +119,20 @@ completeness attestation must cover unresolved activity that could belong to any
 configured worker; ambiguity cannot be translated into idle.
 
 Positive inactivity requires an adapter-attested complete trusted activity read
-bound to the **full exact lease**, including worker and acquisition/expiry times.
+bound to the **full exact claim**, including worker and acquisition/expiry times.
 Missing, untrusted, mismatched, stale or future evidence holds closed. The latest
-activity must be within the lease's lifetime up to the observation time; an old
-marker predating acquisition cannot authorize release. The evidence observation
+activity must be within the claim's lifetime up to the observation time; an old
+marker predating acquisition cannot authorize clearing the claim. The evidence observation
 must be fresh even though its latest activity is old. Activity age must strictly
 exceed the explicit TTL (`activity_hold` at equality). Expiry alone never grants
-release authority.
+authority to clear the claim.
 
 Apply reacquires the complete view and repeats the decision before sending one
-`RecoveryRelease`. The durable adapter must atomically compare the full lease
-and observation token, fence graph **and activity/liveness changes**, recheck
+`RecoveryRelease`. The durable adapter must atomically compare the full claim
+and observation token, block graph **and activity/liveness changes** unless still current, recheck
 current expiry/inactivity/idle with its injected clock, and durably deduplicate
 the content-derived command key. Renewal timestamps are included in that key.
-A new active worker between observation and release must conflict even if issue
+A new active worker between observation and clearing the claim must conflict even if issue
 ownership labels are unchanged. Reacquisition alone cannot enforce this rule:
 production adapter enforcement remains follow-on work. CAS conflicts yield
 `stale_state`, proven unapplied writes `release_failed`, and ambiguous writes
@@ -150,18 +150,18 @@ uv run python examples/controller/recovery_caller.py
 ```
 
 The public `controller-recovery-plan` CLI accepts a schema-version-1 envelope
-containing `controller`, `liveness_complete` and exact-lease `activity` evidence.
+containing `controller`, `liveness_complete` and exact-claim `activity` evidence.
 It requires `--at`, `--max-observation-age`, `--inactivity-ttl`, `--operation` and
 an explicit configured worker inventory/repository allowlist. It has no apply
 flag, mutation adapter or executor. It records the exact input digest, token,
 worker/time/TTL inputs and versioned result without initializing graph state.
-Exit 0 means planned recovery or a proven no-expired-lease result; 3 is a hold
+Exit 0 means planned recovery or a proven no-expired-claim result; 3 is a hold
 and 2 is malformed input/configuration. Fixture attestations demonstrate the
 contract and do not confer live mutation authority or prove live parity.
 
 ### Recovery source provenance
 
-Adopter main was refreshed read-only on 2026-10-09 to exact SHA
+Repository using Rotisserie main was refreshed read-only on 2026-10-09 to exact SHA
 `8692c718458282af9300edffce72035145ff6655`. The audit inspected
 `.github/scripts/factory-work-controller.py`: `reconcile_stale_leases`,
 `latest_lease_activity_epoch`, `active_fixed_workers` and
@@ -170,21 +170,21 @@ Adopter main was refreshed read-only on 2026-10-09 to exact SHA
 with the same functions in archived baseline
 `2dc9b675e1a828b526f074c5f5c151293dedcdee`.
 
-Both source versions require trusted activity and fence fixed workers when runs
+Both source versions require trusted activity and block fixed workers unless still current when runs
 are active or unresolved; failed activity reads return no activity. Workflow/job
-query failures and ambiguous run identity retain the liveness fence. The source
+query failures and ambiguous run identity retain the liveness guard. The source
 staleness policy uses a strict greater-than TTL, with host-specific local/fixed
 owner rules and a legacy omitted-argument path. Rotisserie preserves the
-conservative current intent, strengthens exact-lease evidence and CAS safety,
+conservative current intent, strengthens exact-claim evidence and CAS safety,
 and does not carry the legacy omitted-liveness shortcut into its public API.
-The source loops over owned targets and replaces labels without an exact-lease
+The source loops over claimed targets and replaces labels without an exact-claim
 CAS; this extraction deliberately bounds each call and requires durable CAS.
 
 Trusted comment authors/markers, pagination, workflow/job identity resolution,
 local/fixed worker differences, owner labels, credential scope and TTL selection
-remain adopter adapters/configuration. This slice supplies no production host
+remain repository using Rotisserie adapters/configuration. This slice supplies no production host
 adapter, golden live same-view parity, exact-head review/completion handoff or
-observed cutover. The first adopter, workflows and archived evidence remain unchanged;
+observed cutover. The first repository using Rotisserie, workflows and archived evidence remain unchanged;
 issue #29 remains open.
 
 
@@ -200,7 +200,7 @@ the controller does not run a worker or interpret its verdict.
 The adapter supplies an explicit ordered tuple of current review demand.
 Selection follows that tuple deterministically, skipping contributors, workers
 that already semantically approved this head, closed work, unmet explicit
-prerequisites, human gates, and already fenced targets. Ordering, review-stage
+prerequisites, human required checks, and targets already blocked unless still current. Ordering, review-stage
 translation and product eligibility stay in adapters/configuration. A held
 provenance record is never skipped to widen review eligibility. The selected
 change/work/head must match the trusted assignment; a caller cannot authorize a
@@ -229,38 +229,38 @@ acquisition rather than upgrade a branch/body cross-check to an attestation.
 `no_eligible_review_work` describes only this review lane. It is distinct from
 capacity, backlog, provenance, acquisition, liveness, busy-worker and recovery
 holds. Global liveness completeness attests a trusted full read, including
-unresolved activity; configured and leased workers with absent or unknown
+unresolved activity; workers with an active claim and other configured workers with absent or unknown
 liveness hold closed even with an empty review queue. Inventory, observation
-age, time, authority expiry/lease TTL, WIP ceiling and backlog ceiling are
-explicit. `controller.active` counts occupied dispatch slots, including claimed
-review leases: a successful claim adds exactly one occupied slot, and a release
+age, time, authority expiry/claim TTL, WIP ceiling and backlog ceiling are
+explicit. `controller.active` counts occupied dispatch allowances, including claimed
+review claims: a successful claim adds exactly one to that count, and clearing the claim
 removes it. This review lane uses the total WIP ceiling; reserved review capacity
-constrains production intake, not a separate ceiling on review assignments.
+constrains admitting new issues into production, not a separate ceiling on review assignments.
 
 ### Durable mutation and dispatch obligations
 
 Apply reacquires and compares the complete observation before claiming. One
-`CLAIM` effect **atomically** persists the lease and the exact review binding /
+`CLAIM` effect **atomically** persists the claim and the exact review binding /
 request. The assignment ID is the review-request identity. The binding includes
-the full lease (identity, worker, work and timestamps), change, revision,
+the full claim (identity, worker, work and timestamps), change, revision,
 contributor/producer provenance and the full trusted process assignment.
-Its content digest contributes to claim, dispatch and release command keys.
-Although the generic domain lease remains work-scoped, the durable binding and
-every effect are change/head-scoped; adapters must never persist just the lease
-and lose that fence. No partially acknowledged tick is automatically resumed.
+Its content digest contributes to claim, dispatch and claim-clearing command keys.
+Although the generic domain claim remains work-scoped, the durable binding and
+every effect are change/head-scoped; adapters must never persist just the claim
+and lose that guard. No partially acknowledged tick is automatically resumed.
 
-After claim, reacquisition must return that exact lease and binding, with only
-the expected slot increment. Any other graph, contributor, ordering, capacity,
+After claim, reacquisition must return that exact claim and binding, with only
+the expected increase in that count. Any other graph, contributor, ordering, capacity,
 backlog, binding or worker-liveness change holds closed. Observation timestamps
 must remain fresh; refreshed provenance records with changed timestamps also
 hold conservatively and require reconciliation. Head changes invalidate both
-old provenance and old assignment authority. A renewed/replaced lease or absent
+old provenance and old assignment authority. A renewed/replaced claim or absent
 durable review request prevents handoff.
 
 At **every** effect boundary, the adapter must atomically compare the full view
 token and full exact binding, recheck current time/expiry and observation
 freshness, head, provenance,
-human gates, worker exclusivity and capacity, and durably deduplicate the
+human required checks, worker exclusivity and capacity, and durably deduplicate the
 command. The token covers demand, bindings, graph, capacity, provenance and
 liveness, including activity on other workers. Reacquisition cannot eliminate
 the race after the final read; enforcing this full-view CAS is mandatory for a
@@ -270,10 +270,10 @@ the existing process contract. `EffectFailure` proves an unapplied claim;
 Other exceptions/unknown outcomes retain ownership.
 
 Only a proven dispatch refusal permits compensation. Reacquisition must still
-match the full claimed lease, binding and initial view (with its own claim
-removed), with fresh idle liveness. A separate CAS release removes only that
-exact lease and review request. Head/contributor changes, renewal, replacement,
-new activity and release conflicts retain ownership. An uncertain claim or
+match the full claim, binding and initial view (with its own claim
+removed), with fresh idle liveness. A separate CAS step that clears the claim removes only that
+exact claim and review request. Head/contributor changes, renewal, replacement,
+new activity and conflicts when clearing the claim retain ownership. An uncertain claim or
 handoff never causes compensation; stale ownership needs separate reconciliation.
 
 ### Public planning caller and validation
@@ -283,7 +283,7 @@ uv run python examples/controller/review/caller.py
 ```
 
 `controller-review-plan` takes version-1 review acquisition and assignment JSON,
-explicit operation/lease identities, `--at`, `--max-observation-age`, optional
+explicit operation/claim identities, `--at`, `--max-observation-age`, optional
 WIP/backlog limits and an allowlisted repository/configured worker inventory.
 It has no apply flag, effect adapter or executor. Evidence binds both exact input
 digests, view token, policy/time/inventory inputs and the versioned result.
@@ -300,7 +300,7 @@ replaced ownership, missing bindings, lost acknowledgements and proven refusal.
 
 ### Review source provenance and remaining boundary
 
-Adopter main was refreshed through read-only GitHub acquisition on 2026-10-09
+Repository using Rotisserie main was refreshed through read-only GitHub acquisition on 2026-10-09
 at exact SHA `8692c718458282af9300edffce72035145ff6655`. Inspection covered
 `.github/scripts/factory-work-controller.py` (`assign`, `assign_candidate`,
 `pr_contributor_workers`, `resolve_review_head_contributors`),
@@ -318,14 +318,14 @@ contributors plus the declared producer, checks the exact reviewed head, trusts
 whole-body contributor markers and filters marker authors/Apps. Current
 assignment contributor-read failures fall back to an empty set and downstream
 review enforcement; Rotisserie deliberately holds before mutation instead.
-Current source claims through ownership labels without full-lease/full-view CAS;
+Current source claims through ownership labels without full-claim/full-view CAS;
 this extraction requires an atomic durable claim/request and bounded handoff.
 Trusted actor/marker policy, pagination, workflow identity, worker numbering,
-provider routes and product ranking remain adopter-owned.
+provider routes and product ranking remain owned by the repository using Rotisserie.
 
-Completion/merge authority, production adopter CAS enforcement, golden live
+Completion/merge authority, production repository using Rotisserie CAS enforcement, golden live
 same-view comparison, provider bridges, observed bounded execution and tested
-rollback/cutover remain follow-on work. No adopter file, workflow, schedule or
+rollback/cutover remain follow-on work. No repository using Rotisserie file, workflow, schedule or
 archived evidence changed. No Rotisserie issue was executed autonomously.
 Issue #29 remains open.
 
@@ -346,7 +346,7 @@ older `readiness_decision` and `CoordinationService.completion` remain local
 simulation contracts with single-producer readiness; neither grants this
 controller authority. Formal host approvals in the graph cannot satisfy the
 separate semantic-review evidence lane. A formal change request or unresolved
-thread can still block through adopter-supplied mechanical readiness evidence.
+thread can still block through mechanical readiness evidence supplied by the repository using Rotisserie.
 
 ### Authority and observations
 
@@ -362,27 +362,27 @@ required read, pagination, identity ambiguity, revoked reviews and invalidated
 checks. The approved semantic workers must equal the provenance approver set;
 no required pending/rejected review, stale revision or contributor approval can
 satisfy independent review. CI/readiness required names must exactly match the
-explicit non-empty configured sets. Missing gates, unknown states, failed checks,
+explicit non-empty configured sets. Missing required checks, unknown states, failed checks,
 stale/future evidence, untrusted/incomplete acquisition and contradictory
 required graph checks hold closed. The graph's generic evidence objects alone
-are not proof that a required mechanical gate passed.
+are not proof that a required mechanical check passed.
 
 Adapters translate open/draft/mergeability, current-head thread and host review
-blockers, target eligibility and any additional product gates into named
+blockers, target eligibility and any additional product required checks into named
 readiness checks. Host context names and the distinction between optional and
 required checks are explicit caller configuration; there are no product
 contexts built into portable code. Fixtures attest to these shapes only, never
 to live trust or authority.
 
 `CompletionRequest` carries the configured repository, exact change/head,
-completion owner, operation/lease identities, clock, observation-age bound,
-positive lease TTL, inventory, WIP/backlog policy and required gate sets. The
+completion owner, operation/claim identities, clock, observation-age bound,
+positive claim TTL, inventory, WIP/backlog policy and required check sets. The
 acquisition includes fresh global trusted complete liveness, including unresolved
-activity. Missing/unknown configured or leased-worker liveness holds even with
+activity. Missing or unknown liveness for configured workers or workers with an active claim holds even with
 an empty queue. Completion participants (owner, contributors and semantic
 approvers) must be idle. Known unrelated activity uses capacity; **any new
-activity after selection** invalidates the observation. Every existing lease,
-including expired leases, fences its target/owner. Duplicate implementations of
+activity after selection** invalidates the observation. Every existing claim,
+including expired claims, blocks its target/owner unless still current. Duplicate implementations of
 one work and durable completion records suppress a second attempt.
 
 Results distinguish `no_eligible_completion_work`, `acquisition_failed`,
@@ -391,32 +391,32 @@ Results distinguish `no_eligible_completion_work`, `acquisition_failed`,
 `ownership_hold`. Human boundaries require the existing human identity rule;
 explicit prerequisites must be completed. An empty completion lane says nothing
 about fresh/review demand. The optional backlog ceiling is caller policy, not
-an inherited adopter production-intake threshold; callers draining completion
-can leave it unset. The total WIP ceiling governs the claimed completion slot.
+an inherited threshold for admitting new issues into production from a repository using Rotisserie; callers working through all ready PRs to completion
+can leave it unset. The total WIP ceiling governs the completion allowance already claimed.
 
 ### Durable claim and effect obligations
 
 Apply reacquires and compares the full semantic view before claim. Claim must
-atomically persist **both** the full exact lease and a `claimed` completion
+atomically persist **both** the full exact claim and a `claimed` completion
 record. The binding includes the request, complete provenance/review/check
-records and a digest of the entire authorizing graph, gates, demand, liveness,
+records and a digest of the entire authorizing graph, required checks, demand, liveness,
 capacity and prior durable records. This digest and the full binding contribute
-to command identity. Merely storing a work-scoped lease loses required authority.
+to command identity. Merely storing a work-scoped claim loses required authority.
 
-After claim, reacquisition must show that exact lease/binding/phase and only the
-expected slot increment. Changed head, contributors, evidence, prerequisites,
-human gates, worker activity, demand, capacity/backlog, renewal, replacement or
+After claim, reacquisition must show that exact claim/binding/phase and only the
+expected increase in that count. Changed head, contributors, evidence, prerequisites,
+human required checks, worker activity, demand, capacity/backlog, renewal, replacement or
 lost binding holds closed. Even refreshed observation timestamps conservatively
 require a new decision. At every mutation boundary, the adapter must atomically
-CAS the complete view token and full binding and recheck current clock, lease
+CAS the complete view token and full binding and recheck current clock, claim
 expiry, observation age, eligibility and all authority conditions. The token
 covers evidence and activity changes as well as graph/ownership changes.
 
 **The actual merge must enforce `expected_revision` in its host transaction.**
-Reacquiring the head immediately before an unfenced merge is insufficient.
-The full-view fence must also remain effective through the mutation: an adopter
+Reacquiring the head immediately before a merge that is not blocked unless still current is insufficient.
+The full-view guard must also remain effective through the mutation: a repository using Rotisserie
 needs serialization/host enforcement that prevents or rejects evidence,
-contributor, liveness and human-gate changes between CAS and merge. A local CAS
+contributor, liveness and changes to human required checks between CAS and merge. A local CAS
 followed by an independently mutable remote host is not that guarantee.
 This PR specifies and tests these obligations with a fake; it supplies no
 production distributed enforcement adapter.
@@ -425,19 +425,19 @@ Before the remote effect, `complete` durably transitions the record to
 `attempting`. It records `completed`, proven `refused`/`failed`, or `unknown`
 before acknowledgement. A crash or lost acknowledgement leaves `attempting`
 or `unknown`, durably distinguishable from proven non-application. These records
-and completed tombstones survive lease expiry. Deduplication must bind the exact
+and completed tombstones survive claim expiry. Deduplication must bind the exact
 change/head/request/evidence; `attempting`/`unknown` cannot be replayed as a fresh
-merge, including under a new operation or lease identity. `EffectConflict` and
+merge, including under a new operation or claim identity. `EffectConflict` and
 `EffectFailure` prove no merge; other exceptions or malformed outcomes are
 uncertain. Results retain attempted command identities for reconciliation.
 
 This slice retains ownership on every refusal, failure or uncertain outcome and
-implements **no compensating release**. Safe adjudication/release is separate
-follow-on work. Recovery adapters must honor completion receipts, never infer
-safe release or retry from expiry/inactivity alone, and never delete uncertain
-completion state through the generic lease-recovery port. A proven completed
+implements **no compensating step that clears the claim**. Safe adjudication and claim-clearing are separate
+follow-on work. Recovery adapters must honor completion result records, never infer
+safe claim-clearing or retry from expiry/inactivity alone, and never delete uncertain
+completion state through the generic claim-recovery port. A proven completed
 change does not mark its linked work completed, close a host issue, publish a
-release or authorize any other post-merge side effect. An adopter must keep
+clearing the claim or authorize any other post-merge side effect. A repository using Rotisserie must keep
 host closing-keyword side effects outside this command's authority or obtain
 separate authorization; a host merge API must not silently broaden the scope.
 
@@ -458,7 +458,7 @@ malformed input/configuration. The fixture is not golden live parity evidence.
 
 ### Source provenance and deliberate differences
 
-Adopter main was fetched read-only on 2026-10-09 at exact SHA
+Repository using Rotisserie main was fetched read-only on 2026-10-09 at exact SHA
 `8692c718458282af9300edffce72035145ff6655`. Inspection covered:
 
 - `.github/scripts/factory_completion_controller.py` (`signal_completion_mode`,
@@ -471,20 +471,20 @@ Adopter main was fetched read-only on 2026-10-09 at exact SHA
   `factory_review_policy.py` (`head_contributor_provenance`,
   `head_has_authorized_approval`, `trusted_comment_bodies`): exact-head semantic
   approval, contributor lineage and mechanical fail-closed behavior inform this
-  controller; payload/marker/actor translation remains adapter-owned.
+  controller; payload/marker/actor translation remains owned by the adapter.
 - `.github/workflows/factory-ready-merge-drain.yml`: current authorization and
-  gates followed by `--match-head-commit`; main-health context, host concurrency,
-  product ordering and post-merge closure are adopter policy. This operation
+  required checks followed by `--match-head-commit`; main-health context, host concurrency,
+  product ordering and post-merge closure are repository using Rotisserie policy. This operation
   retains the expected-head merge guard without activating the workflow.
 - `.github/scripts/factory_post_merge_closure.py` and
   `.github/workflows/factory-release-reconcile.yml`: linked-issue closure,
   protected/manual/acceptance-parent handling, successor-work checks, closure
-  sweeps and release-writer dispatch are distinct post-merge reconciliation.
-  Their graphs and human acceptance gates need separate contracts before cutover.
+  periodic check-and-cleanup passes and release-writer dispatch are distinct post-merge reconciliation.
+  Their graphs and human acceptance required checks need separate contracts before cutover.
 
 These were compared with archived baseline
 `2dc9b675e1a828b526f074c5f5c151293dedcdee`, particularly the old single-producer
-`head_has_authorized_approval`, `authorize_ready`, identical mechanical-gate
+`head_has_authorized_approval`, `authorize_ready`, identical mechanical required checks
 sequence and archived merge/release workflows. Current source strengthens
 contributor lineage exclusion; Rotisserie reuses that domain rule. The archived
 single-producer authorization and current missing-provenance dual-review fallback
@@ -496,13 +496,13 @@ are deliberately insufficient for controller mutation authority.
 | Producer and prior repairers excluded | Current contributor lineage rule | Complete attested producer/lineage before ownership mutation |
 | Required checks / mechanical gates | Missing, failed, unknown or unresolved gates block | Explicit exact-head CI/readiness sets and complete trusted acquisition |
 | Merge head guard | Host `--match-head-commit` | Required at actual effect, alongside full-view CAS enforcement |
-| Drain iteration and retries | Adapter-declared demand order | One attempt, no skip over holds and no automatic uncertain retry |
+| Iteration and retries for working through all ready PRs | Adapter-declared demand order | One attempt, no skip over holds and no automatic uncertain retry |
 | Ownership / concurrency | Source controller and host serialization | Atomic durable exact binding, full-view CAS and explicit fresh liveness |
-| Post-merge closure / release | Separate source scripts/workflows | No authority inherited; separate adopter reconciliation contract |
+| Post-merge closure / release | Separate source scripts/workflows | No authority inherited; separate repository using Rotisserie reconciliation contract |
 
-Tests exercise these source-derived gate scenarios and the deliberate refusal,
-race and uncertainty strengthening. They do not execute a live adopter view
-or prove golden same-view parity. Production adopter enforcement, golden live
-parity, provider bridges, safe completion reconciliation/release, post-merge
-reconciliation and observed rollback/cutover remain under #29. The first adopter, active
+Tests exercise these source-derived required checks scenarios and the deliberate refusal,
+race and uncertainty strengthening. They do not execute a live repository using Rotisserie view
+or prove golden same-view parity. Production repository using Rotisserie enforcement, golden live
+parity, provider bridges, safe completion reconciliation and claim-clearing, post-merge
+reconciliation and observed rollback/cutover remain under #29. The first repository using Rotisserie, active
 workflows, the issue-9 canary and all archived evidence are unchanged.

@@ -49,27 +49,27 @@ contract and remove the blocker when the capability is available.
 
 A failed observed regression re-enters the ordinary implementation lane at
 the same issue/main generation. Any resulting PR must satisfy the executable
-delivery and independent review gates; acceptance-only typing no longer
+delivery and independent review required checks; acceptance-only typing no longer
 exempts a PR from a real behavioral change. Manual-only, protected, acceptance
 parent, outside ownership, open dependencies, successor PRs, stale revisions,
 and lost claims prevent automatic completion.
 
-The store records `verification_assignment`, `verification_started`,
+The factory database records `verification_assignment`, `verification_started`,
 `verification_authorized` and `verification_outcome` under the exact claim.
 Authorization precedes closure; completion credit follows observed canonical
 GitHub closure as completed. Dependency eligibility continues to use issue
-state and the existing completion wakeup, not a special release mechanism.
+state and the existing completion triggering event, not a special claim-clearing mechanism.
 The terminal run event records action kind verify, with no model, saved
 source, PR, merge, or deployment credit; only the verification outcome
 records whether the issue contract was satisfied. No workflow permission
 or scheduler is added. The controller also prints the canonical
 `[factory-outcome]` / `[factory-outcome-class]` terminal lines (kind
-`verify`, classes mirroring the store execution classes) so log readers
+`verify`, classes mirroring the factory database execution classes) so log readers
 distinguish a verified or held evidence-only run from an unreadable worker
 outcome; those lines carry no delivery credit either.
 
-GitHub issue/branch state and the store are different systems: the controller
-re-reads the live issue, lease, dependency and revision immediately before
+GitHub issue/branch state and the factory database are different systems: the controller
+re-reads the live issue, claim, dependency and revision immediately before
 closure, and observes the resulting state. It does not claim a cross-system
 atomic transaction. A lost closure response can be reconciled only against
 the same attested run and a trusted controller close event.

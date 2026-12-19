@@ -3,7 +3,7 @@
 Issue #3132 provisions only worker 48, using its persisted Mark Cordova identity.
 This is an interactive tool run by Josh or an agent acting on his explicit session
 instruction. Scheduled factory workers must not create or install Apps. Fleet
-provisioning remains gated by #3137 and #3139.
+provisioning remains blocked on #3137 and #3139.
 
 ## Start and resume
 
@@ -18,7 +18,7 @@ Open the printed loopback URL. The registration form supplies the persisted name
 autonomous-worker description, private visibility, no webhook configuration, and
 repository permissions. GitHub generates the private key during manifest conversion, so no
 manual key download or copying is necessary. After registration, follow the direct
-installation link and select **only the adopter repository**.
+installation link and select **only that repository**.
 
 Contents and pull requests need write access for pushes, PR creation, and reviews;
 issues need write access for the readable issue/PR handoffs. Metadata is read-only.

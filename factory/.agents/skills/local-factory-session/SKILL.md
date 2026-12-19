@@ -1,6 +1,6 @@
 ---
 name: local-factory-session
-description: Bootstrap and hand off a local factory/issue session in an adopter repository so nothing needs manual reconfiguration. Use when starting local issue-driven work, before the first commit of a session, when commit provenance (Model trailer) or factory labels look wrong, when opening or reviving a factory PR, or when handing work to the scheduled review fleet.
+description: Bootstrap and hand off a local factory/issue session in a repository using Rotisserie so nothing needs manual reconfiguration. Use when starting local issue-driven work, before the first commit of a session, when commit provenance (Model trailer) or factory labels look wrong, when opening or reviving a factory PR, or when handing work to the scheduled review fleet.
 metadata:
   opencode/slash: "true"
 ---
@@ -11,16 +11,16 @@ Everything a local session must set up once, and the exact state it must leave t
 issue/PR in, so review fleet machinery can recognize and pick up the work.
 
 The local factory owns authorized continuation through CI repair, actual
-independent review, gated merge, deployment and real acceptance. A ready PR or
+independent review, merge that waits for the required checks, deployment and real acceptance. A ready PR or
 fleet handoff is not ordinary completion. In Codex, use
 [the Crouton adapter](../crouton-factory-codex/SKILL.md) and
 [the executable ACP review path](../../../docs/LOCAL_FACTORY_REVIEW.md) to start
 eligible local reviewers instead of waiting for scheduled pickup. Record actual
 review identity/model/session/head and `factory:review` + `factory:local` only
-while local review runs; release to `factory:unowned` afterward. Never fabricate
+while local review runs; clear the claim (`factory:unowned`) afterward. Never fabricate
 controller identity or approval. Read ACP checkpoints/model-selection metadata
-and final reports/verdicts only, never full logs. Existing authorization/gates
-remain; remote factory backpressure does not constrain locals.
+and final reports/verdicts only, never full logs. Existing authorization/required checks
+remain; remote factory automatic pause/throttle does not constrain locals.
 
 ## Bootstrap (once per session, before the first commit)
 
@@ -77,16 +77,16 @@ remain; remote factory backpressure does not constrain locals.
    CI) fails a new commit without one. The shared reader
    (`factory_review_policy.model_trailer_models`) still finds legacy
    split-paragraph shapes in merged history, but a commit without any
-   `Model:` line makes its head unattributable; the review gate warns but counts
+   `Model:` line makes its head unattributable; the review check warns but counts
 any recorded approval by reviewer attestation (owner ruling 2026-12-15).
 
-## Verification gates (before every push)
+## Required verification checks (before every push)
 
 - Python anywhere in the change: `bash scripts/check-python-ci-lint.sh` (whole-repo
   `ruff check .` + `ty check --error-on-warning`). Path-filtered runs are not valid.
 - Rust anywhere in the change: run `cargo fmt --all`, commit the result, then run
   `bash scripts/check-rust-factory-prepush.sh` (format check, Clippy with `-D warnings`,
-  `cargo check`) when the adopter has it. Factory workers run that script before each push;
+  `cargo check`) when the repository using Rotisserie has it. Factory workers run that script before each push;
   a local session whose hooks do not fire must run it by hand.
 - Frontend: run `pnpm run lint:anti-slop` from the repository root. From `frontend/`,
   run `pnpm run lint`, `pnpm run typecheck`, `pnpm run build`, and targeted Vitest files.
@@ -98,12 +98,12 @@ any recorded approval by reviewer attestation (owner ruling 2026-12-15).
 
 ## Issue and PR lifecycle
 
-**Keep the local lease alive only while working.** The controller automatically
-releases `factory:local` after 60 minutes without GitHub-recorded activity,
+**Keep the local claim alive only while working.** The controller automatically
+clears `factory:local` after 60 minutes without GitHub-recorded activity,
 even when local tooling did not post a trusted claim marker. During longer
 sessions, persist a concise, truthful issue/PR progress comment or update
 within that window (ideally every 45 minutes). A local git commit or editor
-activity that never reaches GitHub is not lease activity. Re-read the live
+activity that never reaches GitHub is not claim activity. Re-read the live
 labels before pushing or updating them; if another worker now owns the target,
 do not steal it back.
 
@@ -148,10 +148,10 @@ CI result; monitor the new head instead. Confirm the CI workflow itself has
 completed; green early bootstrap checks do not establish full CI success.
 
 If a check fails, read its job log, reproduce the failing cases locally with targeted
-tests, repair the cause, rerun the applicable local gates, commit and push. Repeat
+tests, repair the cause, rerun the applicable local required checks, commit and push. Repeat
 until the required checks pass. Do not weaken tests, coverage, or lint rules. A skipped
-coverage job caused by an upstream failure is not a passing coverage gate. While
-repairing, claim the next-action lease; release it to review pickup after pushing as
+coverage job caused by an upstream failure is not a passing coverage check. While
+repairing, claim the next action; when pushing for review pickup, clear it as
 specified above, and continue monitoring without reserving review ownership.
 
 If an external condition prevents completion (for example unavailable credentials or
@@ -163,12 +163,12 @@ not grant merge authorization or replace exact-head review requirements.
 ## Stale-expiration is real
 
 `<prefix>-factory-stale-expiration-v1` (the prefix is the repository name) closes factory PRs idle ~24h
-(`threshold-86400`) and releases the issue to `factory:unowned`. If that happens:
+(`threshold-86400`) and clears the issue to `factory:unowned`. If that happens:
 
 - GitHub **refuses to reopen** a PR whose branch was force-pushed after close
   (`state cannot be changed`); open a fresh PR from the same branch that supersedes the old
   one in the body, and say why it was closed.
-- Rebase onto current `main`, re-run every gate, re-verify Playwright claims, then re-apply
+- Rebase onto current `main`, re-run every required check, re-verify Playwright claims, then re-apply
   the pickup labels above.
 - Leave a comment on the issue pointing at the new PR.
 

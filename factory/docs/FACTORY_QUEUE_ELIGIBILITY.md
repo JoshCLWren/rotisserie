@@ -1,6 +1,6 @@
 # Factory queue eligibility
 
-Canonical reference for executable-eligibility and lease reconciliation across
+Canonical reference for executable-eligibility and claim reconciliation across
 the factory work-selection paths (issue #3039).
 
 ## Authoritative roles
@@ -9,15 +9,15 @@ the factory work-selection paths (issue #3039).
 |---|---|---|---|
 | Fixed-model controller | `.github/scripts/factory-work-controller.py` (+ `factory_work_policy.py`) | Fixed-model factory workers (`factory:6`–`factory:79`) | **Yes — sole owner** |
 | Ralph selector | `scripts/next_task.py` | Local/Ralph agents working the pending queue | No (advisory for its own queue) |
-| Rotisserie adopter | `.github/scripts/factory_rotisserie_adopter.py` | Read-only host-translation shadow of the same rules | No (never assigns work) |
+| Repository using Rotisserie | `.github/scripts/factory_rotisserie_adopter.py` | Read-only host-translation shadow of the same rules | No (never assigns work) |
 
 The controller's dispatcher (`assign`, `reconcile`, `release`,
 `conflict-recovery`, `stale`, `explain`) is the only path that may create a
-fixed-model lease. `scripts/next_task.py` serves the separate local/Ralph
-queue; it does not create fixed-model leases or query canonical PRs, Rotisserie
+fixed-model claim. `scripts/next_task.py` serves the separate local/Ralph
+queue; it does not create fixed-model claims or query canonical PRs, Rotisserie
 or the remote retry history. Both selectors share the *common* static rules,
-but their final `eligible` fields answer different questions. The Rotisserie
-adopter shares the common static rules but never assigns work. When the same
+but their final `eligible` fields answer different questions (here, eligible means an item may be picked up for work by that selector). The Rotisserie
+repository using Rotisserie shares the common static rules but never assigns work. When the same
 static inputs disagree, fix the shared module rather than duplicating rules.
 
 For an **automated fixed-model assignment**, follow the controller verdict.
@@ -25,7 +25,7 @@ For a **local issue implementation**, use Ralph selection followed by the
 local-factory claim procedure in
 `.agents/skills/local-factory-next-task/SKILL.md`: verify live ownership,
 open canonical PRs, dependencies and issue stage, then run `make start-task`
-and atomically set `factory:local`. A remote intake failure does not by itself
+and atomically set `factory:local`. A remote failure to admit new issues does not by itself
 prohibit an otherwise valid local claim.
 
 ## Shared semantics
@@ -50,17 +50,17 @@ Static exclusions, in evaluation order:
 5. Blocked labels (`factory:blocked`, `ralph-status:blocked`, `wontfix`,
    `invalid`, `duplicate`).
 6. Terminal labels (`ralph-status:done`, `factory:ready`).
-7. An active factory lease (`factory:<worker>` / `factory:local`).
+7. An active factory claim (`factory:<worker>` / `factory:local`).
 8. Unresolved explicit dependencies (declared target still open).
 9. An open canonical PR already owning the issue (controller only).
 
 No-diff retries no longer suppress an issue (#90): a model that finds no
-change does not cap the issue's future attempts. Retry history is never an
-intake gate.
+change does not cap the issue's future attempts. Retry history is never a
+required check for admitting new issues.
 
 An issue that passes the common static checks may still fail either selector's
-additional gates. `factory:unowned` means no active factory owner, not that
-all assignment gates have passed.
+additional required checks. `factory:unowned` means no active factory owner, not that
+all assignment required checks have passed.
 
 ## One live PR per issue
 
@@ -76,11 +76,11 @@ worker starts, and the checkpoint publish path uses
 A `Part of #N` slice is deliberately not a whole-issue claim: the remaining
 work stays eligible and the merged slice becomes implementation context. If two
 whole-issue PRs do exist anyway (an outside worker started one despite the
-labels), the dispatcher advances one deterministically -- an actively leased PR
+labels), the dispatcher advances one deterministically -- an actively claimed PR
 wins, otherwise the most recently updated -- and records the ignored duplicate
-in its log and JSON. The duplicate self-heal sweep then comments on each
+in its log and JSON. The duplicate self-heal periodic check-and-cleanup pass then comments on each
 ignored duplicate, closes it as superseded by the kept PR, and keeps its branch;
-a held duplicate is never closed and waits for its release.
+a held duplicate is never closed and waits for its claim to be cleared.
 
 Known blind spot: an outside worker that claims an issue only in a comment or
 with an arbitrary branch name that mentions neither the issue number nor a
@@ -126,7 +126,7 @@ that is by design.
 ## Comment trust
 
 Marker trust is not an eligibility rule. `factory_work_policy.comment_is_trusted`
-is the single gate used by every lease-activity, no-diff, and strike-reset scan:
+is the single required check used by every claim-activity, no-diff, and penalty-point reset scan:
 it accepts a trusted `OWNER`/`MEMBER`/`COLLABORATOR` association **or** a
 workflow-posted comment (`performed_via_github_app.slug == github-actions`),
 matching [`FACTORY_GITHUB_VISIBILITY.md`](FACTORY_GITHUB_VISIBILITY.md). Nothing
@@ -159,7 +159,7 @@ reasons carry the exact head, stage and conflict state, and the dispatcher holds
 the PR once `FACTORY_NO_DIFF_RETRY_LIMIT` of them share the current head and
 stage. The hold starts at `FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS` and doubles
 with each further failure up to six hours, so one unchanged head cannot consume
-an unbounded series of workers and API calls. The first pass after the cooldown
+an unbounded series of workers and API calls. The first pass after the automatic pause
 expires may assign the PR again, so a provider or model that recovers is used
 without an owner relabeling anything. Evidence stops counting after
 `FACTORY_NO_DIFF_RETRY_RESET_SECONDS`.
@@ -169,13 +169,13 @@ the worker compared, so a head-change diagnosis recorded at the previous head
 cannot suppress the new one, while the same diagnosis reported against the
 current head is an infrastructure failure and counts like any other transient
 failure. Substantive no-change repairs are separate: they feed no-progress
-retirement, not this cooldown, and never become a semantic strike. The hold is
+retirement, not this automatic pause, and never become a penalty point for a bad review. The hold is
 reported in the assignment trace and on the dispatcher's stderr as
 `exact-head review retries cooling`, with the failure count and last reason.
 Other PRs and other stages keep their own budgets, so one unhealthy PR never
 throttles the repository.
 
-## Work-conserving CI-repair slots
+## Work-conserving places for CI repair
 
 Repair concurrency is derived each pass from the same queue snapshot the
 dispatcher already read, not from a fixed count, and elastic repair capacity
@@ -183,18 +183,18 @@ must not starve other delivery work. Derivation order in
 `factory_work_policy_wip.budgets` is explicit:
 
 1. Main-breakage repairs claim first (existing priority category), bounded
-   by idle PR-WIP slots, operator-ceiling headroom and review-cap
+   by the idle PR work-in-progress allowance, operator-ceiling headroom and review-cap
    hard-ceiling headroom.
 2. Review, then findings, then normal implementation refill are guaranteed
    their waiting demand up to their existing caps
-   (`factory_capacity_policy.guaranteed_lane_slots`). Main-breakage intake
+   (`factory_capacity_policy.guaranteed_lane_slots`). Main-breakage admission of new issues
    sits inside the implementation guarantee and ranks first there.
 3. Normal repairs receive only the idle remainder after 1-2, bounded by the
    same ceiling and hard ceiling (`repair_worker_target`).
 
-Idle PR-WIP slots are `FACTORY_PR_WIP_LIMIT` minus leased factory PRs and
-external WIP in that snapshot, so no extra store read is needed. An empty
-red queue derives zero slots; a deep red queue with idle review, findings
+The idle PR work-in-progress allowance is `FACTORY_PR_WIP_LIMIT` minus factory PRs already claimed and
+external WIP in that snapshot, so no extra factory database read is needed. An empty
+red queue derives zero places; a deep red queue with idle review, findings
 and implementation demand derives up to the ceiling; when those lanes are
 at their caps, normal repairs derive zero. The dispatcher re-pools per
 assignment, so the derived limit binds across sequential claims in a tick.
@@ -205,7 +205,7 @@ derived value never exceeds it -- and the review WIP limit
 (`FACTORY_WIP_REVIEW`, default 8) is the hard sanity ceiling above even a
 raised operator ceiling. Loop-held PRs and exact-head no-diff holds are
 unchanged: held PRs do not count as waiting repairs and still create no
-slots. Within the derived slots, ordering is the existing priority order,
+places. Within the derived places, ordering is the existing priority order,
 so a main-breakage repair ranks ahead of normal repairs via its priority
 lane; it does not bypass the ceiling.
 
@@ -213,7 +213,7 @@ Enforcement note: this derivation is the pass-level prefilter, the same
 seam as every other per-action WIP cap (implement, review and findings
 limits are also applied from the dispatch snapshot, then re-evaluated when
 `assign_from_pool` re-lists issues and PRs for each assignment, so the
-derived limit binds across sequential claims in a tick). The store claim
+derived limit binds across sequential claims in a tick). The factory database claim
 batch atomically re-validates the entry cap, external WIP and per-source
 budgets against current rows; it does not re-derive per-action lane
 budgets, which remain snapshot-derived exactly as the static caps were.
@@ -235,28 +235,28 @@ Both commands are read-only and use `explain_issue_eligibility` for the inputs
 they share. **Their top-level `eligible` values are not interchangeable**:
 the controller also checks open canonical PRs, Rotisserie authorization,
 and live dependency blockers; worker capacities
-and some lease/strike checks apply when it actually assigns work. The Ralph
+and some claim and penalty-point checks apply when it actually assigns work. The Ralph
 report lists these omitted checks under `not_evaluated`. In particular,
 `Ralph eligible: true` alongside `controller eligible: false` does not
 automatically make the issue globally claimable or forbid a local session:
 perform the live local contention checks and follow the local claim workflow.
 
 Current owner labels and live issue/PR state determine active ownership.
-Historical claim/release comments and resume packets are append-only audit
-and handoff context, **not independent leases**. A previous claim with no
-matching release comment cannot override `factory:unowned` by itself.
-If actual labels contradict each other or a lease appears stale, run the
-controller's `reconcile` instead of hand-authoring release comments; never
+Historical claim and claim-clearing comments and handoff notes are append-only audit
+and handoff context, **not independent claims**. A previous claim with no
+matching claim-clearing comment cannot override `factory:unowned` by itself.
+If actual labels contradict each other or a claim appears stale, run the
+controller's `reconcile` instead of hand-authoring claim-clearing comments; never
 overwrite a foreign live owner.
 
 ### Split parents and replacement obligations
 
-A validated split plan in the repository's trusted factory store makes the parent
+A validated split plan in the repository's trusted factory database makes the parent
 an acceptance item, even before all children are created. A missing tracking
 label, a large body, or another issue closing cannot make it fresh implementation.
 The existing plan resumes instead of dispatching a second split.
 
-The sweep checks persisted parent-child links against the planned identities.
+The periodic check-and-cleanup pass checks persisted parent-child links against the planned identities.
 A completed child satisfies its obligation. For a duplicate it follows the
 unique trusted `duplicates` edge (child → canonical issue) to completion.
 Retiring scope as not planned requires operator-recorded `supersedes` edges
@@ -267,5 +267,5 @@ every child as not planned, without a replacement. Unverifiable cancellations
 remain holds.
 
 Child completion or cancellation does not close a parent. The independent
-parent acceptance remains a separate decision; the sweep records the actual
+parent acceptance remains a separate decision; the periodic check-and-cleanup pass records the actual
 GitHub closure reason after the parent closes.

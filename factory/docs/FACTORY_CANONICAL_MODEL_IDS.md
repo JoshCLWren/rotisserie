@@ -2,8 +2,8 @@
 
 There are two independent identities in the factory.
 
-1. **Worker/lease identity** is a stable numeric slot derived from the
-   provider source and slot index by
+1. **Worker/claim identity** is a stable numeric worker number derived from the
+   provider source and worker-number index by
    `.github/scripts/factory_worker_slots.py`. A model changing or disappearing
    never causes a worker to be retired or renumbered.
 2. **Execution model identity** is the exact model ID published by the
@@ -31,7 +31,7 @@ chat models. It prefers `opencode-go/hy4-flash-free` while that exact model
 is eligible, then rotates through the remaining free Go models. The Zen
 provider `opencode` is explicitly denied by the worker policy. **There is
 no second OpenCode lane**. The old source name is retained solely for stable
-lease identities and factory store events.
+claim identities and factory database events.
 
 The exchange requires `id-token: write` on the calling Entry and reusable
 worker jobs; trusted worker code renews identity before each model attempt.
@@ -39,7 +39,7 @@ Only GitHub Actions with an authorized OpenCode service account may sign in.
 
 A catalog entry still does not guarantee useful execution. Other provider
 candidate policies remain dynamic. Failed executions retain exact-model
-backoff; a free-model quota failure never implies a paid sibling or another
+automatic pause; a free-model quota failure never implies a paid sibling or another
 provider is exhausted.
 
 No committed TSV, model pin list, expected-worker JSON, or roster snapshot

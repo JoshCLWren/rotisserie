@@ -8,7 +8,7 @@ The repository command `node scripts/local-factory-acp-review.mjs` invokes that
 single maintained implementation. Installed skills also include the same launcher
 and reference, so local review does not depend on an unmerged repository wrapper.
 
-## Import actual local reviews into canonical gates
+## Import actual local reviews into canonical required checks
 
 After the two actual local lanes complete, the repository owner can dispatch
 `factory-local-review.yml` on `main` with the `evidence` JSON input. The workflow
@@ -27,12 +27,12 @@ original report must end in `FACTORY_GATE_READY`. Never relabel a coordinator's
 acceptance report as Alpha output. Do not submit secrets, raw transcripts, logs,
 or production data. Incomplete or stale reports require fresh actual evidence.
 
-Release completed local review leases before submission. The importer rejects all active-owner conflicts and contributor self-review,
+Clear completed local review claims before submission. The importer rejects all active-owner conflicts and contributor self-review,
 validates the original acceptance object against the fresh issue revision and
 head, and records truthful local reviewer identities using existing semantic,
-model and acceptance attestation formats. It then releases the PR to canonical
-`factory:ci` reconciliation and wakes the existing merge drain. CI, implementation
-delivery, unresolved feedback, dependency, main-health and production gates
+model and acceptance attestation formats. It then clears the PR for canonical
+`factory:ci` reconciliation and triggers the existing serialized pass that works through all ready PRs. CI, implementation
+delivery, unresolved feedback, dependency, main-health and production required checks
 remain authoritative. This workflow does not merge directly and cannot waive
 post-deployment acceptance requirements.
 

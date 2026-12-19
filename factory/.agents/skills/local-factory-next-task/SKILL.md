@@ -34,15 +34,15 @@ git -C ../<repo> worktree add ../<repo>-<issue> -b <branch-name> origin/main
 Run every subsequent command from that worktree. `make worktrees` lists existing ones; if a
 worktree for your issue already exists, enter it instead of creating another.
 
-### Claim a port slot
+### Claim a port number
 
 Separate worktrees isolate compose *projects* (project name derives from the directory), but
 **host-published ports are machine-global** — two sessions on defaults will collide on the
 test Postgres (5437), api-test (8002), redis-test (6379), the e2e backend (9000), and the
-dev API (8000). Claim the smallest free slot N in 1–9 for the whole session
+dev API (8000). Claim the smallest free port number N in 1–9 for the whole session
 (`ss -ltn | grep -E ':(800[0-9]|900[0-9]|543[7-9])'`), then export:
 
-| Resource | Default | Slot N |
+| Resource | Default | Port N |
 |---|---|---|
 | Dev API (`PORT`, Makefile convention: main=8000, worktrees 8001+) | 8000 | `PORT=$((8000+N))` |
 | E2E backend / Playwright (`BASE_URL`) | 9000 | `BASE_URL=http://127.0.0.1:$((9000+N))` |
@@ -59,7 +59,7 @@ service (`docker compose -f docker-compose.test.yml up -d postgres-test` with
 
 - `AGENTS.md`
 - `docs/ISSUE_EXECUTION_PROTOCOL.md`
-- `docs/AUTONOMOUS_FACTORY_POLICY.md` (factory work — claim leases, review, merge gates)
+- `docs/AUTONOMOUS_FACTORY_POLICY.md` (factory work — claims, review, required checks for merging)
 
 ## 3. Select the task without interfering with the Action factories
 
@@ -81,7 +81,7 @@ Work on the selected issue unless the user names another. Selection semantics
 **Local/Ralph selection is different from scheduled fixed-model dispatch.**
 `scripts/next_task.py` checks the Ralph pending queue; the scheduled factories use
 `.github/scripts/factory-work-controller.py` and additionally enforce Rotisserie
-intake authorization, rolling no-diff retry limits, PR ownership, backpressure,
+authorization for admitting new issues, rolling no-diff retry limits, PR ownership, automatic pause/throttle,
 and worker-specific limits. An issue can be locally Ralph-eligible while remote
 dispatch is blocked. A missing local `rotisserie` executable or exhausted
 *remote* no-diff budget is not by itself a veto on the local start workflow.
@@ -91,9 +91,9 @@ and the Rust cutover rule. Never overwrite another worker's claim.**
 Before claiming, verify the candidate against **live** GitHub state:
 
 1. **Owner and stage labels**: re-read the issue labels. An active
-   `factory:local` or `factory:<n>` owner is a real lease: skip. Only proceed
+   `factory:local` or `factory:<n>` owner is a real claim: skip. Only proceed
    with new implementation when the issue has no active owner, is pending,
-   and has no in-flight workflow stage. `factory:review`, `factory:ci`,
+   and has no workflow stage for work already being worked on. `factory:review`, `factory:ci`,
    `factory:changes-requested`, `factory:ready` and similar stages can
    denote an existing PR handoff even when paired with `factory:unowned`:
    do not restart implementation against them.
@@ -101,20 +101,20 @@ Before claiming, verify the candidate against **live** GitHub state:
    (closing reference or canonical branch), not just a text search hit.
    If one owns the implementation, advance that PR instead of starting
    another issue branch.
-3. **Comments are audit history, not leases**: old controller claim/release
+3. **Comments are audit history, not claims**: old controller claim and claim-clearing
    comments and `factory-resume:v1` packets never independently reserve an
-   issue. Do not require the latest historical marker to be a release when
-   current labels are unowned. If comments and current labels appear to
+   issue. Do not require the latest historical marker to be a claim-clearing comment when
+   current labels are unclaimed. If comments and current labels appear to
    conflict, re-read the live issue/PR state and use the controller's
-   reconciliation path for genuinely contradictory or stale leases; do
-   not forge a release comment or overwrite another owner's labels.
+   reconciliation path for genuinely contradictory or stale claims; do
+   not forge a claim-clearing comment or overwrite another owner's labels.
 
 These checks avoid duplicate work without importing the remote-only
-Rotisserie and retry gates into a local factory start.
+Rotisserie and retry required checks into a local factory start.
 If the top candidate is contended, walk the ordered candidate list (same claimability +
-ordering rules, already excluding factory-owned issues) and take the first uncontended one.
+ordering rules, already excluding issues claimed by the factory) and take the first uncontended one.
 When the user asks for the *oldest* claimable work specifically (the low-contention tail the
-factories drain last), pick the oldest (lowest-number) uncontended candidate from this list
+factories work through last), pick the oldest (lowest-number) uncontended candidate from this list
 rather than the head:
 
 ```bash
@@ -166,11 +166,11 @@ issue, create a linked issue instead of widening scope.
 
 **Claim immediately after picking**, before implementation. If `make start-task`
 fails with "not pending", re-read live labels and select the next candidate.
-The status transition is not the complete factory lease; finish the atomic
+The status transition is not the complete factory claim; finish the atomic
 `factory:local` label update promptly. If a foreign owner appears before or
 during your work, stop and preserve your changes without clearing or
-overwriting their lease. The controller reconciles stale/contradictory leases;
-historical comments alone are not grounds for taking or releasing ownership.
+overwriting their claim. The controller reconciles stale/contradictory claims;
+historical comments alone are not grounds for taking or clearing ownership.
 
 ## 5. Work the issue
 
@@ -186,7 +186,7 @@ historical comments alone are not grounds for taking or releasing ownership.
 
 ## 6. Finish through the handoff
 
-When implementation and gates are done, follow `local-factory-session`: commit with the
+When implementation and required checks are done, follow `local-factory-session`: commit with the
 `Model:` trailer, push, open a ready-for-review PR linked to the issue, post the
 verification comment (files, acceptance evidence, test commands + results), and reconcile
 the issue/PR to the fleet pickup state — `ralph-status:in-review` + `factory:review` +

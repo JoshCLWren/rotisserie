@@ -60,11 +60,11 @@ publishing from a stale local seed could resurrect main-side deletions)
 and only paths changed versus the worker's merge-base with current main
 are applied — tracked changes plus non-ignored new files — so untouched
 paths always carry canonical main bytes and files deleted on main cannot
-reappear. There is no currency gate: a snapshot publishes from any base,
+reappear. There is no currency check: a snapshot publishes from any base,
 because paths the worker never touched are never carried in the patch, so
 a stale base cannot resurrect anything. At high merge velocity a base goes
 stale within minutes; refusing to publish until it is current would only
-manufacture refusal churn and force pointless rebases (principles 1/4/10).
+manufacture pointless repeat activity through refusals and force pointless rebases (principles 1/4/10).
 Conflicts on files both sides touched still surface honestly at merge and
 PR-head advancement, which keep their existing guards. The writer never
 rebases silently. A path the worker and main both deleted is absent from
@@ -103,22 +103,22 @@ initial base for full-attempt validation. It does not reapply an already-saved
 patch or create another implementation PR. Focused checks and ordinary commits
 continue on this same branch. Failed checks retain code and remain failures;
 publishing saved code is never evidence of validated delivery or approval.
-Normal product CI, independent review and merge gates remain authoritative.
+Normal product CI, independent review and required checks for merging remain authoritative.
 
 ## Ownership and continuation
 
 The actual numbered factory from the canonical source run owns the work PR
 while its source assignment remains active. Exact contributed heads are recorded
 through the trusted review controller. When execution ends, incomplete work is
-released to `factory:changes-requested` + `factory:unowned`, with the linked
-issue unowned too. Successfully checked work hands off at `factory:review`.
+cleared (given `factory:changes-requested` + `factory:unowned`), with the linked
+issue unclaimed too. Successfully checked work hands off at `factory:review`.
 Any eligible factory or interactive agent can claim, check and complete the same
 PR/branch. There is no durable model affinity.
 
 `factory-checkpoint-reconcile.yml` runs from trusted main on source completion,
 hourly and on manual run selection. It reads GitHub objects without executing
 saved source. It repairs publication after hard cancellation, preserving live
-leases and resumed owners/stages. An unchanged old run cannot reset later work.
+claims and resumed owners/stages. An unchanged old run cannot reset later work.
 No system can preserve edits after the last snapshot if its runner is destroyed.
 
 ## Retention and outcome evidence

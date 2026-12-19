@@ -2,7 +2,7 @@
 
 ## Hosted control room (GitHub Pages)
 
-An adopter's hosted dashboard (its GitHub Pages site) is generated from the **same** `src/rotisserie/web_ui.html` and `web_ui.js` as `rotisserie web`.
+A repository using Rotisserie's hosted dashboard (its GitHub Pages site) is generated from the **same** `src/rotisserie/web_ui.html` and `web_ui.js` as `rotisserie web`.
 The public GitHub Pages interface reads sanitized factory snapshots from the
 `factory-status-live` branch, and does not use a separate controller or
 database. The publishing workflow preserves the previous detailed status HTML
@@ -15,10 +15,10 @@ with its timestamp. Every other view says "Sign in with GitHub to use this".
 The provider and model pickers show published history only, and no
 historical model can be chosen.
 
-Signed in, the other views (Work queue and Why?, leases, settings, PR checks,
+Signed in, the other views (Work queue and Why?, claims, settings, PR checks,
 review and conflicts, item follow, runs and history, incidents, the unstick
 preview, and live providers and models with their switches) run the same
-`baste ... --json` reads in the adopter's read-only
+`baste ... --json` reads in the repository using Rotisserie's read-only
 `rotisserie-operator-read.yml` workflow. The page batches reads that start
 together into one run, keeps each result for one minute, and labels it with
 its GitHub run and observation time. A Refresh button drops the cached
@@ -32,7 +32,7 @@ control room. No personal access token, developer-token creation, or manually
 pasted credential is required.
 
 `[dashboard] auth_url` in `.rotisserie/config.toml` names the hosted API prefix for sign-in, dispatch, and run results.
-The [hosted ownership boundary](adr/0002-hosted-control-room-boundary.md) specifies the portable dispatch adapter and its cutover gates. The GitHub OAuth
+The [hosted ownership boundary](adr/0002-hosted-control-room-boundary.md) specifies the portable dispatch adapter and its cutover required checks. The GitHub OAuth
 authorization-code flow uses PKCE, a signed, HTTP-only, SameSite=Lax state
 cookie, and a server-side code exchange. The GitHub access token and client
 secret never enter the public HTML or browser. The bridge verifies GitHub's
@@ -47,7 +47,7 @@ Commands from a signed-in administrator go to the sign-in service, which
 enforces the GitHub user ID allowlist and the exact Pages origin, then
 dispatches the JSON request to `rotisserie-operator.yml` (writes) or
 `rotisserie-operator-read.yml` (reads). The workflows enforce the shared
-command contract, leases and factory policies. The page waits for the run,
+command contract, claims and factory policies. The page waits for the run,
 then shows the CLI's own result and the operator run's conclusion: a
 rejection such as "Invalid provider/model identifier" appears in the page.
 For `run`, the page first checks the model against the live model list and
@@ -58,7 +58,7 @@ refuses a model that is not listed, turned off or unavailable.
 | Endpoint | Behavior |
 | --- | --- |
 | `POST <auth_url>/dispatch` | Accept `read` and explicitly enabled operations from `WRITE_OPERATIONS` in `control_contract.py`. Dispatch `read` to `rotisserie-operator-read.yml` and the others to `rotisserie-operator.yml`, with the request JSON as the `request` input. Return `run_id` and `run_url` from GitHub's dispatch response (API version 2026-03-10 returns `workflow_run_id` and `html_url`). |
-| `GET <auth_url>/runs/<run_id>` | Check the session. Read the run and refuse any run that is not one of those two workflows in the adopter repository. Return `run_id`, `run_url`, `status` and `conclusion`. When the run is completed, download the artifact `rotisserie-operator-<run_id>`, unzip its single JSON file (refuse more than 1 MB) and return it as `result`, or `null` when there is none. |
+| `GET <auth_url>/runs/<run_id>` | Check the session. Read the run and refuse any run that is not one of those two workflows in the repository using Rotisserie. Return `run_id`, `run_url`, `status` and `conclusion`. When the run is completed, download the artifact `rotisserie-operator-<run_id>`, unzip its single JSON file (refuse more than 1 MB) and return it as `result`, or `null` when there is none. |
 
 With an older service that returns no `run_id`, a write shows "accepted by
 GitHub" only and live reads say the service cannot report results.
@@ -79,7 +79,7 @@ module that `rotisserie web` uses.
 | Workflow | Accepts | Token |
 | --- | --- | --- |
 | `rotisserie-operator.yml` | one write operation (`run`, `claim`, `settings`, ...) | issues, pull requests and actions write |
-| `rotisserie-operator-read.yml` | `{"operation": "read", "reads": [...]}`, up to 8 read commands | read-only, plus the factory store (read-only token) |
+| `rotisserie-operator-read.yml` | `{"operation": "read", "reads": [...]}`, up to 8 read commands | read-only, plus the factory database (read-only token) |
 
 Each run writes one JSON result and uploads it as the artifact
 `rotisserie-operator-<run id>` (kept one day), also when the command is
@@ -95,14 +95,14 @@ The OAuth client must exist before publishing the hosted sign-in UI.
 
 1. Under GitHub **Settings → Developer settings → OAuth Apps**, register
    `Rotisserie Factory Control Room`.
-2. Homepage: the adopter's GitHub Pages URL.
+2. Homepage: the repository using Rotisserie's GitHub Pages URL.
 3. Authorization callback:
    `<auth_url>/callback`.
 4. Add `ROTISSERIE_GITHUB_OAUTH_CLIENT_ID` and the sensitive
    `ROTISSERIE_GITHUB_OAUTH_CLIENT_SECRET` to the sign-in service's production
    environment, never to GitHub Pages or source control.
 5. Confirm the service's `GITHUB_TOKEN` has permission to dispatch
-   Actions in the adopter repository, and verify an allowed login, denied
+   Actions in the repository using Rotisserie, and verify an allowed login, denied
    login, expired session, and authenticated dispatch before cutting over Pages.
 
 The public UI is intentionally deployed **after** the sign-in bridge is
@@ -123,18 +123,18 @@ This opens `http://127.0.0.1:8765/`. Omit `--repo` from a checkout containing
 choose an available local port, or `--no-browser` to suppress automatic opening.
 
 The dashboard shows current workers, merges, queue eligibility, health,
-provider/model discovery, reliability, outcomes, leases and settings.
+provider/model discovery, reliability, outcomes, claims and settings.
 The launch form supports next eligible work, a chosen issue or PR, exact model
-IDs, normal/forced scheduling, explicit takeover and optional worker slots.
+IDs, normal/forced scheduling, explicit takeover and optional worker assignments.
 PR actions include independent review, CI repair, review feedback and conflicts.
 
 **Operator actions are real**: Launch, Cancel, Prioritize, Sync, Unstick,
 Update Setting, Doctor Fix and Release Expired Leases call the existing
 CLI under a bounded allowlist. The browser explicitly asks for confirmation;
-the factory remains responsible for lease, authorization and CI guards.
+the factory remains responsible for claim, authorization and CI guards.
 Launch uses `--no-wait`, so *submitted* means GitHub accepted the request,
 **not** that the model started; use the linked Actions run or Workers page
-to follow it. Sync defaults to leased/queued mode, never `--now`.
+to follow it. Sync defaults to claimed/queued mode, never `--now`.
 Unstick previews from live state, then replans when executed.
 
 The Work queue page has an item tracker for one issue or PR: Follow (state,
@@ -144,9 +144,9 @@ label and return, and the label claim controller answers on the item. The item
 tracker also shows Estimate. The PR workbench reads checks for a PR or for
 `main`, and Close PR closes a pull request and the issue it delivers after it
 asks for a reason and a confirmation. The Diagnostics page reads the GitHub API
-limits and the backoffs, and resets quota backoffs after a confirmation. Both
-backoff controls go through the trusted workflows (`--via github`) locally; the
-hosted read workflow reads backoffs from the factory store directly. Run history lists the
+limits and the automatic pauses, and resets quota automatic pauses after a confirmation. Both
+automatic pause controls go through the trusted workflows (`--via github`) locally; the
+hosted read workflow reads automatic pauses from the factory database directly. Run history lists the
 failed worker runs of the last 10 hours. Test factory store and Back up factory
 store start `baste store selftest` and `baste store export` with
 `--no-wait`. Migrate store (dry run) starts `baste store migrate --dry-run`,
@@ -171,7 +171,7 @@ panels show a failure instead of inventing state.
 
 
 `baste` operates a software factory installed from `factory/`
-in an adopter repository. It replaces adopter-local operator scripts.
+in a repository using Rotisserie. It replaces operator scripts local to the repository using Rotisserie.
 
 ```bash
 baste run opencode-go opencode-go/hy4-flash-free --force
@@ -278,7 +278,7 @@ expected form.
 
 The person at the console is right. A forced request always becomes work when
 any exists. It ignores everything the factory set for itself to pace
-automatic scheduling: open-PR and review backlog limits, retry cooldowns,
+automatic scheduling: open-PR and review backlog limits, retry automatic pauses,
 historical model and worker health, daily dispatch budgets, quota pauses,
 OmniRoute caps and the number of workers per provider. When every regular
 worker for a provider is busy, it uses an extra worker identity instead of
@@ -338,13 +338,13 @@ Start it anyway: baste run PROVIDER MODEL --target issue:5612 --force
 
 It reports blocked, terminal and epic labels, the manual-only marker, open
 dependencies (declared in the body and GitHub's dependency links), an existing
-pull request, a worker already holding it, the Rotisserie intake decision, and
+pull request, a worker already holding it, the Rotisserie decision on admitting new issues, and
 the open-PR and review-backlog limits. `why` with no argument summarizes every
 open issue: how many can start now, and how many are held back for each
 reason. `--verbose` adds the dispatcher's reasons verbatim; `--json` prints
 them all.
 
-The intake decision runs the installed Rotisserie, which may be newer or older
+The decision on admitting new issues runs the installed Rotisserie, which may be newer or older
 than the one the factory workflow uses. A specific worker may still skip an
 eligible issue it failed on before (strike retry); that is decided at
 assignment.
@@ -354,7 +354,7 @@ assignment.
 An issue waits on another issue when its body has a `Blocked by #N` or
 `Depends on #N` line, or a `Dependencies` heading with a list of `#N` items.
 A casual `#N` mention elsewhere in the body does not count. Each dispatcher
-pass copies these lines into the store's `factory_dep` table. The factory
+pass copies these lines into the factory database's `factory_dep` table. The factory
 also writes its own links there, for example when it splits a large issue
 into child issues. A link has one of five kinds:
 
@@ -366,7 +366,7 @@ into child issues. A link has one of five kinds:
 `baste why issue:N` lists each link of the issue and where it came from (the
 issue body or the factory). When links form a loop, every issue in the loop
 waits on itself. The dispatcher does not take any of them, and `why`,
-`ready` and the status page show the loop. Remove one link to release it. The
+`ready` and the status page show the loop. Remove one link to clear it. The
 factory refuses to write a link that would close a loop.
 
 ## What will it take next?
@@ -384,16 +384,16 @@ Ready work (9)
 ```
 
 An item is ready when it is open, has no factory owner and no `agent:NAME`
-label, is not parked, cooling or waiting for a split, is admitted by intake,
+label, is not parked, automatically paused or waiting for a split, is admitted when new issues are admitted,
 and no open issue blocks it. The list comes from the same function the
 dispatcher walks (`factory_ready.pool`), so `ready`, `next` and the dispatcher
 cannot disagree about the order. After the list, a worker still checks its
 role, review independence, checks that are still running, GitHub's own
-dependency list and the lease.
+dependency list and the claim.
 
-Cooling, parks and the links the factory wrote live in the store. Without a
-store connection, `ready` says so and its answer is not authoritative; use
-`baste ready --via github` for the store's view. Each dispatcher pass also
+Automatically paused, parks and the links the factory wrote live in the factory database. Without a
+factory database connection, `ready` says so and its answer is not authoritative; use
+`baste ready --via github` for the factory database's view. Each dispatcher pass also
 stores its top ten ready items, and the status page publishes them as the
 `ready` block of `factory-stats.json`, so an agent with only GitHub access
 can read what comes next. The hosted control room shows that list. `--json`
@@ -401,7 +401,7 @@ prints one document.
 
 The dependency links and the ready list follow the ideas of
 [Beads](https://github.com/gastownhall/beads) (`bd dep`, `bd ready`, MIT
-license). Rotisserie reimplements them on its own store and GitHub labels.
+license). Rotisserie reimplements them on its own factory database and GitHub labels.
 
 ### Keeping lanes hot: `baste refill`
 
@@ -414,7 +414,7 @@ bounded read that answers:
   (`--target N`, or `FACTORY_HOT_TARGET`, default 12);
 - the claimable queue, oldest first, grouped by the next blocker from
   `baste prs` classification: `needs-repair` (merge conflict, changes
-  requested, failing checks or a rejected gate), `needs-review`, and
+  requested, failing checks or a rejected check), `needs-review`, and
   `ready-to-merge` -- each without a numeric `factory:<digits>` owner and
   without a fresh local claim;
 - the next dispatches, alternating implementer models
@@ -422,9 +422,9 @@ bounded read that answers:
   for repair items and codex/claude-sonnet lanes for review items (Ember is
   never a reviewer);
 - local claims with no update for over 60 minutes, marked `STALE-RELEASE`:
-  check the worker, then release the claim;
+  check the worker, then clear the claim;
 - one main-verification caution line when main is red, pending or unverified,
-  so ready merges are not dispatched into a serialized merge gate that will
+  so ready merges are not dispatched into a serialized required checks for merging that will
   not move. On red main it names the `main-breakage` fast lane and, when no
   ready PR carries that label, warns that unlabeled ready PRs may be
   preview-validated with a synthetic merged-tree CI run and that adding
@@ -436,7 +436,7 @@ Read-only: it claims and dispatches nothing.
 
 ### Arming approved pieces: `baste drain`
 
-The ready-merge drain normally takes one pull request at a time: move it to
+The serialized runner that works through all ready PRs normally takes one pull request at a time: move it to
 `factory:ready`, wait for checks, merge. When a batch of PRs is already
 approved, `baste drain` makes that decision for the whole open backlog in one
 bounded pass, oldest first, and can arm them all:
@@ -465,8 +465,8 @@ arming each PR it reads the PR once to verify the auto-merge request.
 
 ### Memories of closed issues
 
-When the merge drain closes an issue, the factory stores a short memory of
-it in the store's `factory_memory` table: the merged pull request's title and
+When the serialized pass that works through all ready PRs closes an issue, the factory stores a short memory of
+it in the factory database's `factory_memory` table: the merged pull request's title and
 body, its last review, and the files it changed. The text is prose only and
 at most 1,200 characters. When a worker starts on an issue, the trusted job
 that checks the assignment collects the memories of related closed issues:
@@ -493,7 +493,7 @@ same board, then plans:
   before new issues can start.
 - **Nothing backed up**: the issues that can start now, but only as many as the
   review-backlog and open-PR limits leave room for. Every started issue becomes
-  a PR in that backlog, and the scheduler fills free slots on its own.
+  a PR in that backlog, and the scheduler fills free places on its own.
 
 PRs the loop breaker parked or holds as looping are outside both limits: they
 wait on the owner, not on a worker. They count toward a separate cap,
@@ -508,7 +508,7 @@ PRs a worker already holds are listed, never taken. PRs `main` has moved past
 for example after a program was retired or code moved to another repository)
 are listed under "Needs you: probably obsolete", with the commit that removed
 the first file. No worker is sent to them: a merge-conflict worker cannot
-resolve changes to deleted files. Close them to free their backlog slots. Each task gets the
+resolve changes to deleted files. Close them to free their places in the backlog. Each task gets the
 best-ranked model that has not missed on that same item in the last 6 hours
 (from `outcomes`), so a model that just left a conflict in place is not sent
 back to it. Models are ranked by delivered track record over 7 days, from
@@ -543,12 +543,12 @@ The dispatcher runs `factory_self_heal.py sweep` on every pass:
   thread a person started or joined, and a rebuttal, stay open.
 - A `factory:merge-conflict` PR that GitHub now reports as mergeable gets main
   merged in, at most once per head, never while a worker or person holds it,
-  through the same leased compare-and-swap sync as the queued pass below.
+  through the same claimed compare-and-swap sync as the queued pass below.
   GitHub still reporting a conflict means the change needs code judgment, so
   merge-conflict work takes it.
 
 Each action posts a factory comment on the PR and records an event in the
-factory store. `baste heal [--since 24h]` lists them; `baste recap` shows them
+factory database. `baste heal [--since 24h]` lists them; `baste recap` shows them
 under "Fixed by itself".
 
 `baste attempts [--since 24h]` lists the PRs the factory closed as failed
@@ -566,8 +566,8 @@ Diagnostics.
 
 `baste parks` lists the open pull requests the loop breaker parked. Each row
 names the PR, the head the park was recorded against and the reason, read from
-the trusted self-heal comment the dispatcher writes after the store event. A PR
-the sweep already closed is not listed; reopen it by number. Like `attempts`
+the trusted self-heal comment the dispatcher writes after the factory database event. A PR
+the periodic check-and-cleanup pass already closed is not listed; reopen it by number. Like `attempts`
 and `splits`, it reads GitHub only and is in the control room under Diagnostics.
 
 `baste reopen pr:N [pr:M …] --yes` undoes a factory closure. It refuses a pull
@@ -575,20 +575,20 @@ request that is already open and not parked, one held by an explicit
 `factory:claimed` claim, one open with a worker owner or `agent:` label, or a
 merged one. For each other PR it:
 
-1. records a `loop-released` store event and confirms it, so the park and the
-   item loop's attempt window are re-aged, then posts the trusted park-release
+1. records a `loop-released` factory database event and confirms it, so the park and the
+   item loop's attempt window are re-aged, then posts the trusted park-clearing comment
    comment the console reads;
 2. replaces its factory stage and stale claim labels with `factory`,
    `factory:review` and `factory:unowned` in one atomic request, keeping
    unrelated labels;
 3. reopens the pull request last.
 
-If the park release fails for any reason it does not reopen: the error names the
+If clearing the park fails for any reason it does not reopen: the error names the
 failed step and nothing is changed. It shows what it changed and asks first;
 outside a terminal it changes nothing without `--yes`. A machine without the
-factory store refuses to pretend it released the park: re-run the same command
-with `--via github`, which runs it in the adopter's trusted label workflow where
-the store connection lives.
+factory database refuses to pretend it cleared the park: re-run the same command
+with `--via github`, which runs it in the repository using Rotisserie's trusted label workflow where
+the factory database connection lives.
 
 `baste alerts [--follow MINUTES]` checks factory health in one pass and
 reads GitHub only. It raises an alert when the same worker error repeats 3 or
@@ -615,10 +615,10 @@ cancelled, or that `main` has moved past (see `unstick`'s "probably obsolete"
 list). It shows what it will do and asks first (`--yes` skips the question;
 outside a terminal it closes nothing without it). For each pull request it:
 
-1. stops the worker holding it, if any, and waits for the claim to be released;
+1. stops the worker holding it, if any, and waits for the claim to be cleared;
 2. closes the PR with your reason as the comment;
 3. closes the issue it delivers as **not planned**, with the same reason, so
-   intake does not pick it up again (`--keep-issue` leaves the issue open).
+   admission of new issues does not pick it up again (`--keep-issue` leaves the issue open).
 
 ## Did it work?
 
@@ -637,7 +637,7 @@ worker reported, and whether the goal holds **now**:
 | implement (issue) | the worker delivered a pull request |
 
 A failed worker never counts as done, even when later work fixed the item.
-When a worker's change was rejected by a factory gate (for example the fast
+When a worker's change was rejected by a factory check (for example the fast
 checks), the row says which one; that detail is otherwise only in `/tmp` on
 the runner.
 Requests the scheduler deferred count as "not started", not as misses. The
@@ -701,10 +701,10 @@ provider. Closures from inactive lanes and closures without a `via:` label are
 reported separately and left out of the pace.
 
 The headline projection is straight-line net burn: active-lane closures per day
-minus new issues per day, applied to the open count. When new intake outpaces
+minus new issues per day, applied to the open count. When admission of new issues outpaces
 active closures, it says the backlog never reaches zero at this pace; a second
 line shows the hypothetical closure-only time if no new issues arrive. It is a
-projection of the window's pace, not a promise about future intake or capacity.
+projection of the window's pace, not a promise about future admission of new issues or capacity.
 The Diagnostics page has Issue burn-down.
 
 ### What one worker run did
@@ -730,8 +730,8 @@ The Diagnostics page has Run outcome.
 finished factory work and prints three figures. Each figure has a median, the
 middle 80% (10th to 90th percentile) and the number of past items behind it:
 
-- attempts to merge: worker leases (controller-claim markers) on the issue and
-  its pull requests. The controller writes one lease on both a few seconds
+- attempts to merge: worker claims (controller-claim markers) on the issue and
+  its pull requests. The controller writes one claim on both a few seconds
   apart, so one worker's claims less than a minute apart count once.
 - time to merge: for `issue:N`, from the first factory claim to the merge; for
   `pr:N`, from the merged pull request's creation to the merge.
@@ -743,26 +743,26 @@ middle 80% (10th to 90th percentile) and the number of past items behind it:
 The sample is the `--sample` (default 100, at most 300) most recently updated
 closed `factory` pull requests, grouped with their linked issue, kept only
 when a factory worker touched them. Similar means the same start (an issue or a
-standalone pull request) and the same work category, then the same intake
+standalone pull request) and the same work category, then the same admitting new issues
 labels (`bug`, `user-reported`, `code-debt`, `frontend`), then the same issue
 size. The command drops size first, then labels, and needs at least six
 similar finished items. With fewer it says so and gives no number. Items still
 open are not counted, so the chance is optimistic. By default it reads only
-GitHub and `factory-stats.json`, never the factory store. The web UI runs it as the
+GitHub and `factory-stats.json`, never the factory database. The web UI runs it as the
 `estimate` read (the Estimate button in the Item tracker).
 
 GitHub shows only the first and last 100 label changes of an item, so the
 default can miss an owner claim, and marker comments are only a stand-in for
 worker runs. `estimate issue:N --via github` reads exact history instead:
 
-- It starts the adopter's `rotisserie-label-claim.yml` in `estimate-history`
+- It starts the repository using Rotisserie's `rotisserie-label-claim.yml` in `estimate-history`
   mode. That job runs one read-only query (a read-only transaction with a
   30-second statement timeout) over `public.factory_state_events`, limited to
   this repository, the last 45 days and 40,000 rows. Model rows that never
   ran (no exit code and no duration) collapse to one counted row per run and
   outcome class before the row cap, so a refusal burst of hundreds of rows
   does not use up the cap. It publishes per-item counts only: no claim UUIDs,
-  logins, prompts or failure log tails. This machine never connects to the factory store.
+  logins, prompts or failure log tails. This machine never connects to the factory database.
 - An attempt is one worker run that reached a model: a model row that ran
   with an attempt class, or a delivered run. A catalog refusal (a model row
   that never ran) or a capacity answer is counted as a refusal and is never
@@ -776,14 +776,14 @@ worker runs. `estimate issue:N --via github` reads exact history instead:
   not know counts as an attempt, and the output names it. An owner claim
   through `factory:claimed` (client `label`) and an operator revocation count
   as a person; an outside agent's claim does not.
-- The store replaces only the attempt counts and person signals. Similar items,
+- The factory database replaces only the attempt counts and person signals. Similar items,
   merge facts and `factory:blocked` still come from GitHub. The window covers
   an item when its first factory claim (or its pull request) falls inside it,
-  whatever the issue's age. An item with no store run in the window (it
+  whatever the issue's age. An item with no factory database run in the window (it
   started earlier, or no run was recorded) keeps its marker count, and the
   output says how many did. A recorded owner claim counts either way.
 - If the run cannot start, fails, or returns no usable history (for example,
-  an adopter whose installed caller does not list the mode yet), the estimate
+  a repository using Rotisserie whose installed caller does not list the mode yet), the estimate
   falls back to GitHub and says why. The output always names its source.
 - `--no-wait` starts the run and prints its ID; `--run ID` uses that run's
   history later. The web UI's Exact estimate (store) button does both and shows
@@ -803,7 +803,7 @@ excluded every model that authored any head.
   head (what the runtime actually executed). Every model those records name is
   excluded, even when they disagree. A head that a factory worker pushed
   without a model record keeps every recorded PR author for audit and
-  selection-time avoidance, but excludes none at the gate (see the
+  selection-time avoidance, but excludes none at the required checks (see the
   unresolved-author rule below). Without either record, the head commit's
   `Model:` trailer counts.
 - A sync (a merge of the default branch with no change of its own, proven from
@@ -814,10 +814,10 @@ excluded every model that authored any head.
   300 or more changed files), more than five syncs in a row, or an unreadable
   head commit excludes every model recorded on the PR.
 - `factory_review_exclusion.for_pull` is the one resolver. Reviewer selection,
-  the outside-review bridge, the merge gate, `baste review` and `baste unstick`
+  the outside-review bridge, the required checks for merging, `baste review` and `baste unstick`
   use it or the same policy function.
 - The reviewer's model is the controller's record of what the runtime executed
-  for that approval, never a worker's historical roster slot. A worker that
+  for that approval, never a worker's historical roster position. A worker that
   switched models may review its own earlier PR with the new model.
 - Models are compared by canonical identity: provider, route and pricing-tier
   spellings of the same weights (`opencode-go/hy4-flash-free`, `zen/hy4-flash`)
@@ -827,7 +827,7 @@ excluded every model that authored any head.
   no author evidence at all is *unattributable*, and a head a worker pushed
   with a contributor record but no model is *unrecorded-worker*: in both
   cases the model author stays honestly unknown (for `unrecorded-worker`
-  the contributor is recorded, the model is not) and the gate warns instead
+  the contributor is recorded, the model is not) and the required checks warn instead
   of blocking (owner ruling 2026-12-15). No model is proven to have authored
   the head, so no model is excluded and a model-attested approval counts
   (a reviewer-model record, or a recognized `external-`/`local-` bridge
@@ -850,8 +850,8 @@ excluded every model that authored any head.
 through), the models excluded from reviewing the head, earlier-head authors
 that may now review, the approvals and their recorded models, and the
 verdict. `--blocked` checks every open factory PR parked in
-`factory:blocked`. `--requeue` (confirm, or `--yes`) moves PRs the retired
-review gate parked there back to review, together with their linked issue. It
+`factory:blocked`. `--requeue` (confirm, or `--yes`) moves PRs parked there by the retired
+review check back to review, together with their linked issue. It
 refuses a PR blocked for any other reason, one a worker holds, or one whose
 head moved since it was inspected, and it never writes authorship markers.
 
@@ -869,11 +869,11 @@ acceptance and main health.
 - It covers one head. A head committed after the label was added, a
   force-push after it, or a head other than the one the factory announced the
   grant on is not covered.
-- The ready-merge drain announces a new grant once on the PR ("Owner allowed
+- The serialized runner that works through all ready PRs announces a new grant once on the PR ("Owner allowed
   self-review on this PR (label added by LOGIN)") with a marker that binds the
-  head, and records a store event. The PR reconciler and the drain remove the
+  head, and records a factory database event. The PR reconciler and the runner that works through all ready PRs removes the
   label when the head changes or the PR closes.
-- Reviewer selection, the outside-review bridge and the merge gate all read it
+- Reviewer selection, the outside-review bridge and the required checks for merging all read it
   through `factory_review_exclusion.resolve`. An approval it admits carries
   "Self-review allowed by owner (label by LOGIN)" in its reason.
 
@@ -889,14 +889,14 @@ The factory grants the same exception itself after a long wait
 reviewer model, because every eligible model authored the current head, ends
 `no_capacity` with "No reviewer model". The trusted Entry persister stores that
 worker event with `no_reviewer`, the assigned PR and the assigned head (that
-run's log names no target), so the store dates the wait. When the first such event for the PR's current head is 6 hours old, the
+run's log names no target), so the factory database dates the wait. When the first such event for the PR's current head is 6 hours old, the
 newest is at most 3 hours old, and the head author is still excluded, the
-self-heal sweep posts a trusted comment whose first line is a marker that
+self-heal periodic check-and-cleanup pass posts a trusted comment whose first line is a marker that
 binds that one head ("The factory allowed self-review on this PR: ..."); a
 marker quoted anywhere else in a comment never grants, and records a
-`self_review_allowed` store event marked `automatic` with its reason. No label
+`self_review_allowed` factory database event marked `automatic` with its reason. No label
 is added. A new head is not covered. `factory:override`, a claim or an
-outside agent's label skips the PR, and one sweep grants at most two. An
+outside agent's label skips the PR, and one periodic check-and-cleanup pass grants at most two. An
 approval it admits carries "Self-review allowed by the factory: no eligible
 reviewer for 6 hours" in its reason.
 
@@ -990,12 +990,12 @@ merges the default branch into pull requests. Rotisserie owns this operation: it
 replaces the hand-run `sync_watch.py` watcher, which is retired and must not be
 restarted. One implementation (`factory_branch_sync.py` in the factory runtime)
 serves the scheduler, `sync`, `unstick --yes`, `doctor --fix` and the self-heal
-sweep's conflict sync.
+periodic check-and-cleanup pass's conflict sync.
 
-- **Ownership comes from store leases.** A sync first takes a short (5 min)
-  operation lease on the PR's store target key, which is the key a worker claim
+- **Ownership comes from factory database claims.** A sync first takes a short (5 min)
+  operation claim on the PR's factory database target key, which is the key a worker claim
   checks. No worker can be assigned the PR mid-sync, and a PR a worker holds is
-  never touched. Owner labels are used only where the factory store cannot be reached, and
+  never touched. Owner labels are used only where the factory database cannot be reached, and
   then every result says "store leases were not consulted".
 - **Never overwrites work.** The write is GitHub's update-branch with
   `expected_head_sha`: if a worker pushed since the snapshot, GitHub refuses and
@@ -1007,13 +1007,13 @@ sweep's conflict sync.
 - **Results** per PR: `synced`, `held-by-worker`, `already-current`,
   `conflicts`, `head-moved`, `closed` or `error`, each with a sentence of text.
   `--json` prints them as data.
-- **Where it runs.** On a laptop without the factory store, `sync --yes` *queues* each PR
+- **Where it runs.** On a laptop without the factory database, `sync --yes` *queues* each PR
   with the `factory-sync-main` label. The dispatcher's routine pass, "Sync queued
-  factory PRs with main under store leases", performs queued syncs under a lease
+  factory PRs with main under factory database claims", performs queued syncs under a claim
   and removes the label once a PR is synced, current, conflicting or closed.
-  The self-heal sweep above uses the same sync path for merge-conflict PRs, and
-  both passes share one budget of at most 5 sync writes per tick (the sweep
-  spends first; the queued pass takes the remainder, and a PR the sweep synced
+  The self-heal periodic check-and-cleanup pass above uses the same sync path for merge-conflict PRs, and
+  both passes share one budget of at most 5 sync writes per tick (the periodic check-and-cleanup pass
+  spends first; the queued pass takes the remainder, and a PR the periodic check-and-cleanup pass synced
   has its queue label cleared so the pass does not sync it again). `--now` syncs
   right away on owner labels alone. `--contains SHA` treats a PR whose head
   already has that commit as done.
@@ -1060,13 +1060,13 @@ merge keeps its approval under the review policy; a merge that edited files,
 such as a regenerated snapshot, does not).
 
 `baste leases [pr:N ...]` shows who holds what: every worker and
-target lease row from the factory store (active or expired, with its claim and holder) where
-the store is reachable (`FACTORY_TURSO_URL` set and the ledger importable).
-Otherwise it says leases are visible only to the trusted runtime and shows owner
-labels instead. `leases --release-expired` deletes lease rows that expired over
+target claim row from the factory database (active or expired, with its claim and holder) where
+the factory database is reachable (`FACTORY_TURSO_URL` set and the ledger importable).
+Otherwise it says claims are visible only to the trusted runtime and shows owner
+labels instead. `leases --release-expired` deletes claim rows that expired over
 an hour ago. Expired rows already block nothing, so this is cleanup only and
-can never take an active claim. Stranded *active* claims are released by the
-dispatcher's stale-lease reconciler, not by this command.
+can never take an active claim. Stranded *active* claims are cleared by the
+dispatcher's stale-claim reconciler, not by this command.
 
 ## What does it conflict with?
 
@@ -1083,7 +1083,7 @@ by hand, or close it if the overlapping merged PR already did the work.
 
 ## Grooming the backlog
 
-`baste groom` reconciles an adopter's open issues and PRs with
+`baste groom` reconciles a repository using Rotisserie's open issues and PRs with
 reality in two steps, with a person (or an agent working for one) between them.
 
 ```
@@ -1124,7 +1124,7 @@ are `unknown` until someone checks.
 Operations: `comment`, `edit-body`, `labels`, `close-issue` (`completed` or
 `not_planned`), `duplicate` (posts "Duplicate of #N" and closes), `close-pr`,
 and `transfer` (moves an issue that belongs to another repository, such as a
-factory-runtime ticket filed in the adopter, with its comments; set `to_repo`). Every action needs a `why`; closures need a comment; body edits need
+factory-runtime ticket filed in the repository using Rotisserie, with its comments; set `to_repo`). Every action needs a `why`; closures need a comment; body edits need
 the hash of the body that was reviewed; closing a PR needs its reviewed head.
 Before each write the item is read again, and the action is **refused** when a
 worker holds it, when its body, labels or head changed since review, or when it
@@ -1157,24 +1157,24 @@ Each verdict names the most likely reason and the command that digs further
 
 | Reason | Means | Next |
 |---|---|---|
-| store-unreachable | the store step failed on the last dispatcher pass, or Turso reports BLOCKED | `baste store selftest` |
+| store-unreachable | the factory database step failed on the last dispatcher pass, or Turso reports BLOCKED | `baste store selftest` |
 | dispatcher-none | every recent pass had eligible workers and the controller answered "none" for all of them | `baste unstick --dry-run` |
 | dispatch-broken | the dispatcher failed to assign or start a worker | `baste doctor` |
 | review-limit, wip-limit | the review backlog or open-PR limit holds new work | `baste unstick --dry-run` |
-| no-capacity | no worker was eligible: every provider capped, cooling, out of budget or off | `baste backoffs --via github` |
+| no-capacity | no worker was eligible: every provider capped, automatically paused, out of budget or off | `baste backoffs --via github` |
 | scheduler-stopped | the dispatcher has not run in 20 minutes | `baste doctor` |
 | unknown | none of the above | `baste why` |
 
 The evidence:
 
 - 🧑‍🍳 when the last worker run started and 🍽️ when the last one finished.
-  These come from GitHub runs of `free-model-factory-entry.yml`; the store's
+  These come from GitHub runs of `free-model-factory-entry.yml`; the factory database's
   lifecycle events are readable only inside trusted jobs.
 - 🎛️ the last `--passes` (3) dispatcher passes that ran the assign step: eligible
   workers, assigned, "none", and the controller's reason when the dispatcher
   logs one ("reason not logged" otherwise), plus the sources the filters
   skipped (daily budget reached, turned off, missing credentials).
-- 💥 failed runs of the dispatcher, status pages, label claim and ready-merge drain
+- 💥 failed runs of the dispatcher, status pages, label claim and serialized runner that works through all ready PRs
   workflows in the window, and Entry runs whose persist job
   failed before recording an outcome, with links. Workflows are matched by file path, not run name.
 - 🔁 looping items: each open PR that had 4 or more finished worker runs in the
@@ -1184,9 +1184,9 @@ The evidence:
   runner environment, quota, throttle), does not count. Each row names the item, its
   runs (time, action, model, outcome class), the most common wasted outcome and
   the next step.
-- 🧊 providers whose models are all cooling, 📦 eligible issues, open factory
-  PRs and any backlog limit, ⏰ expired holds (store leases; readable only where
-  the store is configured), 🗄️ the store step of the last pass and the age of
+- 🧊 providers whose models are all automatically paused, 📦 eligible issues, open factory
+  PRs and any backlog limit, ⏰ expired holds (factory database claims; readable only where
+  the factory database is configured), 🗄️ the factory database step of the last pass and the age of
   the published `db_usage` snapshot.
 
 It reads a bounded set: one page of worker runs, eight dispatcher runs (jobs
@@ -1211,23 +1211,23 @@ of the overview, above the morning recap.
 ### Factory state labels
 
 These labels mirror facts the factory already holds. They never start or stop
-work: the store and the controllers decide, and the label-triggered workflows
+work: the factory database and the controllers decide, and the label-triggered workflows
 ignore their events. The code that changes the state writes the label with the
 workflow token. The label doctor (`baste labels --audit`, `--repair`) fixes the ones it can read.
 
 | Label | On when | Off when | Written by |
 | --- | --- | --- | --- |
-| `factory:parked` | The loop breaker holds the PR at its head | New head, `factory:override`, a claim, incident work | Self-heal sweep, doctor |
+| `factory:parked` | The loop breaker holds the PR at its head | New head, `factory:override`, a claim, incident work | Self-heal periodic check-and-cleanup pass, doctor |
 | `factory:needs-split` | The issue is over the size limit or labeled epic, umbrella or tracking | The issue fits, or gets `factory:override` | Dispatcher, doctor |
-| `factory:gate-rejected` | The acceptance gate rejected an approval at the PR's head | New head, or the gate passes at the head | Review controller, self-heal sweep, doctor |
-| `factory:duplicate` | An older open PR delivers the same issue (put on the newer PRs) | One PR is left | Self-heal sweep, doctor |
-| `factory:cooling` | The store holds the PR with retry cooling or review churn (not a park) | The hold expires | Self-heal sweep only |
-| `factory:incident-work` | The item is an active incident's issue or one of its open PRs | The incident ends | Self-heal sweep, doctor |
+| `factory:gate-rejected` | The acceptance check rejected an approval at the PR's head | New head, or the required checks pass at the head | Review controller, self-heal periodic check-and-cleanup pass, doctor |
+| `factory:duplicate` | An older open PR delivers the same issue (put on the newer PRs) | One PR is left | Self-heal periodic check-and-cleanup pass, doctor |
+| `factory:cooling` | The factory database holds the PR with automatic pause between retries or review pointless repeat activity (re-runs, rebases, handoffs) (not a park) | The hold expires | Self-heal periodic check-and-cleanup pass only |
+| `factory:incident-work` | The item is an active incident's issue or one of its open PRs | The incident ends | Self-heal periodic check-and-cleanup pass, doctor |
 | `factory:split-user-bug` | The child inherits a user-reported parent defect’s scheduling lane, not an independent report, claim, or stage | The child is no longer related to the parent defect | Trusted split creation or reconciliation |
 
-A closed or merged item loses every state label: the sweep finds them with one
+A closed or merged item loses every state label: the periodic check-and-cleanup pass finds them with one
 search per pass. `factory:incident` is not in this table. It is the owner's
-input that declares an incident, so its events still wake work.
+input that declares an incident, so its events still trigger work.
 
 ### Label glossary
 
@@ -1243,7 +1243,7 @@ with its meaning. A label with no entry is "not a factory label". The last line
 says what the labels show the factory does next, for example
 `held: no worker until a new head, factory:override or a claim`. When the
 labels leave the next step open, the line names `baste why issue:N` or
-`baste follow pr:N --once`. Labels only mirror the store, and those two
+`baste follow pr:N --once`. Labels only mirror the factory database, and those two
 commands read the full state.
 
 ```bash
@@ -1262,24 +1262,24 @@ item). The hosted control room runs both as live reads after sign-in.
 ### Duplicate PRs
 
 Two or more open PRs that deliver the same issue (the `factory:duplicate`
-rule) are handled in the self-heal sweep
-(`factory_self_heal_duplicates.py`). The sweep keeps the PR with green CI at
+rule) are handled in the self-heal periodic check-and-cleanup pass
+(`factory_self_heal_duplicates.py`). The periodic check-and-cleanup pass keeps the PR with green CI at
 its head. Among several green PRs, or none, it keeps the one with the fewest
 unresolved review threads, then the older one. For each other PR it posts a
 trusted comment that links the kept PR and lists the files that PR changed and
 the kept PR does not, leaves the same list on the kept PR, labels the duplicate
-`factory:duplicate`, and records the judged head in the store. It does not
+`factory:duplicate`, and records the judged head in the factory database. It does not
 close the duplicate: the branch stays and a person decides. The kept PR's next
 repair run reads the file list as context
 (`factory_duplicate_context.py`, staged from trusted main) and ports what
 applies. Only PRs that claim the whole issue are handled: a `Part of #N.` slice
-or a `factory/work-checkpoints/` branch never is. The store event is written
+or a `factory/work-checkpoints/` branch never is. The factory database event is written
 after the comments, so a failed pass is finished by the next one without a
 second comment, and a PR handled once is not handled again. While any PR of the
 group has a worker owner label (`factory:N`, `factory:local`) or an `agent:*`
-label, the whole group waits. One sweep handles at most two groups.
+label, the whole group waits. One periodic check-and-cleanup pass handles at most two groups.
 
-### Issue intake holds
+### Holds on admitting new issues
 
 The dispatcher's pool pass sends no implement run to an issue in two cases
 (`factory/.github/scripts/factory_issue_intake_guard.py`):
@@ -1292,33 +1292,33 @@ The dispatcher's pool pass sends no implement run to an issue in two cases
   (`FACTORY_ISSUE_BODY_LIMIT`), or it carries an `epic`, `umbrella` or
   `tracking` label. The factory comments once and adds `factory:needs-split`,
   then splits the issue on its own (`factory_self_heal_split.py`):
-  - The dispatcher's self-heal sweep sends one `split` run (target `split:N`)
+  - The dispatcher's self-heal periodic check-and-cleanup pass sends one `split` run (target `split:N`)
     to the model with the best track record for splits. A `factory` issue
     labeled `umbrella` is split even after a merged slice made it
     `factory:ready`. An epic or PRD, an acceptance parent, an issue that
-    already lists its children (`- [ ] #N`) and an owned issue are not split.
+    already lists its children (`- [ ] #N`) and a claimed issue is not split.
     The run edits nothing:
     the model answers with a plan of 2 to 8 child issues, each with a title, a
     body, 1 to 3 acceptance criteria, the files it touches and its blockers
     among its siblings. A run whose plan is missing or invalid fails, and the
-    sweep tries again after 6 hours, at most 3 times.
+    periodic check-and-cleanup pass tries again after 6 hours, at most 3 times.
   - The worker validates the plan, and the trusted Entry persister validates it
-    again, checks the dispatcher's `action=split` lease, and records it in the
-    store once per parent, so the parent never gets a second, different set.
+    again, checks the dispatcher's `action=split` claim, and records it in the
+    factory database once per parent, so the parent never gets a second, different set.
   - Trusted code writes each child body: a `Part of #N.` line, the acceptance
     criteria, the files and a `Blocked by:` list of sibling issues. Each body
     must pass the factory's own parsers: under the size limit, not held for a
     split, not manual-only, not an acceptance parent, and declaring exactly its
     sibling blockers.
-  - The sweep creates the children in blocker order with `factory` and
-    `factory:unowned`, records each in the store, and resumes the same plan on
+  - The periodic check-and-cleanup pass creates the children in blocker order with `factory` and
+    `factory:unowned`, records each in the factory database, and resumes the same plan on
     the next pass after a failure. It adopts a child it created but did not
     record (by the child marker in its body) before it creates another.
-  - The sweep writes a `parent-child` link per child and a `blocks` link per
-    sibling blocker to the dependency store (`factory_deps`).
+  - The periodic check-and-cleanup pass writes a `parent-child` link per child and a `blocks` link per
+    sibling blocker to the dependency database (`factory_deps`).
   - The parent gets the `tracking` label and one comment with the checklist
     and a split-done marker. A parent is never split twice and a child is never
-    split. The sweep leaves the parent open once every child is closed as
+    split. The periodic check-and-cleanup pass leaves the parent open once every child is closed as
     completed, with a comment for a person. To undo a split, close the children
     (as not planned): the parent stays open.
 
@@ -1336,31 +1336,31 @@ The factory acts on it in two places:
 - The dispatcher's pool pass holds a looping PR or issue, so no new worker of
   any kind (review, review findings, merge conflict, CI repair, implement) goes
   to it. Its `none` reason names `held: looping`.
-- The dispatcher's self-heal sweep parks a looping PR once per head: one
-  trusted comment that says why and what to do next, and a `loop-parked` store
+- The dispatcher's self-heal periodic check-and-cleanup pass parks a looping PR once per head: one
+  trusted comment that says why and what to do next, and a `loop-parked` factory database
   event. The park holds while the PR's head stays the same, in any stage, and
-  the `none` reason names `held: loop-parked`. A stage change does not release
-  it, because a failed worker's own release flips the stage. A new head
-  releases it, and only runs after the park count again.
+  the `none` reason names `held: loop-parked`. A stage change does not clear the park,
+  because a failed worker's own claim-clearing flips the stage. A new head
+  clears the park, and only runs after the park count again.
 
-The park adds the `factory:parked` label. The same sweep removes it when the
+The park adds the `factory:parked` label. The same periodic check-and-cleanup pass removes it when the
 hold ends: a new head, an owner `factory:override` label, a `factory:claimed`
 claim or active incident work. The label doctor (`baste labels --repair`) fixes it to match
-the park at the PR's current head. The label never holds or releases anything;
-the store does. A targeted or forced run (`baste run --target pr:N`), an owner
+the park at the PR's current head. The label never holds or clears anything;
+the factory database does. A targeted or forced run (`baste run --target pr:N`), an owner
 `factory:override` label and a `factory:claimed` claim are never held. A
 targeted or forced run on a parked PR ends the park, even if it pushes nothing:
-the dispatcher records a `loop-released` store event and removes the label.
-Only runs after the release count toward a new park.
+the dispatcher records a `loop-released` factory database event and removes the label.
+Only runs after the park is cleared count toward a new park.
 
-A park is never a closure. A later sweep re-reads the evidence and either
-releases the park for one targeted repair (a small real diff) or leaves it
+A park is never a closure. A later periodic check-and-cleanup pass re-reads the evidence and either
+clears the park for one targeted repair (a small real diff) or leaves it
 parked and prints an operator note:
 
-- The note names the head it judged and what the sweep observed, and says what
+- The note names the head it judged and what the periodic check-and-cleanup pass observed, and says what
   a person might do: close the PR, push a fix, or re-age the park with
   `baste reopen pr:N --yes`.
-- `baste reopen` releases the park, re-ages the attempt window and puts the PR
+- `baste reopen` clears the park, re-ages the attempt window and puts the PR
   back in the queue. `baste close pr:N --reason TEXT` closes work that should
   not be done.
 - The factory never closes a pull request by itself. ComicPile #6726 was closed
@@ -1368,7 +1368,7 @@ parked and prints an operator note:
   never-reviewed head, and closed again at 03:06 by the same heuristic. A
   heuristic is not trusted with an operator's work.
 
-An owner override, a claim, an outside agent, incident work or a live lease
+An owner override, a claim, an outside agent, incident work or a live claim
 exempts the PR, as for the park itself.
 
 Every terminal worker run records the head it observed, so a run that names a
@@ -1411,8 +1411,8 @@ install rather than factory state — see
 | dashboard publisher | the last `factory-status-pages.yml` run failed; names the step and error |
 | scheduler | no scheduler run in 20 minutes |
 | work turning | `baste turning` says Burning (fail) or Slowing (warn) |
-| rotisserie intake | the intake decision cannot be made, so no fresh issue is admitted |
-| worker rejections | one factory gate rejected at least half (and 3+) of recent finished workers; that points at the gate or the repository, not the models |
+| Rotisserie admitting new issues | the decision on admitting new issues cannot be made, so no fresh issue is admitted |
+| worker rejections | one factory check rejected at least half (and 3+) of recent finished workers; that points at the check or the repository, not the models |
 | main verification | the exact default-branch commit failed product CI (fail), or has no product CI run yet (warn: *unverified*, never green) |
 | install provenance | the installed console was built from a dirty checkout, or a wheel's source checkout's `origin/main` has moved past the revision it was built from (warn); for an editable install, the live checkout is dirty, is not on main, or is behind or ahead of `origin/main` (warn); unknown when no checkout is available |
 
@@ -1424,9 +1424,9 @@ waiting indefinitely on a slow API or a stuck `gh` call.
 
 `baste doctor --preflight` is the fast trust check an agent runs before its
 first read: one line each for install provenance, the GitHub credential, and
-store reachability. It makes one cheap authenticated GitHub call, never scans
+factory database reachability. It makes one cheap authenticated GitHub call, never scans
 or dispatches workflows, and exits non-zero when the console cannot be trusted.
-A store that is not configured here only warns, because operator laptops
+A factory database that is not configured here only warns, because operator laptops
 legitimately run without one.
 
 `doctor --fix` makes the safe repairs it finds: re-running the stats publisher
@@ -1469,7 +1469,7 @@ the split. The published value holds counts, status and dates only.
 Projections are a straight line from the month so far to month end, from at
 least one elapsed day. Storage is compared as it stands. Allowances come from
 the organization's plan quotas (`/plans`), or the documented free plan when
-those are missing. A workflow without the store URL labels the usage "not in
+those are missing. A workflow without the factory database URL labels the usage "not in
 use yet".
 
 `pause_new_claims(report, error)` in `factory_turso_usage.py` returns a pause
@@ -1478,11 +1478,11 @@ read the published report: `claims_paused` reads usage live from the Platform
 API at claim time (one read per minute per process), and `acquire_lease` and
 `acquire_slot` raise `ClaimsPaused` at critical usage, so the factory starts no
 new work. The published snapshot stays display-only (the dispatcher shows its
-status with its age). When a Turso store is configured but usage cannot be
+status with its age). When a Turso factory database is configured but usage cannot be
 read — no `FACTORY_TURSO_API_TOKEN` in the claiming job, or an error report —
 new claims fail closed with the reason recorded. An operator's explicit
-target, renewals, releases and outside-agent claims are not paused by usage;
-a `BLOCKED` store refuses them on its own.
+target, renewals, claim-clearings and outside-agent claims are not paused by usage;
+a `BLOCKED` factory database refuses them on its own.
 
 Both control rooms show it on the Diagnostics page (Database usage). The
 hosted page serves it from the published snapshot without sign-in.
@@ -1495,10 +1495,10 @@ baste migrations --json      # the same view for scripts
 ```
 
 Two factory PRs can each add `V9__x.sql` while main has only `V8`. The
-merge gate then denies the second one and the migration lane parks it in
+required checks for merging then denies the second one and the migration lane parks it in
 `factory:migration-wait` until someone renumbers it by hand — discovered
 late, in CI, instead of up front. Run `baste migrations` before choosing
-a version for a new migration. It reads the adopter's `[[migrations]]`
+a version for a new migration. It reads the repository using Rotisserie's `[[migrations]]`
 families from `.rotisserie/config.toml` on the default branch (the
 Alembic default applies, and says so, when none are declared), lists
 each family's versions on that branch and the migration files every
@@ -1519,7 +1519,7 @@ exact-head review and checks that gate the merge; and regenerating a
 schema fixture at landing needs a database the lane does not run. The
 resource is also avoidable in the first place: refinery (and tools like
 it) can apply unversioned migrations (`U<epoch-seconds>__slug.sql`) in any
-landing order, with only uniqueness required — the adopter-side scheme
+landing order, with only uniqueness required — the scheme on the repository-using-Rotisserie side
 `baste migrations` now verifies. Sequential families keep the view and
 the helper as diagnostics; unique-version families should never collide.
 
@@ -1531,11 +1531,11 @@ above every existing number, and worker guidance says the same), and
 fresh-install replay still applies migrations in number order — so
 dependent ordering is preserved exactly when numbers reflect dependency
 order, while independent migrations may land in any order. The view
-checks uniqueness and ordering claims; it does not replace the adopter's
+checks uniqueness and ordering claims; it does not replace the repository using Rotisserie's
 replay tests for a dependent chain.
 
 This view, the renumber helper, and the allocation guidance are
-**interim**. Retirement criteria: delete them when the adopter's
+**interim**. Retirement criteria: delete them when the repository using Rotisserie's
 unversioned-migration adoption has landed and been observed in
 production — late, independent, and dependent migrations landing and a
 fresh-install replay all proven on the unique-number scheme — and no
@@ -1557,13 +1557,13 @@ binary, oversized file, or a longer token containing the old name. It
 never overwrites a file or edits another migration. Fixtures derived
 from the migration set are never hand-edited: declare
 `fixture_command = "..."` on the `[[migrations]]` family to have the
-helper run the adopter's regeneration command on `--execute`, or it
+helper run the repository using Rotisserie's regeneration command on `--execute`, or it
 prints that next step. `--baste-json` can feed a saved
 `baste migrations --json` document into `--next-free`.
 
 Both control rooms show it on the Diagnostics page (Migrations).
 
-### Store schema
+### Factory database schema
 
 ```bash
 baste schema --via github           # status, read with the read-only store token
@@ -1572,14 +1572,14 @@ baste schema --json                 # direct, inside a trusted job with the stor
 ```
 
 The status lists each table and index that `factory-state.sqlite.sql` creates
-and whether the store holds it, the stored `_schema_version` against the
+and whether the factory database holds it, the stored `_schema_version` against the
 code's `SCHEMA_VERSION`, and the last upgrade attempt from the
 `_schema_upgrade` table: its result, the objects it created, the workflow run
 and the error. `--via github` runs the read in the Rotisserie Operator Read
 workflow. `--apply` runs the `schema-apply` mode of the label claim workflow,
 which holds the write token. Each schema statement is `IF NOT EXISTS` or
 `INSERT OR IGNORE`, so apply only creates what is missing. It also restores an
-object that is missing at the current version, which the version-gated upgrade
+object that is missing at the current version, which the upgrade for older schema versions
 skips.
 
 | Status | When |
@@ -1592,12 +1592,12 @@ skips.
 
 The status page job publishes the status as `schema` in `factory-stats.json`.
 `baste doctor` reads that value and warns when the status is not `ok` or is
-over an hour old. An adopter must re-run the installer to get the
+over an hour old. A repository using Rotisserie must re-run the installer to get the
 `schema-apply` option in its label claim caller.
 
 ### Moving the factory state from Neon to Turso
 
-`baste store migrate` copies the factory's Neon state into the libSQL store
+`baste store migrate` copies the factory's Neon state into the libSQL factory database
 once, before the cutover (#257). It starts `factory-store-migrate.yml` in the
 repository's Actions, which reads Neon with the `NEON_API_KEY` secret and the
 `NEON_PROJECT_ID` variable and writes with `FACTORY_TURSO_URL` and
@@ -1612,11 +1612,11 @@ baste store migrate --run ID       # read an earlier run's summary
 Run the dry run first. It reports what would be copied and what is skipped,
 with a reason for each skipped row. It also reports the number of
 `factory-projection-v1` keys, every provider budget row that holds a limit or
-a cooldown (the source and the column names only), and the row count of every
+an automatic pause (the source and the column names only), and the row count of every
 Neon factory table. A table that does not exist is reported as absent.
 
 The tool (`.github/scripts/factory_turso_migrate.py`) reads Neon inside one
-read-only snapshot. It maps lease, backoff and health reset keys to
+read-only snapshot. It maps claim, automatic pause and health reset keys to
 `factory_lease`, `factory_backoff` and `factory_repo_state`, and copies events
 and the typed tables. Projection, GitHub read and open-list keys stay in Neon.
 Expired reservations are not copied. Expired external claims are copied,
@@ -1625,12 +1625,12 @@ because they still hold their targets. An event without an `event_id` gets
 
 Each batch is one transaction of inserts that skip a row whose key is already
 stored, so a stored row is never overwritten. After each batch the tool
-counts the copied keys in the store. The run reports `mismatch` and exits
+counts the copied keys in the factory database. The run reports `mismatch` and exits
 non-zero when a count does not agree. An interrupted run is started again from
 the beginning and copies only what is missing. A completed run writes a
 marker event, and a later run reports `already_migrated` and copies nothing:
-copying again after the cutover would bring back claims and backoffs that the
-factory has released since. Copy before the factory writes to the store, so
+copying again after the cutover would bring back claims and automatic pauses that the
+factory has cleared since. Copy before the factory writes to the factory database, so
 the copied events keep their order.
 
 The summary artifact `factory-store-migrate-<run>` holds counts, table names,
@@ -1640,9 +1640,9 @@ row category names and provider source names only.
 
 Workers build and review concurrently, but merges are serialized:
 
-1. Only the Factory Ready Merge Drain merges ready PRs, at most one per run.
+1. Only the factory's pass that works through all ready PRs merges ready PRs, at most one per run.
    The dispatcher triggers it each tick and never merges itself. A worker's
-   canonical merge route goes through the same gate.
+   canonical merge route goes through the same required checks.
 2. A merge lands only onto a main commit whose product CI passed (`green`).
    `pending` waits. `unverified` (no run) waits too, and gets CI dispatched,
    because factory merges use `GITHUB_TOKEN`, which fires no push event.
@@ -1655,15 +1655,15 @@ Workers build and review concurrently, but merges are serialized:
    merge waits for that verdict.
 5. A `red` main admits the main-repair fast lane: ready PRs carrying
    `main-breakage`, still under every normal authorization and exact-head
-   gate. When no ready PR carries the label, an authorized ready candidate
+   required checks. When no ready PR carries the label, an authorized ready candidate
    without it may be preview-validated with a synthetic merged-tree CI run;
-   only a green preview is landed. Each drain probes at most
+   only a green preview is landed. Each pass that works through all ready PRs probes at most
    `FACTORY_DRAIN_REPAIR_PROBE_LIMIT` non-green repair previews (default 3,
-   clamped 1-10), releases each claim, logs the remaining candidates and
+   clamped 1-10), clears each claim, logs the remaining candidates and
    leaves the rest for later runs. The probe order rotates by run (an offset
    from the run id modulo the candidate count), so every candidate gets its
    turn instead of the first non-green ones being re-probed forever, and a
-   queue of non-fixing PRs still cannot hold the drain for hours. When opening
+   queue of non-fixing PRs still cannot hold up the pass that works through all ready PRs for hours. When opening
    or updating a PR intended to repair red main, add `main-breakage` so it gets
    the direct fast lane and priority instead of preview validation. A broken
    main can't deadlock merging.
@@ -1680,7 +1680,7 @@ accepts already-fetched data, so one snapshot can serve several checks.
 ## Outside agents (ChatGPT, Codebuff, Claude Code, a phone)
 
 Any agent can ask for the next meaningful work and reserve it through the same
-leases the factory's own workers use:
+claims the factory's own workers use:
 
 ```bash
 baste next --json                       # ranked offers, read-only
@@ -1700,7 +1700,7 @@ Controller** workflow. Full rules: [external-agent-claims.md](external-agent-cla
 
 ### Label claims from the console
 
-These commands drive the label claim controller (#191) and need no store connection
+These commands drive the label claim controller (#191) and need no factory database connection
 connection on your machine. Each one waits for the controller's own answer:
 
 ```bash
@@ -1726,9 +1726,9 @@ GitHub failure now names the request that failed (`failed_request` in
 
 Where only the reusable workflow exists (Rotisserie's own repository), the
 label claim workflow can also be dispatched directly, but only for read-only
-store reports (`leases`, `backoffs`, `estimate-history`, `db-usage`); store
-writes stay on the adopter caller path. Store leases are readable only where
-the repository holds the factory store secrets, so without them the report
+factory database reports (`leases`, `backoffs`, `estimate-history`, `db-usage`); factory database
+writes stay on the repository using Rotisserie caller path. Factory database claims are readable only where
+the repository holds the factory database secrets, so without them the report
 falls back to owner labels with a note.
 
 ### Handing an item to an outside agent
@@ -1762,15 +1762,15 @@ baste health reset nvidia/moonshotai/kimi-k3.1-pro --via github
 baste health reset MODEL --source nvidia --via github
 ```
 
-`health reset` deletes one model's health bench rows and model backoff rows,
+`health reset` deletes one model's health bench rows and model automatic pause rows,
 for every source or only `--source`, through the trusted model health reset
 workflow. MODEL is the ID that `baste backoffs` lists, or the `source/model`
 form that run titles print. It lists each deleted row. Worker, provider and
-pool cooldowns stay, retired (HTTP 410) records stay, and so does every other
+pool automatic pauses stay, retired (HTTP 410) records stay, and so does every other
 model's state. The repository's reset
 marker stays too, so a new failure of this model can still count its recent
 failures. `backoffs reset --quota-only` is the repository-wide reset. An
-adopter whose reset caller predates the `model` input gets "re-run the
+repository using Rotisserie whose reset caller predates the `model` input gets "re-run the
 Rotisserie installer". The Diagnostics page has Reset one model.
 
 ### Pausing the factory for maintenance
@@ -1831,7 +1831,7 @@ same resource counters and UTC reset timestamps as structured data. Factory
 worker GitHub App installation tokens may have **different limits**, so
 `limits` also shows the factory App installation's REST budget. It reads the
 "Factory installation REST budget" line that the newest successful dispatcher
-run's quota gate printed, with its age. It warns near the dispatcher's
+run's quota check printed, with its age. It warns near the dispatcher's
 1,200-request reserve, below which the dispatcher skips dispatch, and it says
 when that reading is stale because its reset time has passed. It costs this
 credential about three REST calls, so it is skipped when this credential's own
@@ -1888,7 +1888,7 @@ the vendor-neutral capacity setting: every provider except an explicitly
 enabled OmniRoute source shares it. Roster dispatch is filter-then-cap: a
 generous bounded offer window (200 candidates) passes the credential,
 quota, health and budget filters and ranking first, then per-source caps
-derived from store provider budgets and the checked-in daily source
+derived from factory database provider budgets and the checked-in daily source
 budgets (hard caps such as cloudflare-workers-ai at 1/day kept verbatim)
 pace each source, and only then does the global ceiling truncate the
 remainder. The atomic claim batch re-validates the per-source budgets at
@@ -1969,7 +1969,7 @@ baste models opencode-go
 baste models unboost opencode-go opencode-go/subq-savant-1.4-free
 ```
 
-While the boost is active, ordinary Rotisserie provider/model cooldowns and a
+While the boost is active, ordinary Rotisserie provider/model automatic pauses and a
 poor delivery record do not bench the designated pair. A boost never re-enables
 an operator-disabled provider or model. It is not a way to override denied
 access, exhausted free quota, provider-imposed retry limits, or the configured
@@ -1990,7 +1990,7 @@ override the pinned route. That restriction does not apply to normal work.
 Redlining requires a finite `--until` in the future. Set it to the end of
 the free window (for example `72h`, `3d`, `30m`, an ISO date, or a Unix
 timestamp). After expiry or `unboost`, new assignments use normal rotation
-and cooldowns again; this does not cancel a running worker. A stored entry
+and automatic pauses again; this does not cancel a running worker. A stored entry
 without an expiry does **not** redline. Set a future expiry on the same pair
 to opt in. `baste models PROVIDER` shows the configured boost from
 `FACTORY_BOOSTED_MODELS`. To verify use, look for the exact pair in the
@@ -2003,7 +2003,7 @@ Free-tier allowances are not published upstream. When a provider refuses with a
 429, the authoritative answer is the response's `Retry-After` (seconds or an
 HTTP date) or `X-RateLimit-Reset`; a refusal without either is genuinely
 unknown. The factory records a timed refusal on the model's existing health
-cooldown and does not guess.
+automatic pause and does not guess.
 
 ```sh
 baste models availability opencode-go/subq-savant-1.4-free
@@ -2011,7 +2011,7 @@ baste models availability opencode/hy4-flash-free --via github
 ```
 
 With no model names, the command probes the configured free-promo boosts.
-`--via github` runs the adopter's **Factory Model Availability** workflow with
+`--via github` runs the repository using Rotisserie's **Factory Model Availability** workflow with
 its masked Actions secrets; the direct path reads a local key such as
 `~/.config/opencode/go-key`. The table is **model | source | status |
 available_after | basis**:
@@ -2065,10 +2065,10 @@ A new provider is a Rotisserie code change, not a switch. The former
    `free-model-factory-run.yml`, and in the callers
    `factory/install/callers/fixed-model-factory-dispatch.yml` and
    `free-model-factory-entry.yml`.
-4. Set the secret in the adopter repository.
+4. Set the secret in the repository using Rotisserie.
 
 Worker identities derive from the registry, so the new provider gets worker
-slots on the next tick after the adopter runs the new Rotisserie ref.
+numbers on the next tick after the repository using Rotisserie runs the new Rotisserie ref.
 
 ## Incidents: send free workers to one issue
 
@@ -2094,14 +2094,14 @@ not restart an ended incident. While it is active:
 
 - the issue and every PR linked to it rank ahead of all other work, owner picks
   (`factory:override`) and main-breakage included, for every worker;
-- the issue skips the WIP, review backlog and Rotisserie intake limits;
-- new intake of other issues pauses. Work that is already running continues,
+- the issue skips the WIP, review backlog and Rotisserie limits on admitting new issues;
+- admission of other new issues pauses. Work that is already running continues,
   and other PRs still get review, CI repair and conflict work after the
   incident's work;
 - an operator-forced run (`run --force`) and an explicit owner claim still
   work as usual. The fleet switch and the independent-review rule still apply.
 
-When the issue closes (normally because its PR merged), intake resumes on the
+When the issue closes (normally because its PR merged), admitting new issues resumes on the
 next tick. The dispatcher then closes the incident's leftover attempt PRs
 (`factory/<worker>-<N>-...` branches) as superseded and removes the label. It
 never closes a PR under an owner claim (`factory:claimed`, `factory:override`)
@@ -2112,7 +2112,7 @@ open, `stop` ends the incident but keeps its PR. Until `stop` clears the
 variable, the dispatcher reads an ended incident's issue once per tick.
 
 `--attempts K` (1 to 6, default 3) is stored for racing: several providers
-building separate fix attempts at once. Racing needs per-attempt leases and is
+building separate fix attempts at once. Racing needs per-attempt claims and is
 not live yet. Until it is, an incident gets one attempt.
 
 The web UI has `incident_start` and `incident_stop` writes and an `incident`

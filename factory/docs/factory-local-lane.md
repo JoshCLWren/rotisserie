@@ -1,6 +1,6 @@
-# Factory watchdog local lane
+# Factory out-of-band timer local lane
 
-The GitHub Actions factory is stalled and the out-of-band watchdog started this
+The GitHub Actions factory is stalled and the out-of-band timer started this
 session. Work exactly one item, then stop.
 
 1. Read `AGENTS.md`, `docs/ISSUE_EXECUTION_PROTOCOL.md`,
@@ -16,7 +16,7 @@ session. Work exactly one item, then stop.
    sequential add/remove calls.
 5. Work in a private worktree. Implement only the claimed scope, with focused
    regression tests for the changed behavior.
-6. Run the required local gates for what changed: targeted tests, frontend
+6. Run the required local checks for what changed: targeted tests, frontend
    lint/typecheck/build when frontend code changed, and whole-repo
    `ruff check .` + `ty check --error-on-warning` + `bash scripts/lint.sh`
    when Python tooling changed. Never skip, weaken, or disable tests.
@@ -28,8 +28,8 @@ session. Work exactly one item, then stop.
 8. Review the exact head yourself only if you did not author it. Reconcile the
    PR and issue labels for the truthful next action. Merge only when every
    exact-head gate is green and no actionable finding remains.
-9. Release ownership when done. Do not start a second issue in this session.
+9. Clear ownership when done. Do not start a second issue in this session.
 
-If a gate cannot run in this environment, record the limitation truthfully in
+If a required check cannot run in this environment, record the limitation truthfully in
 the PR and leave the next action explicit. Never fabricate review or CI
 evidence, and never push directly to `main`.
