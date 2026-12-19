@@ -126,6 +126,16 @@ REQUESTY_FREE_MODELS = frozenset({
     "nvidia/muse-glimmer-30b",
 })
 
+# Google's catalog carries no free flag, but its pricing page marks these
+# models "not available on the Free tier" (Argon is deprecated and routes
+# to Carbon). The gemini-free lane runs on a free-tier project key, so
+# paid-only siblings must never become candidates on it.
+GEMINI_FREE_TIER_UNAVAILABLE_MODELS = frozenset({
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+})
+
 
 def _zero_priced(item: dict[str, Any]) -> bool:
     pricing = item.get("pricing")
@@ -180,6 +190,8 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     if provider == "cheapllm-free":
         # The free beta publishes exactly one model id.
         return model == "deepseek-v4.1-flash-1017"
+    if provider == "gemini-free":
+        return model.removeprefix("models/") not in GEMINI_FREE_TIER_UNAVAILABLE_MODELS
     if provider == "meta":
         # The Meta lane is pinned to exactly one model by owner rule;
         # catalog siblings are never auto-discovered into the roster.

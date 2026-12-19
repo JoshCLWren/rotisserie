@@ -92,6 +92,43 @@ def test_experiential_free_adapter_requires_free_lane() -> None:
     assert [item.model for item in result.candidates] == ["vendor/free:free"]
 
 
+def test_experiential_free_gpt_6_luna_uses_the_published_free_lane() -> None:
+    # Experiential publishes a priced gpt-6-luna beside the zero-price
+    # gpt-6-luna:free route; only the :free lane is a candidate.
+    catalog = json.dumps({"data": [
+        {"id": "gpt-6-luna"},
+        {"id": "gpt-6-luna:free"},
+    ]})
+    result = CANDIDATES.discover("experiential-free", catalog)
+    assert [item.model for item in result.candidates] == ["gpt-6-luna:free"]
+    assert result.candidates[0].runtime_model == "experiential/gpt-6-luna:free"
+
+
+def test_gemini_free_admits_helium_and_rejects_paid_only_models() -> None:
+    # Google lists every model in one catalog with no free flag. Helium is
+    # published free of charge on the free tier; Argon (deprecated, routes
+    # to Carbon), Carbon and Neon are not available on the free tier.
+    catalog = json.dumps({"data": [
+        {"id": "models/gemini-helium"},
+        {"id": "models/gemini-4-argon"},
+        {"id": "models/gemini-4-carbon"},
+        {"id": "gemini-4-neon"},
+    ]})
+    result = CANDIDATES.discover("gemini-free", catalog)
+    assert [item.model for item in result.candidates] == ["models/gemini-helium"]
+
+
+def test_openrouter_free_admits_intellect_4_free_route() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "prime-intellect/intellect-4"},
+        {"id": "prime-intellect/intellect-4:free"},
+    ]})
+    result = CANDIDATES.discover("openrouter-free", catalog)
+    assert [item.model for item in result.candidates] == [
+        "prime-intellect/intellect-4:free",
+    ]
+
+
 def test_routeway_free_adapter_requires_free_ids() -> None:
     catalog = json.dumps({"data": [
         {"id": "paid-model"},
@@ -230,6 +267,23 @@ def test_kilo_gateway_free_adapter_requires_is_free_or_zero_price() -> None:
     ]})
     result = CANDIDATES.discover("kilo-gateway", catalog)
     assert {item.model for item in result.candidates} == {"free/model", "zero/model"}
+
+
+def test_kilo_gateway_solar_mini_free_route() -> None:
+    # Kilo published Solar Mini 4.5 free through 2026-12-21; the isFree
+    # flag is the availability window, and the paid sibling stays ineligible
+    # after Kilo flips it. Intellect-4's :free route is likewise isFree here.
+    catalog = json.dumps({"data": [
+        {"id": "upstage/solar-mini-4-5", "isFree": False},
+        {"id": "upstage/solar-mini-4-5-free", "isFree": True},
+        {"id": "prime-intellect/intellect-4", "isFree": False},
+        {"id": "prime-intellect/intellect-4:free", "isFree": True},
+    ]})
+    result = CANDIDATES.discover("kilo-gateway", catalog)
+    assert {item.model for item in result.candidates} == {
+        "upstage/solar-mini-4-5-free",
+        "prime-intellect/intellect-4:free",
+    }
 
 
 def test_anyapi_free_adapter_requires_published_free_routes() -> None:
