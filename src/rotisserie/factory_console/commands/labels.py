@@ -49,6 +49,10 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     tags.add_argument("--run", type=int, help="show the report of an earlier doctor run")
     _via(tags)
     _common(tags)
+    # Plain-language helpers sit with labels; parser.py is at its file-size cap.
+    from rotisserie.factory_console.commands import glossary
+
+    glossary.add_parser(commands)
 
 
 def _doctor(arguments: argparse.Namespace) -> bool:

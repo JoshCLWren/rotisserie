@@ -85,6 +85,16 @@ CLI_ONLY: dict[str, str] = {
     ),
     "cache-trim": "deletes files on the operator's own disk; the hosted control room never may",
     "use": "saves this machine's default repository; each control room serves one repository",
+    "glossary": (
+        "static reference text: it prints fixed plain-English definitions and reads no "
+        "live factory state, so there is nothing for a control room to fetch; live "
+        "label data is already under the labels control in both control rooms"
+    ),
+    "disposition": (
+        "one-sentence summary of one item's labels (or of labels typed on the command "
+        "line); the labels and why controls already show the same item's labels and "
+        "next step in both control rooms, so a separate sentence control adds no data"
+    ),
     "next": _AGENT,
     "refill": (
         "coordinator loop view: composes the PR backlog, local claims and main "
