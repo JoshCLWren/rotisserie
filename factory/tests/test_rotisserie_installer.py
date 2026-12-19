@@ -46,9 +46,9 @@ def _triggers(workflow: dict) -> dict:
 
 
 CALLERS = sorted((FACTORY / "install" / "callers").glob("*.yml"))
-# Rotisserie's own repository installs no adopter caller, so its label claim
-# reusable workflow also accepts a read-only direct dispatch (self-dogfood, #233).
-READ_DISPATCH = {"rotisserie-label-claim.yml"}
+# Rotisserie's own repository installs no adopter caller, so these reusable
+# workflows also accept a read-only direct dispatch (self-dogfood, #233).
+READ_DISPATCH = {"rotisserie-label-claim.yml", "rotisserie-external-frontier.yml"}
 LEVEL = {"none": 0, "read": 1, "write": 2}
 # A called workflow may request cache writes these triggers would not grant.
 LOW_TRUST = {

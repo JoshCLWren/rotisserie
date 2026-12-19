@@ -7,11 +7,15 @@ from rotisserie.adapters.github.canary import CanaryScope
 
 WORKFLOWS = Path(".github/workflows")
 ALLOWED_WORKFLOWS = {"ci.yml", "canary-merge.yml"}
-# One reusable workflow may also be dispatched directly, read-only, so the
-# trusted store lease report is reachable in Rotisserie's own repository where
-# no adopter caller is installed (self-dogfood, #233). Every other reusable
-# workflow stays workflow_call-only.
-READ_DISPATCH_WORKFLOWS = {"rotisserie-label-claim.yml"}
+# A few reusable workflows may also be dispatched directly, read-only, so they
+# are reachable in Rotisserie's own repository where no adopter caller is
+# installed (self-dogfood, #233). The label claim workflow reports trusted store
+# lease state; the external frontier workflow is read-only and is dispatched by
+# `baste --via github`. Every other reusable workflow stays workflow_call-only.
+READ_DISPATCH_WORKFLOWS = {
+    "rotisserie-label-claim.yml",
+    "rotisserie-external-frontier.yml",
+}
 FORBIDDEN_TEXT: tuple[str, ...] = (
     "comic-pile",
     "comic_pile",
