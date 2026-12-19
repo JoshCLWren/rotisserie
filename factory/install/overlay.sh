@@ -23,10 +23,6 @@ exclude_file="$(git -C "$adopter" rev-parse --git-path info/exclude)"
 info_dir="$(git -C "$adopter" rev-parse --git-path info)"
 [[ "$info_dir" = /* ]] || info_dir="$adopter/$info_dir"
 modules_manifest="$info_dir/overlay-modules.txt"
-mkdir -p "$(dirname "$exclude_file")"
-marker='# rotisserie factory overlay'
-grep -qxF "$marker" "$exclude_file" 2>/dev/null || printf '\n%s\n' "$marker" >> "$exclude_file"
-grep -qxF '/.rotisserie/runtime/' "$exclude_file" || printf '%s\n' '/.rotisserie/runtime/' >> "$exclude_file"
 
 native_script='scripts/_rotisserie_native.abi3.so'
 if git -C "$adopter" ls-files --error-unmatch -- "$native_script" >/dev/null 2>&1; then
@@ -133,6 +129,13 @@ if ((${#conflicts[@]})); then
   printf '  %s\n' "${conflicts[@]}" >&2
   exit 1
 fi
+
+# Exclude writes begin only now, past the refusal gate: a refused install
+# (including a first install) must not change .git/info/exclude at all.
+mkdir -p "$(dirname "$exclude_file")"
+marker='# rotisserie factory overlay'
+grep -qxF "$marker" "$exclude_file" 2>/dev/null || printf '\n%s\n' "$marker" >> "$exclude_file"
+grep -qxF '/.rotisserie/runtime/' "$exclude_file" || printf '%s\n' '/.rotisserie/runtime/' >> "$exclude_file"
 
 # Stage the module record for this install beside the published one. It
 # is published (atomic rename) only after the native build and the final
