@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from rotisserie import cli, web, web_jobs
+from rotisserie import cli, web, web_jobs, web_ui_assets
 
 
 @pytest.mark.parametrize(
@@ -87,17 +87,19 @@ def test_claim_finish_and_label_doctor_writes_return_at_once(
     cli.parser().parse_args(["factory", *args])
 
 
-def test_web_checks_never_badge_still_running_checks_as_green() -> None:
+def test_web_checks_never_badge_still_running_checks_as_green(tmp_path: Path) -> None:
     """renderChecks: queued/running checks are pending, never "No failing checks" green."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
     root = Path(__file__).resolve().parents[1]
+    bundle = tmp_path / "web_ui.js"
+    bundle.write_text(web_ui_assets.script_text(), encoding="utf-8")
     result = subprocess.run(
         [
             node,
             str(root / "tests" / "web_checks_harness.cjs"),
-            str(root / "src" / "rotisserie" / "web_ui.js"),
+            str(bundle),
         ],
         capture_output=True,
         text=True,
@@ -140,9 +142,10 @@ def test_web_checks_never_badge_still_running_checks_as_green() -> None:
 
 
 def test_page_has_a_control_for_each_new_operation() -> None:
-    page = "\n".join(
-        (Path(web.__file__).parent / name).read_text(encoding="utf-8")
-        for name in ("web_ui.html", "web_ui.js")
+    page = (
+        (Path(web.__file__).parent / "web_ui.html").read_text(encoding="utf-8")
+        + "\n"
+        + web_ui_assets.script_text()
     )
     for marker in (
         'data-item-read="follow"',

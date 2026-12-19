@@ -16,11 +16,11 @@ from test_factory_fleet_switch_console import (  # type: ignore[import-not-found
 )
 
 from rotisserie import control_contract as contract
-from rotisserie import hosted_operator, web
+from rotisserie import hosted_operator, web, web_ui_assets
 from rotisserie.factory_console.github import GitHub
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = (ROOT / "src" / "rotisserie" / "web_ui.js").read_text(encoding="utf-8")
+UI = web_ui_assets.script_text()
 
 
 def published(exclusions: object) -> dict[str, str]:

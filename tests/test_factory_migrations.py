@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from rotisserie import control_contract as contract
+from rotisserie import web_ui_assets
 from rotisserie.control_parity import CONTROLS
 from rotisserie.factory_console import commands
 from rotisserie.factory_console.github import (
@@ -339,7 +340,5 @@ def test_both_control_rooms_serve_migrations() -> None:
     assert contract.read_command("migrations", {}) == ["migrations"]
     assert "migrations" in contract.READ_ONLY
     assert CONTROLS["migrations"] == ("read:migrations",)
-    ui = "".join(
-        (ROOT / "src/rotisserie" / name).read_text() for name in ("web_ui.html", "web_ui.js")
-    )
+    ui = (ROOT / "src/rotisserie" / "web_ui.html").read_text() + web_ui_assets.script_text()
     assert 'get("migrations")' in ui and 'id="migrations-read"' in ui

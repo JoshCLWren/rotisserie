@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import pytest
 
-from rotisserie import cli, control_contract
+from rotisserie import cli, control_contract, web_ui_assets
 from rotisserie.factory_console import commands
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import workflow_runs
@@ -288,6 +288,6 @@ def test_the_control_contract_refuses_unbounded_or_ambiguous_runs(query: dict[st
 
 def test_both_control_rooms_have_a_workflow_runs_control() -> None:
     page = (ROOT / "src" / "rotisserie" / "web_ui.html").read_text(encoding="utf-8")
-    script = (ROOT / "src" / "rotisserie" / "web_ui.js").read_text(encoding="utf-8")
+    script = web_ui_assets.script_text()
     assert 'id="workflow-runs-read"' in page
     assert 'get("runs",{since:"24h"})' in script

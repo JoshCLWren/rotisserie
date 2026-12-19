@@ -21,6 +21,7 @@ from test_factory_console import (  # type: ignore[import-not-found]
 )
 
 from rotisserie import control_contract as contract
+from rotisserie import web_ui_assets
 from rotisserie.control_parity import CONTROLS
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub
@@ -385,7 +386,7 @@ def test_why_names_the_links_and_their_source(monkeypatch: pytest.MonkeyPatch) -
 def test_both_control_rooms_serve_ready() -> None:
     assert contract.read_command("ready", {}) == ["ready"]
     assert "ready" in contract.PUBLIC_READS and CONTROLS["ready"] == ("read:ready",)
-    ui = (ROOT / "src/rotisserie/web_ui.js").read_text()
+    ui = web_ui_assets.script_text()
     assert 'get("ready")' in ui
     assert 'id="queue-ready"' in (ROOT / "src/rotisserie/web_ui.html").read_text()
     hosted = (ROOT / "factory/scripts/hosted/public_reads.js").read_text()

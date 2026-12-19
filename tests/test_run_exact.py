@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from rotisserie import cli, web
+from rotisserie import cli, web, web_ui_assets
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.service import dispatch
 
@@ -34,7 +34,7 @@ def test_control_rooms_map_exact_to_the_cli_flag() -> None:
     with pytest.raises(web.InvalidRequest):
         web.write_command({**body, "model": "auto"})
     page = (UI / "web_ui.html").read_text(encoding="utf-8")
-    script = (UI / "web_ui.js").read_text(encoding="utf-8")
+    script = web_ui_assets.script_text()
     assert 'id="exact"' in page
     assert 'exact:el("exact").checked' in script
     assert 'args.push("--exact")' in script

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from rotisserie import cli
+from rotisserie import cli, web_ui_assets
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.read_cache import ReadCache, classify, pure_read
 
@@ -261,15 +261,17 @@ def test_write_paths_never_read_cached_data(
     assert len(calls) == 3
 
 
-def test_the_browser_store_serves_refreshes_drops_and_bounds_panel_reads() -> None:
+def test_the_browser_store_serves_refreshes_drops_and_bounds_panel_reads(tmp_path: Path) -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
+    bundle = tmp_path / "web_ui.js"
+    bundle.write_text(web_ui_assets.script_text(), encoding="utf-8")
     result = subprocess.run(
         [
             node,
             str(ROOT / "tests" / "web_store_harness.cjs"),
-            str(ROOT / "src" / "rotisserie" / "web_ui.js"),
+            str(bundle),
         ],
         capture_output=True,
         text=True,

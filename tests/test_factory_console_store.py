@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from rotisserie import cli
+from rotisserie import cli, web_ui_assets
 from rotisserie import control_contract as contract
 from rotisserie.factory_console import commands
 from rotisserie.factory_console.commands._shared import EXIT_USAGE
@@ -264,7 +264,7 @@ def test_the_contract_runs_migrate_as_a_dry_run_unless_told_otherwise() -> None:
 
 
 def test_the_web_ui_confirms_a_real_migration_and_picks_the_run_kind() -> None:
-    script = Path("src/rotisserie/web_ui.js").read_text()
+    script = web_ui_assets.script_text()
     page = Path("src/rotisserie/web_ui.html").read_text()
     assert 'act({operation:"store_migrate",dry_run:true}' in script
     real = script.split('el("store-migrate").onclick=')[1].split("\n")[0]

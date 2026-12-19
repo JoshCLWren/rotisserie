@@ -18,13 +18,15 @@ from typing import Any
 import pytest
 
 from rotisserie import control_contract as contract
+from rotisserie import web_ui_assets
 from rotisserie.control_parity import CLI_ONLY, CONTROLS
 from rotisserie.factory_console.commands.parser import add_parser
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = "\n".join(
-    (ROOT / "src" / "rotisserie" / name).read_text(encoding="utf-8")
-    for name in ("web_ui.html", "web_ui.js")
+UI = (
+    (ROOT / "src" / "rotisserie" / "web_ui.html").read_text(encoding="utf-8")
+    + "\n"
+    + web_ui_assets.script_text()
 )
 BUILDER = ROOT / "factory" / "scripts" / "build_hosted_control_room.py"
 
