@@ -22,6 +22,9 @@ on:
         default: auto
         type: string
     outputs:
+      post_session_release:
+        description: Outcome of the trusted post-session lease release step
+        value: ${{ jobs.release_post_session_lease.outputs.released }}
       skip:
         description: The assignment was no longer executable; the lease was released without a model run
         value: ${{ jobs.validate_assignment.outputs.skip }}
@@ -1579,11 +1582,12 @@ jobs:
     if: ${{ always() && needs.factory.outputs.worker_session_started == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      released: ${{ steps.confirm_release.outputs.confirmed }}
     permissions:
       contents: read
       issues: write
       pull-requests: write
-      actions: write
     steps:
       - name: Set up factory Python
         uses: actions/setup-python@v7
@@ -1610,6 +1614,7 @@ jobs:
           url: ${{ secrets.FACTORY_TURSO_URL }}
           token: ${{ secrets.FACTORY_TURSO_TOKEN }}
       - name: Release worker lease after session exits
+        id: release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1628,7 +1633,28 @@ jobs:
           python3 .github/scripts/factory_worker_slots.py resolve --worker "$FACTORY_WORKER" >/dev/null
           claim_id="$(jq -er '.claim_id | select(type == "string" and length > 0)' <<< "$FACTORY_ASSIGNMENT")"
           python3 .github/scripts/factory-work-controller.py release \
-            --worker "$FACTORY_WORKER" --claim-id "$claim_id" --reason "post-session-exit-run-${GITHUB_RUN_ID}"
+            --worker "$FACTORY_WORKER" --claim-id "$claim_id" --reason "post-session-exit-run-${GITHUB_RUN_ID}" | tee "$RUNNER_TEMP/review-release.json"
+      - name: Confirm the assigned review lease was released
+        id: confirm_release
+        if: ${{ fromJSON(inputs.assignment || '{}').kind == 'pr' }}
+        env:
+          FACTORY_WORKER: ${{ inputs.worker }}
+          FACTORY_ASSIGNMENT: ${{ inputs.assignment }}
+        run: |
+          PYTHONPATH=.github/scripts python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from factory_turso_leases import confirmed_review_release
+
+          job = json.loads(os.environ["FACTORY_ASSIGNMENT"])
+          receipt = json.loads((Path(os.environ["RUNNER_TEMP"]) / "review-release.json").read_text())
+          confirmed = confirmed_review_release(os.environ["GITHUB_REPOSITORY"],
+              os.environ["FACTORY_WORKER"], job["claim_id"], job["number"], receipt)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("confirmed=" + str(confirmed).lower(), file=output)
+          if not confirmed:
+              raise SystemExit("No verified release receipt for this review; no merge wake")
+          PY
       - name: Record trusted worker exit in the factory store
         if: always()
         continue-on-error: true
@@ -1643,63 +1669,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
             --worker "$FACTORY_WORKER" --status "$status" \
             || echo "::warning::FACTORY_LIFECYCLE_DEFERRED status=$status"
-      - name: Dispatch immediate merge drain if PR is ready
-        # After lease release, if the assigned PR is open, current head matches,
-        # and has factory:ready label (and no active owner), dispatch drain immediately.
-        # This ensures approval-triggered PRs don't wait for scheduled drain cadence.
-        if: always() && needs.factory.result == 'success'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FACTORY_ASSIGNMENT: ${{ inputs.assignment }}
-        run: |
-          set -Eeuo pipefail
-          # Parse assignment to get PR number and head
-          pr_number="$(jq -r '.number // empty' <<< "${FACTORY_ASSIGNMENT:-null}")" || true
-          expected_head="$(jq -r '.head // empty' <<< "${FACTORY_ASSIGNMENT:-null}")" || true
-          [[ -n "$pr_number" && "$pr_number" =~ ^[0-9]+$ ]] || {
-            echo 'No PR in assignment; skipping immediate drain dispatch'
-            exit 0
-          }
-          [[ -n "$expected_head" && "$expected_head" =~ ^[0-9a-f]{40}$ ]] || {
-            echo 'No head in assignment; skipping immediate drain dispatch'
-            exit 0
-          }
-
-          # Check if PR is open with correct head and factory:ready label (no active owner)
-          pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}" 2>/dev/null)" || {
-            echo 'PR not found or inaccessible; scheduled drain will handle'
-            exit 0
-          }
-          state="$(jq -r '.state' <<< "$pr_json")"
-          [[ "$state" == "open" ]] || {
-            echo "PR #${pr_number} is not open (state: ${state}); scheduled drain will handle"
-            exit 0
-          }
-          head_sha="$(jq -r '.head.sha' <<< "$pr_json")"
-          [[ "$head_sha" == "$expected_head" ]] || {
-            echo "PR #${pr_number} head changed (expected ${expected_head:0:12}, actual ${head_sha:0:12}); lease already expired"
-            exit 0
-          }
-          labels="$(jq -r '[.labels[].name] | join(",")' <<< "$pr_json")"
-          if [[ ! "$labels" =~ factory:ready ]]; then
-            echo "PR #${pr_number} lacks factory:ready label; scheduled drain will handle"
-            exit 0
-          fi
-          # Check for active owner label (numbered worker or local)
-          if echo "$labels" | grep -qE 'factory:([1-9][0-9]*|local)'; then
-            owner="$(echo "$labels" | grep -oE 'factory:([1-9][0-9]*|local)' | head -1)"
-            echo "PR #${pr_number} has active owner label ${owner}; scheduled drain will handle"
-            exit 0
-          fi
-
-          # Dispatch the ready merge drain immediately
-          echo "Dispatching immediate factory-ready-merge-drain for PR #${pr_number}"
-          if gh workflow run factory-ready-merge-drain.yml --repo "$GITHUB_REPOSITORY" --ref main; then
-            echo "Successfully dispatched immediate merge drain for PR #${pr_number}"
-          else
-            echo "::warning::Failed to dispatch immediate merge drain for PR #${pr_number}; scheduled drain will recover"
-          fi
       - name: Remove the factory store token
         if: always()
         run: rm -f "$RUNNER_TEMP/factory-store-token"
