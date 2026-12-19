@@ -11,8 +11,7 @@ are not in the reviewed/review-ready set.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 from rotisserie.factory_console.github import (
     GitHub,
@@ -22,134 +21,42 @@ from rotisserie.factory_console.github import (
     label_names,
     obj,
     string,
-    timestamp,
 )
 from rotisserie.factory_console.service import checks as check_runs
 from rotisserie.factory_console.service import workflow_runs
+from rotisserie.factory_console.service.ci_watchdog_models import (
+    DEFAULT_GHOST_MINUTES,
+    DEFAULT_STALLED_MINUTES,
+    PROBLEM_CANCELLED,
+    PROBLEM_FAILED,
+    PROBLEM_MISSING,
+    PROBLEM_ORDER,
+    PROBLEM_STALLED,
+    PROBLEM_UNKNOWN,
+    CIProblem,
+    GhostRun,
+    RetriggerAction,
+    WatchdogReport,
+    WatchedPR,
+)
+
+__all__ = [
+    "CIProblem",
+    "DEFAULT_GHOST_MINUTES",
+    "DEFAULT_STALLED_MINUTES",
+    "RetriggerAction",
+    "WatchdogReport",
+    "WatchedPR",
+]
 
 CI_WORKFLOW = "ci.yml"
 CI_SUMMARY = "CI Summary"
-DEFAULT_STALLED_MINUTES = 30
-DEFAULT_GHOST_MINUTES = 30
 
 # PRs considered "reviewed/review-ready" for this watchdog.
 REVIEW_STAGE = "factory:review"
 UNOWNED = "factory:unowned"
 BUILDING = "factory:building"
 CHANGES_REQUESTED = "factory:changes-requested"
-
-PROBLEM_MISSING = "missing"
-PROBLEM_CANCELLED = "cancelled"
-PROBLEM_FAILED = "failed"
-PROBLEM_STALLED = "stalled"
-PROBLEM_UNKNOWN = "unknown"
-PROBLEM_ORDER = (
-    PROBLEM_MISSING,
-    PROBLEM_CANCELLED,
-    PROBLEM_FAILED,
-    PROBLEM_STALLED,
-    PROBLEM_UNKNOWN,
-)
-
-
-@dataclass(frozen=True)
-class WatchedPR:
-    number: int
-    title: str
-    url: str
-    head_sha: str
-    head_branch: str
-    draft: bool
-    labels: tuple[str, ...]
-
-    def to_dict(self) -> dict[str, object]:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
-class CIProblem:
-    pr: int
-    title: str
-    url: str
-    head_sha: str
-    head_branch: str
-    problem: str  # missing | cancelled | failed | stalled | unknown
-    check_name: str
-    check_status: str
-    check_conclusion: str
-    check_url: str
-    age_seconds: int | None = None
-    retriggerable: bool = False
-    action: str = ""
-
-    @property
-    def head_short(self) -> str:
-        return self.head_sha[:8]
-
-    def to_dict(self) -> dict[str, object]:
-        return {**asdict(self), "head_short": self.head_short}
-
-
-@dataclass(frozen=True)
-class GhostRun:
-    id: int
-    workflow: str
-    workflow_file: str
-    event: str
-    status: str
-    conclusion: str
-    branch: str
-    head_sha: str
-    created_at: str
-    url: str
-    age_seconds: int
-
-    def to_dict(self) -> dict[str, object]:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
-class WatchdogReport:
-    prs: tuple[CIProblem, ...]
-    ghost_runs: tuple[GhostRun, ...]
-    scanned_prs: int = 0
-    stalled_minutes: int = DEFAULT_STALLED_MINUTES
-    ghost_minutes: int = DEFAULT_GHOST_MINUTES
-
-    @property
-    def retriggerable(self) -> tuple[CIProblem, ...]:
-        return tuple(row for row in self.prs if row.retriggerable)
-
-    def counts(self) -> dict[str, int]:
-        counts = {name: 0 for name in PROBLEM_ORDER}
-        for row in self.prs:
-            counts[row.problem] = counts.get(row.problem, 0) + 1
-        counts["problems"] = len(self.prs)
-        counts["ghost_runs"] = len(self.ghost_runs)
-        counts["retriggerable"] = len(self.retriggerable)
-        counts["scanned_prs"] = self.scanned_prs
-        return counts
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "counts": self.counts(),
-            "stalled_minutes": self.stalled_minutes,
-            "ghost_minutes": self.ghost_minutes,
-            "problems": [row.to_dict() for row in self.prs],
-            "ghost_runs": [row.to_dict() for row in self.ghost_runs],
-        }
-
-
-@dataclass(frozen=True)
-class RetriggerAction:
-    pr: int
-    head_branch: str
-    workflow: str
-    ok: bool
-    text: str
-
-    def to_dict(self) -> dict[str, object]:
-        return asdict(self)
 
 
 def is_review_watch_candidate(labels: Sequence[str], *, draft: bool) -> bool:
@@ -344,7 +251,9 @@ def scan_reviewed_pr_ci(
     stalled_after_seconds = max(0, stalled_minutes) * 60
     ghost_after_seconds = max(0, ghost_minutes) * 60
     source = list(pulls) if pulls is not None else list_open_pulls(github)
-    candidates = [pull for pull in source if is_review_watch_candidate(pull.labels, draft=pull.draft)]
+    candidates = [
+        pull for pull in source if is_review_watch_candidate(pull.labels, draft=pull.draft)
+    ]
 
     problems: list[CIProblem] = []
     for pull in sorted(candidates, key=lambda row: row.number):

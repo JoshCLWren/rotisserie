@@ -20,6 +20,7 @@ from rotisserie.factory_console.commands.attempts import cmd_attempts, cmd_split
 from rotisserie.factory_console.commands.backoffs import cmd_backoffs
 from rotisserie.factory_console.commands.burndown import cmd_burndown
 from rotisserie.factory_console.commands.cache_trim import cmd_cache_trim
+from rotisserie.factory_console.commands.ci_watchdog import cmd_ci_watchdog
 from rotisserie.factory_console.commands.claims import (
     cmd_ci_stats,
     cmd_claim,
@@ -31,7 +32,6 @@ from rotisserie.factory_console.commands.claims import (
 from rotisserie.factory_console.commands.crashes import cmd_crashes
 from rotisserie.factory_console.commands.db_usage import cmd_db_usage
 from rotisserie.factory_console.commands.drain import cmd_drain
-from rotisserie.factory_console.commands.ci_watchdog import cmd_ci_watchdog
 from rotisserie.factory_console.commands.estimate import cmd_estimate, cmd_estimate_history
 from rotisserie.factory_console.commands.failures import cmd_failures
 from rotisserie.factory_console.commands.fleet import cmd_models, cmd_providers

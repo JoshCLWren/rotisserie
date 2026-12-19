@@ -12,7 +12,7 @@ import pytest
 from rotisserie import cli
 from rotisserie.factory_console import commands
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import ci_watchdog, workflow_runs
+from rotisserie.factory_console.service import checks, ci_watchdog, workflow_runs
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,7 +103,9 @@ def test_review_watch_candidate_selects_review_and_unowned_review_ready() -> Non
         ([], False),
     ],
 )
-def test_review_watch_candidate_excludes_non_reviewable_states(labels: list[str], draft: bool) -> None:
+def test_review_watch_candidate_excludes_non_reviewable_states(
+    labels: list[str], draft: bool
+) -> None:
     assert not ci_watchdog.is_review_watch_candidate(labels, draft=draft)
 
 
@@ -172,12 +174,8 @@ def test_classify_ci_summary_ignores_other_checks() -> None:
 
 def test_find_ghost_queued_runs_filters_old_workflow_dispatch_ci() -> None:
     runs = [
-        wf_run(
-            1, event="workflow_dispatch", created="2026-12-18T10:00:00Z"
-        ),  # old ghost
-        wf_run(
-            2, event="workflow_dispatch", created="2026-12-18T11:50:00Z"
-        ),  # recent
+        wf_run(1, event="workflow_dispatch", created="2026-12-18T10:00:00Z"),  # old ghost
+        wf_run(2, event="workflow_dispatch", created="2026-12-18T11:50:00Z"),  # recent
         wf_run(3, event="push", created="2026-12-18T10:00:00Z"),  # not dispatch
         wf_run(
             4,
@@ -380,14 +378,20 @@ def test_ci_watchdog_command_reports_problems(monkeypatch: pytest.MonkeyPatch) -
             "title": "Fix thing",
             "html_url": "https://github.com/acme/widgets/pull/10",
             "draft": False,
-            "labels": [{"name": "factory"}, {"name": "factory:review"}, {"name": "factory:unowned"}],
+            "labels": [
+                {"name": "factory"},
+                {"name": "factory:review"},
+                {"name": "factory:unowned"},
+            ],
             "head": {"sha": "abc1234def5678", "ref": "fix/a"},
         }
     ]
-    check_runs = {"check_runs": []}
-    queued = {"workflow_runs": []}
+    check_runs: dict[str, Any] = {"check_runs": []}
+    queued: dict[str, Any] = {"workflow_runs": []}
 
-    def fake_repo_api(self: GitHub, path: str, method: str = "GET", fields: dict[str, Any] | None = None) -> Any:
+    def fake_repo_api(
+        self: GitHub, path: str, method: str = "GET", fields: dict[str, Any] | None = None
+    ) -> Any:
         if path.startswith("pulls?state=open"):
             return pulls
         if path.startswith("commits/abc1234def5678/check-runs"):
@@ -416,9 +420,7 @@ def test_scan_reviewed_pr_ci_reports_unknown_on_check_run_fetch_exception() -> N
     # Need to patch check_runs.latest_runs to raise an exception
     import unittest.mock
 
-    with unittest.mock.patch.object(
-        ci_watchdog.check_runs, "latest_runs", raise_on_check_runs
-    ):
+    with unittest.mock.patch.object(checks, "latest_runs", raise_on_check_runs):
         report = ci_watchdog.scan_reviewed_pr_ci(
             object(),  # type: ignore[arg-type]
             now=NOW,
