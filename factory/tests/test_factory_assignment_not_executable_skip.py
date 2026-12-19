@@ -12,6 +12,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / '.github/scripts'))
 
@@ -83,6 +85,84 @@ def test_expired_claim_is_a_skip_not_a_crash(monkeypatch):
     assert result['kind'] == 'none'
     assert result['reason'] == 'assignment_not_executable'
     assert 'claim expired or was replaced' in str(result['detail'])
+
+
+def test_head_moved_is_a_skip_not_a_crash(monkeypatch):
+    """A repair lane pushing during review moves the head; skip, never crash the drain."""
+    controller = load_controller(monkeypatch, 'factory_controller_head_moved')
+    _pin_live_pr(monkeypatch, controller)
+    monkeypatch.setattr(controller, 'live_pr_state', lambda n: {
+        'head': {'sha': 'b' * 40, 'ref': 'factory/9-x'},
+        'labels': [{'name': 'factory:9'}, {'name': 'factory:review'}],
+        'mergeable': True,
+    })
+    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: True)
+    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
+
+    result = controller.validate_assignment('9', json.dumps(_context()))
+
+    assert result['kind'] == 'none'
+    assert result['reason'] == 'assignment_not_executable'
+    assert result['number'] == 77
+    assert 'head moved' in str(result['detail'])
+
+
+def test_stage_changed_is_a_skip_not_a_crash(monkeypatch):
+    controller = load_controller(monkeypatch, 'factory_controller_stage_changed')
+    _pin_live_pr(monkeypatch, controller)
+    monkeypatch.setattr(controller, 'live_pr_state', lambda n: {
+        'head': {'sha': 'a' * 40, 'ref': 'factory/9-x'},
+        'labels': [{'name': 'factory:9'}, {'name': 'factory:changes-requested'}],
+        'mergeable': True,
+    })
+    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: True)
+    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
+
+    result = controller.validate_assignment('9', json.dumps(_context()))
+
+    assert result['kind'] == 'none'
+    assert result['reason'] == 'assignment_not_executable'
+    assert result['number'] == 77
+    assert 'stage changed' in str(result['detail'])
+
+
+def test_target_no_longer_owned_is_a_skip_not_a_crash(monkeypatch):
+    controller = load_controller(monkeypatch, 'factory_controller_target_unowned')
+    _pin_live_pr(monkeypatch, controller)
+    monkeypatch.setattr(controller, 'target_json', lambda n: {
+        'state': 'open', 'labels': [{'name': 'factory:other'}],
+    })
+    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: True)
+    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
+
+    result = controller.validate_assignment('9', json.dumps(_context()))
+
+    assert result['kind'] == 'none'
+    assert result['reason'] == 'assignment_not_executable'
+    assert result['number'] == 77
+    assert 'no longer owned' in str(result['detail'])
+
+
+def test_malformed_context_still_raises(monkeypatch):
+    controller = load_controller(monkeypatch, 'factory_controller_malformed')
+    _pin_live_pr(monkeypatch, controller)
+    context = _context()
+    with pytest.raises(ValueError, match='worker mismatch'):
+        controller.validate_assignment('other', json.dumps(context))
+    with pytest.raises(ValueError, match='Invalid assignment target'):
+        controller.validate_assignment('9', json.dumps({**context, 'kind': 'branch'}))
+
+
+def test_matching_head_and_stage_returns_full_assignment(monkeypatch):
+    controller = load_controller(monkeypatch, 'factory_controller_matching')
+    _pin_live_pr(monkeypatch, controller)
+    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: True)
+    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
+    context = _context()
+
+    result = controller.validate_assignment('9', json.dumps(context))
+
+    assert result == context
 
 
 def test_workflow_releases_and_skips_without_starting_a_model():
