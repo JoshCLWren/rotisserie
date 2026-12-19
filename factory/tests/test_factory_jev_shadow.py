@@ -331,7 +331,9 @@ def test_capacity_prefers_real_issue_selection_over_completion_ranking() -> None
         ids = [candidate.number for candidate in shadow.comparable_issues(rows, prs)]
         return response(ids)
 
-    report = shadow.select_report(rows, prs, "key", client=client)
+    report = shadow.select_report(
+        rows, prs, "key", client=client, selective=True, budget_cents=100
+    )
     assert report["surface"] == "issue-selection"
     assert report["status"] == "scored"
     assert len(payloads) == 1
@@ -372,7 +374,9 @@ def test_wip_saturation_ranks_completion_and_reports_waiting_issues() -> None:
         ids = list(payload["questions"]["next_action"]["criteria"])
         return choice(ids)
 
-    report = shadow.select_report(rows, prs, "key", client=client)
+    report = shadow.select_report(
+        rows, prs, "key", client=client, selective=True, budget_cents=100
+    )
     assert report["surface"] == "pr-completion"
     assert report["wip_saturated"] is True
     assert report["status"] == "chosen"
@@ -392,7 +396,9 @@ def test_single_issue_peer_falls_back_to_completion_with_one_call() -> None:
         calls.append("choice" if "next_action" in payload["questions"] else "score")
         return choice(list(payload["questions"]["next_action"]["criteria"]))
 
-    report = shadow.select_report(rows, prs, "key", client=client)
+    report = shadow.select_report(
+        rows, prs, "key", client=client, selective=True, budget_cents=100
+    )
     assert report["surface"] == "pr-completion"
     assert calls == ["choice"]
     assert report["backpressure"]["waiting_issue_peers"] == 0
@@ -403,7 +409,9 @@ def test_no_work_reports_queue_without_spending_a_decision() -> None:
     def forbidden(_payload: dict[str, Any], _key: str) -> dict[str, Any]:
         raise AssertionError("called paid provider without any eligible work")
 
-    report = shadow.select_report([], [], "key", client=forbidden)
+    report = shadow.select_report(
+        [], [], "key", client=forbidden, selective=True, budget_cents=100
+    )
     assert report["status"] == "unchanged"
     assert report["backpressure"]["waiting_issue_peers"] == 0
     assert report["backpressure"]["leasable_issue_peers"] == 0
@@ -417,11 +425,13 @@ def test_jev_worker_selection_promotes_only_eligible_worker() -> None:
     def choose(payload, _key):
         assert set(payload["state"]["workers"]) == set(workers)
         assert payload["state"]["workers"]["92"]["productive"] == 5
-        return {"model": shadow.MODEL, "answers": {"next_action": {
+        return {"model": shadow.MODEL, "usage": {"cost": 0.0001}, "answers": {"next_action": {
             "type": "choice", "choice": "92", "confidence": 0.9,
             "probabilities": {"91": 0.1, "92": 0.8, "93": 0.1},
         }}}
-    ordered, report = shadow.choose_worker_order(workers, health, "test-key", client=choose)
+    ordered, report = shadow.choose_worker_order(
+        workers, health, "test-key", client=choose, budget_cents=100
+    )
     assert ordered == ["92", "91", "93"]
     assert report["status"] == "chosen"
 
@@ -429,11 +439,13 @@ def test_jev_worker_selection_promotes_only_eligible_worker() -> None:
 def test_jev_worker_selection_abstains_without_reordering() -> None:
     workers = ["91", "92"]
     def choose(_payload, _key):
-        return {"model": shadow.MODEL, "answers": {"next_action": {
+        return {"model": shadow.MODEL, "usage": {"cost": 0.0001}, "answers": {"next_action": {
             "type": "choice", "choice": "92", "confidence": 0.9,
             "probabilities": {"91": 0.49, "92": 0.51},
         }}}
-    ordered, report = shadow.choose_worker_order(workers, {"workers": []}, "key", client=choose)
+    ordered, report = shadow.choose_worker_order(
+        workers, {"workers": []}, "key", client=choose, budget_cents=100
+    )
     assert ordered == workers
     assert report["status"] == "abstained"
 
