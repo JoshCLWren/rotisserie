@@ -398,7 +398,7 @@ test('429 Retry-After is honored for a bounded retry', async () => {
   assert.deepEqual(sleeps, [2000]);
 });
 
-test('trusted exact-head factory PASS is labeled approved but never merge-ready', async () => {
+test('trusted exact-head factory PASS does not mint factory:approved', async () => {
   const calls = [];
   const github = githubFor({
     labels: ['factory', 'factory:review', 'factory:unowned'],
@@ -416,12 +416,12 @@ test('trusted exact-head factory PASS is labeled approved but never merge-ready'
     }),
   });
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].labels.includes('factory:approved'));
+  assert.ok(!calls[0].labels.includes('factory:approved'));
   assert.ok(calls[0].labels.includes('factory:ci'));
   assert.ok(!calls[0].labels.includes('factory:ready'));
 });
 
-test('current semantic controller approval adds visibility without changing review stage', async () => {
+test('semantic controller approval comment does not mint labels or downgrade ready', async () => {
   const calls = [];
   const github = githubFor({
     labels: ['factory', 'factory:ready', 'factory:unowned'],
@@ -441,10 +441,7 @@ test('current semantic controller approval adds visibility without changing revi
       },
     }),
   });
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0].labels.includes('factory:approved'));
-  assert.ok(calls[0].labels.includes('factory:ready'));
-  assert.ok(!calls[0].labels.includes('factory:ci'), 'late comment must not downgrade ready');
+  assert.deepEqual(calls, []);
 });
 
 test('semantic approval cannot be spoofed by wrong head, PR, actor, or prose echo', async () => {
@@ -480,7 +477,7 @@ test('semantic approval cannot be spoofed by wrong head, PR, actor, or prose ech
   }
 });
 
-test('trusted human OWNER semantic approval mints factory:approved for correct head and PR', async () => {
+test('trusted human OWNER semantic approval does not mint factory:approved', async () => {
   const calls = [];
   const github = githubFor({
     labels: ['factory', 'factory:review', 'factory:unowned'],
@@ -500,10 +497,7 @@ test('trusted human OWNER semantic approval mints factory:approved for correct h
       },
     }),
   });
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0].labels.includes('factory:approved'));
-  assert.ok(calls[0].labels.includes('factory:review'));
-  assert.ok(!calls[0].labels.includes('factory:ci'), 'approval does not change review stage');
+  assert.deepEqual(calls, []);
 });
 
 test('semantic review verdict is not an approval on issue-only conversations', async () => {

@@ -38,7 +38,7 @@ const DEFINITIONS = {
   'factory:unowned': ['BFDADC', 'Factory work has no current next-action owner'],
   'factory:building': ['FBCA04', 'A factory is actively implementing or repairing this work'],
   'factory:review': ['D4C5F9', 'The exact current head needs review or re-review'],
-  'factory:approved': ['8A63D2', 'Code review passed for this PR head; merge gates still apply'],
+  'factory:approved': ['8A63D2', 'Canonical exact-head factory authorization passed'],
   'factory:changes-requested': ['D73A4A', 'Actionable review findings currently block progress'],
   'factory:ci': ['1D76DB', 'Review passed and required exact-head checks are being verified'],
   'factory:ready': ['0E8A16', 'All exact-head factory merge gates are satisfied'],
@@ -781,11 +781,11 @@ async function reconcileLabels(
   if (!next.includes('factory')) next.push('factory');
   if (owner) next.push(owner);
   if (stage) next.push(stage);
-  // A trusted exact-head PASS is code-review visibility, NOT merge authority.
-  // Preserve it across CI/ready transitions. New pushes and actionable review
-  // findings clear it, even if an older PASS comment remains in history.
-  const reviewApproved = approved === true || (approved == null && current.has(APPROVAL_LABEL));
-  if (reviewApproved && stage !== 'factory:changes-requested' && stage !== 'factory:building') {
+  // Only the trusted controller projects full authorization. Visibility never
+  // mints approval from a comment marker; it preserves an existing approval
+  // only on a ready PR and clears it on every other stage or invalidation.
+  const reviewApproved = approved == null && current.has(APPROVAL_LABEL) && stage === READY_STAGE_LABEL;
+  if (reviewApproved) {
     next.push(APPROVAL_LABEL);
   }
   // `undefined`/`null` preserves the current derived labels. Callers that do not
@@ -1059,7 +1059,7 @@ async function reconcileMissingPrLabels({ github, context, openPullRequests = nu
         );
         if (match?.[1] !== pr.head.sha) continue;
         stage = match[2] === 'pass' ? 'factory:ci' : 'factory:changes-requested';
-        approved = match[2] === 'pass';
+        approved = false;
         break;
       }
     }
@@ -1143,8 +1143,8 @@ async function reconcile({ github, context }) {
     await reconcileLabels(github, context, number, {
       owner: released ? 'factory:unowned' : worker ? ownerFor(worker) : currentOwner,
       stage: preserveAdvancedPrStage ? currentStage : requestedStage || currentStage,
-      approved: semanticVerdict ? semanticVerdict[5] === 'approve'
-        : legacyVerdict ? legacyVerdict[2] === 'pass' : undefined,
+      approved: ((semanticVerdict && semanticVerdict[5] !== 'approve')
+        || (legacyVerdict && legacyVerdict[2] !== 'pass')) ? false : undefined,
       releaseLocalLease: localLeaseRelease,
       preserveReadyStage: Boolean(context.payload.issue.pull_request),
     });

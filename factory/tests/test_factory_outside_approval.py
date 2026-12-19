@@ -208,6 +208,9 @@ def test_authorize_ready_records_and_returns_the_outside_approval(monkeypatch: M
     monkeypatch.setattr(
         ctrl, "issue_acceptance_gate", lambda *_a: {"decision": "deny", "reason": "x"}
     )
+    monkeypatch.setattr(
+        ctrl, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "ok"}
+    )
     recorded: list[tuple[int, str]] = []
     monkeypatch.setattr(
         outside, "record", lambda _repo, number, approval: recorded.append((number, approval.head))
@@ -228,8 +231,14 @@ def test_promote_moves_an_approved_review_pr_to_ready(monkeypatch: MonkeyPatch) 
         return {"labels": labels} if path == f"issues/{PR}" else base(path)
 
     writes: list[str] = []
+    mock_result = type("MockResult", (), {"returncode": 0, "stderr": ""})()
+
+    def mock_run(*_a, **kwargs):
+        writes.append(kwargs["input"])
+        return mock_result
+
     monkeypatch.setattr(
-        outside.subprocess, "run", lambda *_a, **kwargs: writes.append(kwargs["input"])
+        outside.subprocess, "run", mock_run
     )
     result = outside.promote("acme/widgets", PR, fetch=read)
     assert result["promoted"] is True

@@ -18,7 +18,7 @@ REGISTRY = importlib.import_module("factory_provider_registry")
 def test_registered_provider_can_choose_new_published_model(source: str) -> None:
     model = "sample/newly-published-model"
     row: dict[str, object] = {"id": model, "pricing": {"prompt": "3", "completion": "5"}}
-    if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free"):
+    if source in ("openrouter-free", "tokenharbor-free", "experiential-free", "routeway-free", "anyapi", "bazaarlink"):
         model = f"{model}:free"
         row["id"] = model
     elif source == "runcrate-free":
@@ -30,6 +30,13 @@ def test_registered_provider_can_choose_new_published_model(source: str) -> None
         row["id"] = model
     elif source == "meta":
         model = "muse-ember-1.1"
+        row["id"] = model
+    elif source == "blockrun":
+        row["billing_mode"] = "free"
+    elif source == "kilo-gateway":
+        row["isFree"] = True
+    elif source == "mixlayer":
+        model = f"{model}-free"
         row["id"] = model
     selected = SELECTOR.select(source, "12345678901", {"data": [row]})
     assert selected["model"] == model
@@ -75,4 +82,11 @@ def test_gemini_catalog_url_matches_official_openai_compat_endpoint() -> None:
     spec = REGISTRY.PROVIDERS["gemini-free"]
     assert SELECTOR.catalog_url("gemini-free", spec, {}).endswith(
         "/v1beta/openai/models"
+    )
+
+
+def test_ai21_gateway_catalog_uses_gateway_models_endpoint() -> None:
+    spec = REGISTRY.PROVIDERS["ai21"]
+    assert SELECTOR.catalog_url("ai21", spec, {}) == (
+        "https://api.ai21.com/gateway/v1/models?client_version=1.0.0"
     )

@@ -70,7 +70,19 @@ factory_ci_repair_mission() {
   if ! jq -e 'any(.[]; .id != null)' <<< "$exact" >/dev/null; then
     printf '%s\n' 'None of the listed failing checks matches this SHA. Do not edit; leave this repair pending.'
   fi
+  # Render only controller-attested locations for this assignment and check.
+  # A matching diagnostic is not proof that the rest of the job is inherited.
+  local handoff
   while IFS= read -r row; do
+    handoff="$(jq -cer --arg head "$head" --argjson row "$row" '
+      select(.head == $head) | .main_repair_owner | select(.issue > 0)
+      | . as $owner | [.diagnostics[] | select(.check == $row.id)] | select(length > 0)
+      | {issue: $owner.issue, main: $owner.main, diagnostics: .}
+    ' <<< "${FACTORY_ASSIGNMENT:-null}" 2>/dev/null)" || handoff=''
+    if [[ -n "$handoff" ]]; then
+      printf 'Canonical main repair: %s\n' "$handoff"
+      printf '%s\n' 'Do not repair those exact inherited diagnostics on this PR. Inspect the remaining errors, including in this job. If no PR-specific error exists, leave the head unchanged.'
+    fi
     printf 'Required check: %s\n' "$row"
     id="$(jq -r '.id // empty' <<< "$row")"
     if [[ -z "$id" ]]; then

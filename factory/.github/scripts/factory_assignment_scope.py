@@ -45,7 +45,18 @@ def live_pr_stage(live: dict[str, Any]) -> str:
 def attest_or_skip(repo: str, context: dict[str, object], release: Callable[[], object]) -> dict[str, object]:
     """Attest an exact PR assignment; on an invalid scope release the claim and skip."""
     try:
-        return factory_state_ledger.attest_assignment(repo, context)
+        assignment = factory_state_ledger.attest_assignment(repo, context)
+        if assignment.get("stage") == "factory:ci" and assignment.get("claim_id"):
+            import factory_main_health
+            from factory_main_repair_diagnostics import evidence
+
+            try:
+                route = evidence(repo, str(assignment.get("head")), assignment.get("linked_issue"))
+            except (factory_main_health.GitHubError, TypeError, ValueError, KeyError):
+                route = {}  # No trustworthy match: keep the original repair assignment.
+            if route:
+                assignment = {**assignment, "main_repair_owner": route}
+        return assignment
     except factory_state_ledger.InvalidAssignmentScope as exc:
         print(f"[factory-controller] skipping {context.get('kind')} #{context.get('number')} "
               f"for worker={context.get('worker')}: {exc}", file=sys.stderr)

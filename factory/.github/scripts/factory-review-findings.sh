@@ -570,7 +570,7 @@ factory_issue_acceptance_mission() {
   pr_json="$(gh pr view "$pr" --json headRefName,body,author 2>/dev/null)" || pr_json=''
   issue="$(printf '%s' "$pr_json" | python3 "$acceptance_script" resolve 2>/dev/null)" || issue=''
   if [[ -z "$issue" ]]; then
-    printf '%s' "$pr_json" | python3 "$acceptance_script" no-issue-mission 2>/dev/null || printf '\nISSUE ACCEPTANCE UNAVAILABLE: no linked issue; do not approve.\n'
+    gh pr view "$pr" --json headRefOid,headRefName,body,author,labels,commits 2>/dev/null | FACTORY_ACCEPTANCE_REVIEWED_HEAD="$head" python3 "$acceptance_script" no-issue-mission 2>/dev/null || printf '\nISSUE ACCEPTANCE UNAVAILABLE: no linked issue; do not approve.\n'
     return 0
   fi
   [[ "$(printf '%s' "$pr_json" | python3 "$acceptance_script" non-closing 2>/dev/null)" == "1" ]] && non_closing=1 || non_closing=0

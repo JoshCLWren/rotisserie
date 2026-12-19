@@ -410,7 +410,7 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
     owners = {label for label in labels if re.fullmatch(r"factory:(\d+|local|unowned)", label)}
     keep = sorted(labels - stages - owners - {"factory:available", "factory:approved"})
     next_labels = [*keep, *(sorted(owners) or ["factory:unowned"])[:1], "factory:ready"]
-    subprocess.run(
+    result = subprocess.run(
         [
             "gh",
             "api",
@@ -424,8 +424,13 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
         input=json.dumps({"labels": next_labels}),
         text=True,
         capture_output=True,
-        check=True,
     )
+    if result.returncode != 0:
+        return {
+            "pr": pr,
+            "promoted": False,
+            "reason": f"label update failed: {result.stderr.strip() or 'gh api error'}",
+        }
     return {"pr": pr, "promoted": True, **approval.to_dict()}
 
 

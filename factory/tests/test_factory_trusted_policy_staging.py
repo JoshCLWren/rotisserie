@@ -105,6 +105,28 @@ def test_closure_sibling_modules_are_staged_by_every_worker() -> None:
             assert f".github/scripts/{sibling} " in staging, (name, sibling)
 
 
+def test_issue_reference_modules_are_staged_by_every_worker() -> None:
+    """Acceptance/closure import shared reference modules from the trusted dir.
+
+    Regression: PR #641 added factory_issue_references.py and
+    factory_owner_provenance.py but trusted-controller staging omitted them,
+    causing ModuleNotFoundError in CI Factory runtime 1.
+    """
+    for name in (
+        "free-model-factory-worker.sh",
+        "free-model-factory-worker-primitives.sh",
+        "nvidia-factory-worker.sh",
+        "omniroute-factory-worker.sh",
+    ):
+        content = (ROOT / ".github/scripts" / name).read_text()
+        staging = content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
+        for dep in (
+            "factory_issue_references.py",
+            "factory_owner_provenance.py",
+        ):
+            assert f".github/scripts/{dep}" in staging, (name, dep)
+
+
 def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
     """The staged merge guard imports its siblings from its own directory."""
     for name in (
@@ -117,6 +139,7 @@ def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
         staging = content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
         assert ".github/scripts/factory_deploy_dispatch.py " in staging, name
         assert ".github/scripts/factory_approval.py " in staging, name
+        assert ".github/scripts/factory_merge_authority.py " in staging, name
 
 
 def test_main_health_policy_sibling_is_staged_by_every_worker(tmp_path: Path) -> None:
@@ -226,6 +249,8 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_outside_verdict.py",
         ".github/scripts/factory_issue_acceptance.py",
         ".github/scripts/factory_acceptance_criteria.py",
+        ".github/scripts/factory_issue_references.py",
+        ".github/scripts/factory_owner_provenance.py",
         ".github/scripts/factory_acceptance_escalation.py",
         ".github/scripts/factory_implementation_delivery.py",
         ".github/scripts/factory_post_merge_closure.py",
@@ -233,6 +258,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_post_merge_closure_github.py",
         ".github/scripts/factory_merge_linkage.py",
         ".github/scripts/factory_merge_guard.py",
+        ".github/scripts/factory_merge_authority.py",
         ".github/scripts/factory_deploy_dispatch.py",
         ".github/scripts/factory_approval.py",
         ".github/scripts/factory_review_findings.py",
