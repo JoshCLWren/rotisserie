@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -11,19 +12,36 @@ import pytest
 REGISTRY_PATH = Path(".github/scripts/factory_provider_registry.py")
 
 
+@contextlib.contextmanager
+def _isolated_registry_module():
+    """Load the provider registry script as an isolated module, restoring ``sys.modules``.
+
+    The replacement ``sys.modules["factory_provider_registry"]`` entry is restored
+    on exit. ``factory_worker_slots`` binds the registry ``PROVIDERS`` dict at
+    import time, and ``worker_delivery_role`` reads that binding, so a leftover
+    replacement module changes unrelated tests on the same xdist worker depending
+    on import order (``test_worker_delivery_role_reads_the_source_marker`` in
+    ``test_factory_manual_model_dispatch.py``).
+    """
+    spec = importlib.util.spec_from_file_location("factory_provider_registry", REGISTRY_PATH)
+    assert spec is not None and spec.loader is not None
+    previous = sys.modules.get(spec.name)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+        yield module
+    finally:
+        if previous is None:
+            sys.modules.pop(spec.name, None)
+        else:
+            sys.modules[spec.name] = previous
+
+
 @pytest.fixture(scope="module")
 def registry():
-    # Load under a private name: replacing sys.modules["factory_provider_registry"]
-    # would hand other test modules a second registry instance while modules that
-    # already imported the real one keep the old PROVIDERS mapping.
-    spec = importlib.util.spec_from_file_location(
-        "factory_provider_registry_under_test", REGISTRY_PATH
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setitem(sys.modules, spec.name, module)
-        spec.loader.exec_module(module)
+    """Provider registry module isolated for this module's tests (see the helper)."""
+    with _isolated_registry_module() as module:
         yield module
 
 
@@ -179,3 +197,14 @@ def test_ai21_gateway_uses_secret_driven_headers(registry):
         "x-ai21-user-id": "user-synthetic",
         "x-upstream": "openai-codex",
     }
+
+
+def test_isolated_registry_module_restores_sys_modules_on_exit():
+    """Leaving the isolated registry module must not leave a replacement in
+    ``sys.modules`` for sibling xdist modules on the same worker (regression
+    guard for the #639/#645 import-order flake)."""
+    before = sys.modules.get("factory_provider_registry")
+    with _isolated_registry_module() as module:
+        assert module is not None
+        assert sys.modules.get("factory_provider_registry") is module
+    assert sys.modules.get("factory_provider_registry") is before
