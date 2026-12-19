@@ -12,6 +12,11 @@ on:
       # passes it keeps the store required, so the job fails closed.
       NEON_API_KEY:
         required: false
+  # In Rotisserie's own repository no adopter caller is installed, so this
+  # file is what `baste ... --via github` dispatches. Without this trigger
+  # GitHub answers HTTP 422 and the authoritative store-backed ready path is
+  # unreachable. The workflow is read-only.
+  workflow_dispatch:
 
 env:
   # The store is required wherever the adopter configured one; missing
