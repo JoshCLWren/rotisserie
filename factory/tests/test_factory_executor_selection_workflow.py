@@ -9,9 +9,13 @@ WORKFLOW = ROOT.parent / ".github" / "workflows" / "free-model-factory-run.yml"
 
 def _dispatch_selector(workflow: str) -> str:
     """Return the dispatch-time candidate selection step body."""
-    return workflow.split("- name: Select execution candidate at dispatch time", maxsplit=1)[
-        1
-    ].split("- name: Report selected executor heartbeat", maxsplit=1)[0]
+    script = (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
+    return (
+        workflow.split("- name: Select execution candidate at dispatch time", maxsplit=1)[
+            1
+        ].split("- name: Report selected executor heartbeat", maxsplit=1)[0]
+        + script
+    )
 
 
 def _lane_resolution(workflow: str) -> str:
@@ -99,6 +103,7 @@ def test_model_requests_are_reserved_for_the_real_work_session() -> None:
     """No redundant model inference is spent on probes or tool-canary prompts."""
     workflow = WORKFLOW.read_text(encoding="utf-8")
     prework = workflow.split("- name: Run continuous fixed-model factory session", 1)[0]
+    prework += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert "real work verifies callability" in prework
     assert "opencode run" not in prework
     assert "KILO_AUTO_FREE_OK" not in prework
