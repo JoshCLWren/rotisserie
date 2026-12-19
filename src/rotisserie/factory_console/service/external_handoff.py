@@ -17,6 +17,7 @@ from rotisserie.factory_console.service.external_checks import _linked_open_issu
 
 REPAIRS = frozenset({"review-findings", "ci-repair", "merge-conflict"})
 COMPLETION_STAGES = frozenset({"factory:review", "factory:ci", "factory:changes-requested"})
+REVIEW_HANDOFF_STAGES = COMPLETION_STAGES | {"factory:ready"}
 WORKFLOW = "rotisserie-external-claim.yml"
 # Every form GitHub accepts after a closing keyword: #N, owner/repo#N, issue URL.
 CLOSING = re.compile(
@@ -226,11 +227,33 @@ def _verify_and_project_handoff(
             raise ValueError("handoff evidence points to a different PR")
         if head != claim.get("head"):
             raise ValueError("the PR moved since the review claim; release it and claim again")
-        if stage != "factory:review":
-            raise ValueError("the PR left factory:review")
+        if stage not in REVIEW_HANDOFF_STAGES:
+            raise ValueError("the PR left the review handoff stages")
         _check_handoff_scope(github, core, claim, pr_number, pr)
-        review = _claimant_review(github, pr_number, head, str(claim["actor"]), evidence)
-        _record_review(github, pr_number, head, str(claim["actor"]), review, environment or {})
+        actor = str(claim["actor"])
+        offer_at = str(claim.get("offer_at") or "")
+        review = _claimant_review(github, pr_number, head, actor, evidence, offer_at=offer_at)
+        if review is not None:
+            _check_review_stage(stage, str(review["state"]))
+        recorder = _review_recorder(github, environment or {})
+        if review is None:
+            recorder.record_summary(
+                pr_number=pr_number,
+                head=head,
+                actor=actor,
+                offer_at=offer_at,
+                evidence=evidence,
+                stage=stage,
+                environment=environment or {},
+            )
+        else:
+            recorder.record(
+                pr_number=pr_number,
+                head=head,
+                actor=actor,
+                review=review,
+                environment=environment or {},
+            )
         return
     else:
         raise ValueError("unsupported claimed action")
@@ -254,8 +277,8 @@ REVIEW_ID = re.compile(r"#pullrequestreview-(?P<id>[0-9]+)\Z")
 
 
 def _claimant_review(
-    github: GitHub, pr: int, head: str, actor: str, evidence: str
-) -> dict[str, Any]:
+    github: GitHub, pr: int, head: str, actor: str, evidence: str, *, offer_at: str = ""
+) -> dict[str, Any] | None:
     """The claimant's latest decisive formal review of the claimed head."""
     pages = json.loads(
         github.gh("api", "--paginate", "--slurp", f"repos/{github.repo}/pulls/{pr}/reviews")
@@ -273,19 +296,24 @@ def _claimant_review(
     wanted = REVIEW_ID.search(evidence)
     if wanted:
         reviews = [row for row in reviews if str(row.get("id")) == wanted.group("id")]
-    if not reviews:
-        raise ValueError("no Approve or Request changes review by the claimant on the claimed head")
-    return reviews[-1]
+    if reviews:
+        return reviews[-1]
+    if offer_at and not wanted:
+        return None
+    raise ValueError("no Approve or Request changes review by the claimant on the claimed head")
 
 
-def _record_review(
-    github: GitHub,
-    pr: int,
-    head: str,
-    actor: str,
-    review: dict[str, Any],
-    environment: dict[str, str],
-) -> None:
+def _check_review_stage(stage: str | None, state: str) -> None:
+    permitted = (
+        {"factory:review", "factory:changes-requested"}
+        if state == "CHANGES_REQUESTED"
+        else {"factory:review", "factory:ci"}
+    )
+    if stage not in permitted:
+        raise ValueError("the PR stage does not match the verified review")
+
+
+def _review_recorder(github: GitHub, environment: dict[str, str]) -> ModuleType:
     """Hand the review to the adopter's trusted recorder; only the Actions bot counts."""
     if environment.get("GITHUB_ACTIONS") != "true":
         raise ValueError(
@@ -301,7 +329,7 @@ def _record_review(
         raise RuntimeError("could not load the trusted review recorder")
     recorder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(recorder)
-    recorder.record(pr_number=pr, head=head, actor=actor, review=review, environment=environment)
+    return recorder
 
 
 def _check_handoff_scope(

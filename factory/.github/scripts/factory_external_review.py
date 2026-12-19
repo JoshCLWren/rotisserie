@@ -1,4 +1,4 @@
-"""Record an outside agent's formal GitHub review as trusted factory evidence (#191).
+"""Record an outside agent's GitHub review as trusted factory evidence (#191).
 
 Runs only in trusted Actions, inside the ledger's locked handoff of the
 agent's review claim. The merge gate is unchanged: this writes the same
@@ -12,6 +12,7 @@ import importlib.util
 import os
 import re
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -47,6 +48,75 @@ def declared_model(body: str, policy: ModuleType) -> str:
     return str(next(iter(models)))
 
 
+def record_summary(
+    *,
+    pr_number: int,
+    head: str,
+    actor: str,
+    offer_at: str,
+    evidence: str,
+    stage: str | None,
+    environment: Mapping[str, str],
+) -> dict[str, Any]:
+    """Verify a canonical owner summary before using the ordinary review recorder."""
+    if environment.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("outside reviews are recorded only in trusted Actions")
+
+    import factory_outside_approval as approvals
+    import factory_outside_verdict as verdicts
+
+    ctrl = controller()
+    owner = ctrl.REPO.split("/", 1)[0]
+    if actor.lower() != owner.lower():
+        raise ValueError("only the repository owner may use a same-account review summary")
+
+    offered = datetime.fromisoformat(offer_at)
+    comments = approvals.exclusion.comment_records(ctrl.repo_fetch, pr_number)
+    summaries = [
+        comment
+        for comment in comments
+        if (comment.get("user") or {}).get("login") == actor
+        and verdicts.owner_authored(comment, owner)
+        and comment.get("created_at")
+        and datetime.fromisoformat(comment["created_at"]) >= offered
+        and re.search(rf"\b{re.escape(head)}\b", str(comment.get("body") or ""), re.IGNORECASE)
+    ]
+    marker_prefix = ctrl._review_policy.MARKER_PREFIX
+    summary = verdicts.latest([], summaries, head=head, owner=owner, marker_prefix=marker_prefix)
+    if not summary or ("#" in evidence and evidence != summary["url"]):
+        raise ValueError("no current exact-head review summary by the claimant")
+
+    body = summary["body"]
+    model = declared_model(body, ctrl._review_policy)
+    if not (approvals.substantive(model) or approvals.tool_identity(model)):
+        raise ValueError("the review summary names no model id")
+    models = approvals.commit_models(
+        approvals._paged(ctrl.repo_fetch, f"pulls/{pr_number}/commits")
+    )
+    if any(approvals.same_model(model, author) for author in models):
+        raise ValueError("the review summary model authored a PR commit")
+    if summary["verdict"] == "approve":
+        approved = approvals.evaluate(ctrl.repo_fetch, pr_number, owner=owner)
+        if not approved.approved or approved.head != head or approved.url != summary["url"]:
+            raise ValueError(f"the exact-head outside approval is not valid: {approved.reason}")
+        state = "APPROVED"
+        stages = {"factory:review", "factory:ci", "factory:ready"}
+    else:
+        state = "CHANGES_REQUESTED"
+        stages = {"factory:review", "factory:changes-requested"}
+    if stage not in stages:
+        raise ValueError("the PR stage does not match the verified review summary")
+    return _record_verified(
+        pr_number=pr_number,
+        head=head,
+        actor=actor,
+        body=body,
+        model=model,
+        state=state,
+        preserve_ready=stage == "factory:ready",
+    )
+
+
 def record(
     *,
     pr_number: int,
@@ -74,7 +144,23 @@ def record(
         raise ValueError("submit the review as Approve or Request changes")
     body = str(review.get("body") or "")
     model = declared_model(body, policy)
+    return _record_verified(
+        pr_number=pr_number, head=head, actor=actor, body=body, model=model, state=state
+    )
 
+
+def _record_verified(
+    *,
+    pr_number: int,
+    head: str,
+    actor: str,
+    body: str,
+    model: str,
+    state: str,
+    preserve_ready: bool = False,
+) -> dict[str, Any]:
+    ctrl = controller()
+    policy = ctrl._review_policy
     pr = ctrl.pr_json(pr_number)
     if pr.get("headRefOid") != head or pr.get("state") != "OPEN" or pr.get("isDraft"):
         raise RuntimeError("the PR moved, closed or became a draft")
@@ -139,7 +225,13 @@ def record(
         raise RuntimeError("implementation delivery gate: " + delivery["reason"])
 
     latest = ctrl.pr_json(pr_number)
-    if latest.get("headRefOid") != head or ctrl.target_json(issue).get("body") != issue_body:
+    if (
+        latest.get("headRefOid") != head
+        or latest.get("state") != "OPEN"
+        or latest.get("isDraft")
+        or ctrl.active_factory_owner(ctrl.labels_of(latest)) is not None
+        or ctrl.target_json(issue).get("body") != issue_body
+    ):
         raise RuntimeError("the PR or its issue changed while the review was checked")
     approval = policy.review_marker(
         pr=pr_number, head=head, reviewer=identity, producer=None, verdict="approve"
@@ -155,5 +247,7 @@ def record(
     ]
     for comment in comments:
         ctrl.run_gh(["issue", "comment", str(pr_number), "--repo", ctrl.REPO, "--body", comment])
-    ctrl.replace_factory_labels(pr_number, "factory:unowned", "factory:ci")
-    return {"pr": pr_number, "head": head, "verdict": "approve", "next": "factory:ci"}
+    next_stage = "factory:ready" if preserve_ready else "factory:ci"
+    if not preserve_ready:
+        ctrl.replace_factory_labels(pr_number, "factory:unowned", next_stage)
+    return {"pr": pr_number, "head": head, "verdict": "approve", "next": next_stage}

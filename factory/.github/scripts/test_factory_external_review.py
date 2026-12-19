@@ -5,6 +5,7 @@ from __future__ import annotations
 import types
 
 import factory_external_review as fe
+import factory_outside_approval as approvals
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
 import pytest
@@ -220,3 +221,106 @@ def test_external_reviewer_ids_parse_as_trusted_approvals() -> None:
     )
     assert policy.REVIEW_MARKER_RE.fullmatch(marker)
     assert policy.current_head_approvers([marker], pr=4, head=HEAD) == {identity}
+
+
+SUMMARY_URL = "https://github.com/acme/widgets/pull/4#issuecomment-123"
+
+
+def _summary_claim(fake, monkeypatch, *, comment=None, earlier_author="gpt-5.2"):
+    row = {
+        "body": f"Reviewed {HEAD}.\n\nModel: claude-opus-5-5\nVerdict: changes-requested",
+        "user": {"login": "acme", "type": "User"},
+        "author_association": "OWNER",
+        "created_at": "2026-12-19T13:10:00Z",
+        "html_url": SUMMARY_URL,
+    }
+    original = fake.repo_fetch
+
+    def fetch(path):
+        if path.startswith("issues/4/comments?"):
+            return [{**row, **(comment or {})}]
+        if path.startswith("pulls/4/commits?"):
+            return [{"commit": {"message": f"Prior work\n\nModel: {earlier_author}"}}]
+        return original(path)
+
+    monkeypatch.setattr(fake, "repo_fetch", fetch)
+    return {
+        "pr_number": 4,
+        "head": HEAD,
+        "actor": "acme",
+        "offer_at": "2026-12-19T13:00:00+00:00",
+        "evidence": SUMMARY_URL,
+        "stage": "factory:changes-requested",
+        "environment": ACTIONS,
+    }
+
+
+def test_same_account_summary_finishes_after_repair_stage_was_projected(ctrl, monkeypatch):
+    fake = ctrl("gpt-5.2")
+    result = fe.record_summary(**_summary_claim(fake, monkeypatch))
+    assert result["next"] == "factory:changes-requested"
+    assert len(fake.repairs) == 1
+    assert fake.repairs[0]["reviewer"] == "external-acme"
+    assert "Verdict: changes-requested" in fake.repairs[0]["findings"]
+    assert fake.posted == []
+
+
+@pytest.mark.parametrize(
+    ("comment", "reason"),
+    [
+        ({"user": {"login": "someone-else"}}, "no current exact-head"),
+        ({"created_at": "2026-12-19T12:59:59Z"}, "no current exact-head"),
+        (
+            {"body": f"{OLDER}\nModel: claude-opus-5-5\nVerdict: changes-requested"},
+            "no current exact-head",
+        ),
+        (
+            {"body": f"{HEAD[:12]}\nModel: claude-opus-5-5\nVerdict: changes-requested"},
+            "no current exact-head",
+        ),
+    ],
+)
+def test_summary_must_be_current_and_by_the_claimant(ctrl, monkeypatch, comment, reason):
+    fake = ctrl("gpt-5.2")
+    with pytest.raises(ValueError, match=reason):
+        fe.record_summary(**_summary_claim(fake, monkeypatch, comment=comment))
+    assert fake.posted == [] and fake.repairs == []
+
+
+def test_summary_cannot_release_with_author_model_or_competing_owner(ctrl, monkeypatch):
+    fake = ctrl("gpt-5.2")
+    with pytest.raises(ValueError, match="authored a PR commit"):
+        fe.record_summary(**_summary_claim(fake, monkeypatch, earlier_author="claude-opus-5-5"))
+    args = _summary_claim(fake, monkeypatch)
+    monkeypatch.setattr(fake, "active_factory_owner", lambda _: "factory:77")
+    with pytest.raises(RuntimeError, match="worker owns"):
+        fe.record_summary(**args)
+    assert fake.posted == [] and fake.repairs == []
+
+
+def test_projected_approval_still_requires_canonical_approval_and_acceptance(ctrl, monkeypatch):
+    fake = ctrl("gpt-5.2")
+    fake.provenance_status = "attested"
+    args = _summary_claim(
+        fake,
+        monkeypatch,
+        comment={"body": f"{HEAD}\n\nModel: claude-opus-5-5\nVerdict: approve"},
+    )
+    args["stage"] = "factory:ready"
+    monkeypatch.setattr(approvals, "evaluate", lambda *_a, **_k: approvals.Approval(False, "held"))
+    with pytest.raises(ValueError, match="approval is not valid"):
+        fe.record_summary(**args)
+    assert fake.posted == []
+    monkeypatch.setattr(
+        approvals,
+        "evaluate",
+        lambda *_a, **_k: approvals.Approval(True, "valid", HEAD, "claude-opus-5-5", SUMMARY_URL),
+    )
+    fake.issue_acceptance.validate = lambda *_a, **_k: ["missing acceptance"]
+    with pytest.raises(ValueError, match="FACTORY_ACCEPTANCE_V1 report is invalid"):
+        fe.record_summary(**args)
+    assert fake.posted == []
+    fake.issue_acceptance.validate = lambda *_a, **_k: []
+    assert fe.record_summary(**args)["next"] == "factory:ready"
+    assert len(fake.posted) == 3
+    assert fake.labels == []
