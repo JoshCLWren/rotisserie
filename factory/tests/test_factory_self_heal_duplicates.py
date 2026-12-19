@@ -33,6 +33,8 @@ def pull(number: int, updated: str, *labels: str) -> dict[str, Any]:
         "number": number,
         "title": f"Fix #{ISSUE}",
         "body": f"Closes #{ISSUE}",
+        "state": "open",
+        "base": {"sha": "f" * 40, "ref": "main"},
         "created_at": "2026-11-19T00:00:00Z",
         "updated_at": updated,
         "head": {"sha": str(number % 10) * 40, "ref": f"factory/7-{ISSUE}-try-{number}"},
@@ -48,10 +50,22 @@ class Hub:
         self.threads = threads or {}
         self.writes: list[tuple[str, Any]] = []
         self.posted: dict[int, list[dict[str, Any]]] = {}
-        self.files = {OLD: [f"app/f{i}.py" for i in range(17)],
-                      NEW: [f"app/f{i}.py" for i in range(10)]}
+        self.rows: dict[int, dict[str, Any]] = {}
+        self.files = {OLD: ["app/reader.py"], NEW: ["app/reader.py"]}
 
     def api(self, path: str, *args: str, payload: object | None = None) -> Any:
+        if payload is None and path.startswith("issues/"):
+            return {"body": "## Acceptance\n- Read the issue."}
+        if path.startswith("compare/"):
+            sha = path.split("...")[1].split("?")[0]
+            number = next(n for n, row in self.rows.items() if row["head"]["sha"] == sha)
+            return {"merge_base_commit": {"sha": "f" * 40}, "files": [
+                {"filename": name, "sha": "a" * 40, "status": "modified",
+                 "patch": "@@ -1 +1 @@\n-return old\n+return new", "additions": 1, "deletions": 1}
+                for name in self.files.get(number, ["app/reader.py"])
+            ]}
+        if path.startswith("pulls/") and path.count("/") == 1:
+            return self.rows[int(path.split("/")[1])]
         if path.startswith("commits/"):
             sha = path.split("/")[1]
             number = next((n for n in (OLD, NEW) if str(n % 10) * 40 == sha), 0)
@@ -76,6 +90,7 @@ class Hub:
 
 
 def sweep(repo: str, hub: Hub, *rows: dict[str, Any]) -> list[dict[str, Any]]:
+    hub.rows = {row["number"]: row for row in rows}
     return dups.resolve_duplicates(hub, heal.LedgerStore(repo), list(rows), heal_budget())
 
 
@@ -92,7 +107,9 @@ def test_the_groups_name_every_open_pr_per_issue() -> None:
     rows = [{**pull(OLD, "a"), "headRefName": pull(OLD, "a")["head"]["ref"]},
             {**pull(NEW, "b"), "headRefName": pull(NEW, "b")["head"]["ref"]}]
     assert state.duplicate_groups(rows) == {ISSUE: [OLD, NEW]}
-    assert state.duplicates(rows) == {OLD: False, NEW: True}
+    hub = Hub("acme/widgets")
+    hub.rows = {row["number"]: row for row in rows}
+    assert state.duplicates(rows, hub.api) == {OLD: True, NEW: False}
 
 
 def test_the_most_recently_updated_pr_wins(env) -> None:
@@ -101,7 +118,7 @@ def test_the_most_recently_updated_pr_wins(env) -> None:
     hub = Hub(repo, green={OLD})
     found = sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21"))
     assert parked(found) == [OLD]
-    assert found[0]["kept"] == NEW and len(found[0]["files"]) == 7
+    assert found[0]["kept"] == NEW and found[0]["files"] == []
     assert pull_writes(hub) == []
 
 
@@ -130,8 +147,8 @@ def test_the_comment_and_the_kept_pr_name_the_extra_files(env) -> None:
     parked_comment = bodies[f"issues/{OLD}/comments"]
     assert rules.parse_marker(parked_comment)["kind"] == rules.DUPLICATE_PARKED  # type: ignore[index]
     assert f"#{NEW} is the live attempt for issue #{ISSUE}" in parked_comment
-    assert "superseded duplicate" in parked_comment and "`app/f16.py`" in parked_comment
-    assert "not closed" in parked_comment and "`app/f3.py`" not in parked_comment
+    assert "superseded duplicate" in parked_comment and "`app/reader.py`" not in parked_comment
+    assert "not closed" in parked_comment and "does not: none" in parked_comment
     issue_note = bodies[f"issues/{ISSUE}/comments"]
     assert duplicate_context.issue_marker(ISSUE, NEW, OLD) in issue_note
     assert "superseded duplicate" in issue_note
@@ -181,13 +198,14 @@ def test_the_repair_mission_reads_the_duplicate_context() -> None:
     assert ".github/scripts/factory_duplicate_context.py " in staging
 
 
-def test_a_part_of_slice_or_checkpoint_pr_is_never_parked(env) -> None:
+def test_a_part_of_slice_or_checkpoint_pr_with_different_changes_is_not_parked(env) -> None:
     _, repo = env
     slice_pr = {**pull(NEW, "2026-11-21"), "body": f"Part of #{ISSUE}.", "title": "Slice"}
     checkpoint = {**pull(NEW, "2026-11-21"),
                   "head": {"sha": "5" * 40, "ref": f"factory/work-checkpoints/issue-{ISSUE}/x"}}
     for other in (slice_pr, checkpoint):
         hub = Hub(repo, green={OLD})
+        hub.files[NEW] = ["app/another_operation.py"]
         assert sweep(repo, hub, pull(OLD, "2026-11-20"), other) == []
         assert pull_writes(hub) == []
 
@@ -202,7 +220,15 @@ def test_held_groups_never_starve_a_later_group(env) -> None:
             rows.append({**pull(number, f"2026-11-2{n}", *labels), "body": f"Closes #{issue}",
                          "head": {"sha": f"{offset}{n}" * 20, "ref": f"factory/7-{issue}-t{n}"}})
     hub = Hub(repo)
-    found = dups.resolve_duplicates(hub, heal.LedgerStore(repo), rows, heal_budget())
+    found = sweep(repo, hub, *rows)
     assert [row.get("status") for row in found[:2]] == ["waiting for release"] * 2
     assert parked(found) == [1031]
     assert pull_writes(hub) == []
+
+
+def test_extra_implementation_is_not_superseded(env) -> None:
+    _, repo = env
+    hub = Hub(repo)
+    hub.files[OLD].append("app/extra.py")
+    assert sweep(repo, hub, pull(OLD, "2026-11-20"), pull(NEW, "2026-11-21")) == []
+    assert not hub.writes

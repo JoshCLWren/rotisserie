@@ -26,7 +26,17 @@ REPO = "Owner/repo"
 
 
 def owner_pr(login: str = "owner", body: str = "Docs only.") -> dict[str, Any]:
-    return {"headRefName": "docs/owner-notes", "body": body, "author": {"login": login}}
+    return {
+        "headRefName": "docs/owner-notes",
+        "body": body,
+        "author": {"login": login},
+        "labels": [],
+        "commits": [{
+            "messageHeadline": "Explain the manual queue",
+            "messageBody": "",
+            "authors": [{"login": login}],
+        }],
+    }
 
 
 @pytest.mark.parametrize(
@@ -111,3 +121,39 @@ def test_an_owner_approval_is_not_rejected_for_a_missing_issue(
         review_log="/tmp/model.log",
     )
     assert (result["status"] == "acceptance-issue-missing") is missing
+
+@pytest.mark.parametrize("signal", ["branch", "body", "label", "commit", "missing", "unattributed"])
+def test_owner_account_agent_cannot_skip_acceptance(signal: str) -> None:
+    pr = owner_pr(login="JoshCLWren")
+    if signal == "branch":
+        pr["headRefName"] = "factory/work-checkpoints/topic"
+    elif signal == "body":
+        pr["body"] = "Worker: build-agent"
+    elif signal == "label":
+        pr["labels"] = [{"name": "via:local/test-model"}]
+    elif signal == "commit":
+        pr["commits"][0]["messageBody"] = "Model: test-model"
+    elif signal == "missing":
+        del pr["commits"]
+    else:
+        pr["commits"][0]["authors"] = []
+    assert not acceptance.owner_exempt(pr, "JoshCLWren/example")
+
+
+def test_owner_account_agent_fails_the_merge_gate_without_issue(monkeypatch: MonkeyPatch) -> None:
+    ctrl = load_controller()
+    pr = owner_pr(login="JoshCLWren")
+    pr["commits"][0]["messageBody"] = "Model: test-model"
+    monkeypatch.setattr(ctrl, "REPO", "JoshCLWren/example")
+    monkeypatch.setattr(ctrl, "pr_json", lambda _n: pr)
+    monkeypatch.setattr(ctrl, "linked_issue_for_pr", lambda *_a: None)
+    assert ctrl.issue_acceptance_gate(7, REVIEWED_HEAD)["decision"] == "deny"
+
+
+def test_owner_exception_rejects_evidence_for_a_different_head() -> None:
+    pr = owner_pr()
+    history = pr.pop("commits")
+    pr["headRefOid"] = REVIEWED_HEAD
+    other = {"headRefOid": "b" * 40, "commits": history}
+    assert not acceptance.owner_exempt(pr, REPO, lambda: other)
+    assert acceptance.owner_exempt(pr, REPO, lambda: {**other, "headRefOid": REVIEWED_HEAD})

@@ -43,3 +43,61 @@ def test_free_price_policy_is_not_a_model_selection_gate() -> None:
     runner = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
     assert "Require Vercel model to remain zero-price" not in runner
     assert "selected-from-live-runtime-catalog" in runner
+
+
+def test_release_post_session_lease_has_actions_write_permission() -> None:
+    """The release_post_session_lease job needs actions: write to dispatch merge drain."""
+    runner = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
+    assert "release_post_session_lease:" in runner
+    # The job should have permissions: actions: write in its permission block
+    # Find the permissions block for this job (it's after permissions: and before steps:)
+    job_start = runner.index("release_post_session_lease:")
+    job_section = runner[job_start:job_start + 5000]  # Get enough context
+    assert "permissions:" in job_section
+    # Extract the permissions block
+    perm_start = job_section.index("permissions:")
+    perm_section = job_section[perm_start:perm_start + 500]
+    assert "actions: write" in perm_section
+
+
+def test_release_post_session_lease_dispatches_immediate_merge_drain() -> None:
+    """After lease release, if PR is ready, dispatch merge drain immediately."""
+    runner = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
+
+    # Check for the immediate drain dispatch step
+    assert "Dispatch immediate merge drain if PR is ready" in runner
+
+    # Check that it only runs on success
+    assert "needs.factory.result == 'success'" in runner
+
+    # Check that it continues on error (recovery via scheduled drain)
+    assert "continue-on-error: true" in runner
+
+    # Check the workflow dispatch command
+    assert "gh workflow run factory-ready-merge-drain.yml" in runner
+
+
+def test_factory_issue_pr_state_reconciler_dispatches_immediate_merge_drain() -> None:
+    """Outside agent promotion dispatches merge drain immediately."""
+    workflow = (ROOT.parent / ".github/workflows/factory-issue-pr-state-reconciler.yml").read_text()
+
+    # Check for the immediate drain dispatch step
+    assert "Dispatch immediate merge drain for promoted outside agent approval" in workflow
+
+    # Check that it runs after promotion
+    promote_idx = workflow.index("Make an outside agent's approved PR ready to merge")
+    dispatch_idx = workflow.index("Dispatch immediate merge drain for promoted outside agent approval")
+    assert promote_idx < dispatch_idx
+
+    # Check that it only runs when promoted is true
+    assert "steps.promote.outputs.promoted == 'true'" in workflow
+
+
+def test_synchronize_event_disarms_auto_merge() -> None:
+    """A new head via synchronize must disarm any attached auto-merge."""
+    workflow = (ROOT.parent / ".github/workflows/factory-issue-pr-state-reconciler.yml").read_text()
+
+    # Check for the disarm step on synchronize
+    assert "Disarm auto-merge on synchronize" in workflow
+    assert "github.event.action == 'synchronize'" in workflow
+    assert "factory_merge_guard.py disarm" in workflow

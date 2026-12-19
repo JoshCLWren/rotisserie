@@ -49,6 +49,262 @@
     "cheapllm-free": {
       "max_dispatches_per_utc_day": 1,
       "account_limits": "Free beta: no rate limit during beta; after beta at least 5000 input / 1000 output tokens per hour per account, no card"
+    },
+    "ai-horde": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for ai-horde"
+    },
+    "aihubmix": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for aihubmix"
+    },
+    "alibaba-model-studio": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for alibaba-model-studio"
+    },
+    "amd-radeon-cloud": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for amd-radeon-cloud"
+    },
+    "anyapi": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for anyapi"
+    },
+    "axforge": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for axforge"
+    },
+    "bazaarlink": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for bazaarlink"
+    },
+    "beatapi": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for beatapi"
+    },
+    "berget-ai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for berget-ai"
+    },
+    "bf16": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for bf16"
+    },
+    "blockrun": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for blockrun"
+    },
+    "bytez": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for bytez"
+    },
+    "cerebras": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for cerebras"
+    },
+    "dahl-inference": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for dahl-inference"
+    },
+    "fireworks-ai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for fireworks-ai"
+    },
+    "freeinference": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for freeinference"
+    },
+    "gonka-broker": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for gonka-broker"
+    },
+    "iflytek-spark-lite": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for iflytek-spark-lite"
+    },
+    "inception-labs": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for inception-labs"
+    },
+    "inferbase": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for inferbase"
+    },
+    "infercom": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for infercom"
+    },
+    "kado": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for kado"
+    },
+    "kilo-gateway": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for kilo-gateway"
+    },
+    "kiosapi-id": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for kiosapi-id"
+    },
+    "krafton-raon": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for krafton-raon"
+    },
+    "liquid-ai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for liquid-ai"
+    },
+    "llm-kiwi": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for llm-kiwi"
+    },
+    "merkium": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for merkium"
+    },
+    "mixlayer": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for mixlayer"
+    },
+    "moark": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for moark"
+    },
+    "modelscope": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for modelscope"
+    },
+    "munito": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for munito"
+    },
+    "nous-portal": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for nous-portal"
+    },
+    "novai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for novai"
+    },
+    "novita": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for novita"
+    },
+    "nscale": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for nscale"
+    },
+    "openai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for openai"
+    },
+    "ovh": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for ovh"
+    },
+    "plamo-api": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for plamo-api"
+    },
+    "plugsky": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for plugsky"
+    },
+    "public-ai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for public-ai"
+    },
+    "regolo-ai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for regolo-ai"
+    },
+    "sakura-ai-engine": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for sakura-ai-engine"
+    },
+    "sea-lion-api": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for sea-lion-api"
+    },
+    "siliconflow": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for siliconflow"
+    },
+    "siliconflow-cn": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for siliconflow-cn"
+    },
+    "synap": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for synap"
+    },
+    "tencent-cloud-tokenhub": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for tencent-cloud-tokenhub"
+    },
+    "tinker": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for tinker"
+    },
+    "together": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for together"
+    },
+    "vlm-run-gateway": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for vlm-run-gateway"
+    },
+    "zhipu-bigmodel": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for zhipu-bigmodel"
+    },
+    "zro": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for zro"
+    },
+    "ai21": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "AI21 Gateway beta free; caller supplies upstream provider credential; conservative one-dispatch daily cap for ai21"
+    },
+    "baidu-qianfan": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for baidu-qianfan"
+    },
+    "hpc-ai-model-apis": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for hpc-ai-model-apis"
+    },
+    "llmtr": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for llmtr"
+    },
+    "meganova-ai": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for meganova-ai"
+    },
+    "sarvam": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for sarvam"
+    },
+    "volcengine-ark": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for volcengine-ark"
+    },
+    "wallaby": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "awesome-free-ai listed free tier; conservative one-dispatch daily cap for wallaby"
+    },
+    "deepseek": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "owner-held DeepSeek API key; live catalog 2 models; conservative one-dispatch daily cap for deepseek"
+    },
+    "huggingface": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "owner-held Hugging Face router key; live catalog 107 models; conservative one-dispatch daily cap for huggingface"
+    },
+    "sambanova": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "owner-held SambaNova key; live catalog 4 models; conservative one-dispatch daily cap for sambanova"
     }
   }
 }

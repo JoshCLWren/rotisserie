@@ -30,7 +30,13 @@ def pull(number: int, body: str, head: str = HEAD, *labels: str) -> dict[str, An
 
 
 def github_with(prs: dict[int, set[str]], pulls: list[dict[str, Any]]) -> Hub:
-    github = Hub(
+    class ComparisonHub(Hub):  # type: ignore[misc]
+        def repo_api(self, route: str) -> Any:
+            if route.startswith("compare/"):
+                return {"files": []}  # No implementation evidence.
+            return super().repo_api(route)
+
+    github = ComparisonHub(
         {n: {"factory", "factory:unowned", "factory:review", *names} for n, names in prs.items()}
     )
     for number in prs:
@@ -40,15 +46,17 @@ def github_with(prs: dict[int, set[str]], pulls: list[dict[str, Any]]) -> Hub:
     return github
 
 
-def test_the_doctor_labels_the_newer_of_two_prs_for_one_issue() -> None:
+def test_the_doctor_does_not_label_two_prs_for_one_issue_without_scope_proof() -> None:
     github = github_with(
         {5768: set(), 5775: set()},
         [pull(5768, "Part of #5695."), pull(5775, "Part of #5695.")],
     )
+    github.items[5695] = {"factory"}
+    github.bodies[5695] = "One parent issue."
+    for row in github.pulls:
+        row["base"] = {"sha": "c" * 40, "ref": "main"}
     repair(github)
-    assert ("add", 5775, DUPLICATE) in github.writes
-    assert ("add", 5768, DUPLICATE) not in github.writes
-    assert ("define", 0, DUPLICATE) in github.writes
+    assert not any(name == DUPLICATE for _, _, name in github.writes)
 
 
 def test_the_doctor_drops_duplicate_when_one_pr_is_left() -> None:
