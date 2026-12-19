@@ -7,12 +7,12 @@ import os
 import subprocess
 from collections.abc import Mapping
 
+from factory_partial_reconciliation import owns_issue
 from factory_post_merge_closure_policy import (
     CLOSED_STATE,
     MERGE_CLOSURE_MARKER,
     UNREADABLE_WARNING_MARKER,
     eligibility,
-    linked_issue,
 )
 from factory_adopter import MARKER_PREFIX
 import factory_crash
@@ -175,15 +175,16 @@ def _issue_has_open_successor_pr(issue_number: int, merged_pr: int) -> bool | st
             "number,headRefName,body",
         )
         data = json.loads(raw)
-        if not isinstance(data, list):
-            return False
+        if not isinstance(data, list) or len(data) >= 300:
+            return "unknown"
         for pr in data:
             if not isinstance(pr, dict):
-                continue
+                return "unknown"
             number = int(pr.get("number") or 0)
             if number == merged_pr:
                 continue
-            if linked_issue(str(pr.get("headRefName") or ""), pr.get("body")) == issue_number:
+            branch, body = str(pr.get("headRefName") or ""), str(pr.get("body") or "")
+            if owns_issue(issue_number, branch, body):
                 return True
         return False
     except Exception:

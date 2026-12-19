@@ -17,7 +17,6 @@ import factory_turso_core as core
 import factory_state_ledger as ledger
 import factory_post_merge_closure_github as closure
 from factory_adopter import repository
-from factory_merge_linkage import linkage
 from factory_post_merge_closure_policy import PROTECTED_ISSUES, _issue_is_acceptance_parent, eligibility, target_labels
 from factory_self_heal import GhCli
 from factory_verification_contract import ContractError, digest, observe, plan, previous
@@ -28,7 +27,10 @@ SHA = re.compile(r"[a-f0-9]{40}")
 
 
 def _scope(assignment: dict[str, Any]) -> dict[str, Any]:
-    return {key: assignment.get(key) for key in SCOPE_FIELDS}
+    scope = {key: assignment.get(key) for key in SCOPE_FIELDS}
+    if assignment.get("partial_pr") is not None:
+        scope["partial_pr"] = assignment["partial_pr"]
+    return scope
 
 
 def _guard(repo: str, scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -90,8 +92,13 @@ def _main(api: Any) -> str:
 def dispatch(repo: str, context: dict[str, Any], issue: dict[str, Any], api: Any = None) -> dict[str, Any]:
     """Classify a freshly leased issue, without altering ordinary implementation dispatch."""
     body = str(issue.get("body") or "")
+    partial_pr = None
     if not is_verification_only(body):
-        return context
+        from factory_partial_dispatch import verifier_prior
+
+        partial_pr = verifier_prior(repo, context["number"], body, api or GhCli(repo).api)
+        if partial_pr is None:
+            return context
     if not context.get("claim_id") or not core.enabled():
         raise RuntimeError("verification requires a transactional worker claim")
     api = api or GhCli(repo).api
@@ -99,16 +106,25 @@ def dispatch(repo: str, context: dict[str, Any], issue: dict[str, Any], api: Any
     # A failed regression at this exact issue/main generation routes the next
     # claim through ordinary implementation and the unchanged review lifecycle.
     failed = core.store().read(
-        "SELECT 1 AS x FROM factory_state_events WHERE repo=:repo"
+        "SELECT detail FROM factory_state_events WHERE repo=:repo"
         " AND event_type='verification_outcome' AND subject_number=:number"
         " AND detail ->> '$.status'='implementation-required'"
         " AND detail ->> '$.scope.head'=:head AND detail ->> '$.scope.issue_digest'=:digest LIMIT 1",
         {"repo": repo, "number": context["number"], "head": head, "digest": body_digest},
     )
     if failed:
-        return context | {"action": "implement"}
+        if partial_pr is None:
+            return context | {"action": "implement"}
+        observations = json.loads(failed[0]["detail"])["observations"]
+        remaining = [item["criterion"] for item in observations if item["result"] == "fail"]
+        if not remaining:
+            raise RuntimeError("no independently observed failing criterion")
+        return context | {"action": "implement", "remaining_criteria": remaining,
+                          "reconciliation_main": head, "issue_digest": body_digest}
     assigned = context | {"action": "verify", "head": head, "issue_digest": body_digest,
                           "assigned_at": datetime.now(UTC).isoformat()}
+    if partial_pr is not None:
+        assigned["partial_pr"] = partial_pr
     _record(repo, _scope(assigned), "assignment", {})
     return assigned
 
@@ -136,8 +152,10 @@ def _successor(api: Any, number: int) -> bool:
         for pr in page:
             if not isinstance(pr, dict):
                 raise RuntimeError("invalid PR inventory")
-            link = linkage(str((pr.get("head") or {}).get("ref") or ""), pr.get("body"))
-            if link.target == number:
+            from factory_partial_reconciliation import owns_issue
+
+            branch, body = str((pr.get("head") or {}).get("ref") or ""), pr.get("body") or ""
+            if owns_issue(number, branch, body):
                 return True
     return False
 
@@ -195,9 +213,18 @@ def _current(repo: str, scope: dict[str, Any], api: Any, *, allow_closed: bool =
     reopen = closure._reopened_by_person(scope["number"], scope["assigned_at"])
     allowed = (reopen is False and not _successor(api, scope["number"])
                and _trusted_body(repo, scope["number"], body))
+    if partial := scope.get("partial_pr"):
+        from factory_partial_reconciliation import partial_target
+
+        source = api(f"pulls/{partial}")
+        target = partial_target((source.get("head") or {}).get("ref", ""), source.get("body") or "")
+        created = source.get("created_at")
+        allowed = (allowed and source.get("merged") is True and target == scope["number"]
+                   and isinstance(created, str) and bool(created)
+                   and closure._reopened_by_person(scope["number"], created) is False)
     return VerificationContext(
         repo, scope["number"], body, scope["head"], tuple(_labels(row)), scope["claim_id"],
-        "verify", scope["worker"], True, known and not dependencies, allowed,
+        "verify", scope["worker"], True, known and not dependencies, allowed, scope.get("partial_pr"),
     ), row
 
 
@@ -280,7 +307,7 @@ def _finish(repo: str, scope: dict[str, Any], terminal: dict[str, Any], api: Any
         if current and status == "verified" and row.get("state") == "closed" and row.get("state_reason") == "completed":
             replacement = target_labels(labels)
         elif current and status != "verified" and row.get("state") == "open":
-            replacement = _pending_labels(labels, blocked=status == "capability-blocked")
+            replacement = _pending_labels(labels, blocked=status == "capability-blocked" and not scope.get("partial_pr"))
         else:
             # The issue changed while we held the claim. Preserve every human
             # or new workflow state; remove only our own transient owner label.
@@ -370,7 +397,8 @@ def execute(repo: str, assignment: dict[str, Any], worker: str, run: str, api: A
             try:
                 contract = plan(context.body)
                 observations = observe(api, context, contract)
-                prior = previous(api, context, contract["prior_pr"]) if contract.get("prior_pr") else None
+                prior_number = scope.get("partial_pr") or contract.get("prior_pr")
+                prior = previous(api, context, prior_number) if prior_number else None
                 decision = decide(context, observations, prior_delivery=prior)
             except ContractError as exc:
                 decision = Decision("capability-blocked", str(exc))

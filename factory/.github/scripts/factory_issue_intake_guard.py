@@ -30,6 +30,8 @@ import sys
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from factory_partial_reconciliation import partial_target
+
 BODY_LIMIT = 16_000
 BODY_LIMIT_SETTING = "FACTORY_ISSUE_BODY_LIMIT"
 SPLIT_LABELS = frozenset({"epic", "umbrella", "tracking"})
@@ -41,9 +43,10 @@ DEDICATED_BRANCH_RE = re.compile(
     r"<!--\s*factory:dedicated-branch(?::\s*(?P<branch>[A-Za-z0-9._/-]+))?\s*-->"
 )
 MARKER = "factory-split-request-v1"
-PART_OF_RE = re.compile(r"(?im)^[ \t]*part[ \t]+of[ \t]+#(?P<issue>\d+)\b")
 _ASKED: set[int] = set()
 CHECKPOINT_BRANCH_RE = re.compile(r"^factory/work-checkpoints/issue-(?P<issue>\d+)/")
+# Shared with factory_self_heal_duplicates: a partial slice is never a duplicate.
+PART_OF_RE = re.compile(r"(?im)^[ \t]*part[ \t]+of[ \t]+#(?P<issue>\d+)\b")
 
 
 def _labels(item: Mapping[str, Any]) -> set[str]:
@@ -68,8 +71,7 @@ def sliced_issue(pr: Mapping[str, Any]) -> int | None:
     branch = CHECKPOINT_BRANCH_RE.match(str(pr.get("headRefName") or ""))
     if branch:
         return int(branch["issue"])
-    part = PART_OF_RE.search(str(pr.get("body") or ""))
-    return int(part["issue"]) if part else None
+    return partial_target(str(pr.get("headRefName") or ""), str(pr.get("body") or ""))
 
 
 def open_slice_issues(prs: Iterable[Mapping[str, Any]]) -> set[int]:
@@ -211,7 +213,7 @@ def merged_context(number: int, merged: Iterable[Mapping[str, Any]]) -> str:
     rows = [
         pr
         for pr in merged
-        if PART_OF_RE.search(str(pr.get("body") or "")) and sliced_issue(pr) == number
+        if partial_target(str(pr.get("headRefName") or ""), str(pr.get("body") or "")) == number
     ]
     if not rows:
         return ""
@@ -224,11 +226,16 @@ def merged_context(number: int, merged: Iterable[Mapping[str, Any]]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["merged-context"])
+    parser.add_argument("command", choices=["merged-context", "issue-mission"])
     parser.add_argument("issue", type=int)
     parser.add_argument("--repo", required=True)
     args = parser.parse_args(argv)
-    sys.stdout.write(_merged(args.issue, args.repo) + _memory())
+    if args.command == "issue-mission":
+        from factory_partial_dispatch import worker_mission
+
+        sys.stdout.write(worker_mission(args.repo, args.issue) + _memory())
+    else:
+        sys.stdout.write(_merged(args.issue, args.repo) + _memory())
     return 0
 
 

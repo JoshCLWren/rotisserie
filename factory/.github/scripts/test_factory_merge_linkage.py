@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from unittest import mock
 
 import factory_implementation_delivery as implementation_delivery
+from factory_partial_reconciliation import History
 import factory_post_merge_closure_github as github
 from factory_merge_linkage import (
     CLOSING_KEYWORD,
@@ -146,8 +147,18 @@ class MergeClosureDecisionTests(unittest.TestCase):
                 self.subTest(branch=branch),
                 merged_pr(branch=branch, body=body, title=title) as calls,
             ):
-                outcome, line = decide(1)
-                self.assertEqual(outcome, "no-linked-issue")
+                # A partial handoff now inventories live work, but cannot
+                # use the direct closure path. A title remains informational.
+                with mock.patch("factory_partial_dispatch.GhCli"), mock.patch(
+                    "factory_partial_dispatch.history", return_value=History((1,), (7,))
+                ), mock.patch("factory_partial_dispatch._main", return_value="c" * 40), mock.patch.object(
+                    github, "_repo_slug", return_value="owner/repo"
+                ):
+                    outcome, line = decide(1)
+                if "only part" in reason:
+                    self.assertIn("partial:continue-pr:#7:", outcome)
+                else:
+                    self.assertEqual(outcome, "no-linked-issue")
                 self.assertIn(reason, line)
                 calls["close"].assert_not_called()
                 calls["relabel"].assert_not_called()
