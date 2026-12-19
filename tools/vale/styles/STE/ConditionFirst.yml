@@ -1,0 +1,37 @@
+# Rule 5.4: when an instruction depends on a condition, the condition
+# comes first. A reader who meets "if" at the end of a step has already
+# done the step.
+extends: script
+message: "Put the condition first: start the sentence with '%s ...'."
+link: https://www.asd-ste100.org
+level: error
+scope: 'sentence & doc(ol > li)'
+script: |
+  text := import("text")
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  cond := {"if": "If", when: "When"}
+  matches := []
+  toks := vale.tagged(scope)
+  checks := text.has_prefix(text.to_lower(scope), "make sure")
+  if ste.is_command(toks) && !checks {
+    for i := 2; i < len(toks); i++ {
+      c := cond[text.to_lower(toks[i].text)]
+      if !is_undefined(c) {
+        matches = append(matches, {begin: toks[i].begin, end: toks[i].end, args: [c]})
+        break
+      }
+    }
+  }
+
+tests:
+  - name: fires
+    input: |
+      1. Stop the engine if the temperature is more than 90 °C.
+    want: |
+      1:20:STE.ConditionFirst:Put the condition first: start the sentence with 'If ...'.
+  - name: clean
+    input: |
+      1. If the temperature is more than 90 °C, stop the engine.
+      2. Make sure that the light comes on when you push the switch.
+    want: ""

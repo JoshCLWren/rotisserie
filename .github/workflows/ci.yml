@@ -41,6 +41,20 @@ jobs:
       - name: Install locked development environment
         run: uv sync --locked --python ${{ matrix.python-version }}
 
+      # Pinned Vale for the STE text gate (tools/vale). Keep vale_version
+      # and vale_sha256 in step with scripts/test.Dockerfile;
+      # tests/test_docker_test_image.py enforces the match.
+      - name: Install pinned Vale for STE text checks
+        run: |
+          vale_version=3.32.0
+          vale_sha256=2ef171fe912ba94b3d0c41460920140484704c78d5fcb21207b7279938124252
+          curl -fsSL -o "$RUNNER_TEMP/vale.tar.gz" \
+            "https://github.com/vale-cli/vale/releases/download/v${vale_version}/vale_${vale_version}_Linux_64-bit.tar.gz"
+          printf '%s  %s\n' "$vale_sha256" "$RUNNER_TEMP/vale.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/vale.tar.gz" -C "$RUNNER_TEMP" vale
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          vale --version
+
       - name: Verify Rotisserie
         run: uv run --locked --python ${{ matrix.python-version }} ./scripts/verify
 

@@ -1,0 +1,52 @@
+# Rule 3.6: a step is always active. "The cover is removed" tells the
+# reader that something happens and not who does it. A state that the
+# step tests is left alone: "make sure that the valve is closed", "when
+# the tank is filled".
+extends: script
+message: "'%s' is passive. Write the step as a command."
+link: https://www.asd-ste100.org
+level: error
+scope: 'sentence & doc(ol > li)'
+script: |
+  text := import("text")
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  state := {that: true, "if": true, when: true, until: true, after: true, before: true, "while": true}
+  helped := {be: true, been: true, being: true}
+  matches := []
+  toks := vale.tagged(scope)
+  tested := false
+  for i := 0; i + 1 < len(toks); i++ {
+    w := text.to_lower(toks[i].text)
+    if !is_undefined(state[w]) { tested = true }
+    if toks[i].tag == "," { tested = false }
+    // Passive reports these two in any text.
+    if !ste.is_be(w) || tested || !is_undefined(helped[w]) { continue }
+    j := i + 1
+    for j < len(toks) && toks[j].tag == "RB" { j++ }
+    if j >= len(toks) || toks[j].tag != "VBN" || ste.is_be(toks[j].text) { continue }
+    agent := false
+    for k := j + 1; k < len(toks) && k <= j + 4; k++ {
+      if text.to_lower(toks[k].text) == "by" { agent = true }
+    }
+    if agent { continue }
+    b := toks[i].begin
+    e := toks[j].end
+    matches = append(matches, {begin: b, end: e, args: [scope[b:e]]})
+  }
+
+tests:
+  - name: fires
+    input: |
+      1. The cover is removed with a screwdriver.
+    want: |
+      1:14:STE.StepPassive:'is removed' is passive. Write the step as a command.
+  - name: a tested state
+    input: |
+      1. Make sure that the valve is closed.
+      2. When the tank is filled, stop the pump.
+    want: ""
+  - name: prose is left to Passive
+    input: |
+      The cover is removed at the factory.
+    want: ""

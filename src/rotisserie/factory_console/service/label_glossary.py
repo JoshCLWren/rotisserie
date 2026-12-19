@@ -34,7 +34,8 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "factory",
         "marker",
         "Factory work: the factory manages this item.",
-        "A person on an issue; the factory on its own PRs; the PR enrollment reconciler.",
+        "A person sets it on an issue. The factory sets it on its own pull requests. "
+        "The registration program sets it on new pull requests.",
         "A person.",
         "The label doctor and the controllers change labels only on items with it. "
         "A PR on a branch outside factory/ enters the work queue only with it.",
@@ -58,8 +59,8 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:unowned",
         "owner",
-        "Factory work with no current owner.",
-        "A worker's release; the controllers on new factory work.",
+        "No worker claims this factory work now.",
+        "A worker releases the item. The controllers set it on new factory work.",
         "A worker that takes the item.",
         "Any worker can take the next step. It cannot stay in factory:building.",
     ),
@@ -74,10 +75,10 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:review",
         "stage",
-        "The current head needs review or re-review.",
+        "The current commit needs a review or a repeat review.",
         "The controllers after a push.",
         "The review controller, with its verdict.",
-        "The next step is a review by a model that did not write the head.",
+        "The next step is a review by a model that did not write the code.",
     ),
     (
         "factory:changes-requested",
@@ -90,7 +91,7 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:ci",
         "stage",
-        "Review passed. The factory checks the required checks at the exact head.",
+        "Review passed. The factory runs the required checks on the current commit.",
         "The review controller on an approval.",
         "The controllers when the checks pass or fail.",
         "The next step is CI repair when a required check fails.",
@@ -98,40 +99,47 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:ready",
         "stage",
-        "Every exact-head merge gate passes, incl. formal APPROVED on this head.",
-        "The controllers when the last gate passes; formal-approval promotion.",
-        "The controllers; the merge closes the item.",
-        "The pool sends no worker to it. It waits for the merge; label grants nothing.",
+        "All required checks pass on the current commit. "
+        "The checks include a formal APPROVED review.",
+        "The controllers set it when the last required check passes, "
+        "or when a formal APPROVED review promotes the item.",
+        "The controllers clear it. The merge closes the item.",
+        "The pool sends no worker to it. It waits for the merge. The label alone grants no merge.",
     ),
     (
         "factory:blocked",
         "stage",
         "A human, credential or external blocker remains.",
-        "A controller or a person; the migration lane; post-merge closure.",
+        "A controller or a person sets it. The migration lane sets it. Post-merge closure sets it.",
         "A person, or the controller that set it, when the blocker is gone.",
         _NO_WORKER,
     ),
     (
         "factory:approved",
         "review",
-        "Legacy visibility only: code review passed at some head. It is never approval evidence.",
-        "Nobody. The controllers no longer set it.",
-        "The merge drain strips it whenever no formal APPROVED review stands on the exact head.",
-        "Information only; approval is solely the formal APPROVED review on the exact head.",
+        "Old label for visibility only. "
+        "A code review passed on some commit in the past. "
+        "The label never proves approval.",
+        "Nobody sets it now. The controllers do not set it anymore.",
+        "The serialized merge runner removes it when no formal APPROVED review "
+        "exists on the current commit.",
+        "Information only. It is not a stage and never grants a merge. "
+        "Only a formal APPROVED review on the current commit counts as approval.",
     ),
     (
         "factory:merge-conflict",
         "derived",
-        "GitHub reports the PR head as merge-conflicted.",
+        "GitHub reports a conflict with main on this pull request.",
         "The PR state reconciler, from GitHub's mergeability.",
-        "The same reconciler; the label doctor removes it from issues.",
+        "The same program clears it. The label doctor removes it from issues.",
         "The next step is merge-conflict work. It is never a stage.",
     ),
     (
         "factory:available",
         "claim",
         "Open for an outside claim on its next step.",
-        "The label doctor only, from the controller frontier and the store.",
+        "The label doctor sets it from the next selectable work list. "
+        "The label doctor also reads the factory database.",
         "The label doctor, when a lease, an owner, a block or a claim appears.",
         "Add factory:claimed to claim it.",
     ),
@@ -140,7 +148,9 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "claim",
         "A claim is requested or held. The status comment names the claimant.",
         "A person or an outside agent.",
-        "The claimant's finish; the label doctor 10 minutes after no store claim backs it.",
+        "The claimant finishes the work. "
+        "Or the label doctor clears it 10 minutes after no claim record backs it "
+        "in the factory database.",
         "Bypasses the loop breaker, the split hold and incident PR closure.",
     ),
     (
@@ -155,7 +165,7 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "factory:override",
         "claim",
         "The owner picked this work, so it goes first.",
-        "An accepted label claim; a claim hand-off; the owner.",
+        "An accepted label claim, a claim hand-off, or the owner sets it.",
         "A person. No factory code removes it.",
         "Ranks ahead of all work except incident work. "
         "Bypasses the loop breaker and the split hold.",
@@ -163,65 +173,69 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:parked",
         "state",
-        "The loop breaker stopped sending workers at this head. See the Parked comment.",
-        "The self-heal sweep; the label doctor.",
+        "The factory stops sending workers at this commit. Read the Parked comment for the reason.",
+        "The periodic check program sets it. The label doctor sets it.",
         "A new head, factory:override, a claim, incident work, or a targeted run.",
-        "A mirror of the store park. While the park holds, no worker goes to the PR.",
+        "It mirrors the park record in the factory database. "
+        "No worker goes to the pull request while the park holds.",
     ),
     (
         "factory:needs-split",
         "state",
         "Too large for one factory task. The factory splits it.",
-        "The dispatcher; the label doctor.",
+        "The dispatcher sets it. The label doctor sets it.",
         "The issue fits, or it gets factory:override or a claim.",
-        "No implement run until the split. The split sweep sends one split run.",
+        "No implement run starts until the split. The periodic check program sends 1 split run.",
     ),
     (
         "factory:gate-rejected",
         "state",
-        "The acceptance gate rejected an approval at this head.",
-        "The review controller; the self-heal sweep; the label doctor.",
-        "A new head, or a gate pass at the head.",
-        "A mirror of the store record.",
+        "The acceptance check rejected an approval at this commit.",
+        "The review controller sets it. The periodic check program sets it. "
+        "The label doctor sets it.",
+        "A new commit clears it. Or the required checks pass on the current commit.",
+        "It mirrors a record in the factory database.",
     ),
     (
         "factory:duplicate",
         "state",
         "Another open PR delivers the same issue. This one is newer.",
-        "The self-heal sweep; the label doctor.",
+        "The periodic check program sets it. The label doctor sets it.",
         "One PR is left.",
-        "The self-heal sweep keeps one PR of the group and closes the others.",
+        "The periodic check program keeps 1 pull request from the group. "
+        "It closes the other pull requests.",
     ),
     (
         "factory:cooling",
         "state",
-        "Dispatch backoff: retry cooling or review churn holds the PR. It is not a park.",
-        "The self-heal sweep only.",
+        "A pause after failures holds this pull request. It is not a park.",
+        "The periodic check program sets it.",
         "The hold expires.",
-        "No worker until the cooling ends.",
+        "No worker works on this pull request until the pause ends.",
     ),
     (
         "factory:incident-work",
         "state",
         "Work for an active incident. factory:incident on the issue declares it.",
-        "The self-heal sweep; the label doctor.",
+        "The periodic check program sets it. The label doctor sets it.",
         "The incident ends.",
         "A mirror only. Incident work ranks first and is never parked.",
     ),
     (
         "factory:split-user-bug",
         "state",
-        "Derived provenance: child of a user-reported bug; not itself reported.",
+        "It comes from a split of a user-reported bug. No user reported this item itself.",
         "The trusted split creation or reconciliation controller.",
         "The child is no longer related to that parent defect.",
-        "Keeps the user-bug scheduling lane; it is not a claim, stage, or incident.",
+        "It keeps the user-bug scheduling lane. It is not a claim, a stage, or incident work.",
     ),
     (
         "factory:incident",
         "owner input",
         "The owner declared an incident on this issue.",
         "baste incident start, or the owner.",
-        "Removing it ends the incident. The dispatcher removes it after the issue closes.",
+        "A person removes the label to end the incident. "
+        "The dispatcher removes it after the issue closes.",
         "Incident work ranks first. The issue skips intake limits. "
         "New intake of other issues pauses.",
     ),
@@ -230,8 +244,10 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "owner input",
         "The owner lets the model that wrote this head review it.",
         "A person (a bot or GitHub Actions does not count).",
-        "The drain sweep and the PR reconciler when the PR closes or its head changes.",
-        "Covers one head. Every other gate still applies.",
+        "The periodic check program clears it. "
+        "The pull request reconciler clears it when the pull request closes "
+        "or its current commit changes.",
+        "It covers 1 commit. Every other required check still applies.",
     ),
     (
         "factory:migration-wait",
@@ -246,7 +262,7 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "outside agent",
         "An outside agent works on the item (agent:NAME).",
         "The outside agent.",
-        "The agent; the label doctor after 24 hours with no activity.",
+        "The agent clears it. The label doctor clears it after 24 hours with no activity.",
         "The factory sends no worker, and the label doctor leaves the item alone.",
     ),
     (
@@ -261,7 +277,7 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "ralph-status:blocked",
         "status",
         "Blocked, the same as factory:blocked.",
-        "Post-merge closure; the migration lane.",
+        "Post-merge closure sets it. The migration lane sets it.",
         "A person or the controller that set it.",
         _NO_WORKER,
     ),
@@ -311,7 +327,8 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "A large body of work, not one task.",
         "A person.",
         "A person.",
-        "The pool never sends an implement run to it, and the split sweep does not split it.",
+        "The pool never sends an implement run to it. "
+        "The periodic check program does not split it.",
     ),
     (
         "prd",
@@ -319,13 +336,14 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "A product requirements document, not one task.",
         "A person.",
         "A person.",
-        "The pool never sends an implement run to it, and the split sweep does not split it.",
+        "The pool never sends an implement run to it. "
+        "The periodic check program does not split it.",
     ),
     (
         "umbrella",
         "split",
         "Too large for one task.",
-        "A person; the factory on the second closed attempt of an issue.",
+        "A person sets it. The factory sets it on the second closed attempt of an issue.",
         "A person.",
         "No implement run. The factory adds factory:needs-split and splits the issue.",
     ),
@@ -333,18 +351,19 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "tracking",
         "split",
         "A parent that tracks other issues.",
-        "A person; the split sweep on a parent it split.",
+        "A person sets it. The periodic check program sets it on a parent it split.",
         "A person.",
         "No implement run. The factory adds factory:needs-split unless it already split it.",
     ),
     (
         "main-breakage",
         "priority",
-        "Main is broken; on a PR, the fix for red main.",
+        "Main is broken. On a PR, this label marks the fix for red main.",
         "Whoever files or triages the issue, or opens the main-fix PR.",
         "A person.",
-        "First pick-up lane on issues by default; on a PR, the direct main-repair fast lane "
-        "on red main, where unlabeled ready PRs may need a merged-tree CI preview.",
+        "On issues, it gets the first pick-up lane by default. "
+        "On a PR, it uses the direct main-repair fast lane on red main. "
+        "Unlabeled ready PRs may need a merged-tree CI preview.",
     ),
     (
         "deploy-fix",

@@ -1,0 +1,53 @@
+# Rule 5.2: one instruction in a sentence, unless the actions occur at the
+# same time. The reader does the first, looks back at the page, and can
+# miss the second.
+extends: script
+message: "This sentence gives two instructions ('%s' and '%s'). Give each its own sentence."
+link: https://www.asd-ste100.org
+level: error
+scope: 'sentence & doc(ol > li)'
+script: |
+  text := import("text")
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  join := {and: true, then: true}
+  matches := []
+  toks := vale.tagged(scope)
+  first := 0
+  for first < len(toks) && toks[first].tag == "RB" { first++ }
+  together := text.contains(text.to_lower(scope), "at the same time")
+  if first < len(toks) && toks[first].tag == "VB" && !together {
+    object := false
+    for i := first + 1; i + 1 < len(toks); i++ {
+      t := toks[i]
+      if ste.is_noun(t.tag) || t.tag == "PRP" || t.tag == "CD" { object = true }
+      if !object || is_undefined(join[text.to_lower(t.text)]) { continue }
+      // "to remove and install the seal" is one instruction.
+      if toks[i-1].tag == "VB" { continue }
+      j := i + 1
+      for j < len(toks) && (toks[j].tag == "RB" || !is_undefined(join[text.to_lower(toks[j].text)]) || text.to_lower(toks[j].text) == "do") { j++ }
+      if j < len(toks) && toks[j].tag == "VB" {
+        matches = append(matches, {begin: toks[j].begin, end: toks[j].end, args: [toks[first].text, toks[j].text]})
+        break
+      }
+    }
+  }
+
+tests:
+  - name: fires
+    input: |
+      1. Remove the cover and disconnect the cable.
+      2. Open the valve, then slowly release the pressure.
+    want: |
+      1:25:STE.OneInstruction:This sentence gives two instructions ('Remove' and 'disconnect'). Give each its own sentence.
+      2:32:STE.OneInstruction:This sentence gives two instructions ('Open' and 'release'). Give each its own sentence.
+  - name: actions at the same time
+    input: |
+      1. Push the switch and hold the lever at the same time.
+    want: ""
+  - name: clean
+    input: |
+      1. Remove the cover.
+      2. Disconnect the cable and the hose.
+      3. Use the tool to remove and install the seal.
+    want: ""

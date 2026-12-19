@@ -1,10 +1,12 @@
-"""Plain-English definitions behind ``baste glossary``.
+"""Plain definitions behind ``baste glossary``.
 
-Factory words (``lease``, ``receipt``, ``store``) are defined here once, in
-the words a person outside the factory would use. Label meanings stay in
-:mod:`rotisserie.factory_console.service.label_glossary` — the one glossary
-``baste labels`` already reads — and are re-presented here grouped under
-"Labels & disposition" so this command is the single place a person looks.
+Factory words (``lease``, ``receipt``, ``store``) get a definition here.
+Label meanings stay in
+:mod:`rotisserie.factory_console.service.label_glossary`. This module
+presents those meanings under "Labels & disposition" for 1-stop lookup.
+
+Every definition follows the ASD-STE100 style subset in
+:mod:`rotisserie.factory_console.service.ste_text`. Tests enforce it.
 """
 
 from __future__ import annotations
@@ -29,243 +31,300 @@ CATEGORIES: tuple[str, ...] = (
 
 _WORKER = re.compile(r"^factory:[1-9][0-9]*$")
 
-# term -> plain meaning. The term is the word a reader meets in factory text;
-# the definition gives the everyday meaning and the word to use instead.
+# term -> plain meaning. The term is the word a reader meets in factory text.
+# The definition gives the everyday meaning and the word to use instead.
 _TERMS: dict[str, dict[str, str]] = {
     LABELS_CATEGORY: {
         "disposition": (
-            "What will happen to an item next, in one plain sentence. "
-            "Run 'baste disposition --labels a,b,c' or '--pr N' to see one."
+            "This text tells you what will happen to an item next. "
+            "Run `baste disposition --labels a,b,c` to see an example."
         ),
         "label": (
-            "A tag on a GitHub issue or PR. Factory labels say who holds the item "
-            "and what step it is on. Labels only mirror the real state; "
-            "they never hold work by themselves."
+            "A tag on a GitHub issue or pull request. "
+            "Factory labels tell you who holds the item and which step it is on. "
+            "Labels only show the real state. "
+            "Labels never hold work by themselves."
         ),
     },
     CLAIMS_CATEGORY: {
         "claim": (
-            "A time-limited reservation saying who may work on an issue or PR next. "
-            "Say 'claimed by …' or 'unclaimed' instead of owned/unowned."
+            "A reservation for a short time. "
+            "It says who may work on an issue or pull request next. "
+            "Say 'claimed by …' or 'unclaimed' instead of owned or unowned."
         ),
         "claimed": (
-            "Someone holds the next step. The factory:claimed label means a claim "
-            "is requested or held; the status comment names who."
+            "A worker holds the next step now. "
+            "The label factory:claimed means a worker requested a claim or holds 1 claim. "
+            "The status comment names the worker."
         ),
         "unclaimed": (
-            "Nobody currently holds the next step, so any worker can take it. "
-            "The label is factory:unowned."
+            "No worker holds the next step now. "
+            "Any worker can take the next step. "
+            "The label for this state is factory:unowned."
         ),
         "lease": (
-            "The reservation record itself, with an expiry time. One lease controls "
-            "a mutation target, and expired leases are released safely."
+            "The claim record itself. "
+            "It has an expiry time. "
+            "1 lease controls 1 target at a time. "
+            "The factory releases expired leases safely."
         ),
-        "release": "Give up a claim or lease so someone else can take the work.",
+        "release": "Release a claim or lease so another worker can take the work.",
         "settle": (
-            "After a merge, finish up cleanly: clear the claim and set the labels "
-            "to match. ('claim.sh settle' is the script name.)"
+            "After a merge, finish the work cleanly. "
+            "Clear the claim. "
+            "Set the labels to match the real state. "
+            "The script name is `claim.sh settle`."
         ),
         "handoff": (
-            "Passing a claim to another worker or agent, with evidence recorded "
-            "so the new holder can show why it holds the work."
+            "Pass a claim to another worker or agent. "
+            "Record the evidence for the change. "
+            "The new holder can then show why it holds the work."
         ),
         "hand-back": (
-            "Old wording for a worker that finished its slice and returned the PR. Say "
-            "'returned for review'."
+            "Old wording. "
+            "It meant a worker finished its part and returned the pull request. "
+            "Say 'returned for review'."
         ),
         "lane": (
-            "One worker session slot, working in its own isolated checkout. "
-            "The --lane flag names the job kind: implement, repair, review or merge."
+            "A lane is 1 worker session. "
+            "The session uses its own separate checkout. "
+            "The flag --lane names the job kind. "
+            "The kinds are implement, repair, review and merge."
         ),
         "eligible": (
-            "Allowed to be picked up. For work: an item may be picked up next. "
-            "For a chat bridge: the tab is open and able to receive work."
+            "A worker may pick up this item next. "
+            "For a chat bridge, the tab is open and can receive work."
         ),
         "hold": (
-            "To pause work or keep it from being sent to a worker. A claimed or parked item "
-            "is on hold."
+            "To hold is to pause work or keep it from a worker. "
+            "A claimed item is on hold. "
+            "A parked item is on hold."
         ),
-        "held": "Paused or kept from being sent to a worker.",
+        "held": "Paused now. A worker does not have this work.",
         "slot map": (
-            "The assignment of which worker (provider/model pair) fills which numbered "
-            "session slot. Say 'worker-to-model assignment map'."
+            "Old wording. "
+            "It meant the map that shows which worker uses each numbered worker position. "
+            "Say 'worker-to-model assignment map'."
         ),
         "port slot": (
-            "A per-session dev-server port offset number (1–9) so local servers do not "
-            "collide. Say 'port number'."
+            "Old wording. "
+            "It meant a small offset number for a local server port. "
+            "Each session uses a different number from 1 to 9. "
+            "Say 'port number'."
         ),
     },
     REVIEWS_CATEGORY: {
         "exact-head": (
-            "Old wording. It meant the review should be of one specific commit: "
-            "the PR's current head SHA. New text says 'current commit'."
+            "Old wording. "
+            "It meant a review must check 1 specific commit. "
+            "The commit is the current commit on the pull request branch. "
+            "New text says 'current commit'."
         ),
         "head": (
-            "The latest commit on a PR's branch. A new head replaces the old commit and "
-            "invalidates reviews and checks made on it."
+            "The newest commit on a pull request branch. "
+            "A new commit replaces the old commit. "
+            "Reviews and checks on the old commit no longer count."
         ),
         "receipt": (
-            "Old wording for the review result record: the structured result a reviewer "
-            "session writes (verdict, commit, status) that the merge step parses "
-            "instead of trusting chat."
+            "Old wording for the review result record. "
+            "A reviewer writes this structured record for 1 commit. "
+            "The record gives the verdict, the commit and the status. "
+            "The merge step reads the record. "
+            "The merge step does not trust chat text."
         ),
         "review result record": (
-            "The structured record a reviewer writes for one commit. The merge step "
-            "reads this record, not chat messages, to decide whether review passed."
+            "A structured record from a reviewer for 1 commit. "
+            "The merge step reads this record. "
+            "The merge step does not read chat messages to decide if the review passed."
         ),
         "gate": (
-            "Old wording. The required checks that must pass before a PR counts as "
-            "ready to merge, or before new work starts. Say 'required checks'."
+            "Old wording. "
+            "It meant the required checks. "
+            "The checks must pass before a pull request can merge. "
+            "New work also waits for the checks. "
+            "Say 'required checks'."
         ),
         "required checks": (
-            "The checks that must pass on the PR's current commit before it can merge: "
-            "review approval, CI checks, and the other merge rules."
+            "The checks must pass on the current commit. "
+            "The checks include a review approval, the CI checks, and the other merge rules."
         ),
         "formal approval": (
-            "GitHub's formal APPROVED review decision on the PR's current commit. "
-            "This is the approval a merge counts. The factory:approved label alone "
-            "is not this and never by itself authorizes a merge."
+            "GitHub records a formal APPROVED review decision on the current commit. "
+            "A merge counts this approval. "
+            "The label factory:approved does not count as this approval. "
+            "The label factory:approved never by itself authorizes a merge."
         ),
         "conductor": (
-            "Old wording for the serialized merge runner: the single process that "
-            "merges ready PRs one at a time, waiting for main's checks to pass "
-            "between merges. (Its file is still called merge_conductor.py.)"
+            "Old wording for the serialized merge runner. "
+            "The runner merges ready pull requests 1 at a time. "
+            "It waits for the main checks to pass between merges. "
+            "Its file name is `merge_conductor.py`."
         ),
         "serialized merge runner": (
-            "The single process that merges ready PRs one at a time so merges never "
-            "race. It waits for main's checks to go green between merges."
+            "1 process merges ready pull requests 1 at a time. "
+            "Merges never race each other. "
+            "The runner waits for the main checks to pass between merges."
         ),
         "drain": (
-            "Old wording. Working through all currently ready PRs one at a time "
-            "until none are left. Say 'work through all ready PRs'."
+            "Old wording. "
+            "It meant a worker works through all ready pull requests. "
+            "The worker merges 1 pull request at a time until none remain. "
+            "Say 'work through all ready pull requests'."
         ),
         "self-review": (
-            "The model that wrote the code reviewing its own work. Normally banned; "
-            "a person can allow it for one commit with the factory:allow-self-review label."
+            "The model that wrote the code reviews its own work. "
+            "The factory normally bans this action. "
+            "A person can allow it for 1 commit. "
+            "The person uses the label factory:allow-self-review."
         ),
         "ci-repair": (
-            "A repair run sent because a required CI check failed on the PR's current commit."
+            "A repair run starts because a required CI check failed. "
+            "The check failed on the current commit."
         ),
     },
     SYSTEM_CATEGORY: {
         "store": (
-            "Old wording for the factory database: a small database (Turso/libSQL) "
-            "holding claims, leases, model reservations and delivery records. "
+            "Old wording for the factory database. "
+            "The database holds claims, leases, model reservations and delivery records. "
+            "It uses Turso/libSQL technology. "
             "Say 'factory database'."
         ),
         "factory database": (
-            "The database holding claims, leases, model reservations and delivery "
-            "records. Only trusted controller jobs may read or write it."
+            "The database holds claims, leases, model reservations and delivery records. "
+            "Only trusted controller jobs can read or write the database."
         ),
         "frontier": (
-            "Old wording for the ranked list of next selectable work items a worker "
-            "may claim. Say 'next selectable work'. ('baste ready'/'baste next' print it.)"
+            "Old wording for the ranked list of next selectable work. "
+            "A worker can claim items from this list. "
+            "Say 'next selectable work'. "
+            "The commands `baste ready` and `baste next` print this list."
         ),
-        "ready pool": (
-            "Old wording for the same ranked list of next selectable work. Say 'next "
-            "selectable work'."
-        ),
+        "ready pool": ("Old wording for the same ranked list. Say 'next selectable work'."),
         "next selectable work": (
-            "The ranked list of issues and PRs a worker may claim next, in the order "
-            "the factory would take them."
+            "A ranked list of issues and pull requests. "
+            "A worker may claim the next item from this list. "
+            "The factory takes items in this order."
         ),
         "intake": (
-            "Admitting new issues into the next selectable work list. Intake pauses when a "
-            "work-in-progress limit is reached."
+            "The factory adds new issues to the next selectable work list. "
+            "The factory adds no new issues after the limit."
         ),
         "sweep": (
-            "A periodic automated pass that re-checks every PR and lane and fixes up labels "
-            "or state. Say 'periodic check-and-cleanup pass'."
+            "Old wording. "
+            "It meant a periodic automated pass. "
+            "The pass checks every pull request and lane again. "
+            "The pass fixes labels and state. "
+            "Say 'periodic check-and-cleanup pass'."
         ),
         "wakeup": (
-            "Old wording for a triggering event: something that starts a factory run. A PR "
-            "wakeup names one PR so the dispatcher reads that PR instead of scanning the "
-            "repo."
+            "Old wording for a triggering event. "
+            "An event starts a factory run. "
+            "An event for a pull request names that pull request. "
+            "The dispatcher then reads that pull request only. "
+            "It does not scan the repository."
         ),
         "triggering event": (
-            "Whatever starts a factory run, such as a new PR, a label change, or a schedule."
+            "An event that starts a factory run. "
+            "Examples are a new pull request, a label change, or a schedule."
         ),
         "enrollment": (
-            "Old wording for registering an open PR in the factory label system (adding the "
-            "factory marker and default labels) so the fleet will work on it. Say "
-            "'registered in the factory label system'."
+            "Old wording. "
+            "It meant the factory registers an open pull request in the label system. "
+            "The factory adds the factory marker and default labels. "
+            "The fleet then works on the pull request. "
+            "Say 'registered in the factory label system'."
         ),
         "fenced": (
-            "Guard wording: a write is blocked unless its claim or commit is still "
-            "current, so a stale worker cannot act on outdated state. "
+            "Old wording for a safety block on writes. "
+            "A write stops unless the claim or commit is still current. "
+            "A worker with old state cannot act on old state. "
             "Say 'blocked unless still current'."
         ),
         "in flight": (
-            "Already sent to a worker and not yet answered or finished. Say 'already sent' "
-            "or 'already being worked on'."
+            "A worker has the work now. "
+            "No answer came back yet. "
+            "The work is not finished yet. "
+            "Say 'already sent'."
         ),
         "churn": (
-            "Pointless repeat activity that changes state without progress: re-runs, "
-            "rebases, handoffs and re-reviews triggered by transients."
+            "Pointless repeat activity with no progress. "
+            "Examples are repeat CI runs, rebases, handoffs and repeat reviews "
+            "after short failures."
         ),
         "andon": (
-            "A stop-the-line log of factory friction incidents (symptom, evidence, root "
-            "cause, countermeasure). Say 'stop-the-line fix log'. (The file is still called "
-            "ANDON.md.)"
+            "A stop-the-line fix log for factory problems. "
+            "Each entry gives the symptom, the evidence, the root cause and the fix. "
+            "Say 'stop-the-line fix log'. "
+            "Its file name is `ANDON.md`."
         ),
         "watchdog": (
-            "Two different things shared this word: live bridge supervisor agents that keep "
-            "outside-agent bridges fed and unstuck, and a retired 5-minute automation "
-            "(disabled 2026-12-19). Say 'bridge supervisor' for the live agents."
+            "2 different things used this word in the past. "
+            "Live bridge supervisor agents keep outside bridges working. "
+            "A retired automation ran every 5 minutes until 2026-12-19. "
+            "Say 'bridge supervisor' for the live agents."
         ),
         "standing orders": (
-            "A fixed rule preamble prepended to messages sent to an outside-agent bridge. "
-            "(The command flag is still --no-standing-orders.)"
+            "A fixed set of rules at the start of each bridge message. "
+            "The flag --no-standing-orders still uses the old words."
         ),
         "backpressure": (
-            "Automatic pausing when there is too much queued work: intake stops at a "
-            "work-in-progress limit."
+            "The factory pauses new work automatically. "
+            "Too much work waits in the queue. "
+            "The factory adds no new work after the limit."
         ),
         "backoff": (
-            "An automatic pause after failures: a failing model or provider is not retried "
-            "until a cooldown ends. Say 'paused after failures'."
+            "An automatic pause after failures. "
+            "The factory does not retry a failing model or provider during the pause. "
+            "Say 'paused after failures'."
         ),
         "benched": (
-            "Old wording for a model or provider in a backoff pause after failures. Say 'paused'."
+            "Old wording for a paused model or provider. The pause follows failures. Say 'paused'."
         ),
         "cooling": (
-            "Old wording for a cooldown pause. The label factory:cooling means no worker "
-            "goes to the PR until the pause ends."
+            "Old wording for a pause after failures. "
+            "The label factory:cooling means no worker goes to the pull request during the pause."
         ),
         "quarantined": (
             "Excluded from work after repeated failures. Say 'excluded after repeated failures'."
         ),
         "resume packet": (
-            "Old wording for the handoff note: the compact GitHub comment a worker leaves "
-            "before stopping so the next worker can resume. (Its marker is still "
-            "factory-resume.)"
+            "Old wording for the handoff note. "
+            "A worker writes a short GitHub comment before it stops. "
+            "The next worker reads the comment and continues the work. "
+            "Its marker is `factory-resume`."
         ),
         "handoff note": (
-            "The compact GitHub comment a worker leaves before stopping so the next worker "
-            "can resume the work."
+            "A short GitHub comment from a worker. "
+            "The worker writes the comment before it stops. "
+            "The next worker reads the comment and continues the work."
         ),
         "semantic strike": (
-            "Old wording for a penalty point against a reviewer or worker for a bad review. "
+            "Old wording for a penalty point. "
+            "A reviewer or worker gets a point for a bad review. "
             "Say 'penalty point for a bad review'."
         ),
         "baste": (
-            "The factory status console (this program's short name). 'baste turning' "
-            "answers whether work is actually moving."
+            "The factory status console. "
+            "This program uses the short name baste. "
+            "The command `baste turning` tells you if work moves."
         ),
         "heartbeat": (
-            "A scheduled prompt that wakes a session to run one coordination round. Say "
-            "'scheduled check-in prompt'."
+            "A scheduled prompt wakes a session. "
+            "The session then runs 1 coordination round. "
+            "Say 'scheduled check-in prompt'."
         ),
         "adopter": (
-            "Old wording for a repository that has Rotisserie installed. Say 'repository "
-            "using Rotisserie'. (Some filenames still say adopter.)"
+            "Old wording for a repository with Rotisserie installed. "
+            "Say 'repository using Rotisserie'. "
+            "Some file names still use the old word."
         ),
         "self-hosted": (
-            "A GitHub Actions runner on our own machine rather than GitHub's servers, so "
-            "jobs run with local hardware and access."
+            "A runner on our own machine. "
+            "GitHub Actions jobs run on this machine. "
+            "The jobs do not run on GitHub servers."
         ),
         "preflight": (
-            "Setup checks run before a job or session starts, so obvious problems fail fast."
+            "Setup checks before a job or session starts. The checks catch obvious problems early."
         ),
     },
 }

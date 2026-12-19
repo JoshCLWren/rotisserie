@@ -1,0 +1,96 @@
+// What the rules of this style share: the word count, the label a note or
+// a safety instruction opens with, and a few word classes.
+text := import("text")
+
+// One group, and one that always takes part in a match.
+label := `^\s*(?:\[!)?(NOTE|WARNING|CAUTION|Note|Warning|Caution)(?:\]|\s*:)\s*`
+
+be := {am: true, is: true, are: true, was: true, were: true, be: true, been: true, being: true}
+
+// A command opens on a base verb, with an adverb before it. The tagger
+// reads some verbs as an adjective at the start of a sentence ("Close
+// the valve"), so a word before "the" counts too.
+is_command := func(toks) {
+  i := 0
+  for i < len(toks) && toks[i].tag == "RB" { i++ }
+  if i >= len(toks) { return false }
+  t := toks[i]
+  if t.tag == "VB" || text.to_lower(t.text) == "do" { return true }
+  odd := t.tag == "JJ" || t.tag == "NN" || t.tag == "VBP"
+  return odd && i + 1 < len(toks) && (toks[i+1].tag == "DT" || toks[i+1].tag == "PRP$")
+}
+
+refer := {refer: true, see: true}
+
+// The words a safety instruction can open on that are not a base verb.
+opens := {"if": true, when: true, before: true, after: true, during: true, "while": true, always: true, never: true, only: true, be: true, make: true, keep: true, use: true, wear: true, obey: true, put: true, stay: true}
+
+people := `(?i)\b(?:injur\w*|death|kill\w*|burns?|poison\w*|toxic|shock|fatal|your (?:skin|eyes|hands|lungs)|persons?|personnel)\b`
+things := `(?i)\bdamage\b`
+reason := `(?i)\b(?:can|will|is|are|causes?|prevents?|because|risk|danger\w*|hazard\w*|damage|injur\w*|death|kill\w*|burns?|poison\w*|toxic|explos\w*|flammable|hot|shock)\b`
+
+export {
+  // A sentence's length as the specification counts it: text in
+  // parentheses is one word, and so is a number or a hyphenated word.
+  count: func(s) {
+    s = text.re_replace(`\([^()]*\)`, s, " x ")
+    n := 0
+    for f in text.fields(s) {
+      if text.re_match(`[A-Za-z0-9]`, f) { n++ }
+    }
+    return n
+  },
+
+  // The label a block opens with ("note", "warning", "caution" or "") and
+  // where its own text begins.
+  label: func(s) {
+    m := text.re_find(label, s, 1)
+    if is_undefined(m) { return {kind: "", at: 0} }
+    return {kind: text.to_lower(m[0][1].text), at: m[0][0].end}
+  },
+
+  is_be: func(w) { return !is_undefined(be[text.to_lower(w)]) },
+
+  is_noun: func(tag) { return len(tag) >= 2 && tag[:2] == "NN" },
+
+  is_command: is_command,
+
+  // Rule 5.5 on a note's text, which starts at `at` in its block.
+  note: func(vale, body, at) {
+    out := []
+    for s in vale.sentences(body) {
+      toks := vale.tagged(s.text)
+      if len(toks) < 2 { continue }
+      must := text.re_match(`(?i)^you (?:must|should)\b`, s.text)
+      if must || (is_command(toks) && is_undefined(refer[text.to_lower(toks[0].text)])) {
+        w := must ? toks[1] : toks[0]
+        out = append(out, {begin: at + s.begin, end: at + s.begin + w.end, args: [s.text[:w.end]]})
+      }
+    }
+    return out
+  },
+
+  // Rules 7.1 to 7.3 on a safety instruction's text. `mark` is the span
+  // that an alert on the whole instruction goes on.
+  safety: func(vale, kind, body, at, mark) {
+    out := []
+    hurt := text.re_match(people, body)
+    if kind == "caution" && hurt {
+      out = append(out, {begin: mark[0], end: mark[1], message: "This caution gives a risk to people. Make it a warning."})
+    } else if kind == "warning" && !hurt && text.re_match(things, body) {
+      out = append(out, {begin: mark[0], end: mark[1], message: "This warning gives a risk to equipment only. Make it a caution."})
+    }
+    if !text.re_match(reason, body) {
+      out = append(out, {begin: mark[0], end: mark[1], message: "This " + kind + " gives a command and no reason. Say what the risk is."})
+    }
+    sents := vale.sentences(body)
+    if len(sents) > 0 {
+      toks := vale.tagged(sents[0].text)
+      if len(toks) > 0 && !is_command(toks) && is_undefined(opens[text.to_lower(toks[0].text)]) {
+        b := at + sents[0].begin + toks[0].begin
+        out = append(out, {begin: b, end: b + len(toks[0].text), message: "Start a " + kind + " with a command or a condition, not with '%s'."})
+      }
+    }
+    return out
+  }
+}

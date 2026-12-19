@@ -1,0 +1,33 @@
+# Rules 7.1 to 7.3 for a caution that the markup names: AsciiDoc's
+# "CAUTION:" and "[CAUTION]", and reStructuredText's ".. caution::".
+extends: script
+message: "%s"
+link: https://www.asd-ste100.org
+level: error
+scope: 'doc(.admonitionblock.caution, .admonition.caution)'
+script: |
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  matches := ste.safety(vale, "caution", scope, 0, [0, 1])
+
+tests:
+  - name: AsciiDoc
+    format: adoc
+    input: |
+      [CAUTION]
+      ====
+      Do not touch the fluid.
+      ====
+    want: |
+      3:1:STE.CautionBlocks:This caution gives a command and no reason. Say what the risk is.
+  - name: reStructuredText
+    format: rst
+    input: |
+      .. caution:: Do not touch the fluid. It can cause injury to your skin.
+    want: |
+      1:14:STE.CautionBlocks:This caution gives a risk to people. Make it a warning.
+  - name: clean
+    format: rst
+    input: |
+      .. caution:: Do not use a metal tool. A metal tool can cause damage to the seal.
+    want: ""

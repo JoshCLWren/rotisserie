@@ -1,0 +1,122 @@
+# Rule 1.14: use American English spelling. Add a word of your own with a
+# rule that extends this one, or turn the rule off when a contract asks
+# for British spelling.
+extends: substitution
+message: "Use the American spelling '%s' instead of '%s'."
+link: https://www.asd-ste100.org
+level: error
+ignorecase: true
+action:
+  name: replace
+swap:
+  aeroplane: airplane
+  aeroplanes: airplanes
+  aluminium: aluminum
+  amongst: among
+  analyse: analyze
+  analysed: analyzed
+  analyses: analyzes
+  armour: armor
+  behaviour: behavior
+  calibre: caliber
+  cancelled: canceled
+  cancelling: canceling
+  catalogue: catalog
+  catalogues: catalogs
+  centimetre: centimeter
+  centimetres: centimeters
+  centre: center
+  centred: centered
+  centres: centers
+  colour: color
+  coloured: colored
+  colours: colors
+  defence: defense
+  depressurise: depressurize
+  depressurised: depressurized
+  dialogue: dialog
+  draught: draft
+  energise: energize
+  energised: energized
+  favour: favor
+  fibre: fiber
+  fibres: fibers
+  fuelled: fueled
+  fuelling: fueling
+  fulfil: fulfill
+  grey: gray
+  harbour: harbor
+  honour: honor
+  initialise: initialize
+  initialised: initialized
+  kerb: curb
+  kilometre: kilometer
+  kilometres: kilometers
+  labelled: labeled
+  labelling: labeling
+  labour: labor
+  levelled: leveled
+  levelling: leveling
+  litre: liter
+  litres: liters
+  magnetise: magnetize
+  magnetised: magnetized
+  manoeuvre: maneuver
+  manoeuvres: maneuvers
+  maximise: maximize
+  metre: meter
+  metres: meters
+  millimetre: millimeter
+  millimetres: millimeters
+  minimise: minimize
+  modelling: modeling
+  mould: mold
+  moulds: molds
+  neutralise: neutralize
+  neutralised: neutralized
+  odour: odor
+  organisation: organization
+  organisations: organizations
+  organise: organize
+  organised: organized
+  pressurisation: pressurization
+  pressurise: pressurize
+  pressurised: pressurized
+  programme: program
+  programmes: programs
+  recognise: recognize
+  recognised: recognized
+  rumour: rumor
+  signalled: signaled
+  signalling: signaling
+  stabilise: stabilize
+  stabilised: stabilized
+  stabiliser: stabilizer
+  standardise: standardize
+  standardised: standardized
+  sterilise: sterilize
+  sterilised: sterilized
+  sulphur: sulfur
+  synchronise: synchronize
+  synchronised: synchronized
+  travelled: traveled
+  travelling: traveling
+  tyre: tire
+  tyres: tires
+  vaporise: vaporize
+  vapour: vapor
+  vapours: vapors
+  whilst: while
+
+tests:
+  - name: fires
+    input: |
+      Measure the colour of the vapour at the centre of the tank.
+    want: |
+      1:13:STE.AmericanSpelling:Use the American spelling 'color' instead of 'colour'.
+      1:27:STE.AmericanSpelling:Use the American spelling 'vapor' instead of 'vapour'.
+      1:41:STE.AmericanSpelling:Use the American spelling 'center' instead of 'centre'.
+  - name: clean
+    input: |
+      Measure the color of the vapor at the center of the tank.
+    want: ""

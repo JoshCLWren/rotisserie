@@ -168,36 +168,42 @@ def test_unknown_term_gets_closest_matches() -> None:
         (
             [],
             {},
-            "The labels say no label says who holds it, no stage label says what step "
-            "it is on; next, the labels alone do not say what happens next.",
+            "The labels say no label names a worker for this item. "
+            "Next, the labels do not say what happens next.",
         ),
         (
             ["factory", "factory:7", "factory:building"],
             {},
-            "The labels say it is claimed by factory worker 7, a worker is building it; "
-            "next, the holder finishes this step.",
+            "The labels say factory worker 7 claimed this item. "
+            "A factory worker makes this item now. "
+            "Next, the worker finishes this step.",
         ),
         (
             ["factory", "factory:claimed", "factory:building"],
             {},
-            "The labels say a claim is held (the status comment names who), a worker is "
-            "building it; next, the claimant holds the next step.",
+            "The labels say a worker claimed this item. "
+            "The status comment names the worker. "
+            "A factory worker makes this item now. "
+            "Next, the worker who claimed this item holds the next step.",
         ),
         (
             ["factory", "factory:unowned", "factory:ready", "factory:approved"],
             {"review_decision": "REVIEW_REQUIRED"},
-            "The labels say it is unclaimed, every required check has passed and it is "
-            "ready to merge; next, the serialized merge runner merges it; warning: "
-            "the labels say approved, but no formal review approval exists on the "
-            "current commit — the label alone never merges it.",
+            "The labels say no worker claimed this item. "
+            "All required checks passed on the current commit. "
+            "Next, the serialized merge runner merges this item. "
+            "Warning: this item has the label factory:approved. "
+            "No formal review approval exists for the current commit. "
+            "The label alone does not authorize a merge.",
         ),
         (
             ["factory", "factory:review", "factory:parked"],
             {},
-            "The labels say no label says who holds it, it awaits review of its current "
-            "commit, it is parked (deliberately paused until a new commit, an owner "
-            "override, or a claim); next, it stays paused until a new commit, an "
-            "owner override, or a claim.",
+            "The labels say no label names a worker for this item. "
+            "A reviewer who did not write the code must review the current commit. "
+            "This item is paused. "
+            "Next, a person must add a new commit, approve an override, "
+            "or claim this item before work starts.",
         ),
     ],
 )
@@ -215,15 +221,17 @@ def test_disposition_approved_match_and_unknown_decision() -> None:
 
 def test_disposition_blockers_are_label_signals_only() -> None:
     text = disposition.sentence(["factory:merge-conflict", "factory:ci"])
-    assert "a label says it conflicts with main" in text
+    assert "A conflict with main blocks this item." in text
     assert "checks are red" not in text and "failing" not in text
     blocked = disposition.sentence(["factory:blocked"])
-    assert "it is blocked while factory:blocked is on" in blocked
+    assert "The label factory:blocked blocks this item." in blocked
 
 
 def test_disposition_closed_item() -> None:
     text = disposition.sentence(["factory:building"], kind="issue", closed=True)
-    assert text == "The labels say this issue is closed, so the factory sends no worker to it."
+    assert text == (
+        "The labels say this issue is closed. The factory sends no worker to this item."
+    )
 
 
 def run_cli(
@@ -274,7 +282,7 @@ def test_glossary_cli_all_terms_and_one_term(monkeypatch: pytest.MonkeyPatch) ->
 
     code, out, calls = run_cli(monkeypatch, ["glossary", "lane"], {})
     assert code == 0 and calls == []
-    assert "One worker session slot" in out and "factory:parked:" not in out
+    assert "A lane is 1 worker session" in out and "factory:parked:" not in out
 
     code, out, _ = run_cli(monkeypatch, ["glossary", "factory:approved"], {})
     assert code == 0 and "never grants a merge" in out
@@ -298,8 +306,9 @@ def test_disposition_labels_form_is_pure(monkeypatch: pytest.MonkeyPatch) -> Non
     assert code == 0 and calls == []
     data = json.loads(out)
     assert data["sentence"] == (
-        "The labels say it is claimed by factory worker 7, a worker is building it; "
-        "next, the holder finishes this step."
+        "The labels say factory worker 7 claimed this item. "
+        "A factory worker makes this item now. "
+        "Next, the worker finishes this step."
     )
     assert data["labels"] == ["factory:7", "factory:building"]
 
@@ -324,9 +333,8 @@ def test_disposition_pr_fetch_warns_on_approved_mismatch(monkeypatch: pytest.Mon
     data = json.loads(out)
     assert data["target"] == "pr:5963"
     assert data["review_decision"] == "REVIEW_REQUIRED"
-    assert (
-        "warning: the labels say approved, but no formal review approval exists" in data["sentence"]
-    )
+    assert "Warning: this item has the label factory:approved." in data["sentence"]
+    assert "The label alone does not authorize a merge." in data["sentence"]
 
 
 def test_disposition_issue_fetch_sets_no_review_decision(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -345,4 +353,4 @@ def test_disposition_issue_fetch_sets_no_review_decision(monkeypatch: pytest.Mon
     assert code == 0
     data = json.loads(out)
     assert data["target"] == "issue:123" and data["review_decision"] is None
-    assert "it stays paused" in data["sentence"]
+    assert "This item is paused." in data["sentence"]

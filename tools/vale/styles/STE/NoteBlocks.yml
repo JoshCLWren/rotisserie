@@ -1,0 +1,30 @@
+# Rule 5.5 for a note that the markup names: AsciiDoc's "NOTE:" and
+# "[NOTE]", and reStructuredText's ".. note::".
+extends: script
+message: "A note gives information only. Move the instruction '%s ...' to a step."
+link: https://www.asd-ste100.org
+level: error
+scope: 'doc(.admonitionblock.note, .admonition.note)'
+script: |
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  matches := ste.note(vale, scope, 0)
+
+tests:
+  - name: AsciiDoc
+    format: adoc
+    input: |
+      NOTE: The cover is heavy. Remove it with a hoist.
+    want: |
+      1:27:STE.NoteBlocks:A note gives information only. Move the instruction 'Remove ...' to a step.
+  - name: reStructuredText
+    format: rst
+    input: |
+      .. note:: Clean the tool after each use.
+    want: |
+      1:11:STE.NoteBlocks:A note gives information only. Move the instruction 'Clean ...' to a step.
+  - name: clean
+    format: adoc
+    input: |
+      NOTE: The cover is heavy.
+    want: ""

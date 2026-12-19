@@ -1,0 +1,49 @@
+# Rules 7.1 to 7.3: a warning is for a risk to people and a caution is for
+# a risk to equipment. Each starts with a command or the condition for
+# one, and then gives the risk. This reads a block that opens with
+# "WARNING:", "CAUTION:", "[!WARNING]" or "[!CAUTION]"; WarningBlocks and
+# CautionBlocks read the admonitions of AsciiDoc and reStructuredText.
+extends: script
+message: "%s"
+link: https://www.asd-ste100.org
+level: error
+scope:
+  - paragraph
+  - blockquote
+script: |
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  matches := []
+  l := ste.label(scope)
+  if l.kind == "warning" || l.kind == "caution" {
+    matches = ste.safety(vale, l.kind, scope[l.at:], l.at, [0, l.at])
+  }
+
+tests:
+  - name: the wrong signal word
+    input: |
+      CAUTION: Do not touch the fluid. It can cause injury to your skin.
+
+      WARNING: Do not use a metal tool. A metal tool can cause damage to the seal.
+    want: |
+      1:1:STE.Safety:This caution gives a risk to people. Make it a warning.
+      3:1:STE.Safety:This warning gives a risk to equipment only. Make it a caution.
+  - name: no command first
+    input: |
+      **WARNING:** The fluid is hot. Do not touch it.
+    want: |
+      1:14:STE.Safety:Start a warning with a command or a condition, not with 'The'.
+  - name: no reason
+    input: |
+      > [!WARNING]
+      > Do not touch the fluid.
+    want: |
+      1:3:STE.Safety:This warning gives a command and no reason. Say what the risk is.
+  - name: clean
+    input: |
+      WARNING: Do not touch the fluid. The fluid can burn your skin.
+
+      CAUTION: Before you start the pump, make sure that the tank is full. A dry pump can cause damage.
+
+      Caution is necessary near the pump.
+    want: ""

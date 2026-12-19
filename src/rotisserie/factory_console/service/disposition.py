@@ -1,15 +1,15 @@
-"""One plain sentence from an item's labels, behind ``baste disposition``.
+"""Short plain sentences from an item's labels, behind ``baste disposition``.
 
-The sentence has fixed-order fragments: who holds it, what step the labels
-say it is on, label-signalled blockers, and the next step those labels imply.
-Every claim is phrased as what the labels say. Conflicts with main and red
-checks cannot be known from labels and are never invented here; the one
-exception is ``factory:merge-conflict``, which is itself a label.
+The output follows a fixed order. It names the holder first. It then
+names the step from the labels. It then names label blockers. It ends
+with the next step. Every claim says what the labels show. Conflicts
+with main come from a label only. Red checks never appear here. Labels
+alone cannot show red checks.
 
-For a PR, the caller may also pass GitHub's formal review decision. When the
-``factory:approved`` label is present but no formal APPROVED review exists on
-the current commit, the sentence says so plainly: the label alone never
-merges a PR. Read-only; nothing here writes.
+For a PR, the caller may also pass GitHub's formal review decision.
+The ``factory:approved`` label alone never merges a PR. The output
+warns when the label exists without a formal APPROVED review on the
+current commit. The service only reads data. It writes nothing.
 """
 
 from __future__ import annotations
@@ -33,18 +33,24 @@ _STAGE_ORDER = (
     "factory:building",
 )
 _STAGE_TEXT = {
-    "factory:building": "a worker is building it",
-    "factory:review": "it awaits review of its current commit",
-    "factory:changes-requested": "review findings wait to be repaired",
-    "factory:ci": "review passed and the required checks are being run",
-    "factory:ready": "every required check has passed and it is ready to merge",
+    "factory:building": ["A factory worker makes this item now."],
+    "factory:review": ["A reviewer who did not write the code must review the current commit."],
+    "factory:changes-requested": ["A reviewer requested changes to the current commit."],
+    "factory:ci": [
+        "A reviewer approved the current commit.",
+        "The required checks now run on the current commit.",
+    ],
+    "factory:ready": ["All required checks passed on the current commit."],
 }
 _STAGE_NEXT = {
-    "factory:building": "next, the worker holding it finishes the work and pushes it",
-    "factory:review": "next, a reviewer who did not write it reviews the current commit",
-    "factory:changes-requested": "next, a worker repairs the review findings",
-    "factory:ci": "next, the required checks must pass, and a failure gets a repair worker",
-    "factory:ready": "next, the serialized merge runner merges it",
+    "factory:building": ["Next, a worker finishes the work and pushes the new commit."],
+    "factory:review": ["Next, a reviewer who did not write the code reviews the current commit."],
+    "factory:changes-requested": ["Next, a worker repairs the review findings."],
+    "factory:ci": [
+        "Next, all required checks must pass.",
+        "A worker repairs this item if a check fails.",
+    ],
+    "factory:ready": ["Next, the serialized merge runner merges this item."],
 }
 
 _NOUNS = {"pr": "pull request", "issue": "issue", "item": "item"}
@@ -57,34 +63,37 @@ def _agent(names: set[str]) -> str:
     return found[0] if found else ""
 
 
-def _owner(names: set[str]) -> str:
-    """'claimed by …', 'unclaimed', or what the labels can honestly say."""
+def _owner(names: set[str]) -> list[str]:
+    """Sentences that name the holder, or say no label names a holder."""
     agent = _agent(names)
     if agent:
-        return f"it is claimed by outside agent {agent}"
+        return [f"The labels say outside agent {agent} claimed this item."]
     workers = sorted(name for name in names if _WORKER.fullmatch(name))
     if workers:
-        return f"it is claimed by factory worker {workers[0].split(':', 1)[1]}"
+        number = workers[0].split(":", 1)[1]
+        return [f"The labels say factory worker {number} claimed this item."]
     if "factory:local" in names:
-        return "it is claimed by the local factory session"
+        return ["The labels say the local factory session claimed this item."]
     if "factory:claimed" in names:
-        return "a claim is held (the status comment names who)"
+        return [
+            "The labels say a worker claimed this item.",
+            "The status comment names the worker.",
+        ]
     if "factory:unowned" in names:
-        return (
-            "it is unclaimed and offered for an outside claim"
-            if "factory:available" in names
-            else "it is unclaimed"
-        )
+        sentences = ["The labels say no worker claimed this item."]
+        if "factory:available" in names:
+            sentences.append("Any worker can claim this item next.")
+        return sentences
     if "factory:available" in names:
-        return "it is offered for an outside claim"
-    return "no label says who holds it"
+        return ["The labels say any worker can claim this item next."]
+    return ["The labels say no label names a worker for this item."]
 
 
-def _stage(names: set[str]) -> str:
+def _stage(names: set[str]) -> list[str]:
     for label in _STAGE_ORDER:
         if label in names:
-            return _STAGE_TEXT[label]
-    return "no stage label says what step it is on"
+            return list(_STAGE_TEXT[label])
+    return []
 
 
 def _held(names: set[str]) -> bool:
@@ -100,68 +109,76 @@ def _held(names: set[str]) -> bool:
 def _blockers(names: set[str]) -> list[str]:
     found: list[str] = []
     if "factory:parked" in names and not _held(names):
-        found.append(
-            "it is parked (deliberately paused until a new commit, an owner override, or a claim)"
-        )
-    blocked = sorted(names & set(_BLOCKING))
-    if blocked:
-        verb = "is" if len(blocked) == 1 else "are"
-        found.append(f"it is blocked while {', '.join(blocked)} {verb} on")
+        found.append("This item is paused.")
+    for label in sorted(names & set(_BLOCKING)):
+        found.append(f"The label {label} blocks this item.")
     if names & set(_SPLIT):
-        found.append("its labels say it is too large for one task and waits to be split")
+        found.append("This item is too large for 1 task.")
     if "factory:cooling" in names:
-        found.append("it is cooling down, so no worker goes to it until the pause ends")
+        found.append("This item waits during a pause.")
     if "factory:merge-conflict" in names:
-        found.append("a label says it conflicts with main")
+        found.append("A conflict with main blocks this item.")
     if "factory:gate-rejected" in names:
-        found.append("the acceptance check rejected the review evidence at its current commit")
+        found.append("The acceptance check rejected the review record for the current commit.")
     if "factory:migration-wait" in names:
-        found.append("another PR in the same migration family must finish first")
+        found.append("Another pull request in the same migration group must finish first.")
     if "factory:claim-rejected" in names:
-        found.append("the last claim request was refused")
+        found.append("The factory refused the last claim request.")
     if "factory:duplicate" in names:
-        found.append("another open PR delivers the same issue")
+        found.append("Another open pull request delivers the same issue.")
     return found
 
 
-def _next(names: set[str]) -> str:
+def _next(names: set[str]) -> list[str]:
     agent = _agent(names)
     if agent:
-        return f"next, outside agent {agent} does the work and the factory sends it no worker"
+        return [
+            f"Next, outside agent {agent} does the work.",
+            "The factory sends no worker to this item.",
+        ]
     if "factory:migration-wait" in names:
-        return "next, it waits for that PR to finish"
+        return ["Next, a worker finishes that pull request first."]
     if names & set(_BLOCKING):
-        return "next, nothing happens until a person clears the blocker"
+        return ["Next, a person must remove the blocker before work starts."]
     workers = sorted(name for name in names if _WORKER.fullmatch(name))
     if workers or "factory:local" in names:
-        return "next, the holder finishes this step"
+        return ["Next, the worker finishes this step."]
     if "factory:claimed" in names:
-        return "next, the claimant holds the next step"
+        return ["Next, the worker who claimed this item holds the next step."]
     if "factory:parked" in names and not _held(names):
-        return "next, it stays paused until a new commit, an owner override, or a claim"
+        return [
+            "Next, a person must add a new commit, approve an override, "
+            "or claim this item before work starts."
+        ]
     if names & set(_SPLIT):
-        return "next, the factory splits it into smaller tasks"
+        return ["Next, the factory splits this item into smaller tasks."]
     if "factory:cooling" in names:
-        return "next, it waits out the pause"
+        return ["Next, this item waits until the pause ends."]
     if "factory:merge-conflict" in names:
-        return "next, a worker resolves the conflict with main"
+        return ["Next, a worker must remove the conflict with main."]
     stage = next((label for label in _STAGE_ORDER if label in names), None)
     if stage is not None:
-        return _STAGE_NEXT[stage]
-    return "next, the labels alone do not say what happens next"
+        return list(_STAGE_NEXT[stage])
+    return ["Next, the labels do not say what happens next."]
 
 
-def _approved(names: set[str], review_decision: str | None) -> str:
+def _approved(names: set[str], review_decision: str | None) -> list[str]:
     if "factory:approved" not in names:
-        return ""
+        return []
     if review_decision == "APPROVED":
-        return "the approved label matches a formal APPROVED review on the current commit"
+        return [
+            "The label factory:approved matches a formal APPROVED review on the current commit."
+        ]
     if review_decision is not None:
-        return (
-            "warning: the labels say approved, but no formal review approval exists "
-            "on the current commit — the label alone never merges it"
-        )
-    return "the approved label is only a marker and by itself never authorizes a merge"
+        return [
+            "Warning: this item has the label factory:approved.",
+            "No formal review approval exists for the current commit.",
+            "The label alone does not authorize a merge.",
+        ]
+    return [
+        "The factory:approved label is only a marker.",
+        "The label alone does not authorize a merge.",
+    ]
 
 
 def sentence(
@@ -172,22 +189,25 @@ def sentence(
     closed: bool = False,
     merged: bool = False,
 ) -> str:
-    """The one-sentence disposition of these labels. Pure; performs no fetch.
+    """Short plain sentences for these labels. Pure; performs no fetch.
 
     ``review_decision`` is GitHub's formal decision ("APPROVED", …) when the
     caller fetched it, "" when GitHub reported none, or None when unknown.
     """
     noun = _NOUNS.get(kind, "item")
     if closed:
-        word = "merged" if merged else "closed"
-        return f"The labels say this {noun} is {word}, so the factory sends no worker to it."
+        if merged:
+            return f"The labels say this {noun} is merged."
+        return f"The labels say this {noun} is closed. The factory sends no worker to this item."
     names = {str(label).strip() for label in labels if str(label).strip()}
-    head = ", ".join([_owner(names), _stage(names), *_blockers(names)])
-    tail = [_next(names)]
-    approved = _approved(names, review_decision)
-    if approved:
-        tail.append(approved)
-    return f"The labels say {head}; " + "; ".join(tail) + "."
+    sentences = [
+        *_owner(names),
+        *_stage(names),
+        *_blockers(names),
+        *_next(names),
+        *_approved(names, review_decision),
+    ]
+    return " ".join(sentences)
 
 
 def _names(item: Mapping[str, object]) -> list[str]:

@@ -23,43 +23,58 @@ What factory words and labels mean, in plain English.
   baste glossary lane            just that one entry
   baste glossary factory:parked  one label, explained
 
-A mistyped term prints the closest matches and exits non-zero. Labels are
-defined from the same glossary 'baste labels' reads, so the two never disagree.
+Run the command with no term to see every term.
+Run the command with 1 term to see 1 entry.
+A mistyped term prints the closest matches.
+The command then exits with a non-zero code.
+The labels command reads the same label definitions.
+The 2 commands never disagree.
 """
 
 DISPOSITION_HELP = """\
-One plain sentence saying what will happen to an item next, from its labels.
+Short plain sentences tell you what happens to an item next.
+The labels give the facts for each sentence.
 
   baste disposition --labels factory:7,factory:building
   baste disposition --pr 5963
   baste disposition --issue 123 --repo owner/name
 
-The sentence is built in a fixed order: who holds the item, what step the
-labels say it is on, any blocker the labels signal, and the next step.
-Claims are phrased as what the labels say; conflicts and red checks cannot
-be known from labels and are never invented. '--labels' is pure: it fetches
-nothing. '--pr' also reads GitHub's formal review decision, so when the
-factory:approved label is present but no formal APPROVED review exists on
-the current commit, the sentence warns that the label alone never merges it.
-Read-only: nothing is changed.
+The sentences follow a fixed order.
+Sentence 1 names the holder.
+Sentence 2 names the step from the labels.
+Sentence 3 names any blocker from the labels.
+The last sentences name the next step.
+
+The labels alone support every claim.
+The command never invents conflicts or failing checks.
+A pull request also gives its formal review decision.
+
+The factory:approved label can cause a warning.
+The warning appears when no formal APPROVED review exists on the current commit.
+The label alone never merges the pull request.
+
+The --labels form reads no data.
+It fetches nothing from GitHub.
+The command changes nothing.
+It only reads data.
 """
 
 
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     words = commands.add_parser(
         "glossary",
-        help="what factory words and labels mean, in plain English",
+        help="factory words and labels explained in plain English",
         description=GLOSSARY_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     words.add_argument(
-        "term", nargs="?", help="one word or label, e.g. lane, unclaimed, factory:parked"
+        "term", nargs="?", help="1 word or label, for example lane or factory:parked"
     )
     _common(words)
 
     sentence = commands.add_parser(
         "disposition",
-        help="one plain sentence from an item's labels: who holds it and what happens next",
+        help="short plain sentences from the labels on an item",
         description=DISPOSITION_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -67,7 +82,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     source.add_argument(
         "--labels",
         metavar="A,B,C",
-        help="comma-separated labels, e.g. factory:7,factory:building (pure: fetches nothing)",
+        help="labels separated by commas (this form fetches nothing)",
     )
     source.add_argument("--pr", type=int, help="pull request number (in --repo)")
     source.add_argument("--issue", type=int, help="issue number (in --repo)")

@@ -1,0 +1,35 @@
+# Rules 1.1 and 3.2: the helping verbs are few. "Can", "must" and "will"
+# each have one meaning; "may", "should" and "could" leave the reader to
+# choose between permission, advice and chance. The list is a parameter:
+# make it agree with your copy of the dictionary.
+extends: script
+message: "'%s' is not an approved helping verb. Use 'can', 'must' or 'will', or say what is true."
+link: https://www.asd-ste100.org
+level: error
+scope: sentence
+params:
+  words: [might, should, could, would, shall, ought]
+script: |
+  text := import("text")
+  vale := import("vale")
+  matches := []
+  for t in vale.tagged(scope) {
+    if t.tag != "MD" { continue }
+    for w in words {
+      if w == text.to_lower(t.text) {
+        matches = append(matches, {begin: t.begin, end: t.end})
+      }
+    }
+  }
+
+tests:
+  - name: fires
+    input: |
+      The pressure may increase. You should stop the pump.
+    want: |
+      1:14:STE.Modals:'may' is not an approved helping verb. Use 'can', 'must' or 'will', or say what is true.
+      1:32:STE.Modals:'should' is not an approved helping verb. Use 'can', 'must' or 'will', or say what is true.
+  - name: clean
+    input: |
+      The pressure can increase. You must stop the pump in May. The pump will stop.
+    want: ""

@@ -180,7 +180,7 @@ def test_item_text_and_glossary_text(monkeypatch: pytest.MonkeyPatch) -> None:
     assert code == 0 and "No labels." in out and "Next: closed:" in out
     code, out, calls = run_cli(monkeypatch, ["labels"], {})
     assert code == 0 and calls == []
-    assert "factory:parked: The loop breaker stopped" in out and "Legacy labels" in out
+    assert "factory:parked: The factory stops sending workers" in out and "Legacy labels" in out
     code, out, _ = run_cli(monkeypatch, ["labels", "--json"], {})
     data = json.loads(out)
     assert len(data["entries"]) == len(label_glossary.ENTRIES)
