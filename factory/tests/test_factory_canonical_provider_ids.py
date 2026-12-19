@@ -13,7 +13,12 @@ REGISTRY_PATH = Path(".github/scripts/factory_provider_registry.py")
 
 @pytest.fixture(scope="module")
 def registry():
-    spec = importlib.util.spec_from_file_location("factory_provider_registry", REGISTRY_PATH)
+    # Load under a private name: replacing sys.modules["factory_provider_registry"]
+    # would hand other test modules a second registry instance while modules that
+    # already imported the real one keep the old PROVIDERS mapping.
+    spec = importlib.util.spec_from_file_location(
+        "factory_provider_registry_under_test", REGISTRY_PATH
+    )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
