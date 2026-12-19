@@ -264,6 +264,11 @@ def test_passing_checks_continue_through_authorization_and_mechanical_gates(
     monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(
         module,
+        "set_review_approval_visibility",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(
+        module,
         "replace_factory_labels",
         lambda number, owner, stage: transitions.append((number, owner, stage)),
     )

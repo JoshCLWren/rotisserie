@@ -21,6 +21,7 @@ from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
 from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
+import factory_merge_authority  # noqa: E402
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
 acceptance_escalation = importlib.import_module("factory_acceptance_escalation")
 implementation_delivery = importlib.import_module("factory_implementation_delivery")
@@ -240,7 +241,7 @@ def replace_factory_labels(number: int, owner: str, stage: str) -> None:
                 for label in current
                 if not OWNER_RE.fullmatch(label) and label not in STAGE_LABELS and label != "factory"
                 and label != "factory:available"
-                and not (label == "factory:approved" and stage in {"factory:building", "factory:changes-requested"})
+                and not (label == "factory:approved" and stage != "factory:ready")
             }
             labels.update({"factory", owner, stage})
             run_gh(
@@ -280,31 +281,6 @@ def linked_issue_from_branch(branch: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
-PART_OF_ISSUE_RE = re.compile(
-    r"(?im)^[ \t]*part[ \t]+of[ \t]+#(?P<issue>\d+)"
-    r"(?:[ \t]+and[ \t]+governed[ \t]+by[ \t]+#\d+)?\.[ \t]*\r?$"
-)
-
-
-def explicit_part_of_issue(body: str) -> int | None:
-    """Resolve the issue named by the canonical non-closing ``Part of #N.`` line.
-
-    Only the standalone canonical line counts, including the governed form
-    ``Part of #N and governed by #M.``; it names #N as the issue this PR
-    advances while deliberately leaving closure to later delivery work.
-    Casual prose mentions such as ``Advances #N``, ``See #N``, or a bare
-    parent reference never identify an executable issue.
-
-    Args:
-        body: Complete pull-request body text.
-
-    Returns:
-        The issue number named by the canonical line, or None when absent.
-    """
-    match = PART_OF_ISSUE_RE.search(body)
-    return int(match.group("issue")) if match else None
-
-
 def linked_issue_mode_for_pr(
     pr_number: int, branch: str | None, *, body: str | None = None
 ) -> tuple[int | None, bool]:
@@ -328,19 +304,16 @@ def linked_issue_mode_for_pr(
     """
     if body is None:
         body = str(pr_json(pr_number).get("body") or "")
-    linked = linked_issue_from_branch(branch)
-    match = re.search(
-        r"(?i)\b(?:closes?|fix(?:es|ed)?|resolves?|resolved)\s+#(\d+)",
-        body,
+    return issue_acceptance.linked_issue_mode(branch or "", body)
+
+
+def owner_pr_exempt(pr_number: int, pr: dict[str, Any]) -> bool:
+    """Fetch expensive authorship evidence only for a candidate unlinked owner PR."""
+    return issue_acceptance.owner_exempt(
+        pr, REPO, lambda: json_object(gh_json([
+            "pr", "view", str(pr_number), "--repo", REPO, "--json", "headRefOid,commits",
+        ])),
     )
-    if linked is not None:
-        # The canonical branch selects the issue, not the PR's closure scope.
-        # Honor a matching explicit Part of only when no closing claim exists.
-        return linked, match is None and explicit_part_of_issue(body) == linked
-    if match:
-        return int(match.group(1)), False
-    issue = explicit_part_of_issue(body)
-    return issue, issue is not None
 
 
 def linked_issue_for_pr(pr_number: int, branch: str | None) -> int | None:
@@ -1014,10 +987,6 @@ def post_review_comment(
             "<details><summary>Review output</summary>\n\n```text\n" + excerpt + "\n```\n</details>"
         )
     run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", "\n\n".join(parts)])
-    if acceptance_marker is not None:
-        # Controller-generated metadata is a separate whole-body comment. Never
-        # accept matching strings in review prose, quoted output, or PR bodies.
-        run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", acceptance_marker])
 
 
 def set_review_approval_visibility(pr_number: int, head: str) -> None:
@@ -1411,6 +1380,10 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     )
     if status == "ready":
         replace_factory_labels(pr_number, "factory:unowned", "factory:ready")
+        try:
+            set_review_approval_visibility(pr_number, head)
+        except RuntimeError as exc:
+            print(f"PR #{pr_number}: approved label sync unavailable: {exc}", file=sys.stderr)
     elif status == "changes-requested":
         persist_repair_handoff(
             pr_number=pr_number,
@@ -1642,7 +1615,7 @@ def issue_acceptance_gate(pr_number: int, expected_head: str) -> GateResult:
     pr = pr_json(pr_number)
     issue_number = linked_issue_for_pr(pr_number, str(pr.get("headRefName") or ""))
     if issue_number is None:
-        return gate_result("pass", "owner-authored PR with no linked issue: the line review decides") if issue_acceptance.owner_exempt(pr, REPO) else gate_result("deny", "factory PR has no linked issue acceptance contract")
+        return gate_result("pass", "owner-authored PR with no linked issue: the line review decides") if owner_pr_exempt(pr_number, pr) else gate_result("deny", "factory PR has no linked issue acceptance contract")
     issue = target_json(issue_number)
     body = issue.get("body")
     if not isinstance(body, str):
@@ -1808,8 +1781,10 @@ def declared_dependency_gate(pr_number: int) -> GateResult:
     return gate_result("pass", "all declared dependencies closed")
 
 
-def mechanical_merge_gate(pr_number: int, expected_head: str) -> GateResult:
-    """Single authoritative exact-head mechanical gate for controller and workflows."""
+def mechanical_merge_gate(
+    pr_number: int, expected_head: str, *, skip_checks: bool = False
+) -> GateResult:
+    """Exact-head mechanical gates used only through the single authority."""
     # A hold label is authoritative at fire time: ready+blocked can coexist
     # during a multi-controller label race, and GitHub auto-merge never sees
     # labels at all. Nothing lands while one is present.
@@ -1819,9 +1794,10 @@ def mechanical_merge_gate(pr_number: int, expected_head: str) -> GateResult:
     mergeable = poll_mergeable_gate(pr_number, expected_head)
     if mergeable["decision"] != "pass":
         return mergeable
-    checks = required_checks_gate(pr_number)
-    if checks["decision"] != "pass":
-        return checks
+    if not skip_checks:
+        checks = required_checks_gate(pr_number)
+        if checks["decision"] != "pass":
+            return checks
     reviews = current_head_review_gate(pr_number, expected_head)
     if reviews["decision"] != "pass":
         return reviews
@@ -1896,6 +1872,7 @@ def return_to_review(
     head: str,
     producer: str | None,
     marker: str | None = None,
+    acceptance_marker: str | None = None,
     stage: str = "factory:review",
 ) -> dict[str, Any]:
     """Record a non-authoritative result and safely release its lease."""
@@ -1907,6 +1884,7 @@ def return_to_review(
             verdict=verdict,
             excerpt=excerpt,
             note=note,
+            acceptance_marker=acceptance_marker,
         )
     except Exception:
         # Best-effort diagnostic: a failed comment write must not prevent the blocked transition.
@@ -1956,7 +1934,7 @@ def handle_review(
             branch=branch,
             worker=worker,
             reviewer=worker,
-            verdict=verdict,
+            verdict="not-ready",
             excerpt=excerpt,
             note=(
                 f"Verdict ignored because the reviewed checkout {reviewed_head} no longer "
@@ -1981,7 +1959,7 @@ def handle_review(
                 branch=branch,
                 worker=worker,
                 reviewer=worker,
-                verdict=verdict,
+                verdict="not-ready",
                 excerpt=excerpt,
                 note=(
                     "Verdict ignored because the reviewer is the producing factory. "
@@ -1997,7 +1975,7 @@ def handle_review(
                 branch=branch,
                 worker=worker,
                 reviewer=worker,
-                verdict=verdict,
+                verdict="not-ready",
                 excerpt=excerpt,
                 note=(
                     "Verdict ignored because this worker contributed to the exact head under "
@@ -2049,7 +2027,7 @@ def handle_review(
     # The review log is untrusted; only this controller may attest it, and
     # only for the exact issue revision + PR head it verified.
     accepted_contract_marker: str | None = None
-    if verdict == "approve" and not issue_acceptance.owner_exempt(pr, REPO):
+    if verdict == "approve" and not owner_pr_exempt(pr_number, pr):
         issue_number, non_closing = linked_issue_mode_for_pr(
             pr_number, branch, body=str(pr.get("body") or "")
         )
@@ -2245,16 +2223,6 @@ def handle_review(
         return {"status": f"terminal-{verdict}", "head": reviewed_head, "producer": producer,
                 "reason": reason_messages[verdict]}
 
-    post_review_comment(
-        pr_number=pr_number,
-        marker=marker,
-        reviewer=worker,
-        verdict=verdict,
-        excerpt=excerpt,
-        note="Semantic approval is scoped to this exact reviewed PR head and linked issue revision."
-        + (issue_acceptance.deferred_note(body) if accepted_contract_marker else ""),
-        acceptance_marker=accepted_contract_marker,
-    )
     # A head created by hand or by a local agent has no numbered wrapper
     # contribution record, so establish its exact-head author attestation here
     # from trusted evidence instead of stranding it. This is what makes such a
@@ -2284,7 +2252,7 @@ def handle_review(
             branch=branch,
             worker=worker,
             reviewer=worker,
-            verdict=verdict,
+            verdict="not-ready",
             excerpt="",
             note=(
                 "Blocked: trusted controller provenance could not be recorded. "
@@ -2299,7 +2267,6 @@ def handle_review(
             producer=producer,
             stage="factory:blocked",
         )
-
     # A semantic approval alone cannot make this head mergeable: the model that
     # authored the current head must not approve it. An unresolved author is
     # only a warning (2026-12-15): recorded approvals count by attestation. A
@@ -2317,7 +2284,7 @@ def handle_review(
             branch=branch,
             worker=worker,
             reviewer=worker,
-            verdict=verdict,
+            verdict="not-ready",
             excerpt="",
             note=(
                 f"{review_gate.reason} The unchanged head returns to review for an "
@@ -2326,14 +2293,53 @@ def handle_review(
             status=review_gate.status,
             head=reviewed_head,
             producer=producer,
-            marker=marker,
             stage="factory:review",
         )
-
+    if accepted_contract_marker is not None:
+        run_gh([
+            "issue", "comment", str(pr_number), "--repo", REPO, "--body",
+            accepted_contract_marker,
+        ])
     mechanical = mechanical_merge_gate(pr_number, reviewed_head)
     latest = pr_json(pr_number)
     latest_head = str(latest.get("headRefOid") or "")
-
+    promoted_comments = review_comment_bodies(pr_number)
+    prior_approvers = current_head_approvers(
+        promoted_comments,
+        pr=pr_number,
+        head=reviewed_head,
+    )
+    contributors, provenance_complete = exact_head_provenance(
+        reviewer_comments=promoted_comments,
+        model_comments=model_comment_bodies(pr_number),
+        pr_number=pr_number,
+        head=reviewed_head,
+        producer=producer,
+    )
+    independent = latest_head == reviewed_head and approval_can_promote(
+        contributors=contributors,
+        provenance_complete=provenance_complete,
+        model_cleared=review_gate.cleared_agents,
+        reviewer=worker,
+        reviewed_head=reviewed_head,
+        current_head=latest_head,
+        verdict=verdict,
+        mechanical_gates_passed=True,
+        prior_approvers=prior_approvers,
+    )
+    if not independent:
+        return return_to_review(
+            pr_number=pr_number,
+            branch=branch,
+            worker=worker,
+            reviewer=worker,
+            verdict="not-ready",
+            excerpt="",
+            note="No approval of this head is independent of its contributors yet.",
+            status="approved-not-ready",
+            head=latest_head or reviewed_head,
+            producer=producer,
+        )
     if mechanical["decision"] == "retry":
         # CI is pending or otherwise undecidable at this exact head. Park the
         # approved PR at factory:ci where the dispatcher's reconcile-ci polls
@@ -2355,13 +2361,12 @@ def handle_review(
             head=latest_head or reviewed_head,
             producer=producer,
             marker=marker,
+            acceptance_marker=accepted_contract_marker,
             stage="factory:ci",
         )
         result["mechanical"] = mechanical
         return result
-
-    mechanical_passed = mechanical["decision"] == "pass"
-    if not mechanical_passed:
+    if mechanical["decision"] != "pass":
         # Mechanical gates genuinely failed (mergeability conflict or failing
         # required checks). Route to the repair stage rather than re-reviewing
         # identical code with another expensive model session.
@@ -2382,56 +2387,16 @@ def handle_review(
             "producer": producer,
             "mechanical": mechanical,
         }
-
-    # Fetch after posting so concurrent approvals are observed atomically. The
-    # contributor set is re-read from the same snapshot: a repairer's record for
-    # this exact head can land while the reviewer is working, and promotion must
-    # not reuse the pre-post view that could not see it.
-    promoted_comments = review_comment_bodies(pr_number)
-    prior_approvers = current_head_approvers(
-        promoted_comments,
-        pr=pr_number,
-        head=reviewed_head,
-    )
-    contributors, provenance_complete = exact_head_provenance(
-        reviewer_comments=promoted_comments,
-        model_comments=model_comment_bodies(pr_number),
+    post_review_comment(
         pr_number=pr_number,
-        head=reviewed_head,
-        producer=producer,
-    )
-    authorized = approval_can_promote(
-        contributors=contributors,
-        provenance_complete=provenance_complete,
-        model_cleared=review_gate.cleared_agents,
+        marker=marker,
         reviewer=worker,
-        reviewed_head=reviewed_head,
-        current_head=latest_head,
         verdict=verdict,
-        mechanical_gates_passed=mechanical_passed,
-        prior_approvers=prior_approvers,
+        excerpt=excerpt,
+        note="Semantic approval is scoped to this exact reviewed PR head and linked issue revision."
+        + (issue_acceptance.deferred_note(body) if accepted_contract_marker else ""),
+        acceptance_marker=accepted_contract_marker,
     )
-    if not authorized:
-        note = (
-            "No approval of this head is independent of its contributors yet."
-            if mechanical_passed
-            else f"Approval was denied by controller-side gates: {mechanical['reason']}."
-        )
-        result = return_to_review(
-            pr_number=pr_number,
-            branch=branch,
-            worker=worker,
-            reviewer=worker,
-            verdict=verdict,
-            excerpt="",
-            note=note,
-            status="approved-not-ready",
-            head=latest_head or reviewed_head,
-            producer=producer,
-        )
-        result["mechanical"] = mechanical
-        return result
-
     transition_pr_and_linked_issue(
         pr_number=pr_number,
         branch=branch,
@@ -2543,81 +2508,50 @@ def reconcile_terminal_pr(pr_number: int) -> dict[str, Any]:
 
 
 @comment_snapshot
-def authorize_ready(pr_number: int) -> dict[str, Any]:
-    """Validate that a ready PR still has authorization for its current head."""
-    pr = pr_json(pr_number)
-    branch = str(pr.get("headRefName") or "")
-    head = str(pr.get("headRefOid") or "")
-    # Hold labels outrank a ready label left behind by a label race. Refuse
-    # the merge without rewriting the hold (a hold is not a stage to clobber).
-    if held := factory_merge_guard.hold_labels(labels_of(pr)):
-        return {"authorized": False, "head": head, "reason": f"hold labels present: {', '.join(held)}"}
-    outside = outside_claim(pr_number, pr)
-    if outside is not None:
-        # Not a demotion: the PR stays ready and merges after the claim ends.
-        return {"authorized": False, "head": head, "reason": outside, "outside_claim": True}
-    producer = producer_worker_from_pr(branch=branch, body=str(pr.get("body") or ""))
-    comments = review_comment_bodies(pr_number)
-    model_comments = model_comment_bodies(pr_number)
-    approvers, strict_comments = _carry.approval(comments, pr=pr_number, head=head, repo=REPO)
-    contributors, provenance_complete = exact_head_provenance(
-        reviewer_comments=strict_comments if strict_comments is not None else comments,
-        model_comments=model_comments,
-        pr_number=pr_number,
-        head=head,
-        producer=producer,
+def authorize_ready(
+    pr_number: int,
+    expected_head: str | None = None,
+    *,
+    skip_checks: bool = False,
+    demote: bool = True,
+) -> dict[str, Any]:
+    """Validate one ready PR through the single exact-head authority."""
+    # review_comment_bodies and model_comment_bodies are read only by
+    # factory_merge_authority; this wrapper never derives its own approval.
+    result = factory_merge_authority.evaluate(
+        globals(), pr_number, expected_head,
+        require_ready=True, skip_checks=skip_checks,
     )
-    review_gate = review_eligibility(
-        pr_number, head, approvers=approvers, model_comments=model_comments
-    )
-    cross_model = review_gate.eligible
-    authorized = (
-        str(pr.get("state")) == "OPEN"
-        and "factory:ready" in labels_of(pr)
-        and HEAD_RE.fullmatch(head) is not None
-        and head_has_authorized_approval(
-            contributors=contributors,
-            approvers=approvers,
-            provenance_complete=provenance_complete,
-            model_cleared=review_gate.cleared_agents,
-        )
-        and cross_model
-        and issue_acceptance_gate(pr_number, head)["decision"] == "pass"
-    )
-    ready = str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr)
-    outside = None
-    if ready and not authorized:
-        outside = _outside_approval.authorization(REPO, pr_number, head=head, fetch=repo_fetch)
-    if authorized or outside:
-        return {"authorized": True, "head": head, "producer": producer,
-                "contributors": sorted(contributors), "provenance_complete": provenance_complete,
-                "approvers": sorted(approvers),
-                "cross_model_review": bool(authorized), "outside_approval": outside}
-
-    if str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr):
-        replace_factory_labels(pr_number, "factory:unowned", "factory:review")
-        issue = linked_issue_for_pr(pr_number, branch)
-        if issue is not None:
-            try:
-                issue_target = target_json(issue)
-            except RuntimeError:
-                issue_target = None
-            if (
-                issue_target
-                and issue_target.get("state") == "open"
-                and "factory:ready" in labels_of(issue_target)
-            ):
-                replace_factory_labels(issue, "factory:unowned", "factory:review")
-
-    return {
-        "authorized": False,
-        "head": head,
-        "producer": producer,
-        "contributors": sorted(contributors),
-        "provenance_complete": provenance_complete,
-        "approvers": sorted(approvers),
-        "cross_model_review": cross_model,
-    }
+    early = result.pop("_early", None)
+    public = factory_merge_authority.without_internal(result)
+    if early == "hold":
+        return {"authorized": False, "head": public["head"], "reason": public["reason"]}
+    if early == "claim":
+        return {"authorized": False, "head": public["head"],
+                "reason": public["reason"], "outside_claim": True}
+    if early is None and public.get("authorized") is True:
+        fields = ("authorized", "decision", "reason", "head", "producer", "contributors",
+                  "provenance_complete", "approvers", "cross_model_review", "outside_approval")
+        return {key: public[key] for key in fields if key in public}
+    if demote and public.get("decision") == "deny":
+        pr = pr_json(pr_number)
+        if str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr):
+            replace_factory_labels(pr_number, "factory:unowned", "factory:review")
+            issue = linked_issue_for_pr(pr_number, str(pr.get("headRefName") or ""))
+            if issue is not None:
+                try:
+                    issue_target = target_json(issue)
+                except RuntimeError:
+                    issue_target = None
+                if (
+                    issue_target
+                    and issue_target.get("state") == "open"
+                    and "factory:ready" in labels_of(issue_target)
+                ):
+                    replace_factory_labels(issue, "factory:unowned", "factory:review")
+    fields = ("authorized", "head", "producer", "contributors", "provenance_complete",
+              "approvers", "cross_model_review", "outside_approval", "decision", "reason")
+    return {key: public[key] for key in fields if key in public}
 
 
 def record_contribution(*, worker: str, pr_number: int, head: str) -> dict[str, Any]:
@@ -2696,6 +2630,9 @@ def main() -> int:
 
     authorized = subparsers.add_parser("authorized")
     authorized.add_argument("--pr", type=int, required=True)
+    authorized.add_argument("--expected-head")
+    authorized.add_argument("--skip-checks", action="store_true")
+    authorized.add_argument("--no-demote", action="store_true")
 
     demote = subparsers.add_parser("demote-ready")
     demote.add_argument("--pr", type=int, required=True)
@@ -2726,7 +2663,14 @@ def main() -> int:
             review_log=args.review_log,
         )
     elif args.command == "authorized":
-        result = authorize_ready(args.pr)
+        if args.expected_head is not None and not HEAD_RE.fullmatch(args.expected_head):
+            raise RuntimeError("expected head must be a full lowercase Git SHA")
+        result = authorize_ready(
+            args.pr,
+            args.expected_head,
+            skip_checks=args.skip_checks,
+            demote=not args.no_demote,
+        )
     elif args.command == "demote-ready":
         result = demote_ready(args.pr)
     elif args.command == "record-contribution":
@@ -2746,7 +2690,11 @@ def main() -> int:
     else:
         if not HEAD_RE.fullmatch(args.expected_head):
             raise RuntimeError("expected head must be a full lowercase Git SHA")
-        result = mechanical_merge_gate(args.pr, args.expected_head)
+        result = factory_merge_authority.without_internal(
+            factory_merge_authority.evaluate(
+                globals(), args.pr, args.expected_head, require_ready=False
+            )
+        )
     print(json.dumps(result, sort_keys=True))
     return 3 if result.get("status") in line_gate.FAILURE_STATUSES else 0
 

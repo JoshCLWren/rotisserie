@@ -238,9 +238,20 @@ def git_repo(tmp_path: Path) -> tuple[Path, str]:
     return work, base
 
 
+def live_cand(work: Path, pr: int) -> object:
+    head = _git(work, "ls-remote", "origin", f"refs/pull/{pr}/head").split()[0]
+    return MODULE.Candidate(pr=pr, head=head)
+
+
+def test_probe_refuses_replaced_reviewed_head(git_repo: tuple[Path, str]) -> None:
+    work, base = git_repo
+    with pytest.raises(MODULE.mh.GitHubError, match="moved before integration"):
+        MODULE.build_synthetic(work, base, [cand(1)], "stale-head")
+
+
 def test_synthetic_tree_merges_batch_in_order(git_repo: tuple[Path, str]) -> None:
     work, base = git_repo
-    built = MODULE.build_synthetic(work, base, [cand(1), cand(2)], "run1")
+    built = MODULE.build_synthetic(work, base, [live_cand(work, 1), live_cand(work, 2)], "run1")
     assert built.conflict_at is None and built.branch.startswith("factory-drain-batch/")
     shown = _git(work, "show", f"{built.sha}:a.txt")
     assert shown == "a"
@@ -254,7 +265,7 @@ def test_synthetic_tree_reports_exact_conflicting_candidate(
     git_repo: tuple[Path, str],
 ) -> None:
     work, base = git_repo
-    built = MODULE.build_synthetic(work, base, [cand(1), cand(3)], "run2")
+    built = MODULE.build_synthetic(work, base, [live_cand(work, 1), live_cand(work, 3)], "run2")
     assert built.conflict_at == 2
     assert built.sha == ""
 
@@ -275,7 +286,7 @@ def test_stale_synthetic_refs_from_prior_batch_do_not_block_new_batch(
     # Leftovers of a crashed/abandoned prior batch, incl. a PR not in this one.
     _git(work, "update-ref", "refs/drain-batch/1", divergent)
     _git(work, "update-ref", "refs/drain-batch/99", divergent)
-    built = MODULE.build_synthetic(work, base, [cand(1), cand(2)], "stale-run")
+    built = MODULE.build_synthetic(work, base, [live_cand(work, 1), live_cand(work, 2)], "stale-run")
     assert built.conflict_at is None
     assert _git(work, "show", f"{built.sha}:a.txt") == "a"
     # Self-healed and left clean: no drain-batch refs survive the build.
@@ -286,7 +297,7 @@ def test_reprobe_after_non_fast_forward_head_change_in_same_repo(
     git_repo: tuple[Path, str],
 ) -> None:
     work, base = git_repo
-    first = MODULE.build_synthetic(work, base, [cand(1), cand(2)], "reprobe")
+    first = MODULE.build_synthetic(work, base, [live_cand(work, 1), live_cand(work, 2)], "reprobe")
     assert _git(work, "show", f"{first.sha}:a.txt") == "a"
     # PR #1's head is rewritten (non-fast-forward) in the same checkout, a
     # stale same-name synthetic remote branch exists, and a stale local ref
@@ -300,7 +311,7 @@ def test_reprobe_after_non_fast_forward_head_change_in_same_repo(
     _git(work, "update-ref", "refs/drain-batch/1", divergent)
     stale_branch = f"factory-drain-batch/reprobe-{base[:12]}-p2"
     _git(work, "push", "-q", "-f", "origin", f"{divergent}:refs/heads/{stale_branch}")
-    built = MODULE.build_synthetic(work, base, [cand(1), cand(2)], "reprobe")
+    built = MODULE.build_synthetic(work, base, [live_cand(work, 1), live_cand(work, 2)], "reprobe")
     assert built.conflict_at is None
     assert _git(work, "show", f"{built.sha}:c.txt") == "c2"
     assert _git(work, "show", f"{built.sha}:shared.txt") == "pr1v2"

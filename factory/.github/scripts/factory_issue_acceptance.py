@@ -5,7 +5,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,8 @@ from factory_acceptance_criteria import (  # noqa: E402, F401
     uncited,
 )
 from factory_adopter import MARKER_PREFIX  # noqa: E402
+from factory_issue_references import parse  # noqa: E402
+from factory_owner_provenance import manual_owner_pr  # noqa: E402
 
 PREFIX = "FACTORY_ACCEPTANCE_V1="
 
@@ -217,48 +219,9 @@ def rubric(body: str) -> str:
 
 
 
-CLOSING_RE = re.compile(
-    r"(?i)\b(?:closes?|closed|fix(?:es|ed)?|resolves?|resolved)\s+#(\d+)"
-)
-BRANCH_RE = re.compile(r"^factory/\d+-(\d+)-")
-# The canonical non-closing handoff line names the issue a PR advances without
-# claiming closure. ``\r?`` keeps CRLF PR bodies matching.
-PART_OF_RE = re.compile(
-    r"(?im)^[ \t]*part[ \t]+of[ \t]+#(?P<issue>\d+)"
-    r"(?:[ \t]+and[ \t]+governed[ \t]+by[ \t]+#\d+)?\.[ \t]*\r?$"
-)
-
-
 def linked_issue_mode(branch: str, body: str) -> tuple[int | None, bool]:
-    """Resolve a linked issue and whether the link is review-only.
-
-    Args:
-        branch: PR branch name.
-        body: PR description.
-
-    Returns:
-        ``(issue, non_closing)``. A canonical branch fixes the issue
-        identity, while a matching explicit ``Part of #N.`` line can make
-        the PR non-closing. A closing keyword always takes precedence.
-    """
-    match = BRANCH_RE.match(branch)
-    if match:
-        issue = int(match.group(1))
-        # Branch identity owns the issue, but a matching explicit "Part of"
-        # identifies a non-closing delivery slice. Never let an unrelated
-        # Part of reference change ownership or relax acceptance.
-        part = PART_OF_RE.search(body)
-        non_closing = bool(
-            part
-            and int(part.group("issue")) == issue
-            and CLOSING_RE.search(body) is None
-        )
-        return issue, non_closing
-    match = CLOSING_RE.search(body)
-    if match:
-        return int(match.group(1)), False
-    match = PART_OF_RE.search(body)
-    return (int(match.group("issue")), True) if match else (None, False)
+    """Return the canonical acceptance issue and whether a partial handoff applies."""
+    return parse(body).review_target(branch)
 
 
 def linked_issue(branch: str, body: str) -> int | None:
@@ -280,13 +243,14 @@ OWNER_EXEMPT_MISSION = (
 )
 
 
-def owner_exempt(pr: Mapping[str, Any], repo: str) -> bool:
+def owner_exempt(
+    pr: Mapping[str, Any], repo: str,
+    load_provenance: Callable[[], Mapping[str, Any] | None] | None = None,
+) -> bool:
     """An owner PR with no linked issue merges on its line review (owner decision 2026-11-27)."""
-    author = pr.get("author")
-    login = str(author.get("login") or "") if isinstance(author, Mapping) else ""
-    branch, body = str(pr.get("headRefName") or ""), str(pr.get("body") or "")
-    is_owner = bool(login) and login.lower() == repo.split("/")[0].lower()
-    return is_owner and linked_issue(branch, body) is None
+    return linked_issue(str(pr.get("headRefName") or ""), str(pr.get("body") or "")) is None and (
+        manual_owner_pr(pr, repo, load_provenance)
+    )
 
 
 def mission(
@@ -455,7 +419,11 @@ if __name__ == "__main__":
         elif sys.argv[1:] == ["no-issue-mission"]:
             from factory_adopter import repository
 
-            if not owner_exempt(json.load(sys.stdin), repository()):
+            data = json.load(sys.stdin)
+            expected = os.environ.get("FACTORY_ACCEPTANCE_REVIEWED_HEAD")
+            if expected and data.get("headRefOid") != expected:
+                raise ValueError("owner evidence is not for the reviewed head")
+            if not owner_exempt(data, repository()):
                 raise ValueError("only an owner-authored PR may omit a linked issue")
             print(OWNER_EXEMPT_MISSION, end="")
         elif sys.argv[1:] == ["non-closing"]:

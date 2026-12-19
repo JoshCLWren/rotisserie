@@ -296,10 +296,10 @@ def test_a_truncated_last_page_never_mints(last_page: object) -> None:
     assert written == []
 
 
-def test_a_complete_clean_paged_history_still_mints() -> None:
+def test_a_complete_clean_paged_history_never_mints_labels() -> None:
     result, written = _reconcile_with_pages({1: [_approval_row(), *[{}] * 99], 2: [{}]})
-    assert result["minted"] is True
-    assert written and "factory:approved" in written[0]
+    assert result["minted"] is False
+    assert written == []
 
 
 def test_a_complete_history_with_a_later_veto_never_mints() -> None:
@@ -319,15 +319,15 @@ def test_a_marker_from_an_untrusted_actor_never_mints() -> None:
     assert written == []
 
 
-def test_a_marker_from_the_owner_still_mints() -> None:
+def test_a_marker_from_the_owner_never_mints_labels() -> None:
     row = {
         "user": {"login": "joshclwren"},
         "author_association": "OWNER",
         "body": base.marker(base.OLD),
     }
     result, written = _reconcile_with_comment(row)
-    assert result["minted"] is True
-    assert written and "factory:approved" in written[0]
+    assert result["minted"] is False
+    assert written == []
 
 
 def test_carry_modules_are_listed_for_the_overlay() -> None:

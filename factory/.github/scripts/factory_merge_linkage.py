@@ -9,20 +9,10 @@ controller links a PR from its title, so it never closes anything.
 
 from __future__ import annotations
 
-import importlib
 import re
-import sys
 from dataclasses import dataclass
-from pathlib import Path
+from factory_issue_references import branch_issue, parse
 
-_eligibility_dir = Path(__file__).resolve().parent
-if not (_eligibility_dir / "factory_eligibility.py").is_file():
-    _eligibility_dir = Path(__file__).resolve().parents[2] / "scripts"
-if str(_eligibility_dir) not in sys.path:
-    sys.path.insert(0, str(_eligibility_dir))
-eligibility = importlib.import_module("factory_eligibility")
-
-BRANCH_ISSUE_RE = re.compile(r"^factory/[0-9]+-(?P<issue>[0-9]+)-")
 TITLE_ISSUE_RE = re.compile(r"\(#(?P<issue>[0-9]+)\)\s*$")
 
 CLOSING_KEYWORD = "closing-keyword"
@@ -70,13 +60,13 @@ def linkage(branch: str, body: str | None, title: str = "") -> Linkage:
     Returns:
         The linkage. ``issue`` is set only when merge automation may close it.
     """
-    closing = eligibility.explicit_closing_issue(body)
+    references = parse(body)
+    closing = references.closing
     if closing is not None:
         return Linkage(CLOSING_KEYWORD, issue=closing, named=closing)
-    nonclosing = eligibility.nonclosing_issue_numbers(body)
-    match = BRANCH_ISSUE_RE.match(branch or "")
-    if match is not None:
-        number = int(match.group("issue"))
+    nonclosing = references.nonclosing
+    number = branch_issue(branch)
+    if number is not None:
         if number in nonclosing:
             return Linkage(NON_CLOSING, named=number)
         return Linkage(FACTORY_BRANCH, issue=number, named=number)

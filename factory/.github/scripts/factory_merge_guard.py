@@ -19,7 +19,6 @@ import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 
-from factory_approval import exact_head_approved as _exact_head_approved
 from factory_deploy_dispatch import factory_dispatch_production_deploy
 
 HOLD_LABELS = frozenset(
@@ -166,6 +165,28 @@ def _gh(args: Sequence[str]) -> str:
     return proc.stdout
 
 
+def _canonical_authorization(repo: str, pr: int, head: str) -> dict[str, object] | None:
+    """Read the non-mutating decision from the single review-controller authority."""
+    controller = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "factory-review-controller.py"
+    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, controller, "authorized", "--pr", str(pr),
+             "--expected-head", head, "--skip-checks", "--no-demote"],
+            text=True, capture_output=True, check=False, timeout=180,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode:
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def compare_contains_base(status: object) -> bool:
     """Whether a compare status proves the base is inside the head.
 
@@ -302,6 +323,7 @@ def reconcile(
     dry_run: bool = False,
     summary_path: str | None = None,
     gh=_gh,
+    authorize=None,
 ) -> dict[str, object]:
     """Arm eligible pieces, disarm held/failed ones, and report every piece."""
     if merge_method.lower() not in {"squash", "merge"}:
@@ -328,8 +350,9 @@ def reconcile(
             decision = auto_merge_arm_decision(names, attached, head_ref)
             ready_clean = "factory:ready" in names and not hold_labels(names)
             if decision["action"] == "leave" and ready_clean:
-                # Label-clean and ready: read the gate facts this decision needs.
-                approved = _exact_head_approved(repo, number, head, gh=gh) if head else None
+                # Label-clean and ready: consult the single exact-head authority.
+                canonical = (authorize or _canonical_authorization)(repo, number, head) if head else None
+                approved = None if canonical is None else canonical.get("authorized") is True
                 rows = _check_run_rows(repo, head, gh=gh) if head else []
                 checks = interpret_check_runs(rows) if head else "unknown"
                 mergeable = str(row.get("mergeable") or "UNKNOWN").upper()
@@ -438,7 +461,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = 1 if result.get("errors") else 0
     elif args.command == "base-contains":
         try:
-            result = {"contains": head_contains_main(args.repo, args.main, args.head)}
+            contains = head_contains_main(args.repo, args.main, args.head)
+            if not contains:
+                # Only the serialized drain may substitute an integration proof.
+                # Auto-merge above continues to require actual ancestry.
+                from factory_serialized_integration import validated
+
+                try:
+                    contains = validated(args.repo, args.main, args.head)
+                except (RuntimeError, ValueError):
+                    contains = False  # retain the existing full integration probe
+            result = {"contains": contains}
             code = 0
         except (RuntimeError, ValueError) as exc:
             result = {"contains": False, "error": str(exc)}
