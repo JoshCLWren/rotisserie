@@ -89,6 +89,7 @@ expanded_paths() {
 }
 
 expanded_file="$(mktemp)"
+trap 'rm -f "$expanded_file"' EXIT
 expanded_paths > "$expanded_file"
 
 # The copy loop revisits only paths the current source ships, so a module
@@ -114,13 +115,37 @@ if [[ -f "$modules_manifest" ]]; then
     fi
   done < "$modules_manifest"
 fi
+# Preflight every tracked-path conflict (copy targets and recorded
+# retirements the adopter now tracks) before copying or deleting
+# anything. A refusal here leaves the destination checkout untouched:
+# no copies, no prunes, no record change. A tracked copy means the
+# adopter still carries the pre-cutover factory; overwriting it would
+# put Rotisserie code into the adopter's diff.
 while IFS= read -r path; do
   [[ -n "$path" && "$path" != \#* ]] || continue
   relative="${path%/}"
   if git -C "$adopter" ls-files --error-unmatch -- "$relative" >/dev/null 2>&1; then
     conflicts+=("$relative")
-    continue
   fi
+done < "$expanded_file"
+if ((${#conflicts[@]})); then
+  printf 'overlay: adopter still tracks factory paths; remove them first:\n' >&2
+  printf '  %s\n' "${conflicts[@]}" >&2
+  exit 1
+fi
+
+# Stage the module record for this install beside the published one. It
+# is published (atomic rename) only after the native build and the final
+# checkout verification pass below, so any failure leaves the previous
+# successful record byte-identical for the next reconciliation.
+mkdir -p "$info_dir"
+staged_manifest="$(mktemp "$info_dir/.overlay-modules.XXXXXX")"
+trap 'rm -f "$expanded_file" "$staged_manifest"' EXIT
+printf '%s\n' "$current_modules" > "$staged_manifest"
+
+while IFS= read -r path; do
+  [[ -n "$path" && "$path" != \#* ]] || continue
+  relative="${path%/}"
   mkdir -p "$adopter/$(dirname "$relative")"
   rm -rf "${adopter:?}/$relative"
   cp -R "$factory_root/$relative" "$adopter/$relative"
@@ -134,20 +159,6 @@ if ((${#prune_modules[@]})); then
     rmdir --ignore-fail-on-non-empty "$(dirname "${adopter:?}/$relative")" 2>/dev/null || true
   done
 fi
-
-if ((${#conflicts[@]})); then
-  # A tracked copy means the adopter still carries the pre-cutover factory.
-  # Overwriting it would put Rotisserie code into the adopter's diff.
-  printf 'overlay: adopter still tracks factory paths; remove them first:\n' >&2
-  printf '  %s\n' "${conflicts[@]}" >&2
-  exit 1
-fi
-
-# Record exactly the module paths this install shipped, for the next
-# install's reconciliation. Written only on success, so a refused install
-# retries the same reconciliation next time.
-mkdir -p "$(dirname "$modules_manifest")"
-printf '%s\n' "$current_modules" > "$modules_manifest"
 
 # The shared eligibility module imports this binary beside the overlaid script.
 python3 "$factory_root/native/build_extension.py" "$adopter/scripts"
@@ -165,4 +176,8 @@ if [[ -n "$(git -C "$adopter" status --porcelain --untracked-files=all -- .githu
   git -C "$adopter" status --porcelain --untracked-files=all -- .github scripts docs prompts .opencode .agents >&2
   exit 1
 fi
+
+# Publish the staged record atomically, now that the build and the final
+# checkout verification have passed.
+mv "$staged_manifest" "$modules_manifest"
 echo "overlay: installed Rotisserie factory runtime from $factory_root into $adopter"

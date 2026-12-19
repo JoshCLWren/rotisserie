@@ -85,13 +85,11 @@ TRANSITIONAL_SECRETS = {
     CALLER_TRANSITIONAL: {"OPENROUTER_JEV_API_KEY"},
 }
 
-
 def _discard_transitional(secrets: set[str], text: str) -> set[str]:
     for marker, names in TRANSITIONAL_SECRETS.items():
         if marker in text:
             secrets -= names
     return secrets
-
 
 def _secrets_used(name: str) -> set[str]:
     text = (REUSABLE / name).read_text(encoding="utf-8")
@@ -100,7 +98,6 @@ def _secrets_used(name: str) -> set[str]:
     for local in re.findall(r"uses: \./\.github/workflows/(\S+)", text):
         used |= _secrets_used(local)
     return used
-
 
 @pytest.mark.parametrize("caller", CALLERS, ids=lambda p: p.name)
 def test_caller_is_thin_and_matches_its_reusable_workflow(caller: Path) -> None:
@@ -137,7 +134,6 @@ def test_caller_is_thin_and_matches_its_reusable_workflow(caller: Path) -> None:
             assert LEVEL[granted.get(scope, "none")] >= LEVEL[level], (scope, level)
     assert "concurrency" not in reusable and "run-name" not in reusable
 
-
 def test_every_reusable_factory_workflow_has_a_caller_or_a_local_caller() -> None:
     reusable = {path.name for path in REUSABLE.glob("*.yml")} - {"ci.yml", "canary-merge.yml"}
     called_locally = {
@@ -146,7 +142,6 @@ def test_every_reusable_factory_workflow_has_a_caller_or_a_local_caller() -> Non
         for match in re.findall(r"uses: \./(\.github/workflows/\S+)", path.read_text())
     }
     assert reusable == {path.name for path in CALLERS} | called_locally
-
 
 BOOTSTRAP_ACTION = FACTORY / ".github" / "actions" / "factory-runtime-bootstrap" / "action.yml"
 BOOTSTRAP_INPUTS = {"python", "python-version", "overlay", "runtime-path", "overlay-target"}
@@ -238,7 +233,6 @@ def test_every_runtime_checkout_is_followed_by_the_bootstrap_composite(reusable:
             assert _is_runtime_checkout(runtime), job
             assert runtime.get("if") == step.get("if"), job
 
-
 def test_render_points_the_caller_at_the_source_and_ref() -> None:
     caller = (FACTORY / "install" / "callers" / "factory-ready-merge-drain.yml").read_text()
     rendered = install.render(caller, source="example/rotisserie", ref=REF)
@@ -253,7 +247,6 @@ def test_render_points_the_caller_at_the_source_and_ref() -> None:
         == caller
     )
 
-
 def test_ref_tracks_a_branch_or_pins_an_exact_commit() -> None:
     caller = CALLERS[0].read_text()
     for ref in ("main", "a" * 40):
@@ -264,10 +257,8 @@ def test_ref_tracks_a_branch_or_pins_an_exact_commit() -> None:
     with pytest.raises(install.InstallError):
         install.render(caller, source="bad source", ref="main")
 
-
 def test_installer_tracks_main_by_default() -> None:
     assert install.DEFAULT_REF == "main"
-
 
 def test_overlay_never_ships_adopter_state_or_adopter_docs() -> None:
     forbidden = (
@@ -287,7 +278,6 @@ def test_overlay_never_ships_adopter_state_or_adopter_docs() -> None:
     assert all(not path.startswith(".github/workflows/") for path in OVERLAY_PATHS)
     assert all((FACTORY / path.rstrip("/")).exists() for path in OVERLAY_PATHS)
 
-
 def _adopter(tmp_path: Path) -> Path:
     repo = tmp_path / "adopter"
     repo.mkdir()
@@ -301,7 +291,6 @@ def _adopter(tmp_path: Path) -> Path:
         FACTORY, runtime, ignore=shutil.ignore_patterns(".venv", "__pycache__", "tests", "target")
     )
     return repo
-
 
 def test_overlay_is_invisible_to_git_and_exports_runtime_paths(tmp_path: Path) -> None:
     repo = _adopter(tmp_path)
@@ -335,7 +324,6 @@ def test_overlay_is_invisible_to_git_and_exports_runtime_paths(tmp_path: Path) -
     exported = env_file.read_text()
     assert f"ROTISSERIE_FACTORY_ROOT={repo / '.rotisserie/runtime/factory'}" in exported
     assert f"ROTISSERIE_CONFIG={repo / '.rotisserie/config.toml'}" in exported
-
 
 def test_overlay_ships_new_dummy_script_without_registry_edit(tmp_path: Path) -> None:
     """A new script under .github/scripts/ overlays with no list edit."""
@@ -373,7 +361,6 @@ def test_overlay_ships_new_dummy_script_without_registry_edit(tmp_path: Path) ->
     assert (repo / "scripts/opencode-factory-heartbeat.sh").is_file()
     assert (repo / "scripts/opencode-factory-heartbeat/01-cli.sh").is_file()
 
-
 def _run_overlay(repo: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "GITHUB_ENV": str(tmp_path / "github_env"),
            "CARGO_TARGET_DIR": str(FACTORY / "native" / "target")}
@@ -381,7 +368,6 @@ def _run_overlay(repo: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]
         ["bash", ".rotisserie/runtime/factory/install/overlay.sh", "."],
         cwd=repo, text=True, capture_output=True, env=env,
     )
-
 
 def test_overlay_prunes_retired_owned_modules_on_reinstall(tmp_path: Path) -> None:
     """Repeat installs remove modules the installer owned but source retired."""
@@ -415,23 +401,44 @@ def test_overlay_prunes_retired_owned_modules_on_reinstall(tmp_path: Path) -> No
     assert probe.returncode == 0, probe.stderr
     assert "ABSENT" in probe.stdout
 
+def _tree_snapshot(repo: Path) -> dict[str, str]:
+    import hashlib
+    paths = [p for p in repo.rglob("*") if p.is_file() and ".git" not in p.relative_to(repo).parts]
+    paths += [repo / ".git/info/overlay-modules.txt", repo / ".git/info/exclude"]
+    return {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
-def test_overlay_refuses_to_prune_retired_module_the_adopter_now_tracks(tmp_path: Path) -> None:
-    """The tracked-file guard wins over pruning a retired owned module."""
+def test_overlay_refuses_before_touching_destination_on_tracked_conflicts(tmp_path: Path) -> None:
+    """Preflight: tracked conflicts refuse before any copy, prune, or record change."""
     repo = _adopter(tmp_path)
-    runtime = repo / ".rotisserie/runtime/factory/.github/scripts"
-    retired_src = runtime / "free-model-factory-worker-primitives/99-retired-dummy.sh"
-    retired_src.write_text("retired_dummy_function() { :; }\n", encoding="utf-8")
+    runtime = repo / ".rotisserie/runtime/factory/.github/scripts/free-model-factory-worker-primitives"
+    for name in ("99-retired-a.sh", "98-retired-b.sh", "97-tracked-conflict.sh"):
+        (runtime / name).write_text(f"{name}() {{ :; }}\n", encoding="utf-8")
     assert _run_overlay(repo, tmp_path).returncode == 0
-    adopted = repo / ".github/scripts/free-model-factory-worker-primitives/99-retired-dummy.sh"
-    _git(repo, "add", "-f", ".github/scripts/free-model-factory-worker-primitives/99-retired-dummy.sh")
+    tracked = repo / ".github/scripts/free-model-factory-worker-primitives/97-tracked-conflict.sh"
+    _git(repo, "add", "-f", ".github/scripts/free-model-factory-worker-primitives/97-tracked-conflict.sh")
     _git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "adopted module")
-    retired_src.unlink()
+    for name in ("99-retired-a.sh", "98-retired-b.sh", "97-tracked-conflict.sh"):
+        (runtime / name).unlink()
+    before = _tree_snapshot(repo)
     result = _run_overlay(repo, tmp_path)
     assert result.returncode == 1
-    assert ".github/scripts/free-model-factory-worker-primitives/99-retired-dummy.sh" in result.stderr
-    assert adopted.is_file()
+    assert ".github/scripts/free-model-factory-worker-primitives/97-tracked-conflict.sh" in result.stderr
+    assert _tree_snapshot(repo) == before
 
+def test_overlay_record_publishes_only_after_verified_install(tmp_path: Path) -> None:
+    """A failed install must leave the previous successful record byte-identical."""
+    repo = _adopter(tmp_path)
+    assert _run_overlay(repo, tmp_path).returncode == 0
+    record = repo / ".git/info/overlay-modules.txt"
+    published = record.read_bytes()
+    runtime = repo / ".rotisserie/runtime/factory/.github/scripts/free-model-factory-worker"
+    (runtime / "99-new-dummy.sh").write_text("# shipped by the failing install\n", encoding="utf-8")
+    # Force the final visibility verification to fail with an untracked file.
+    (repo / ".github/scripts/zz-visible-junk.txt").write_text("junk\n", encoding="utf-8")
+    result = _run_overlay(repo, tmp_path)
+    assert result.returncode == 1
+    assert "visible to git" in result.stderr
+    assert record.read_bytes() == published
 
 def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
     """Stray files and a missing scripts directory fail the overlay loudly."""
@@ -462,7 +469,6 @@ def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert "missing scripts directory" in result.stderr
 
-
 def test_overlay_refuses_an_adopter_that_still_tracks_factory_code(tmp_path: Path) -> None:
     repo = _adopter(tmp_path)
     tracked = repo / ".github" / "scripts" / "factory_checkpoint_handoff.py"
@@ -483,7 +489,6 @@ def test_overlay_refuses_an_adopter_that_still_tracks_factory_code(tmp_path: Pat
     assert ".github/scripts/factory_checkpoint_handoff.py" in result.stderr
     assert tracked.read_text() == "adopter copy\n"
 
-
 def test_install_writes_callers_under_their_own_names(tmp_path: Path) -> None:
     repo = tmp_path / "adopter"
     repo.mkdir()
@@ -495,7 +500,6 @@ def test_install_writes_callers_under_their_own_names(tmp_path: Path) -> None:
     assert removed == []
     with pytest.raises(install.InstallError):
         install.install(repo, source="example/rotisserie", ref=REF, names=["missing.yml"])
-
 
 def test_full_install_writes_every_caller_and_removes_retired_files(tmp_path: Path) -> None:
     repo = tmp_path / "adopter"
@@ -513,7 +517,6 @@ def test_full_install_writes_every_caller_and_removes_retired_files(tmp_path: Pa
     ]
     assert (workflows / "deploy-production.yml").read_text() == "adopter\n"
 
-
 def test_every_factory_script_is_overlaid() -> None:
     listed = {path.rstrip("/") for path in OVERLAY_PATHS}
     scripts = [
@@ -528,7 +531,6 @@ def test_every_factory_script_is_overlaid() -> None:
     )
     assert missing == []
 
-
 ADOPTER_OWNED_DOCS = (
     "docs/AUTONOMOUS_FACTORY_POLICY.md",
     "docs/CHATGPT_FACTORY_PROMPT.md",
@@ -538,13 +540,11 @@ ADOPTER_OWNED_DOCS = (
     "scripts/check-autonomous-factory-policy.py",
 )
 
-
 def test_overlay_never_ships_an_adopters_product_policy() -> None:
     paths = (FACTORY / "install" / "overlay-paths.txt").read_text(encoding="utf-8").split()
     for doc in ADOPTER_OWNED_DOCS:
         assert doc not in paths
         assert not (FACTORY / doc).exists()
-
 
 def test_worker_prompt_names_no_adopter_files() -> None:
     scripts = FACTORY / ".github/scripts"
