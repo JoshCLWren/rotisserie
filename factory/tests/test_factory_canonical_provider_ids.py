@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -11,12 +12,12 @@ import pytest
 REGISTRY_PATH = Path(".github/scripts/factory_provider_registry.py")
 
 
-@pytest.fixture(scope="module")
-def registry():
-    """Load the provider registry script as an isolated module for this module's tests.
+@contextlib.contextmanager
+def _isolated_registry_module():
+    """Load the provider registry script as an isolated module, restoring ``sys.modules``.
 
     The replacement ``sys.modules["factory_provider_registry"]`` entry is restored
-    on teardown. ``factory_worker_slots`` binds the registry ``PROVIDERS`` dict at
+    on exit. ``factory_worker_slots`` binds the registry ``PROVIDERS`` dict at
     import time, and ``worker_delivery_role`` reads that binding, so a leftover
     replacement module changes unrelated tests on the same xdist worker depending
     on import order (``test_worker_delivery_role_reads_the_source_marker`` in
@@ -35,6 +36,13 @@ def registry():
             sys.modules.pop(spec.name, None)
         else:
             sys.modules[spec.name] = previous
+
+
+@pytest.fixture(scope="module")
+def registry():
+    """Provider registry module isolated for this module's tests (see the helper)."""
+    with _isolated_registry_module() as module:
+        yield module
 
 
 def test_every_provider_preserves_discovered_id(registry):
@@ -184,14 +192,12 @@ def test_ai21_gateway_uses_secret_driven_headers(registry):
     }
 
 
-def test_registry_fixture_restores_sys_modules_on_teardown():
-    """Driving the module-scoped registry fixture through teardown must not
-    leave a replacement module in ``sys.modules`` for sibling xdist modules on
-    the same worker (regression guard for the #639/#645 import-order flake)."""
+def test_isolated_registry_module_restores_sys_modules_on_exit():
+    """Leaving the isolated registry module must not leave a replacement in
+    ``sys.modules`` for sibling xdist modules on the same worker (regression
+    guard for the #639/#645 import-order flake)."""
     before = sys.modules.get("factory_provider_registry")
-    gen = registry()
-    module = next(gen)
-    assert module is not None
-    assert sys.modules.get("factory_provider_registry") is module
-    gen.close()
+    with _isolated_registry_module() as module:
+        assert module is not None
+        assert sys.modules.get("factory_provider_registry") is module
     assert sys.modules.get("factory_provider_registry") is before
