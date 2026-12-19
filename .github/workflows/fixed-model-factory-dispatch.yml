@@ -1437,7 +1437,7 @@ jobs:
               echo "::error::Invalid roster successor tick budget" >&2
               exit 1
             elif (( ticks == 0 )); then
-              echo "Roster successor tick budget exhausted; hourly watchdog remains armed"
+              echo "Roster successor tick budget exhausted; hourly watchdog cron remains armed"
               exit 0
             fi
             next_tick=(-f "roster_ticks_remaining=$((ticks - 1))")
@@ -1541,7 +1541,7 @@ jobs:
               echo "Trustworthy zero-work tick in an active roster session; chaining successor"
               chain_roster_successor
             else
-              echo "Trustworthy zero-work tick with an empty discovery backlog: no active roster session; hourly watchdog remains armed"
+              echo "Trustworthy zero-work tick with an empty discovery backlog: no active roster session; hourly watchdog cron remains armed"
             fi
           elif [[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" ]]; then
             echo "Trustworthy zero-work tick but the discovery backlog is ${backlog_count:-unknown}; chaining roster successor instead of ending the chain"

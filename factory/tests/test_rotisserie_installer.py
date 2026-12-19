@@ -117,7 +117,14 @@ def test_caller_is_thin_and_matches_its_reusable_workflow(caller: Path) -> None:
         kind = dispatch["inputs"][name].get("type", "string")
         assert call["inputs"][name]["type"] == ("boolean" if kind == "boolean" else "string")
         suffix = " == true }}" if kind == "boolean" else " }}"
-        assert value == f"${{{{ inputs.{name}{suffix}"
+        expected = f"${{{{ inputs.{name}{suffix}"
+        # The one deliberate non-passthrough: on updated adopters a blank
+        # roster_ticks_remaining starts a bounded session ('start'), while a
+        # successor-supplied budget passes through unchanged. Legacy callers
+        # still send blank, which the reusable workflow treats as no session.
+        if caller.name == "fixed-model-factory-dispatch.yml" and name == "roster_ticks_remaining":
+            expected = "${{ inputs.roster_ticks_remaining || 'start' }}"
+        assert value == expected
     declared = set(call.get("secrets") or {})
     _discard_transitional(declared, (REUSABLE / caller.name).read_text(encoding="utf-8"))
     assert declared == _secrets_used(caller.name)
