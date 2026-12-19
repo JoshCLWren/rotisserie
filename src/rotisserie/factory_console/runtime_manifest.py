@@ -68,13 +68,90 @@ def discover_seeds(console_dir: Path) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
-def _imports_of(path: Path) -> set[str]:
-    """Top-level module names a script imports (any nesting)."""
+_OPTIONAL_IMPORT_HANDLERS = frozenset(
+    {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
+)
+
+
+def _guards_import_error(node: ast.Try) -> bool:
+    """Whether a ``try`` statement tolerates a missing optional import."""
+    for handler in node.handlers:
+        if handler.type is None:
+            return True
+        if any(
+            isinstance(name, ast.Name) and name.id in _OPTIONAL_IMPORT_HANDLERS
+            for name in ast.walk(handler.type)
+        ):
+            return True
+    return False
+
+
+def _imports_of(
+    path: Path, *, import_time_only: bool = False, unguarded_deferred: bool = False
+) -> set[str]:
+    """Top-level module names a script imports.
+
+    By default this includes imports nested anywhere (including function
+    bodies). With ``import_time_only`` it includes only imports that execute
+    when the module loads: module-scope imports and imports inside
+    module-scope statements, not function bodies. With ``unguarded_deferred``
+    it includes module-scope imports plus imports at deferred sites that no
+    ``try`` guards against an import error.
+    """
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
     except OSError, SyntaxError:
         return set()
     names: set[str] = set()
+
+    def record(node: ast.Import | ast.ImportFrom) -> None:
+        if isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                names.add(node.module.split(".")[0])
+        else:
+            names.update(alias.name.split(".")[0] for alias in node.names)
+
+    class _ImportTimeVisitor(ast.NodeVisitor):
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            return
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            return
+
+        def visit_Lambda(self, node: ast.Lambda) -> None:
+            return
+
+        def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+            record(node)
+
+        def visit_Import(self, node: ast.Import) -> None:
+            record(node)
+
+    def visit_unguarded(node: ast.AST, *, guarded: bool) -> None:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            if not guarded:
+                record(node)
+            return
+        if isinstance(node, ast.Lambda):
+            return
+        if isinstance(node, ast.Try):
+            body_guarded = guarded or _guards_import_error(node)
+            for statement in node.body:
+                visit_unguarded(statement, guarded=body_guarded)
+            rest = (*node.orelse, *node.finalbody)
+            handlers = tuple(handler for item in node.handlers for handler in item.body)
+            for statement in (*rest, *handlers):
+                visit_unguarded(statement, guarded=guarded)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit_unguarded(child, guarded=guarded)
+
+    if unguarded_deferred:
+        visit_unguarded(tree, guarded=False)
+        return names
+    if import_time_only:
+        _ImportTimeVisitor().visit(tree)
+        return names
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             names.add(node.module.split(".")[0])
@@ -88,6 +165,9 @@ def derive_sources(
     seeds: tuple[str, ...],
     manual_sources: Mapping[str, str] | None = None,
     eligibility_dir: Path | None = None,
+    *,
+    import_time_only: bool = False,
+    seed_unguarded_deferred: bool = False,
 ) -> dict[str, str]:
     """Import closure of ``seeds`` over ``scripts_dir``, keyed by module name.
 
@@ -95,6 +175,13 @@ def derive_sources(
     absent from the checkout layout is included only when its file exists
     under ``eligibility_dir`` (repo) or the scripts dir (wheel) — in the
     wheel every shipped file sits in its package directory by stem.
+
+    ``import_time_only`` restricts the closure to imports that execute when a
+    module loads, for callers that stage a fixed bundle and must cover every
+    sibling imported at load time without shipping deferred-import modules.
+    ``seed_unguarded_deferred`` also follows lazy imports that the seed
+    modules themselves make without an import-error guard, because those
+    entry points are executed by the staged bundle.
     """
 
     def locate(name: str) -> Path | None:
@@ -108,6 +195,7 @@ def derive_sources(
         return None
 
     resolved: dict[str, Path] = {}
+    seed_names = set(seeds)
     frontier = list(seeds)
     seen: set[str] = set()
     while frontier:
@@ -119,7 +207,11 @@ def derive_sources(
         if path is None:
             continue
         resolved[name] = path
-        frontier.extend(_imports_of(path) - seen)
+        if seed_unguarded_deferred and name in seed_names:
+            imports = _imports_of(path, unguarded_deferred=True)
+        else:
+            imports = _imports_of(path, import_time_only=import_time_only)
+        frontier.extend(imports - seen)
     sources: dict[str, str] = {}
     for name in sorted(resolved):
         manual = (manual_sources or {}).get(name)
