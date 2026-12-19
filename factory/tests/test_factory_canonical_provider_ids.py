@@ -45,6 +45,13 @@ def registry():
         yield module
 
 
+def test_registry_fixture_does_not_replace_runtime_registry(registry):
+    import factory_provider_registry
+
+    assert registry is not factory_provider_registry
+    assert registry.PROVIDERS is not factory_provider_registry.PROVIDERS
+
+
 def test_every_provider_preserves_discovered_id(registry):
     for source, provider in registry.PROVIDERS.items():
         model = "synthetic-upstream/model-v1"
