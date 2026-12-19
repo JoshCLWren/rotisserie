@@ -75,6 +75,31 @@ def test_carried_over_ready_pr_is_not_armed_on_green_main() -> None:
     assert any("disablePullRequestAutoMerge" in call and "PR_5" in call for call in mutations)
 
 
+def test_attached_cancelled_pr_detaches_before_rerun_on_rerun_error() -> None:
+    """Detach first: a rerun error must not skip detaching native auto-merge."""
+    gh, mutations = _reconcile_fake(attached_extra={4}, fail_rerun=True)
+    result = MODULE.reconcile("owner/repo", "squash", gh=gh, authorize=_authorize)
+    disable_at = [
+        i for i, call in enumerate(mutations)
+        if "disablePullRequestAutoMerge" in call and "PR_4" in call
+    ]
+    rerun_at = [i for i, call in enumerate(mutations) if "run rerun 99" in call]
+    assert disable_at and rerun_at and disable_at[0] < rerun_at[0]
+    assert {row["pr"] for row in result["drain_land"]} == {1, 5}
+    assert any(row["pr"] == 4 and "rerun boom" in str(row["error"]) for row in result["errors"])
+
+
+def test_failed_detach_aborts_before_rerun() -> None:
+    """Detach failure aborts fail-closed: no rerun, no later pieces processed."""
+    gh, mutations = _reconcile_fake(attached_extra={4}, fail_disable_for={4})
+    result = MODULE.reconcile("owner/repo", "squash", gh=gh, authorize=_authorize)
+    assert not any("run rerun" in call for call in mutations)
+    assert any(row["pr"] == 4 and "detach boom" in str(row["error"]) for row in result["errors"])
+    landed = {row["pr"] for row in result["drain_land"]}
+    assert 1 in landed and 4 not in landed and 5 not in landed
+    assert {row["pr"] for row in result["disarmed"]} == {2, 3}
+
+
 def test_interpret_check_runs_folds_conclusions() -> None:
     assert MODULE.interpret_check_runs([]) == "unknown"
     assert MODULE.interpret_check_runs([("completed", "success")]) == "success"
@@ -191,7 +216,12 @@ def test_github_approved_review_still_counts_without_comments() -> None:
     assert exact_head_approved("owner/repo", 7, head, gh=fake) is True
 
 
-def _reconcile_fake() -> tuple[object, list[str]]:
+def _reconcile_fake(
+    *,
+    attached_extra: set[int] | None = None,
+    fail_disable_for: set[int] | None = None,
+    fail_rerun: bool = False,
+) -> tuple[object, list[str]]:
     """Fake ``gh`` for reconcile: pending=1, failed=2, blocked=3, cancelled=4,
     success=5, numerically owned=6."""
     import re
@@ -205,7 +235,7 @@ def _reconcile_fake() -> tuple[object, list[str]]:
         5: ["factory", "factory:ready"],
         6: ["factory", "factory:ready", "factory:57"],
     }
-    attached = {2, 3, 5, 6}
+    attached = {2, 3, 5, 6} | set(attached_extra or set())
     checks = {
         1: [("in_progress", "")],
         2: [("completed", "failure")],
@@ -254,6 +284,12 @@ def _reconcile_fake() -> tuple[object, list[str]]:
             return "{}"
         if args[:2] in (["api", "graphql"], ["run", "rerun"], ["workflow", "run"]):
             mutations.append(joined)
+            if args[:2] == ["run", "rerun"] and fail_rerun:
+                raise RuntimeError("rerun boom")
+            if "disablePullRequestAutoMerge" in joined and any(
+                f"PR_{n}" in joined for n in (fail_disable_for or set())
+            ):
+                raise RuntimeError("detach boom")
             return "{}"
         raise AssertionError(args)
 

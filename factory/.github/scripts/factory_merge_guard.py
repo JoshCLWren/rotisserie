@@ -368,6 +368,15 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
             skipped.append({"pr": number, "reason": reason})
         elif action in {"drain", "rerun_drain"}:
             entry: dict[str, object] = {"pr": number, "reason": reason, "was_armed": attached}
+            # Detach first: an attached native auto-merge request must be
+            # removed before any rerun, so a rerun error can never skip it
+            # and leave the PR armed outside the drain. A failed detach on
+            # the rerun path aborts fail-closed: no rerun, no queueing, and
+            # no later piece is touched this run.
+            if attached and not _try_disable(number, node_id, dry_run, gh, errors):
+                if action == "rerun_drain":
+                    break
+                continue
             if action == "rerun_drain":
                 try:
                     run_id = latest_cancelled_run_id(_workflow_run_rows(repo, head, gh=gh) if head else [])
@@ -377,8 +386,7 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
                 except RuntimeError as exc:
                     errors.append({"pr": number, "error": str(exc)})
                     continue
-            if not attached or _try_disable(number, node_id, dry_run, gh, errors):
-                drain_land.append(entry)
+            drain_land.append(entry)
         elif action == "disarm":
             if not attached:
                 skipped.append({"pr": number, "reason": reason})
