@@ -80,9 +80,7 @@ def run_entry(
 def test_stale_build_warns_once_on_stderr_and_leaves_json_clean(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    code, out, err = run_entry(
-        monkeypatch, tmp_path, revision=REVISION, tip=MAIN, json_mode=True
-    )
+    code, out, err = run_entry(monkeypatch, tmp_path, revision=REVISION, tip=MAIN, json_mode=True)
     assert code == EXIT_OK
     assert err.splitlines() == [STALE_LINE]
     data = json.loads(out)
@@ -100,13 +98,12 @@ def test_matching_build_is_silent(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
 def test_failed_fetch_with_empty_cache_is_silent_and_command_succeeds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    code, out, err = run_entry(
-        monkeypatch, tmp_path, revision=REVISION, tip=None, json_mode=True
-    )
+    code, out, err = run_entry(monkeypatch, tmp_path, revision=REVISION, tip=None, json_mode=True)
     assert code == EXIT_OK
     assert err == ""
     assert json.loads(out)["result"] == "completed"
-    assert not (tmp_path / version_check.CACHE_FILE).exists()
+    cached = json.loads((tmp_path / version_check.CACHE_FILE).read_text(encoding="utf-8"))
+    assert cached["tip"] is None
 
 
 def test_opt_out_env_is_silent_even_with_a_cached_stale_tip(
@@ -149,3 +146,45 @@ def test_remote_tip_cache_avoids_refetching_within_the_ttl(tmp_path: Path) -> No
     expired = 1000.0 + version_check.CACHE_TTL + 1
     assert version_check.remote_tip(env, now=expired, fetch=second) == REVISION
     assert calls == [1, 2]
+
+
+def test_a_failed_fetch_is_cached_so_offline_commands_do_not_retry(tmp_path: Path) -> None:
+    env = {"ROTISSERIE_CACHE_DIR": str(tmp_path)}
+    attempts: list[int] = []
+
+    def offline() -> str | None:
+        attempts.append(1)
+        return None
+
+    assert version_check.remote_tip(env, now=1000.0, fetch=offline) is None
+    within = 1000.0 + version_check.CACHE_TTL
+    assert version_check.remote_tip(env, now=within, fetch=offline) is None
+    assert attempts == [1]
+    expired = 1000.0 + version_check.CACHE_TTL + 1
+    assert version_check.remote_tip(env, now=expired, fetch=offline) is None
+    assert attempts == [1, 1]
+
+
+def test_editable_install_reads_the_live_checkout_revision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(provenance, "is_editable", lambda: True)
+    monkeypatch.setattr(provenance, "editable_checkout", lambda: tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    def git(directory: Path, arguments: tuple[str, ...]) -> str:
+        calls.append(arguments)
+        return f"# branch.oid {REVISION}\n# branch.head main\n"
+
+    assert version_check.installed_revision(git) == REVISION
+    assert calls == [("status", "--porcelain=v2", "--branch", "--untracked-files=no")]
+
+
+def test_editable_install_without_a_checkout_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(provenance, "is_editable", lambda: True)
+    monkeypatch.setattr(provenance, "editable_checkout", lambda: None)
+
+    def forbidden(directory: Path, arguments: tuple[str, ...]) -> str:
+        raise AssertionError("an unknown checkout must not run git")
+
+    assert version_check.installed_revision(forbidden) is None

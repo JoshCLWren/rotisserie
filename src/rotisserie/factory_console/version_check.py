@@ -3,10 +3,11 @@
 ``baste doctor`` compares the install with a local checkout, but everyday
 commands stay quiet, so a stale wheel can feed an operator old queue data
 without saying so. This check is deliberately cheap and advisory: it caches
-the remote ``main`` tip for an hour, waits only seconds for a refresh, writes
-at most one warning line to stderr, and stays silent on any failure or when
-``BASTE_NO_VERSION_CHECK`` is set. Provenance itself stays in ``provenance``;
-this module only adds the remote-tip comparison.
+the remote ``main`` tip for an hour, or a failed lookup for the same hour,
+waits only seconds for a refresh, writes at most one warning line to stderr,
+and stays silent on any failure or when ``BASTE_NO_VERSION_CHECK`` is set.
+Provenance itself stays in ``provenance``; this module only adds the
+remote-tip comparison.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ def fetch_tip() -> str | None:
             check=False,
             env=enquiry,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return None
     if result.returncode != 0:
         return None
@@ -67,22 +68,22 @@ def _cache_path(env: Mapping[str, str]) -> Path:
     return cache_root(env) / CACHE_FILE
 
 
-def _read_tip(path: Path) -> tuple[str, float] | None:
+def _read_tip(path: Path) -> tuple[str | None, float] | None:
     try:
         data: object = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or "tip" not in data:
         return None
-    tip, checked_at = data.get("tip"), data.get("checked_at")
-    if not isinstance(tip, str) or not _is_revision(tip):
+    tip, checked_at = data["tip"], data.get("checked_at")
+    if tip is not None and (not isinstance(tip, str) or not _is_revision(tip)):
         return None
     if not isinstance(checked_at, (int, float)):
         return None
-    return tip, float(checked_at)
+    return (tip if isinstance(tip, str) else None), float(checked_at)
 
 
-def _store_tip(path: Path, tip: str, checked_at: float) -> None:
+def _store_tip(path: Path, tip: str | None, checked_at: float) -> None:
     temporary = ""
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -106,7 +107,11 @@ def remote_tip(
     now: float | None = None,
     fetch: Fetcher | None = None,
 ) -> str | None:
-    """The cached remote main tip, refreshing after an hour; None when unknown."""
+    """The cached remote main tip, refreshing after an hour; None when unknown.
+
+    A failed lookup is cached too, so an offline command does not pay the
+    fetch timeout on every invocation.
+    """
     if opted_out(env):
         return None
     path = _cache_path(env)
@@ -119,11 +124,10 @@ def remote_tip(
     try:
         fetched = (fetch or fetch_tip)()
     except Exception:  # noqa: BLE001 - a failed advisory fetch must stay silent
-        return None
-    if not isinstance(fetched, str):
-        return None
-    tip = fetched.strip().lower()
+        fetched = None
+    tip = fetched.strip().lower() if isinstance(fetched, str) else ""
     if not _is_revision(tip):
+        _store_tip(path, None, moment)
         return None
     _store_tip(path, tip, moment)
     return tip
