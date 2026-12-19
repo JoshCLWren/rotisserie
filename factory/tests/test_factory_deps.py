@@ -8,6 +8,7 @@ from typing import Any
 
 import factory_deps as deps
 import pytest
+import scripts.factory_eligibility as eligibility
 
 from tests import turso_support as support
 
@@ -33,6 +34,19 @@ def test_anchored_body_lines_declare_blockers_and_casual_mentions_do_not() -> No
     assert deps.body_links(5, "Blocked by the flaky test in #9") == set()
     assert deps.body_links(5, "Related to #4; mentions #6") == set()
     assert deps.body_links(5, "Depends on #5") == set()
+
+
+def test_fenced_code_examples_never_declare_dependencies() -> None:
+    """Dependency syntax quoted as an example in a fence is prose."""
+    assert eligibility.parse_declared_dependencies(
+        "Example:\n\n```\nBlocked by #19\n```\n"
+    ) == set()
+    assert eligibility.parse_declared_dependencies(
+        "Docs:\n\n```markdown\n## Dependencies\n\n- #19\n```\n"
+    ) == set()
+    assert eligibility.parse_declared_dependencies(
+        "Depends on #20.\n\n```\nDepends on #19\n```\n"
+    ) == {20}
 
 
 def test_only_open_blockers_hold_and_children_inherit_their_parents_blockers() -> None:
