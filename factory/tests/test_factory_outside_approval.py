@@ -217,6 +217,7 @@ def test_authorize_ready_records_and_returns_the_outside_approval(monkeypatch: M
     )
     monkeypatch.setattr(ctrl._outside_approval, "record", outside.record)
     monkeypatch.setattr(ctrl, "repo_fetch", fetcher(comments=[verdict("approve")]))
+    monkeypatch.setattr(ctrl, "formal_head_approval", lambda *_a: True)
     result = ctrl.authorize_ready(PR)
     assert result["authorized"] is True
     assert result["outside_approval"]["model"] == "Sonnet 5.5 (claude-sonnet-5-5)"

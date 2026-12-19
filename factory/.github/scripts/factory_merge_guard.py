@@ -16,6 +16,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 
+import factory_approval
 from factory_deploy_dispatch import factory_dispatch_production_deploy
 
 HOLD_LABELS = frozenset({
@@ -421,6 +422,11 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
             handle.write("\n".join(_summary_lines(result)) + "\n")
     return result
 
+def strip_stale_approved(repo: str, gh=_gh) -> dict[str, object]:
+    """Strip ``factory:approved`` labels no formal approval backs (see factory_approval)."""
+    return factory_approval.strip_stale_approved(repo, open_pulls(repo, gh=gh), gh=gh)
+
+
 def hold_state(repo: str, pr: int, gh=_gh) -> dict[str, object]:
     """The live hold labels of one PR, read at merge time (fail closed)."""
     out = gh(["api", f"repos/{repo}/pulls/{pr}", "--jq", "[.labels[].name]"])
@@ -439,6 +445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     bc = sub.add_parser("base-contains"); bc.add_argument("--repo", required=True)
     bc.add_argument("--main", required=True); bc.add_argument("--head", required=True)
     h = sub.add_parser("holds"); h.add_argument("--repo", required=True); h.add_argument("--pr", required=True, type=int)
+    s = sub.add_parser("strip-stale-approved"); s.add_argument("--repo", required=True)
     args = parser.parse_args(argv)
     if args.command == "disarm":
         result = disarm(args.repo); code = 1 if result.get("errors") else 0
@@ -446,6 +453,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = reconcile(args.repo, args.merge_method, dry_run=args.dry_run,
                            summary_path=os.environ.get("GITHUB_STEP_SUMMARY") or None)
         code = 1 if result.get("errors") else 0
+    elif args.command == "strip-stale-approved":
+        result = strip_stale_approved(args.repo); code = 1 if result.get("errors") else 0
     elif args.command == "base-contains":
         try:
             contains = head_contains_main(args.repo, args.main, args.head)

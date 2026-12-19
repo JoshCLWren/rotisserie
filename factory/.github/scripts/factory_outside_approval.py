@@ -4,7 +4,10 @@
 Owner decision (2026-11-25): "if an agent approves a pr it should merge it."
 The owner account approves with a formal APPROVED review that carries a
 ``Model:`` line, or with a ``Verdict: approve`` line under the rules of
-factory_outside_verdict.py. That approval makes the PR ``factory:ready``, and
+factory_outside_verdict.py. The designated formal reviewer
+(``FACTORY_FORMAL_REVIEWER``, default ``RotisserieOven``) approves with a
+formal APPROVED review on the exact head; that review alone is evidence
+(exact head only, never carried across a head change). That approval makes the PR ``factory:ready``, and
 the ready drain merges it after its usual exact-head gates. Safeguards: the
 approval is on the current head, the approver's model authored no commit on
 the PR and is not the recorded head author, and no change request from anyone
@@ -26,6 +29,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
+import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
@@ -286,6 +290,22 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> 
         return Approval(False, "the PR is not an open, ready pull request", head)
     reviews = _paged(fetch, f"pulls/{pr}/reviews")
     comments = exclusion.comment_records(fetch, pr)
+    # Formal lane: designated reviewer's APPROVED on exact head stands alone
+    # (no Model: line, no patch carry); account independence + model check if named.
+    formal = factory_approval.formal_approval(
+        reviews, head=head,
+        author_login=str((pull.get("user") or {}).get("login") or "") or None,
+    )
+    if formal is not None:
+        login = str((formal.get("user") or {}).get("login") or "")
+        url = str(formal.get("html_url") or "")
+        fmodel = approver_model(str(formal.get("body") or ""))
+        blocked = change_request(reviews, comments, head=head, owner=owner)
+        if blocked:
+            return Approval(False, blocked, head, fmodel, url, login)
+        if fmodel and any(same_model(fmodel, a) for a in commit_models(_paged(fetch, f"pulls/{pr}/commits"))):
+            return Approval(False, f"{fmodel} authored this PR", head, fmodel, url, login)
+        return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login)
     found = latest_approval(reviews, comments, head=head, owner=owner)
     carried = ""
     if found is None and diff is not None:
@@ -435,12 +455,30 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
     return {"pr": pr, "promoted": True, **approval.to_dict()}
 
 
+def sweep(repo: str, fetch: Fetch | None = None) -> dict[str, object]:
+    """Drain sweep: promote open factory PRs an approval now covers (bounded, oldest first)."""
+    read = fetch or _fetch(repo)
+    rows = _paged(read, "pulls?state=open&sort=created&direction=asc")
+    promoted: list[int] = []
+    for row in rows[:100]:
+        labels = {str(l.get("name")) for l in _rows(row.get("labels")) if isinstance(l, dict)}
+        if "factory" in labels and promote(repo, int(row.get("number") or 0), fetch=read).get("promoted"):
+            promoted.append(int(row["number"]))
+    return {"promoted": promoted, "scanned": min(len(rows), 100)}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("promote", "check"))
-    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("command", choices=("promote", "check", "sweep"))
+    parser.add_argument("--pr", type=int, default=0)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     args = parser.parse_args(argv)
+    if args.command == "sweep":
+        result = sweep(args.repo)
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    if args.pr <= 0:
+        parser.error("--pr is required for promote/check")
     if args.command == "promote":
         result = promote(args.repo, args.pr)
     else:

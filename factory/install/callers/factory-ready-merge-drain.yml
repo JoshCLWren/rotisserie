@@ -1,5 +1,10 @@
 name: Factory Ready Merge Drain
 on:
+  # A formal APPROVED review is the direct merge trigger; the schedule sweep
+  # below still drains missed events and main-turned-green transitions. The
+  # job condition limits review events to formal approvals only.
+  pull_request_review:
+    types: [submitted]
   schedule:
     - cron: '2-57/15 * * * *'
   workflow_dispatch:
@@ -18,6 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   rotisserie:
+    cache-mode: read
     uses: JoshCLWren/rotisserie/.github/workflows/factory-ready-merge-drain.yml@main
     secrets:
       FACTORY_READER_APP_ID: ${{ secrets.FACTORY_READER_APP_ID }}

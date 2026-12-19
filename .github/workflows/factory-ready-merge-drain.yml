@@ -40,6 +40,10 @@ permissions:
 
 jobs:
   merge-ready:
+    # Review events wake the drain only for a formal approval by the formal
+    # reviewer; schedule/dispatch/push sweeps always run. Event payloads are
+    # never authority: every gate is re-verified from live GitHub state below.
+    if: ${{ github.event_name != 'pull_request_review' || (github.event.review.state == 'approved' && github.event.review.user.login == 'RotisserieOven') }}
     runs-on: ubuntu-latest
     env:
       FACTORY_READER_APP_ID: ${{ secrets.FACTORY_READER_APP_ID }}
@@ -335,6 +339,24 @@ jobs:
             echo "PR #${open_pr} has no ${workflow_name} run at its head; dispatching recovery"
             dispatch_recovery "$open_pr" "$open_branch" "$workflow_name" || true
           done < <(printf '%s\n' "${open_heads[@]}" | python3 .github/scripts/factory_drain_run_presence.py)
+
+      # Formal approval is the only merge signal (the formal reviewer's
+      # APPROVED review on the exact head). Before anything merges: strip
+      # stale factory:approved labels no formal approval backs, and promote
+      # PRs a formal approval now covers (missed review events, approvals
+      # posted while GitHub still computed mergeability) into factory:ready
+      # so this same run can drain them. Both are idempotent sweeps; the
+      # drain's own authorization re-verifies every gate before merging.
+      - name: Strip stale approved labels and promote formal approvals
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          python3 .github/scripts/factory_merge_guard.py strip-stale-approved \
+            --repo "$GITHUB_REPOSITORY" || echo 'Stale-approved strip failed; retrying on the next drain' >&2
+          python3 .github/scripts/factory_outside_approval.py sweep \
+            --repo "$GITHUB_REPOSITORY" || echo 'Formal-approval promotion sweep failed; retrying on the next drain' >&2
 
       # GitHub auto-merge fires on GitHub's own check state and ignores factory
       # labels: a request armed while a PR was ready can land it after a

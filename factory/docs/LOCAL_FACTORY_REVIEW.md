@@ -39,3 +39,25 @@ post-deployment acceptance requirements.
 The historical `alpha-acp` lane kind is a wire identifier, not a model requirement.
 Use live-model selection from the maintained launcher; record the actual confirmed
 model rather than inferring it from the lane kind.
+
+## Formal approval is the only merge signal
+
+A merge is authorized only by the designated formal reviewer's (`RotisserieOven`,
+`FACTORY_FORMAL_REVIEWER`) formal `APPROVED` GitHub review whose commit is the
+PR's exact current head, with the reviewer distinct from the PR author. No label
+ever grants approval: `factory:approved` is a legacy visibility label the drain
+strips whenever no formal approval backs it, and stage/claim labels
+(`factory:ready`, `factory:review`, `factory:ci`, owner and WIP labels) only
+route work. Approved therefore implies mergeable implies merged: if the head
+moves, the approval is stale and the PR returns to review; if it conflicts or
+checks go red, it routes to repair; if main is red it waits in the drain queue.
+
+Before posting a formal approval, the reviewer must verify on the exact head:
+`mergeable == MERGEABLE` and required checks green, rechecking a bounded number
+of times while GitHub reports `UNKNOWN`. Never approve into `UNKNOWN`,
+conflicting, or red: post `CHANGES_REQUESTED` for a code verdict against the
+head, or hold (no approval) naming the pending state. Post formal reviews only
+as `RotisserieOven` with a per-command token, never printed or logged, and
+verify author, state, and commit afterwards. The approval event triggers the
+merge drain; the drain re-verifies head, approval, checks, mergeability, and
+green main immediately before merging, serialized one PR at a time.
