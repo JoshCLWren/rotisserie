@@ -1607,13 +1607,13 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
         return assignment_skip('claim expired or was replaced', number)
     target = target_json(number)
     if target.get('state') != 'open' or owner_of(labels_of(target)) != f'factory:{worker}':
-        raise ValueError('Assignment target is no longer owned')
+        return assignment_skip('Assignment target is no longer owned', number)
     if kind == 'pr':
         live = live_pr_state(number)
         if live['head']['sha'] != context.get('head') or live['head']['ref'] != context.get('branch'):
-            raise ValueError('Assignment PR head moved')
+            return assignment_skip('Assignment PR head moved', number)
         if live_pr_stage(live) != context.get('stage'):
-            raise ValueError('Assignment PR stage changed')
+            return assignment_skip('Assignment PR stage changed', number)
         # Match dispatch-time eligibility against the *live* merge state.
         # Reconstructing a Candidate without conflicted=True previously
         # rejected the very repair job that dispatch had just leased.
