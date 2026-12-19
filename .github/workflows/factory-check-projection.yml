@@ -63,9 +63,11 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .rotisserie/runtime
           persist-credentials: false
-      - name: Overlay Rotisserie factory runtime
+      - name: Bootstrap factory runtime
         if: env.REVIEW_FAILURE == 'true'
-        run: bash .rotisserie/runtime/factory/install/overlay.sh .
+        uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
+        with:
+          python: 'false'
 
       - name: Configure the factory store for failed-review cooldown only
         if: env.REVIEW_FAILURE == 'true'

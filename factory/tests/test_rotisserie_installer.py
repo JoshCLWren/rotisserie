@@ -154,37 +154,95 @@ def test_every_reusable_factory_workflow_has_a_caller_or_a_local_caller() -> Non
     assert reusable == {path.name for path in CALLERS} | called_locally
 
 
+BOOTSTRAP_ACTION = FACTORY / ".github" / "actions" / "factory-runtime-bootstrap" / "action.yml"
+BOOTSTRAP_INPUTS = {"python", "python-version", "overlay", "runtime-path", "overlay-target"}
+
+
+def _is_runtime_checkout(step: dict) -> bool:
+    options = step.get("with") or {}
+    return (
+        str(step.get("uses", "")).startswith("actions/checkout")
+        and options.get("repository") == "${{ job.workflow_repository }}"
+        and str(options.get("path", "")).endswith(".rotisserie/runtime")
+    )
+
+
+def _is_bootstrap(step: dict) -> bool:
+    return str(step.get("uses", "")).endswith(
+        "/factory/.github/actions/factory-runtime-bootstrap"
+    )
+
+
 @pytest.mark.parametrize(
     "reusable",
     sorted(set(REUSABLE.glob("*.yml")) - {REUSABLE / "ci.yml", REUSABLE / "canary-merge.yml"}),
     ids=lambda p: p.name,
 )
-def test_every_adopter_checkout_is_followed_by_the_matching_runtime(reusable: Path) -> None:
+def test_every_runtime_checkout_is_followed_by_the_bootstrap_composite(reusable: Path) -> None:
+    composite = _load(BOOTSTRAP_ACTION)["runs"]["steps"]
+    assert [step["name"] for step in composite] == [
+        "Set up factory Python",
+        "Overlay Rotisserie factory runtime",
+    ]
+    python_step, overlay_step = composite
+    assert python_step["uses"] == "actions/setup-python@v7"
+    assert python_step["with"]["python-version"] == "${{ inputs.python-version }}"
+    assert python_step["if"] == "${{ inputs.python == 'true' }}"
+    assert overlay_step["shell"] == "bash"
+    assert "factory/install/overlay.sh" in overlay_step["run"]
+    assert overlay_step["if"] == "${{ inputs.overlay == 'true' }}"
+
     for job, spec in _load(reusable)["jobs"].items():
         steps = spec.get("steps") or []
-        python = next(
-            (i for i, s in enumerate(steps) if "setup-python" in str(s.get("uses", ""))), None
-        )
+        python_points = [
+            i for i, s in enumerate(steps) if "setup-python" in str(s.get("uses", ""))
+        ]
+        for i, s in enumerate(steps):
+            if _is_bootstrap(s) and str((s.get("with") or {}).get("python", "true")) == "true":
+                python_points.append(i)
+        python = min(python_points) if python_points else None
         for index, step in enumerate(steps):
             run = str(step.get("run", ""))
             if python is None or index < python:
                 assert not re.search(r"\bpython3?\b", run), job
                 assert not str(step.get("uses", "")).startswith("./"), job
+            if _is_bootstrap(step):
+                assert index > 0 and _is_runtime_checkout(steps[index - 1]), job
+            assert "setup-python" not in str(step.get("uses", "")) or str(
+                step["with"]["python-version"]
+            ) == "3.14", job
             options = step.get("with") or {}
+            if str(step.get("uses", "")).startswith("actions/checkout") and _is_runtime_checkout(
+                step
+            ):
+                runtime_path = options["path"]
+                assert options["ref"] == "${{ job.workflow_sha }}", job
+                assert options["persist-credentials"] is False, job
+                assert "secrets." not in str(step), job
+                bootstrap = steps[index + 1]
+                assert _is_bootstrap(bootstrap), job
+                assert bootstrap["uses"] == (
+                    f"./{runtime_path}/factory/.github/actions/factory-runtime-bootstrap"
+                ), job
+                assert bootstrap.get("if") == step.get("if"), job
+                inputs = bootstrap.get("with") or {}
+                assert set(inputs) <= BOOTSTRAP_INPUTS, job
+                assert inputs.get("runtime-path", ".rotisserie/runtime") == runtime_path, job
+                expected_target = (
+                    "."
+                    if runtime_path == ".rotisserie/runtime"
+                    else runtime_path.removesuffix("/.rotisserie/runtime")
+                )
+                assert inputs.get("overlay-target", ".") == expected_target, job
+                assert inputs.get("python-version", "3.14") == "3.14", job
+                continue
             if not str(step.get("uses", "")).startswith("actions/checkout") or options.get(
                 "repository"
             ) not in (None, "${{ github.repository }}"):
                 continue
-            runtime, overlay = steps[index + 1], steps[index + 2]
-            assert runtime["with"]["repository"] == "${{ job.workflow_repository }}", job
-            assert runtime["with"]["ref"] == "${{ job.workflow_sha }}", job
-            assert runtime["with"]["persist-credentials"] is False, job
-            assert "secrets." not in str(runtime), job
-            assert "overlay.sh" in overlay["run"], job
+            runtime = steps[index + 1]
+            assert _is_runtime_checkout(runtime), job
             assert runtime.get("if") == step.get("if"), job
-            assert overlay.get("if") == step.get("if"), job
-        if python is not None:
-            assert str(steps[python]["with"]["python-version"]) == "3.14", job
 
 
 def test_render_points_the_caller_at_the_source_and_ref() -> None:

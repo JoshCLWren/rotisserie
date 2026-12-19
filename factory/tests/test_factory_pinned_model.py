@@ -80,6 +80,9 @@ def _run(tmp_path: Path, *, exact: bool = False, pick: str = "meta/muse-glow-70b
     (scripts / "factory_pinned_model.py").write_text(
         (SCRIPTS / "factory_pinned_model.py").read_text(encoding="utf-8")
     )
+    (scripts / "free-model-factory-select-candidate.sh").write_text(
+        (SCRIPTS / "free-model-factory-select-candidate.sh").read_text(encoding="utf-8")
+    )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"

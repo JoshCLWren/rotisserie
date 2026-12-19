@@ -322,7 +322,9 @@ def test_workflows_wire_the_track_record() -> None:
     assert f"{track.FILE_ENV}=$stats" in load
     assert f"{track.KIND_ENV}=$kind" in load
     assert "factory_model_track_record.py kind" in load
-    assert "[factory-model-selection]" in rest.split("- name:", 1)[0]
+    selection = rest.split("- name:", 1)[0]
+    selection += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
+    assert "[factory-model-selection]" in selection
     entry = (workflows / "free-model-factory-entry.yml").read_text(encoding="utf-8")
     assert "factory_model_track_record.py marker" in entry
     assert ".action_kind = $kind" in entry

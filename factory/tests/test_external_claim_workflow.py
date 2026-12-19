@@ -58,7 +58,13 @@ def test_installed_workflow_has_pinned_authoritative_runtime() -> None:
     reusable = WORKFLOW.read_text()
     assert "repository: ${{ job.workflow_repository }}" in reusable
     assert "ref: ${{ job.workflow_sha }}" in reusable
-    assert "bash .rotisserie/runtime/factory/install/overlay.sh" in reusable
+    assert "uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap" in (
+        reusable
+    )
+    bootstrap = (
+        ROOT / ".github" / "actions" / "factory-runtime-bootstrap" / "action.yml"
+    ).read_text()
+    assert 'bash "$ROTISSERIE_RUNTIME_PATH/factory/install/overlay.sh"' in bootstrap
     assert "persist-credentials: false" in reusable
     assert reusable.index("Check out Rotisserie factory runtime") < reusable.index(
         "Configure the shared factory store"

@@ -129,6 +129,7 @@ def test_run_workflow_reads_authors_once_and_reselects_without_more_calls() -> N
     assert "review_authors: ${{ steps.prepare.outputs.review_authors }}" in text
     selector = text.split("- name: Select execution candidate at dispatch time", 1)[1]
     selector = selector.split("\n      - name:", 1)[0]
+    selector += (SCRIPTS / "free-model-factory-select-candidate.sh").read_text()
     assert "factory_review_model_guard.py check" in selector
     assert "--attempted-pair" in selector
     assert 'if [[ "$effective_model" == auto && "$reserved_exact" != true ]]; then' in selector
@@ -145,6 +146,7 @@ def test_provider_pinned_reviewer_repick_stays_on_that_provider() -> None:
     selector = WORKFLOW.read_text(encoding="utf-8").split(
         "- name: Select execution candidate at dispatch time", 1
     )[1].split("\n      - name:", 1)[0]
+    selector += (SCRIPTS / "free-model-factory-select-candidate.sh").read_text()
     guard_block = selector.split("factory_review_model_guard.py check", 1)[1].split("done", 1)[0]
     pinned = guard_block.split(
         'if [[ "$REQUESTED_PROVIDER" == auto && "$source_wide" != true '

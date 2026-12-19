@@ -2,6 +2,7 @@
 .agents/skills/local-factory-next-task/
 .agents/skills/local-factory-session/
 .agents/skills/model-recommendation/
+.github/actions/factory-runtime-bootstrap/
 .github/actions/factory-store/
 .github/actions/factory-syntax/
 .github/factory-state.sqlite.sql

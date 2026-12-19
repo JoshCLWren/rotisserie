@@ -3731,10 +3731,10 @@ def test_review_uses_existing_model_preflight_and_provider_rotation() -> None:
     """Review uses the same catalog selection and real work invocation as coding."""
     workflow = adopter_view("free-model-factory-run.yml")
     assert '[[ "${RUNTIME_MODEL:-}" != \'openrouter/free\' ]]' not in workflow
-    # Review and coding share one dispatch-time catalog selection and the
-    # worker's in-lease fleet failover; no review-only model path exists.
+    # Review and coding share one dispatch-time catalog selection and in-lease fleet failover.
     selector = workflow.split("- name: Select execution candidate at dispatch time", 1)[1]
     selector = selector.split("- name:", 1)[0]
+    selector += (SCRIPTS / "free-model-factory-select-candidate.sh").read_text()
     assert "fleet_fallback()" in selector
     assert 'echo "runtime_model=$runtime_model"' in selector
     assert "FACTORY_RUNTIME_MODEL: ${{ steps.executor.outputs.runtime_model" in workflow

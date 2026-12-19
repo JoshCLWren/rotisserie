@@ -101,6 +101,7 @@ def test_cli_accepts_fixture_with_published_price(tmp_path: Path) -> None:
 def test_execution_workflow_has_no_published_price_gate() -> None:
     workflow = RUNNER.read_text()
     selection = workflow.split("      - name: Select execution candidate at dispatch time", 1)[1]
+    selection += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert selection.count("factory_published_model_catalog.py") == 1
     assert "factory_runtime_model_select.py" in selection
     assert "factory_opencode_go.py" in selection

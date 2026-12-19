@@ -85,6 +85,7 @@ def test_workflow_passes_run_identity_to_all_initial_and_failover_selectors() ->
     worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
     step = workflow.split("- name: Select execution candidate at dispatch time", 1)[1]
     step = step.split("- name: Configure selected OmniRoute capacity", 1)[0]
+    step += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     for selector in (
         "factory_model_failover.py", "factory_opencode_go.py",
         "factory_kilo_catalog.py", "factory_published_model_catalog.py",
