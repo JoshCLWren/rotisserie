@@ -116,11 +116,17 @@ def test_ci_repair_rejects_doc_only_another_attempt_marker() -> None:
 
 
 def test_ci_repair_allows_real_evidence_backed_fix() -> None:
-    """A substantive non-doc fix proceeds in CI repair mode."""
+    """A substantive non-doc fix proceeds via the non-doc path in CI repair mode.
+
+    The fixture carries a placeholder marker alongside the substantive line:
+    the doc path would reject it, so passing proves the non-doc early return
+    was taken. (app.txt is doc-classified by the guard, so it cannot be used
+    as the non-doc fixture.)
+    """
     result = _run(
         stage="factory:ci",
         action="ci-repair",
-        make_change="printf 'fixed=true\\n' > app.txt",
+        make_change="printf '# Fix CI\\nfixed=true\\n' > app.py",
     )
     assert result.returncode == 0, result.stderr
     assert "status=0" in result.stdout
