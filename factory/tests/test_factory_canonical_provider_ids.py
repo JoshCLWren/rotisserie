@@ -16,14 +16,14 @@ REGISTRY_PATH = Path(".github/scripts/factory_provider_registry.py")
 def _isolated_registry_module():
     """Load the provider registry script as an isolated module, restoring ``sys.modules``.
 
-    The replacement ``sys.modules["factory_provider_registry"]`` entry is restored
-    on exit. ``factory_worker_slots`` binds the registry ``PROVIDERS`` dict at
+    The private ``factory_provider_registry_under_test`` module entry is restored
+    (or removed) on exit; the live runtime registry entry is never replaced. ``factory_worker_slots`` binds the registry ``PROVIDERS`` dict at
     import time, and ``worker_delivery_role`` reads that binding, so a leftover
     replacement module changes unrelated tests on the same xdist worker depending
     on import order (``test_worker_delivery_role_reads_the_source_marker`` in
     ``test_factory_manual_model_dispatch.py``).
     """
-    spec = importlib.util.spec_from_file_location("factory_provider_registry", REGISTRY_PATH)
+    spec = importlib.util.spec_from_file_location("factory_provider_registry_under_test", REGISTRY_PATH)
     assert spec is not None and spec.loader is not None
     previous = sys.modules.get(spec.name)
     module = importlib.util.module_from_spec(spec)
@@ -203,8 +203,10 @@ def test_isolated_registry_module_restores_sys_modules_on_exit():
     """Leaving the isolated registry module must not leave a replacement in
     ``sys.modules`` for sibling xdist modules on the same worker (regression
     guard for the #639/#645 import-order flake)."""
-    before = sys.modules.get("factory_provider_registry")
+    name = "factory_provider_registry_under_test"
+    before = sys.modules.get(name)
     with _isolated_registry_module() as module:
         assert module is not None
-        assert sys.modules.get("factory_provider_registry") is module
-    assert sys.modules.get("factory_provider_registry") is before
+        assert module.__name__ == name
+        assert sys.modules.get(name) is module
+    assert sys.modules.get(name) is before
