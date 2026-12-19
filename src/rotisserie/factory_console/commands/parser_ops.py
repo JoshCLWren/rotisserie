@@ -6,6 +6,7 @@ from rotisserie.factory_console.commands import (
     alerts,
     attempts,
     cache_trim,
+    ci_watchdog,
     drain,
     health_reset,
     migrations,
@@ -110,6 +111,7 @@ def add_operator_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     refill.add_parser(commands)
     refresh.add_parser(commands)
     drain.add_parser(commands)
+    ci_watchdog.add_parser(commands)
     migrations.add_parser(commands)
     cache_trim.add_parser(commands)
     reopen.add_parser(commands)

@@ -100,6 +100,11 @@ CLI_ONLY: dict[str, str] = {
         "across the whole backlog from one decision, while the control room acts on "
         "one selected PR at a time"
     ),
+    "ci-watchdog": (
+        "fleet-wide scan over every reviewed PR's CI Summary plus an explicit "
+        "--retrigger dispatch for many heads at once; the control room acts on one "
+        "selected PR at a time and each PR it reports has its own review/checks controls"
+    ),
     "wait-for-work": _AGENT,
     "reserve-next": _AGENT,
     "renew": _AGENT,
