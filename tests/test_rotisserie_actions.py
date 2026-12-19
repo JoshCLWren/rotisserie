@@ -67,7 +67,10 @@ def test_the_read_dispatch_surface_cannot_write() -> None:
     )
     # The dead bare job.workflow_ref (never empty on direct dispatch) is gone.
     assert "CALLED_WORKFLOW: ${{ job.workflow_ref }}" not in source
-    assert 'if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$CALLED_WORKFLOW" ]]; then' in source
+    assert (
+        'if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$CALLED_WORKFLOW" ]]; then'
+        in source
+    )
     # Only read-only modes pass the guard on direct dispatch.
     assert '""|dry-run|leases|backoffs|estimate-history|db-usage)' in source
     assert "A direct dispatch may only read factory state" in source
