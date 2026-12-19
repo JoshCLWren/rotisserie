@@ -348,6 +348,14 @@ def test_overlay_ships_new_dummy_script_without_registry_edit(tmp_path: Path) ->
     repo = _adopter(tmp_path)
     dummy = repo / ".rotisserie/runtime/factory/.github/scripts/factory_dummy_overlay.py"
     dummy.write_text("# dummy overlay script\n", encoding="utf-8")
+    # A new module in a one-level module directory beside an entry script
+    # (the split-monolith layout) ships the same way.
+    worker_modules = (
+        repo / ".rotisserie/runtime/factory/.github/scripts/free-model-factory-worker"
+    )
+    module = worker_modules / "factory_dummy_module.sh"
+    module.parent.mkdir(parents=True, exist_ok=True)
+    module.write_text("# dummy overlay module\n", encoding="utf-8")
     env_file = tmp_path / "github_env"
     subprocess.run(
         ["bash", ".rotisserie/runtime/factory/install/overlay.sh", "."],
@@ -360,6 +368,16 @@ def test_overlay_ships_new_dummy_script_without_registry_edit(tmp_path: Path) ->
         },
     )
     assert (repo / ".github/scripts/factory_dummy_overlay.py").is_file()
+    assert (
+        repo / ".github/scripts/free-model-factory-worker/factory_dummy_module.sh"
+    ).is_file()
+    # The split entry scripts and their module directories ship too.
+    assert (repo / ".github/scripts/free-model-factory-worker-primitives.sh").is_file()
+    assert (
+        repo / ".github/scripts/free-model-factory-worker-primitives/01-claim.sh"
+    ).is_file()
+    assert (repo / "scripts/opencode-factory-heartbeat.sh").is_file()
+    assert (repo / "scripts/opencode-factory-heartbeat/01-cli.sh").is_file()
 
 
 def test_overlay_rejects_unexpected_script_shapes(tmp_path: Path) -> None:
@@ -476,7 +494,12 @@ def test_overlay_never_ships_an_adopters_product_policy() -> None:
 
 
 def test_worker_prompt_names_no_adopter_files() -> None:
-    worker = (FACTORY / ".github/scripts/free-model-factory-worker-primitives.sh").read_text()
+    scripts = FACTORY / ".github/scripts"
+    worker = (scripts / "free-model-factory-worker-primitives.sh").read_text(encoding="utf-8")
+    worker += "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((scripts / "free-model-factory-worker-primitives").glob("*.sh"))
+    )
     assert "Read AGENTS.md first and follow its instructions" in worker
     for doc in ADOPTER_OWNED_DOCS:
         assert doc not in worker

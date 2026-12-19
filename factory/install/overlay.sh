@@ -31,9 +31,12 @@ fi
 # The .github/scripts/ entry expands by walking that directory at install
 # time, so adding a script there needs no registry edit. Expansion is
 # fail-loud: a missing directory aborts, and any file whose shape is not a
-# shipped script (unknown extension, nested path) aborts naming it, so new
-# stray files cannot ship unnoticed. The test_* files below shipped
-# historically and keep shipping; all other test files stay out.
+# shipped script (unknown extension, path deeper than one module directory)
+# aborts naming it, so new stray files cannot ship unnoticed. Entry scripts
+# may keep their function areas in one module directory beside them
+# (for example free-model-factory-worker-primitives/*.sh); those files ship
+# like flat scripts. The test_* files below shipped historically and keep
+# shipping; all other test files stay out.
 expanded_paths() {
   local scripts_dir="$factory_root/.github/scripts"
   if [[ ! -d "$scripts_dir" ]]; then
@@ -45,6 +48,14 @@ expanded_paths() {
     if [[ "$entry" == ".github/scripts/" ]]; then
       local found
       while IFS= read -r found; do
+        # Module directories ship through their files; only a directory
+        # nested inside one is an unexpected shape.
+        if [[ -d "$scripts_dir/$found" ]]; then
+          case "$found" in
+            */*) rejected+=(".github/scripts/$found") ;;
+          esac
+          continue
+        fi
         local base="${found##*/}"
         case "$base" in
           test_*.py|*.test.cjs)
@@ -55,13 +66,8 @@ expanded_paths() {
             ;;
         esac
         case "$found" in
-          *.py|*.sh|*.cjs|*.mjs)
-            if [[ "$found" == */* ]]; then
-              rejected+=(".github/scripts/$found")
-            else
-              printf '.github/scripts/%s\n' "$found"
-            fi
-            ;;
+          */*/*) rejected+=(".github/scripts/$found") ;;
+          *.py|*.sh|*.cjs|*.mjs) printf '.github/scripts/%s\n' "$found" ;;
           *) rejected+=(".github/scripts/$found") ;;
         esac
       done < <(cd "$scripts_dir" && find . -mindepth 1 -not -path './__pycache__*' -print | sed 's|^\./||' | sort)

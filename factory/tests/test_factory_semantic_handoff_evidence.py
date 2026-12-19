@@ -8,6 +8,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from tests.shell_split_support import entry_plus_modules
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -54,7 +55,6 @@ def test_large_diff_never_replaces_actionable_review_finding() -> None:
 def test_source_diff_and_verdict_tokens_are_not_repair_findings(review_log: str) -> None:
     controller = load_controller()
     assert not controller.has_actionable_review_findings(review_log)
-
 
 
 def test_factory_60_tool_transcript_is_not_actionable_repair_evidence() -> None:
@@ -130,7 +130,7 @@ def test_trusted_ollama_review_wakes_canonical_merge_only_when_ready() -> None:
 
 
 def test_worker_proves_diff_inspection_without_append_of_diff_hunks() -> None:
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert 'if gh pr diff "$NUMBER" >/dev/null; then' in worker
     assert 'gh pr diff "$NUMBER" 2>/dev/null | head -n 4000' not in worker
     assert "printf '\\n# %s-factory-authoritative-diff-evidence\\n' \"${FACTORY_MARKER_PREFIX:?}\"" in worker
@@ -149,7 +149,7 @@ def test_file_listing_counts_as_inspection_for_a_pr_too_large_to_diff() -> None:
 
 
 def test_worker_falls_back_to_the_file_listing_when_the_diff_is_too_large() -> None:
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     start = worker.index("diff_evidence=''")
     block = worker[start:worker.index("} >> \"$sanitized_review_log\"", start)]
     assert block.index('gh pr diff "$NUMBER"') < block.index("/pulls/${NUMBER}/files")

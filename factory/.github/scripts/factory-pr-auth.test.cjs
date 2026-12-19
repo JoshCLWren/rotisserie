@@ -1,9 +1,15 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
+function readScript(file) {
+  const dir = `.github/scripts/${file.slice(0, -3)}`;
+  let text = readFileSync(`.github/scripts/${file}`, 'utf8');
+  try { for (const m of readdirSync(dir).sort()) text += readFileSync(`${dir}/${m}`, 'utf8'); } catch {}
+  return text;
+}
 
-const source = readFileSync('.github/scripts/free-model-factory-worker-primitives.sh', 'utf8');
+const source = readScript('free-model-factory-worker-primitives.sh');
 
 function extract(name) {
   const start = source.indexOf(`${name}() {`);

@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "groq-free": {
+      "max_dispatches_per_utc_day": 2,
+      "account_limits": "Selected models: 1000 requests/day and 200000 tokens/day, at organization scope"
+    }
+  }
+}

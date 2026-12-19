@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -113,7 +114,7 @@ def test_assigned_worker_general_cleanup_does_not_scan_or_mutate():
     import re
     import subprocess
 
-    source = (ROOT / '.github/scripts/free-model-factory-worker-primitives.sh').read_text()
+    source = primitives_text(ROOT / '.github/scripts/free-model-factory-worker-primitives.sh')
     match = re.search(r'(?ms)^release_owned_targets\(\) \{\n.*?^\}', source)
     assert match
     script = match.group(0) + '\nlog() { :; }\ngh() { exit 99; }\nrelease_owned_targets session-end-handoff'

@@ -17,6 +17,7 @@ from tests.test_factory_line_review import (
     review,
     wire,
 )
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / ".github/scripts/factory_review_findings.py"
@@ -208,7 +209,7 @@ def test_recovery_prose_without_a_record_fails_closed(tmp_path: Path) -> None:
 
 
 def test_worker_accepts_a_recovered_record_and_prompts_for_blockers() -> None:
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     helper = HELPER.read_text()
     assert "factory_recovery_verdict" in worker
     assert "factory_append_recovered_review_record" in helper

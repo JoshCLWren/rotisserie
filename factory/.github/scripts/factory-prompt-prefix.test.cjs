@@ -1,12 +1,18 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
+function readScript(file) {
+  const dir = `.github/scripts/${file.slice(0, -3)}`;
+  let text = readFileSync(`.github/scripts/${file}`, 'utf8');
+  try { for (const m of readdirSync(dir).sort()) text += readFileSync(`${dir}/${m}`, 'utf8'); } catch {}
+  return text;
+}
 
 const files = ['free-model-factory-worker-primitives.sh', 'free-model-factory-worker.sh',
   'nvidia-factory-worker.sh', 'omniroute-factory-worker.sh', 'factory-fork-execute.sh'];
 function render(file, suffix, stage = 'factory:changes-requested', ciEvidence) {
-  const source = readFileSync(`.github/scripts/${file}`, 'utf8');
+  const source = readScript(file);
   const assignment = source.match(/^\s*prompt=".*"$/m)[0];
   const vars = ['WORKER', 'WORKER_ID', 'SOURCE', 'MODEL', 'RUNTIME_MODEL', 'target', 'mission',
     'REQUESTED_PR', 'EXPECTED_HEAD', 'RUNNER_TEMP', 'PROVIDER', 'CALL_SIGN'];

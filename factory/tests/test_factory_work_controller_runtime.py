@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from tests.shell_split_support import script_text
 from tests.workflow_files import adopter_view
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -900,9 +901,7 @@ def test_one_dispatch_batch_plans_distinct_actionable_prs(
 
 def test_active_worker_no_longer_performs_repo_wide_selection_or_merging() -> None:
     """Verify active worker no longer performs repo wide selection or merging."""
-    worker = (
-        REPO_ROOT / ".github/scripts/free-model-factory-worker.sh"
-    ).read_text(encoding="utf-8")
+    worker = script_text(REPO_ROOT / ".github/scripts/free-model-factory-worker.sh")
 
     assert "choose_existing_pr" not in worker
     assert "choose_ranked_issues" not in worker
@@ -1090,13 +1089,12 @@ def test_record_claim_released_uses_v3_marker(
 
 def test_worker_accepts_in_progress_pr_handoff_from_controller() -> None:
     """A leased building PR runs as PR work instead of a control-plane failure."""
-    worker = (
-        REPO_ROOT / ".github/scripts/free-model-factory-worker.sh"
-    ).read_text(encoding="utf-8")
+    worker = script_text(REPO_ROOT / ".github/scripts/free-model-factory-worker.sh")
 
     assert "ASSIGNED_PR_STAGE=" in worker
     assert "repair-no-change-ready-handoff" in worker
-    assert 'pr list' not in worker[worker.index('select_controller_assignment() {'):worker.index('ensure_owner_label\n', worker.index('select_controller_assignment() {'))]
+    _start = worker.index('select_controller_assignment() {')
+    assert 'pr list' not in worker[_start:worker.index('\n}\n', _start)]
 
 
 

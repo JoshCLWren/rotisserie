@@ -7,14 +7,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
 
-
 def shell_function(path: Path, name: str) -> str:
     """Extract a shell helper without running the worker entrypoint."""
-    match = re.search(rf"(?m)^{name}\(\) \{{\n.*?^\}}", path.read_text(), re.DOTALL)
+    match = re.search(rf"(?m)^{name}\(\) \{{\n.*?^\}}", script_text(path), re.DOTALL)
     assert match is not None
     return match.group(0)
 

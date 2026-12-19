@@ -6,6 +6,7 @@ from pathlib import Path
 import signal
 import subprocess
 import time
+from tests.shell_split_support import primitives_text
 
 CHECKPOINT = Path(__file__).resolve().parents[1] / '.github/scripts/factory-work-checkpoint.sh'
 
@@ -228,7 +229,7 @@ def test_pr_repair_branch_names_original_issue_and_model(tmp_path: Path) -> None
 
 def function(name: str) -> str:
     """Extract a trusted wrapper function without starting a factory session."""
-    source = (CHECKPOINT.parent / 'free-model-factory-worker-primitives.sh').read_text()
+    source = primitives_text(CHECKPOINT.parent / 'free-model-factory-worker-primitives.sh')
     offset = source.index(f'\n{name}() {{') + 1
     return source[offset:source.index('\n}\n', offset) + 3]
 

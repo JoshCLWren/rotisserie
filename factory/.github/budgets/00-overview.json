@@ -1,0 +1,3 @@
+{
+  "notes": "Per-source conservative UTC-day dispatch caps for metered or free-credit providers; the factory store owns shared daily usage when available. Inference sessions can require many requests; API limits still win and sessions must honor provider quota errors."
+}

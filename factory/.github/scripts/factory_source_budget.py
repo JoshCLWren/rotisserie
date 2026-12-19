@@ -18,10 +18,15 @@ import sys
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from factory_adopter import repository
 
 GITHUB_DIR = Path(__file__).resolve().parents[1]
 BUDGETS_PATH = GITHUB_DIR / "factory-source-budgets.json"
+# Rotisserie keeps the caps as one fragment per source under budgets/ (a new
+# metered source is a new file, collected here in sorted order). Adopters
+# still track the legacy single budgets file, which stays the fallback.
+BUDGETS_DIR = GITHUB_DIR / "budgets"
 # The model segment is optional: older runs are ``Factory N · fixed-model entry``.
 ENTRY_TITLE_RE = re.compile(r"^Factory (?P<worker>\d+)(?: · (?P<model>[^·]+?))? · fixed-model entry$")
 PROTECTED_WORKERS: frozenset[int] = frozenset()
@@ -38,21 +43,43 @@ HARD_FREE_SOURCE_DISPATCH_CAPS = {"cloudflare-workers-ai": 1}
 SOURCE_CONCURRENCY_DEFAULTS = {"meta": 8}
 
 
-def load_budgets(path: Path | str = BUDGETS_PATH) -> dict[str, int]:
-    """Return ``{source: max_dispatches_per_utc_day}``; a missing file means no caps."""
-    path = Path(path)
-    if not path.exists():
-        return dict(HARD_FREE_SOURCE_DISPATCH_CAPS)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("schema_version") != 1:
-        raise ValueError("unsupported factory-source-budgets schema_version")
+def _budget_sources(data: Mapping[str, Any]) -> dict[str, int]:
     caps: dict[str, int] = {}
     for source, entry in (data.get("sources") or {}).items():
         cap = entry.get("max_dispatches_per_utc_day")
         if not isinstance(cap, int) or isinstance(cap, bool) or cap < 0:
             raise ValueError(f"{source}: max_dispatches_per_utc_day must be a non-negative integer")
         caps[str(source)] = cap
-    return {**caps, **HARD_FREE_SOURCE_DISPATCH_CAPS}
+    return caps
+
+
+def _load_budget_fragments(directory: Path) -> dict[str, int]:
+    """Merge the sorted per-source fragments under ``budgets/``."""
+    caps: dict[str, int] = {}
+    for fragment in sorted(directory.glob("*.json")):
+        data = json.loads(fragment.read_text(encoding="utf-8"))
+        if "schema_version" in data and data.get("schema_version") != 1:
+            raise ValueError("unsupported factory-source-budgets schema_version")
+        for source, cap in _budget_sources(data).items():
+            if source in caps:
+                raise ValueError(f"{source}: duplicate factory-source-budgets fragment")
+            caps[source] = cap
+    return caps
+
+
+def load_budgets(path: Path | str = BUDGETS_PATH) -> dict[str, int]:
+    """Return ``{source: max_dispatches_per_utc_day}``; a missing file means no caps."""
+    path = Path(path)
+    if path.is_dir():
+        return {**_load_budget_fragments(path), **HARD_FREE_SOURCE_DISPATCH_CAPS}
+    if path == BUDGETS_PATH and BUDGETS_DIR.is_dir():
+        return {**_load_budget_fragments(BUDGETS_DIR), **HARD_FREE_SOURCE_DISPATCH_CAPS}
+    if not path.exists():
+        return dict(HARD_FREE_SOURCE_DISPATCH_CAPS)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("schema_version") != 1:
+        raise ValueError("unsupported factory-source-budgets schema_version")
+    return {**_budget_sources(data), **HARD_FREE_SOURCE_DISPATCH_CAPS}
 
 
 def worker_sources(path: Path | str | None = None) -> dict[str, str]:

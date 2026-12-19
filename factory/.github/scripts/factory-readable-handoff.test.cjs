@@ -1,19 +1,25 @@
 // Worker entry points export the marker prefix before these functions run.
 process.env.FACTORY_MARKER_PREFIX = 'widgets';
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+function readScript(file) {
+  const dir = `.github/scripts/${file.slice(0, -3)}`;
+  let text = readFileSync(`.github/scripts/${file}`, 'utf8');
+  try { for (const m of readdirSync(dir).sort()) text += readFileSync(`${dir}/${m}`, 'utf8'); } catch {}
+  return text;
+}
 
 // The functions under test silence gh output, so stubs record to a file.
 function traceFile() {
   return join(mkdtempSync(join(tmpdir(), 'factory-handoff-')), 'trace.log');
 }
 
-const source = readFileSync('.github/scripts/free-model-factory-worker-primitives.sh', 'utf8');
+const source = readScript('free-model-factory-worker-primitives.sh');
 
 function extract(name) {
   const start = source.indexOf(`${name}() {`);
@@ -190,7 +196,7 @@ test('trusted marker comments never use the worker App token, even for configure
 });
 
 test('only post_readable_handoff overrides GH_TOKEN with the worker App token', () => {
-  const worker = readFileSync('.github/scripts/free-model-factory-worker.sh', 'utf8');
+  const worker = readScript('free-model-factory-worker.sh');
   const handoffBody = extract('post_readable_handoff');
   const stripped = source.replace(handoffBody, '');
   assert.doesNotMatch(stripped, /GH_TOKEN="\$token"/);

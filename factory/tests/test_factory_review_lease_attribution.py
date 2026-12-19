@@ -24,10 +24,12 @@ from typing import Any
 
 import pytest
 from pytest import MonkeyPatch
+from tests.shell_split_support import primitives_text, script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
 PRIMITIVES = SCRIPTS / "free-model-factory-worker-primitives.sh"
+
 HEAD = "a" * 40
 sys.path.insert(0, str(SCRIPTS))
 
@@ -35,7 +37,6 @@ pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 
 policy = importlib.import_module("factory_work_policy")
 work_policy_base = importlib.import_module("factory_work_policy_base")
-
 
 def load_review_controller() -> ModuleType:
     """Load the hyphenated controller script as a testable module."""
@@ -45,7 +46,6 @@ def load_review_controller() -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
 
 def leased_pr(stage: str, *, worker: str = "43") -> dict[str, Any]:
     """Build an open factory PR the given worker exclusively owns."""
@@ -230,7 +230,7 @@ def test_every_worker_stages_the_review_lease_module() -> None:
         "nvidia-factory-worker.sh",
         "omniroute-factory-worker.sh",
     ):
-        content = (SCRIPTS / name).read_text(encoding="utf-8")
+        content = script_text(SCRIPTS / name)
         staging = content.split("stage_trusted_review_controller() {", 1)[1].split(
             "\n}", 1
         )[0]

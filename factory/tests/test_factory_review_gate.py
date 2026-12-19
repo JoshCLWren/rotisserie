@@ -16,6 +16,7 @@ import pytest
 from pytest import MonkeyPatch
 
 from tests.workflow_files import adopter_view
+from tests.shell_split_support import entry_plus_modules, script_text
 
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
@@ -42,7 +43,6 @@ review_marker = _review_policy.review_marker
 
 REVIEWED_HEAD = "a" * 40
 MOVED_HEAD = "b" * 40
-
 
 def load_review_controller() -> ModuleType:
     """Load the hyphenated controller script as a testable module."""
@@ -791,7 +791,7 @@ def test_controller_reject_closes_without_reopening(monkeypatch: MonkeyPatch) ->
 
 def test_worker_stages_trusted_controller_and_submits_exact_reviewed_head() -> None:
     """The reviewed branch cannot replace the controller or forge which head was inspected."""
-    source = (SCRIPTS / "free-model-factory-worker.sh").read_text(encoding="utf-8")
+    source = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "stage_trusted_review_controller" in source
     assert 'cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"' in source
     assert 'cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"' in source
@@ -1666,7 +1666,7 @@ def test_worker_records_head_contribution_after_labeling_a_new_pr() -> None:
         "nvidia-factory-worker.sh",
         "omniroute-factory-worker.sh",
     ):
-        source = (SCRIPTS / script).read_text(encoding="utf-8")
+        source = script_text(SCRIPTS / script)
         record_index = source.index('record_head_contribution "$pr" \'pr-opened-handoff\'')
         label_index = source.rindex('replace_labels "$pr"', 0, record_index)
         assert label_index < record_index, script
@@ -1697,7 +1697,7 @@ def test_worker_stages_the_controller_once_from_the_pre_checkout_tree() -> None:
         "nvidia-factory-worker.sh",
         "omniroute-factory-worker.sh",
     ):
-        source = (SCRIPTS / script).read_text(encoding="utf-8")
+        source = script_text(SCRIPTS / script)
         body = shell_function_body(source, "stage_trusted_review_controller")
         guard = '[[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]]'
         copy = 'cp .github/scripts/factory-review-controller.py'
@@ -2693,7 +2693,7 @@ def test_part_of_reference_never_selects_a_merge_closure_target() -> None:
 )
 def test_trusted_review_controller_stages_roster_and_pinned_tsv(worker_script: str) -> None:
     """All worker paths stage code and roster from main before checkout."""
-    script = (SCRIPTS / worker_script).read_text(encoding="utf-8")
+    script = script_text(SCRIPTS / worker_script)
     stage = script.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
     assert 'cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"' in stage
     assert 'cp .github/scripts/factory_provider_registry.py "$trusted_dir/factory_provider_registry.py"' in stage
@@ -3713,7 +3713,7 @@ def test_review_uses_existing_model_preflight_and_provider_rotation() -> None:
     assert "fleet_fallback()" in selector
     assert 'echo "runtime_model=$runtime_model"' in selector
     assert "FACTORY_RUNTIME_MODEL: ${{ steps.executor.outputs.runtime_model" in workflow
-    worker = (WORKFLOWS.parents[1] / "factory" / ".github" / "scripts" / "free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "select_next_eligible_model" in worker
 
 

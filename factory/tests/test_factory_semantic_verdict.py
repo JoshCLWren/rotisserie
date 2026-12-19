@@ -6,6 +6,7 @@ import json
 import shlex
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / ".github/scripts/factory-semantic-verdict.sh"
@@ -109,7 +110,7 @@ def test_sanitizer_redacts_git_and_bearer_credentials(tmp_path: Path) -> None:
 
 
 def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
-    worker = WORKER.read_text()
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
     helper = HELPER.read_text()
 
     assert "opencode run -m \"$runtime_model\"" in helper
@@ -132,7 +133,7 @@ def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
 
 def test_repair_lease_does_not_enter_review_controller_without_handoff() -> None:
     """A no-change repair must remain repair work instead of crashing review validation."""
-    worker = WORKER.read_text()
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
 
     assert "ASSIGNED_PR_STAGE" in worker
     repair_guard = "if [[ \"$ASSIGNED_PR_STAGE\" != 'factory:review' ]]; then"
@@ -341,7 +342,7 @@ def test_composite_recovery_handoff_requires_complete_trusted_issue_rubric(
 
 
 def test_worker_checks_full_mission_before_recovered_ready() -> None:
-    worker = WORKER.read_text()
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
     helper = HELPER.read_text()
     mission = 'acceptance_mission="$(factory_issue_acceptance_mission "$NUMBER" "$EXPECTED_HEAD")"'
     assert worker.count(mission) == 1
@@ -384,7 +385,7 @@ def test_failed_recovery_does_not_reenable_errexit_in_the_worker(tmp_path: Path)
 
 def test_worker_fails_over_on_zero_exit_provider_account_refusal() -> None:
     """Pollinations credit refusals exit 0; the worker must treat them as failures."""
-    text = WORKER.read_text(encoding="utf-8")
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     assert "(does|do)(n.t| not) have enough credits" in text
     loop = text.split('log "agent exit status ${agent_status} for ${MODE} #${NUMBER}"', 1)[1]
     guard = loop.split("if (( agent_status == 0 )); then", 1)[0]
@@ -414,7 +415,7 @@ def test_missing_findings_record_with_terminal_marker_deserves_recovery(
 
     assert run_bash(f"factory_review_deserves_verdict_recovery approve {silent_log!s}").returncode == 0
 
-    worker = WORKER.read_text(encoding="utf-8")
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
     assert '&& [[ -n "$line_review_verdict" ]]; then' not in worker
     assert (
         'factory_review_deserves_verdict_recovery '
@@ -479,7 +480,7 @@ def test_worker_discards_review_edits_before_the_repair_push() -> None:
     The worker file is at its file-size baseline, so the guard shares the line
     that closes the checkpoint-adoption block instead of adding lines.
     """
-    worker = WORKER.read_text(encoding="utf-8")
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
     guard = (
         "fi; [[ \"$MODE\" != 'pr' || \"${ASSIGNED_PR_STAGE:-}\" != 'factory:review' ]] "
         "|| factory_discard_review_lane_edits \"$EXPECTED_HEAD\" || true"

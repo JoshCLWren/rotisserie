@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "huggingface": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "owner-held Hugging Face router key; live catalog 107 models; conservative one-dispatch daily cap for huggingface"
+    }
+  }
+}

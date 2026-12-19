@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "cohere-eval": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "Evaluation API keys: 1000 calls/month; evaluation-only, not production SLA"
+    }
+  }
+}

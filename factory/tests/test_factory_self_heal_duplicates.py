@@ -15,6 +15,7 @@ import pytest
 from tests.test_factory_item_loop import heal_budget
 
 from tests import turso_support as support
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ISSUE = 5695
 OLD, NEW = 5768, 5775
@@ -191,9 +192,9 @@ def test_a_held_pr_is_never_parked(env, label: str) -> None:
 
 
 def test_the_repair_mission_reads_the_duplicate_context() -> None:
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     assert 'factory_duplicate_context.py" "$number" --repo' in primitives
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     staging = worker.split("stage_trusted_review_controller() {", 1)[1].split("\n}\n", 1)[0]
     assert ".github/scripts/factory_duplicate_context.py " in staging
 

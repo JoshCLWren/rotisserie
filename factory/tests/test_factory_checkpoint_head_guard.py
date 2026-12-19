@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVES = ROOT / ".github/scripts/free-model-factory-worker-primitives.sh"
@@ -41,8 +42,9 @@ def checkpoint(work: Path, parent: str, text: str) -> str:
 def state(work: Path, base: str, saved: str = "") -> dict:
     ref = work.parent / "ref"
     ref.write_text(f"{saved}\nfactory/work-checkpoints/x\n" if saved else "")
+    _sed_files = f'"{PRIMITIVES}" "{PRIMITIVES.parent}/free-model-factory-worker-primitives"/*.sh'
     script = (
-        f'eval "$(sed -n "/^head_moved_by_model() {{/,/^}}/p;/^unclean_git_state_json() {{/,/^}}/p" "{PRIMITIVES}")"\n'
+        f'eval "$(sed -n "/^head_moved_by_model() {{/,/^}}/p;/^unclean_git_state_json() {{/,/^}}/p" {_sed_files})"\n'
         "conflict_markers_present() { return 1; }\nbranch_folded_main_commits() { return 1; }\n"
         f"EXPECTED_HEAD={base} CHECKPOINT_REF_FILE={ref}\nunclean_git_state_json\n"
     )

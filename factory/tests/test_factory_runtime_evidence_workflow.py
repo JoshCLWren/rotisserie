@@ -1,5 +1,6 @@
 """Regression coverage for durable factory attempt evidence in the runner workflow."""
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +28,7 @@ def test_terminal_step_summarizes_normalized_attempt_evidence() -> None:
 
 def test_worker_status_is_captured_after_attempt_code_exits() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    worker = WORKER.read_text(encoding="utf-8")
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
 
     assert 'printf \'%s\\n\' "$worker_status" > "$RUNNER_TEMP/factory-worker-status"' in workflow
     assert 'worker_status="$(cat "$WORKER_STATUS_FILE" 2>/dev/null || true)"' in workflow

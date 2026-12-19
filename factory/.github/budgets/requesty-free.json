@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "requesty-free": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "Free tier: 200 requests/day on zero-price free models (20 RPM), no card"
+    }
+  }
+}

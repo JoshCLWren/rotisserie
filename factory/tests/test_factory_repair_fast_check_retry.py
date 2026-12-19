@@ -7,19 +7,19 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import entry_plus_modules, primitives_text, script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVES = ROOT / ".github/scripts/free-model-factory-worker-primitives.sh"
-WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 
+WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 
 def _function(name: str) -> str:
     """Extract the real persistence function for a stubbed shell integration test."""
-    source = PRIMITIVES.read_text(encoding="utf-8")
+    source = primitives_text(PRIMITIVES)
     match = re.search(rf"^{re.escape(name)}\(\) \{{\n.*?^\}}\n", source, re.M | re.S)
     assert match is not None
     return match.group(0)
-
 
 def _run(*, stage: str, mode: str, budget: int) -> subprocess.CompletedProcess[str]:
     """Run the production persistence code with deterministic Git, checks and agent."""
@@ -136,7 +136,7 @@ def test_trusted_checks_retry_before_push(
 def test_all_repair_agent_lanes_read_original_fast_check_diagnostics() -> None:
     """The OpenCode and Kilo routes both receive feedback in the same lease."""
     for path in (PRIMITIVES, WORKER):
-        source = path.read_text(encoding="utf-8")
+        source = script_text(path)
         assert "FACTORY_FAST_CHECK_FEEDBACK_FILE" in source
         assert "same-lease fast-check repair" in source
         assert "Do not commit or push" in source
