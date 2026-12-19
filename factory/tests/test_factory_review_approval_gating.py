@@ -1,4 +1,4 @@
-"""Approval markers are emitted only after every exact-head gate passes."""
+"""Approval markers are emitted only after every current-commit gate passes."""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ def test_provenance_failure_never_posts_an_approval_comment(
         [payload],
         comments=producer_contribution(),
     )
-    monkeypatch.setattr(module, "attest_exact_head_author", lambda **_kwargs: None)
+    monkeypatch.setattr(module, "attest_head_author", lambda **_kwargs: None)
 
     def fail(**_kwargs: object) -> None:
         raise RuntimeError("controller provenance write failed")
@@ -268,7 +268,7 @@ def test_real_mechanical_gate_sees_acceptance_attestation(
     monkeypatch.setattr(module, "review_comment_bodies", lambda _pr: [contributor])
     monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: [author, *store])
     monkeypatch.setattr(module, "review_eligibility", lambda *_a, **_kw: review_gate_fixture())
-    monkeypatch.setattr(module, "attest_exact_head_author", lambda **_k: None)
+    monkeypatch.setattr(module, "attest_head_author", lambda **_k: None)
     monkeypatch.setattr(module, "persist_cross_model_review_marker", lambda **_k: None)
     monkeypatch.setattr(module, "poll_mergeable_gate", lambda *_a: passing)
     monkeypatch.setattr(module, "required_checks_gate", lambda *_a: passing)

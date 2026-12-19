@@ -52,7 +52,7 @@ route work. Approved therefore implies mergeable implies merged: if the head
 moves, the approval is stale and the PR returns to review; if it conflicts or
 checks go red, it routes to repair; if main is red it waits in the drain queue.
 
-Before posting a formal approval, the reviewer must verify on the exact head:
+Before posting a formal approval, the reviewer must verify on the current commit:
 `mergeable == MERGEABLE` and required checks green, rechecking a bounded number
 of times while GitHub reports `UNKNOWN`. Never approve into `UNKNOWN`,
 conflicting, or red: post `CHANGES_REQUESTED` for a code verdict against the

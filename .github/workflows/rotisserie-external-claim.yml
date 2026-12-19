@@ -38,7 +38,7 @@ permissions:
   # comments need pull-requests: write. This job runs no PR code.
   issues: write
   pull-requests: write
-  checks: read # exact-head check runs for the conflicted-without-CI exception
+  checks: read # current-commit check runs for the conflicted-without-CI exception
   statuses: read
   actions: read
 

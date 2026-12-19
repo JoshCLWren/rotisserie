@@ -21,7 +21,7 @@ Arm every approved pull request for a safe unattended merge.
   baste drain --json           one JSON document
 
 For every open pull request, oldest first, drain decides whether the current
-head already carries what an unattended squash merge needs: an exact-head
+head already carries what an unattended squash merge needs: a current-commit
 outside approval (a comment or review naming this head, a Model: line
 distinct from the head's authors, a final "Verdict: approve", and no standing
 repair verdict at the same head), no merge conflict, no hold label, and a

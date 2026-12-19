@@ -116,7 +116,7 @@ def test_worker_recovery_is_fresh_bounded_and_fail_closed() -> None:
     assert "opencode run -m \"$runtime_model\"" in helper
     assert "gh pr status <number>" in helper
     assert "The final line must be exactly one bare verdict marker" in helper
-    assert "pull request #${pr} at exact head ${head}" in helper
+    assert "pull request #${pr} at current commit ${head}" in helper
     assert '"$NUMBER" "$EXPECTED_HEAD" "$acceptance_mission"' in worker
     assert "factory_append_recovered_acceptance_report" in helper
     assert 'factory_review_has_conflicting_terminal_markers "$sanitized_recovery_log"' in worker
@@ -406,7 +406,7 @@ def test_missing_findings_record_with_terminal_marker_deserves_recovery(
     recovery (the Nov 30 review stall).
     """
     ready_log = tmp_path / "ready.log"
-    ready_log.write_text("Inspected the exact head diff.\nFACTORY_GATE_READY\n")
+    ready_log.write_text("Inspected the current commit diff.\nFACTORY_GATE_READY\n")
     assert run_bash(f"factory_review_deserves_verdict_recovery '' {ready_log!s}").returncode == 0
 
     silent_log = tmp_path / "silent.log"

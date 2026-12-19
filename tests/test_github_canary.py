@@ -102,7 +102,7 @@ def execute(runner: Runner, **overrides: object) -> None:
     merge_canary(**arguments)  # type: ignore[arg-type]
 
 
-def test_canary_revalidates_and_merges_the_exact_head_as_a_descriptive_squash() -> None:
+def test_canary_revalidates_and_merges_the_current_commit_as_a_descriptive_squash() -> None:
     runner = Runner()
     execute(runner)
     merge = runner.commands[-1]
@@ -169,7 +169,7 @@ def test_canary_rejects_forks_and_moved_heads_before_merge() -> None:
         "ordinary review prose is not controller evidence",
     ],
 )
-def test_canary_requires_independent_exact_head_semantic_evidence(
+def test_canary_requires_independent_current_commit_semantic_evidence(
     review_marker: str,
 ) -> None:
     runner = Runner(comments=json.dumps([[{"body": review_marker, "author_association": "OWNER"}]]))
@@ -236,7 +236,7 @@ def test_canary_uses_the_final_summary_and_omits_worker_noise() -> None:
     body = (
         "Closes #9\n\n"
         "## Summary\n\n"
-        "Merge the reviewed canary head only after every exact-head gate passes.\n\n"
+        "Merge the reviewed canary head only after every current-commit gate passes.\n\n"
         "Model: some-model\n"
         "Worker: factory/work-checkpoints/issue-9/example\n"
     )
@@ -245,7 +245,7 @@ def test_canary_uses_the_final_summary_and_omits_worker_noise() -> None:
     merge = runner.commands[-1]
     body_at = merge.index("--body") + 1
     assert merge[body_at] == (
-        "Merge the reviewed canary head only after every exact-head gate passes."
+        "Merge the reviewed canary head only after every current-commit gate passes."
         "\n\nPull request: #12\nRelated issue: #9"
     )
 

@@ -172,7 +172,7 @@ def test_failed_work_is_retained_and_stays_unvalidated(harness: dict) -> None:
     assert not any(call[1] == "DELETE" for call in harness["calls"])
 
 
-def test_validation_requires_trusted_exact_head_record(harness: dict) -> None:
+def test_validation_requires_trusted_current_commit_record(harness: dict) -> None:
     handoff.publish(REPO, RUN)
     harness["comments"].append({"body": handoff.validation_marker(RUN, HEAD),
                                 "user": {"login": "untrusted"}})

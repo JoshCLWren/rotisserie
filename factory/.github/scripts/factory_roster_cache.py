@@ -4,7 +4,7 @@ The dispatcher runs one ``assign`` process per worker, so an in-process memo
 cannot span a roster pass. When the trusted roster step exports a cache path
 in its private temp directory, the first worker publishes raw rows and later
 workers reuse them for at most :data:`TTL_SECONDS`. Callers always recompute
-their own filtering (exact head and stage, deadlines, windows, exemptions)
+their own filtering (current commit and stage, deadlines, windows, exemptions)
 from the raw rows; expiry is rechecked against the caller's clock, so a
 cached row never outlives the condition that made it relevant. Nothing here
 caches a decision: leases, claims, budgets, WIP, eligibility and park

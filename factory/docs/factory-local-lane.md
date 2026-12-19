@@ -25,9 +25,9 @@ session. Work exactly one item, then stop.
    If the PR repairs red `main`, add the `main-breakage` label: it gets the
    direct main-repair fast lane and priority. Without it, a ready candidate may
    be preview-validated with a synthetic merged-tree CI run instead.
-8. Review the exact head yourself only if you did not author it. Reconcile the
+8. Review the current commit yourself only if you did not author it. Reconcile the
    PR and issue labels for the truthful next action. Merge only when every
-   exact-head gate is green and no actionable finding remains.
+   current-commit gate is green and no actionable finding remains.
 9. Clear ownership when done. Do not start a second issue in this session.
 
 If a required check cannot run in this environment, record the limitation truthfully in

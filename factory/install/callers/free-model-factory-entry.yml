@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       assignment:
-        description: Bounded dispatcher assignment with target, exact head and claim token
+        description: Bounded dispatcher assignment with target, current commit and claim token
         required: true
         type: string
       worker:

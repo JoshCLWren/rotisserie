@@ -71,7 +71,7 @@ LEASE_ACTIVITY_PATTERNS = (
     re.compile(rf"{MARKER_PREFIX}-factory-review-claim-v2:[^:>]+:[^:>]+:(\d{{10}})"),
     re.compile(rf"{MARKER_PREFIX}-factory-controller-claim-v1:(?:issue|pr)-\d+:\d+:(\d{{10}})"),
 )
-# Bound on exact-head contributor reads per dispatch pass: resolving provenance
+# Bound on contributor to the current commit reads per dispatch pass: resolving provenance
 # costs one paginated comment read per review-stage candidate, so the pass is
 # capped rather than scaled with the whole review backlog.
 REVIEW_CONTRIBUTOR_LOOKUP_LIMIT = env_positive_int("FACTORY_REVIEW_CONTRIBUTOR_LOOKUP_LIMIT", 40)
@@ -581,7 +581,7 @@ def assign_candidate(
                     return False
                 if live_head != expected_head:
                     print(
-                        f'[factory-controller] Jev stale exact head for PR #{number} '
+                        f'[factory-controller] Jev stale current commit for PR #{number} '
                         f'(expected {expected_head[:12]}, live {live_head[:12] or "unknown"}); '
                         'discarding recommendation',
                         file=sys.stderr,
@@ -694,9 +694,9 @@ def resolve_review_head_contributors(
     candidates: list[Candidate],
     prs: list[dict[str, Any]],
 ) -> list[Candidate]:
-    """Bind exact-head contributor workers and author models to review candidates.
+    """Bind contributor to the current commit workers and author models to review candidates.
 
-    #3059 makes every worker that authored the exact head ineligible to attest
+    #3059 makes every worker that authored the current commit ineligible to attest
     it. Resolving provenance here lets queue selection hand the head to another
     eligible reviewer instead of repeatedly dispatching a refused contributor.
     Only ``factory:review`` candidates need it; the bounded comment reads are

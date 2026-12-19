@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Revalidate exact-head gates and merge
+      - name: Revalidate gates on the current commit and merge
         env:
           CANARY_PULL_REQUEST: ${{ inputs.pull_request }}
           CANARY_EXPECTED_HEAD: ${{ inputs.expected_head }}

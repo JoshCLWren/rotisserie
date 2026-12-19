@@ -149,13 +149,13 @@ def parser() -> argparse.ArgumentParser:
     execute.add_argument("--assignment", type=Path, required=True)
     execute.add_argument("--resume", type=Path)
 
-    review = subcommands.add_parser("review", help="request independent exact-head review")
+    review = subcommands.add_parser("review", help="request review of the current commit")
     _mutation_flag(review)
     review.add_argument("change")
     review.add_argument("revision")
     review.add_argument("reviewer")
 
-    complete = subcommands.add_parser("complete", help="complete one ready exact-head change")
+    complete = subcommands.add_parser("complete", help="complete one ready current-commit change")
     _mutation_flag(complete)
     complete.add_argument("change")
     complete.add_argument("revision")
@@ -262,7 +262,7 @@ def parser() -> argparse.ArgumentParser:
     controller.add_argument("--wip-limit", type=int)
     controller.add_argument("--backlog-limit", type=int)
     review_controller = subcommands.add_parser(
-        "controller-review-plan", help="plan one exact-head independent review"
+        "controller-review-plan", help="plan one current-commit independent review"
     )
     review_controller.add_argument("--view", required=True)
     review_controller.add_argument("--assignment", required=True)
@@ -273,7 +273,7 @@ def parser() -> argparse.ArgumentParser:
     review_controller.add_argument("--wip-limit", type=int)
     review_controller.add_argument("--backlog-limit", type=int)
     completion = subcommands.add_parser(
-        "controller-completion-plan", help="plan one guarded exact-head completion"
+        "controller-completion-plan", help="plan one guarded current-commit completion"
     )
     completion.add_argument("--view", required=True)
     completion.add_argument("--request", required=True)

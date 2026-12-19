@@ -158,7 +158,7 @@ If an external condition prevents completion (for example unavailable credential
 a service outage), record the exact blocker and current head in the durable resume
 packet and tell the user which checks remain unresolved. Do not end ordinary work
 with only "CI pending" or claim completion after local checks alone. CI success does
-not grant merge authorization or replace exact-head review requirements.
+not grant merge authorization or replace review of the current commit requirements.
 
 ## Stale-expiration is real
 
@@ -175,6 +175,6 @@ not grant merge authorization or replace exact-head review requirements.
 ## Never
 
 - Never edit `docs/changelog.md` / `docs/changelog.d/` for implementation PRs.
-- Never enable auto-merge; never merge without every exact-head gate verified.
+- Never enable auto-merge; never merge without every current-commit gate verified.
 - Never leave an open factory PR without `factory`, one workflow-state label, one owner
   label, and one `via:` label that names the model that last worked on it.

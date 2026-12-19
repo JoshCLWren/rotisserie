@@ -1,4 +1,4 @@
-"""One exact-head independent review claim/request and bounded worker handoff."""
+"""One current-commit independent review claim/request and bounded worker handoff."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ class ReviewStatus(StrEnum):
 class ReviewCandidate:
     """Adapter-declared review demand; signals include the complete reachable lineage.
 
-    Approvers are semantic exact-head attestations, never formal host approvals.
+    Approvers are semantic current-commit attestations, never formal host approvals.
     complete/trusted attest acquisition, identity resolution and provenance trust.
     """
 

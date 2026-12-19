@@ -2,7 +2,7 @@
 
 Only trusted dispatcher, completion collector and runtime observer jobs call
 this; model-runner jobs never receive the store token. GitHub still
-authorizes issue labels, exact-head reviews, checks and merges. The
+authorizes issue labels, current-commit reviews, checks and merges. The
 implementation lives in the ``factory_turso_*`` modules; this module keeps the
 public names and the command line that workflows call.
 """

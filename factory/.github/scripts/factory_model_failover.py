@@ -4,7 +4,7 @@
 Runtime and published provider catalogs supply all identifiers. Failure history,
 credential availability and trusted provider capacity narrow eligibility without
 a static roster or a parallel dispatcher. Switching candidates never changes
-the target's ownership or exact-head expectations.
+the target's ownership or current-commit expectations.
 """
 from __future__ import annotations
 

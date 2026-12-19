@@ -1,7 +1,7 @@
 # Keep this workflow manual-only. Rebasing every open factory PR whenever main
-# advances rewrites every exact head, invalidates semantic reviews and CI, and
+# advances rewrites every current commit, invalidates semantic reviews and CI, and
 # creates O(N) new validation work for each successful merge. Normal conflict
-# detection belongs to the exact-head mechanical merge gate and ready drain.
+# detection belongs to the current-commit mechanical merge gate and ready drain.
 name: Rebase Open Factory PRs
 on:
   workflow_call:
@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
 
           # This is an explicit maintenance operation, not part of the normal
-          # merge loop. Exact-head review and CI must be allowed to converge
+          # merge loop. Review of the current commit and CI must be allowed to converge
           # without unrelated main merges rewriting every open PR underneath
           # active factory workers.
 

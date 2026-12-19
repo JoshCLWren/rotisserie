@@ -16,7 +16,7 @@ prose, factory worker labels) into the structured
 identically for every adopter.
 
 The rule generalizes :func:`rotisserie.domain.policy.reviewer_is_independent`
-from a single producer identity to the complete *exact-head contributor set*:
+from a single producer identity to the complete *contributor set for the current commit*:
 every worker that authored the revision under review, unioned with the whole
 recorded lineage of the change (because a repair stacks commits onto the prior
 head rather than rewriting it) and the declared producer. A reviewer is
@@ -34,14 +34,14 @@ adopter's review-eligibility rule (``factory_review_policy``).
 This rule is additive: :func:`rotisserie.domain.policy.readiness_decision` is
 not yet wired to it and still consumes the legacy single-producer
 :func:`rotisserie.domain.policy.reviewer_is_independent`. Callers that need
-full exact-head contributor-set independence should evaluate this rule
+full contributor-set independence for the current commit should evaluate this rule
 directly.
 
 Invariants (the fail-closed contract this module owns)
 ------------------------------------------------------
 
 * **Always excluded** from the eligible reviewer set: every recorded
-  ``contributor`` of the exact head, unioned with the ``producer``.
+  ``contributor`` of the current commit, unioned with the ``producer``.
 * **One eligible reviewer suffices.** Unrecorded provenance and an unattested
   producer are diagnostics only; ``INDEPENDENT_REVIEW_UNRECORDED`` and
   ``INDEPENDENT_REVIEW_PRODUCER_UNKNOWN`` are retained for compatibility and
@@ -65,11 +65,11 @@ DUAL_REVIEWER = 2
 
 
 class ReviewIndependenceBlock(StrEnum):
-    """A stable reason why exact-head approvals do not satisfy independent review.
+    """A stable reason why approvals on the current commit do not satisfy independent review.
 
-    ``NO_ELIGIBLE_REVIEWER`` means no approver is independent of the exact-head
+    ``NO_ELIGIBLE_REVIEWER`` means no approver is independent of the current-commit
     contributor set. ``INDEPENDENT_REVIEW_UNRECORDED`` means provenance for this
-    exact head is not recorded, so the fail-closed dual-review requirement was
+    current commit is not recorded, so the fail-closed dual-review requirement was
     not met. ``INDEPENDENT_REVIEW_PRODUCER_UNKNOWN`` means provenance *is*
     recorded but the producer is unknown or unattested, so single-review
     authorization is withheld and the fail-closed dual-review requirement was not
@@ -94,7 +94,7 @@ class ReviewIndependenceSignals:
             CI, and readiness evidence belongs to this precise head; a changed
             head invalidates it.
         contributors: Every worker that authored the lineage reachable from this
-            head. The adopter unions the workers recorded against the exact head
+            head. The adopter unions the workers recorded against the current commit
             with the whole-change recorded lineage, because repairs stack onto
             the previous head instead of rewriting it. Any worker here is barred
             from reviewing the head.
@@ -104,7 +104,7 @@ class ReviewIndependenceSignals:
             no producer is known. This value is always excluded from the eligible
             reviewer set regardless of its source, but on its own it never grants
             single-reviewer authorization; see ``producer_attested``.
-        producer_attested: Whether ``producer`` is backed by exact-head
+        producer_attested: Whether ``producer`` is backed by current-commit
             attestation evidence (not merely a caller-supplied cross-check).
             Single-reviewer authorization requires this to be ``True`` so a
             producer value a worker could influence cannot downgrade the
@@ -130,7 +130,7 @@ class ReviewIndependenceSignals:
     def excluded_reviewers(self) -> frozenset[WorkerId]:
         """Return every worker barred from reviewing this head.
 
-        The exact-head contributor set is the recorded contributors unioned with
+        The contributor set for the current commit is the recorded contributors unioned with
         the producer. A reviewer drawn from this set is never independent of the
         head.
         """
@@ -141,7 +141,7 @@ class ReviewIndependenceSignals:
         return frozenset(excluded)
 
     def eligible_reviewers(self) -> frozenset[WorkerId]:
-        """Return the approvers who are independent of the exact-head contributors."""
+        """Return the approvers who are independent of the contributors to the current commit."""
 
         return frozenset(self.approvers - self.excluded_reviewers())
 
@@ -151,7 +151,7 @@ class ReviewIndependenceVerdict:
     """One revision's independent-review outcome with stable machine reasons.
 
     ``satisfied`` is true only when at least ``required_reviewers`` distinct
-    eligible reviewers approved the exact head. ``exclusions`` carries the stable
+    eligible reviewers approved the current commit. ``exclusions`` carries the stable
     :class:`ReviewIndependenceBlock` codes in canonical order with parallel
     human-readable ``reasons``.
     """
@@ -167,11 +167,11 @@ class ReviewIndependenceVerdict:
 def evaluate_review_independence(
     signals: ReviewIndependenceSignals,
 ) -> ReviewIndependenceVerdict:
-    """Decide whether exact-head approvals satisfy worker-independent review.
+    """Decide whether approvals on the current commit satisfy worker-independent review.
 
     The rule fails closed: a reviewer is eligible only when absent from the
-    exact-head contributor set. A single eligible reviewer authorizes the head
-    only when provenance is recorded *and* the producer is attested by exact-head
+    contributor set for the current commit. A single eligible reviewer authorizes the head
+    only when provenance is recorded *and* the producer is attested by current-commit
     evidence; when the producer is unknown or merely cross-checked, or provenance
     is unrecorded, two distinct eligible reviewers are required so an unexcluded
     or caller-influenced producer cannot self-authorize its own head. The
@@ -190,7 +190,7 @@ def evaluate_review_independence(
 
     if not eligible:
         exclusions.append(ReviewIndependenceBlock.NO_ELIGIBLE_REVIEWER)
-        reasons.append("no approver is independent of the exact-head contributor set")
+        reasons.append("no approver is independent of the contributor set for the current commit")
 
     satisfied = not exclusions
     if satisfied:

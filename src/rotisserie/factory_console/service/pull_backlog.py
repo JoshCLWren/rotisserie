@@ -104,7 +104,7 @@ BLOCKER_TEXT = {
     "parked": "the loop breaker parked it; it needs a new head or an owner",
     "checks-failing": "required checks are red; run a CI repair",
     "ready": "every merge gate passes; it waits for the merge",
-    "review": "waiting for an exact-head review",
+    "review": "waiting for a review of the current commit",
     "unowned": "no next-action owner label",
 }
 
@@ -124,7 +124,7 @@ class Pull:
     draft: bool = False
     gate_reason: str = ""
     gate_rejections: int = 0
-    # Exact-head approval proven by the fetched reviews: "yes",
+    # Approval on the current commit proven by the fetched reviews: "yes",
     # "none-at-head", "changes-requested", or "" when the row carried no
     # review commits to prove anything about the head.
     approval_state: str = ""
@@ -134,7 +134,7 @@ class Pull:
 
 
 # Buckets where the GitHub review decision decides what happens next: ready
-# should already carry an exact-head approval, review waits for one, and
+# should already carry an approval on the current commit, review waits for one, and
 # changes-requested is the review outcome itself. Other buckets block for
 # reasons approval does not change, so their rows stay as they were; every
 # pull still carries approval_state in JSON.
@@ -142,7 +142,7 @@ APPROVAL_SUFFIX_BLOCKERS = frozenset({"ready", "review", "changes-requested"})
 
 
 def approval_suffix(pull: Pull) -> str:
-    """Compact row suffix naming the exact-head approval state, or "" to stay silent."""
+    """Compact row suffix naming the approval state for the current commit, or "" to stay silent."""
     if pull.blocker not in APPROVAL_SUFFIX_BLOCKERS or not pull.approval_state:
         return ""
     return f"  approval:{pull.approval_state}"
@@ -223,14 +223,14 @@ def _head(row: Obj) -> str:
 
 
 def approval_state(row: Obj, head: str) -> str:
-    """Exact-head approval proven by the review data already fetched for this row.
+    """Approval on the current commit proven by the review data already fetched for this row.
 
     ``yes`` requires GitHub's APPROVED decision and the author's latest
     APPROVED review (the latest-per-author rule ``refresh`` uses) sitting on
     the current head. Anything short of proof stays conservative:
 
     - a truncated reviews window (``hasPreviousPage``) cannot prove an
-      exact-head approval, because an older changes-requested review may sit
+      approval on the current commit, because an older changes-requested review may sit
       outside the window, so it yields "" (unknown) for every decision except
       CHANGES_REQUESTED, which short-circuits above;
     - an APPROVED decision with no fetched review nodes (or no ``reviews``

@@ -1,4 +1,4 @@
-"""The trusted CI repair mission consumes bounded exact-head GitHub evidence."""
+"""The trusted CI repair mission consumes bounded current-commit GitHub evidence."""
 
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ def _run(job: int, *, head: str = HEAD):
     }
 
 
-def test_ci_mission_reports_only_required_exact_head_checks_and_caps_diagnostics(tmp_path: Path):
+def test_ci_mission_reports_only_required_current_commit_checks_and_caps_diagnostics(tmp_path: Path):
     checks = [_check(job) for job in (11, 12, 13)] + [_check(14, state="SUCCESS")]
     runs = {"total_count": 5, "check_runs": [_run(job) for job in (11, 12, 13, 14, 15)]}
     prompt, calls = _mission(tmp_path, checks, runs)

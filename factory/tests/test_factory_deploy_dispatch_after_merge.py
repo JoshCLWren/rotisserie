@@ -219,7 +219,7 @@ esac
         "RUNNER_TEMP": str(tmp_path),
         "GH_TOKEN": "test",
     }
-    script = _step_script(workflow_rel, "Drain exact-head ready factory PRs")
+    script = _step_script(workflow_rel, "Drain current-commit ready factory PRs")
     result = subprocess.run(
         ["bash", "-c", script], cwd=work, env=env, text=True, capture_output=True, check=False
     )
@@ -307,7 +307,7 @@ def test_batch_landing_lands_all_in_order_under_sequential_cas(tmp_path: Path) -
     ]
 
 
-def test_batch_landing_stops_on_exact_head_mismatch_mid_batch(tmp_path: Path) -> None:
+def test_batch_landing_stops_on_current_commit_mismatch_mid_batch(tmp_path: Path) -> None:
     # PR #101's head moves after eligibility: landing recheck must stop the
     # batch there -- #101 does not land, and nothing past it lands either.
     calls = _run_drain(tmp_path / "mismatch", DRAINS[0], prs=3, head_mismatch_pr=101)

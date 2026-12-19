@@ -201,7 +201,7 @@ def _verify_and_project_handoff(
     pr = obj(github.repo_api(f"pulls/{pr_number}"))
     head = string(obj(pr.get("head")), "sha")
     if string(pr, "state") != "open" or pr.get("draft") is True or not head:
-        raise ValueError("handoff PR must be open, not a draft, with an exact head")
+        raise ValueError("handoff PR must be open, not a draft, with a current commit")
     labels = core.labels_of(pr)
     if core.owner_of(labels) not in (None, "factory:unowned"):
         raise ValueError("handoff PR is owned by another worker")

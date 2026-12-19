@@ -74,7 +74,7 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 def _why_pr(context: Context, number: int) -> Outcome:
-    """What stands between a pull request and a merge, at its exact head."""
+    """What stands between a pull request and a merge, at its current commit."""
     answer = pr_why.explain_pr(context.github, number)
     console = context.console
     console.heading(f"PR #{number}  {answer.title}" if answer.title else f"PR #{number}")

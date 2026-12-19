@@ -73,7 +73,7 @@ def test_placeholder_titles_do_not_merge(title: str) -> None:
     assert prepare(title, "").returncode != 0
 
 
-def test_message_is_bound_to_exact_head_and_title_is_data() -> None:
+def test_message_is_bound_to_current_commit_and_title_is_data() -> None:
     assert prepare("Fix Roll", "", head="b" * 40).returncode != 0
     title = 'Fix "$(exit 99)" and preserve spaces (#6100)'
     result = prepare(title, "")

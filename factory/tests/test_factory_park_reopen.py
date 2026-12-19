@@ -70,7 +70,7 @@ class Hub:
 
 
 def failed_reviews(repo: str, count: int, *, head: str | None = HEAD) -> None:
-    """Worker review runs that changed nothing, recorded at one exact head.
+    """Worker review runs that changed nothing, recorded at one current commit.
 
     ``head=None`` is the real shape of an ordinary run: it names no head, which
     is why a push used to inherit the failures of the head it replaced.

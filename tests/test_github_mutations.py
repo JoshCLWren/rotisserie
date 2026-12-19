@@ -83,7 +83,7 @@ def adapter(
     return value, transport, markers, credentials
 
 
-def test_exact_head_atomic_reconciliation_and_retry_marker() -> None:
+def test_current_commit_atomic_reconciliation_and_retry_marker() -> None:
     value, transport, markers, credentials = adapter()
     mutation = plan()
     assert value.execute(mutation) is not None

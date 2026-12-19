@@ -169,7 +169,7 @@ def close_merged_pr_issue(
         require_quiescent: When True, refuse closure when the issue carries any
             active-work or blocked signal. The sweep mode requires this because
             it re-examines old merges without fresh gate verification; direct
-            post-merge closure omits it because the exact-head gates just verified the delivered scope.
+            post-merge closure omits it because the gates on the current commit just verified the delivered scope.
         info: The PR view when the caller already read it.
 
     Returns:

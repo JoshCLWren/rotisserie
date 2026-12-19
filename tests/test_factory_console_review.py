@@ -56,7 +56,7 @@ def blocked_note(head: str = OLD) -> Obj:
     marker = policy.review_marker(pr=7, head=head, reviewer="17", producer="43", verdict="approve")
     return bot(
         f"{marker}\n\n### Factory semantic review · Factory 17 · APPROVE\n\n"
-        "Blocked: exact-head cross-model author/reviewer provenance is missing or invalid."
+        "Blocked: current-commit cross-model author/reviewer provenance is missing or invalid."
     )
 
 
@@ -160,7 +160,7 @@ def test_unknown_author_without_approval_is_no_approval_not_blocked() -> None:
     report = review.inspect(github, 7)
     assert not report.eligible and report.status == "no-approval"
     assert report.author_unresolved and report.head_author_source == "unattributable"
-    assert "No approval of this exact head yet" in report.reason
+    assert "No approval of this current commit yet" in report.reason
     assert "unresolved" in report.reason
 
 
@@ -217,7 +217,7 @@ def test_unrecorded_worker_without_approval_is_no_approval_not_blocked() -> None
     assert not report.eligible and report.status == "no-approval"
     assert report.head_author_source == "unrecorded-worker" and report.author_unresolved
     assert report.head_authors == () and report.author_models == ("zai+glm-4.6",)
-    assert "No approval of this exact head yet" in report.reason
+    assert "No approval of this current commit yet" in report.reason
     assert "unresolved" in report.reason
 
 

@@ -255,7 +255,7 @@ def test_pollinations_credit_refusal_with_zero_exit_is_provider_quota() -> None:
 
 
 def test_review_without_terminal_verdict_is_pr_work_failure() -> None:
-    """A clean review exit with no verdict must reach the exact-head PR backoff."""
+    """A clean review exit with no verdict must reach the current-commit PR backoff."""
     log = _review_session("10001", "nvidia", "a/b", (
         "> build · a/b\n"
         "agent exit status 0 for pr #5299\n"

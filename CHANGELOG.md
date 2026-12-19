@@ -252,7 +252,7 @@ such change must be called out here and in its release notes.
   release now pins the head the review compared, so a genuine new head always
   gets a fresh review while a false head-change on an unchanged head counts as
   an infrastructure failure. The hold appears in the assignment trace as
-  `exact-head review retries cooling` with its count and last reason.
+  `review retries cooling for the current commit` with its count and last reason.
 
 - The runtime view (`export_view`) reads only the two newest terminal and
   heartbeat events of each worker, through two new partial indexes (schema
@@ -345,7 +345,7 @@ such change must be called out here and in its release notes.
   `FACTORY_REVIEW_FINDINGS_V1=` record: each finding names a path, a line or
   range on the head side of the PR diff, a severity (blocking or non-blocking)
   and the fix. The trusted controller drops and counts findings that are not
-  inside a diff hunk of the exact head. Zero valid blocking findings approves;
+  inside a diff hunk of the current commit. Zero valid blocking findings approves;
   any blocking finding requests changes; a run without a parseable record fails
   and another model reviews. The reviewer's prose verdict no longer decides.
   The controller posts the valid findings as one PR review with inline comments
@@ -744,7 +744,7 @@ such change must be called out here and in its release notes.
   repository variables, a configurable priority order, and a published
   provider/model reliability snapshot (`factory-stats.json`).
 
-- Bounded exact-head completion claim and guarded merge handoff with complete
+- Bounded current-commit completion claim and guarded merge handoff with complete
   trusted contributor provenance, semantic review, CI/readiness evidence,
   durable full-view CAS and an actual expected-head merge fence. Versioned
   completion records retain uncertain outcomes and suppress duplicate attempts;
@@ -752,7 +752,7 @@ such change must be called out here and in its release notes.
   `controller-completion-plan` CLI and fixture caller perform planning only.
   Production enforcement and live adopter parity/cutover remain follow-on work.
 
-- Bounded exact-head independent-review claim/request and process handoff over
+- Bounded current-commit independent-review claim/request and process handoff over
   explicit acquisition, trusted provenance/liveness, durable CAS and dispatch
   ports. Contributor-set independence, exact durable bindings, concurrent-state
   fences and proven-refusal-only compensation guard mutation authority. The
@@ -761,7 +761,7 @@ such change must be called out here and in its release notes.
 
 - Opt-in operational worker execution through `execute`, a strict version 1
   assignment/process JSON contract, and a trusted POSIX subprocess adapter.
-  Active-lease, repository, inventory, human-boundary and exact-head checks
+  Active-lease, repository, inventory, human-boundary and checks on the current commit
   guard execution; shared deadlines, cancellation, heartbeat records, local
   duplicate locks and durable receipts bound each attempt. Only unavailable
   or rate-limited results fall back. Dry-run starts no subprocess and the
@@ -784,10 +784,10 @@ such change must be called out here and in its release notes.
   versus a capacity-bounded `WORK_AVAILABLE`, distinguishing genuine idle from
   WIP-capacity or intake-backpressure holds, surfaced in the `plan` CLI
   envelope via a new `dispatch` field and `--active-changes` flag.
-- Portable exact-head review-independence rule in the domain: a reviewer must be
-  absent from the exact-head contributor set (recorded lineage unioned with the
+- Portable review-independence rule for the current commit in the domain: a reviewer must be
+  absent from the contributor set for the current commit (recorded lineage unioned with the
   attested producer). A single independent reviewer authorizes the head only
-  when provenance is recorded and the producer is attested by exact-head
+  when provenance is recorded and the producer is attested by current-commit
   evidence; an unattested or unknown producer, or unrecorded provenance, fails
   closed to two distinct eligible reviewers, each carrying a distinct stable
   block code.

@@ -43,7 +43,7 @@ printf '%s|%s|%s|%s|%s\\n' \\
     assert result.stdout.strip() == "merge-conflict|ci-repair|review-findings|review|"
 
 
-def test_worker_accepts_action_only_for_matching_stage_and_exact_head() -> None:
+def test_worker_accepts_action_only_for_matching_stage_and_current_commit() -> None:
     prefix = f"""
 set -euo pipefail
 {_function('completion_action_for_stage')}

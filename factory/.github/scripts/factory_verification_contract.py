@@ -177,7 +177,7 @@ def ci_check(api: Any, repo: str, item: dict[str, Any], head: str) -> tuple[str,
 
 
 def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
-    """Replay trusted, pre-merge exact-head review evidence, never today's PR labels."""
+    """Replay trusted, pre-merge semantic-review evidence for the current commit, never today's PR labels."""
     when = row.get("merged_at")
     stamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
     if not isinstance(when, str) or not stamp.fullmatch(when):
@@ -206,7 +206,7 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
     else:
         raise ContractError("prior review history exceeds verification limit")
     trusted, models = policy.trusted_comment_bodies(rows), policy.controller_comment_bodies(rows)
-    # Review order matters. A newer exact-head repair/terminal verdict invalidates
+    # Review order matters. A newer current-commit repair/terminal verdict invalidates
     # earlier approvals. Do not treat a later edit as historical authorization.
     approvers = set()
     producers = set()

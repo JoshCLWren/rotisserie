@@ -277,12 +277,12 @@ def test_drain_wires_batch_planner_probe_and_cas_landing() -> None:
         '"$batch_script" probe',
         '"$batch_script" step',
         "factory_merge_batch.py",
-        "attempt_exact_head_merge",
+        "attempt_current_commit_merge",
         "--match-head-commit",
     ):
         assert needle in drain, needle
     landing = drain[drain.index("Batch landing:") : drain.index("One verification dispatch")]
-    assert landing.index('"$batch_script" step') < landing.index('attempt_exact_head_merge "$pr"')
+    assert landing.index('"$batch_script" step') < landing.index('attempt_current_commit_merge "$pr"')
     # No per-merge verification dispatch inside the landing loop: exactly
     # the single-candidate finish_merge and the one batch-end dispatch.
     assert "after-merge" not in landing

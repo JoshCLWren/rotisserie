@@ -337,7 +337,7 @@ jobs:
           done < <(printf '%s\n' "${open_heads[@]}" | python3 .github/scripts/factory_drain_run_presence.py)
 
       # Formal approval is the only merge signal (the formal reviewer's
-      # APPROVED review on the exact head). Before anything merges: strip
+      # APPROVED review on the current commit). Before anything merges: strip
       # stale factory:approved labels no formal approval backs, and promote
       # PRs a formal approval now covers (missed review events, approvals
       # posted while GitHub still computed mergeability) into factory:ready
@@ -399,7 +399,7 @@ jobs:
           python3 .github/scripts/factory_merge_guard.py reconcile
           --repo "$GITHUB_REPOSITORY" --merge-method "${FACTORY_MERGE_METHOD:-squash}"
 
-      - name: Drain exact-head ready factory PRs
+      - name: Drain current-commit ready factory PRs
         # Green main merges normally; red main admits main-breakage PRs, and
         # otherwise preview-validates an authorized ready candidate's merged tree
         # before landing it as a main repair. Pending/unverified main waits.
@@ -442,7 +442,7 @@ jobs:
             }
           }
 
-          # Record a durable, exact-head blocker when auto-merge cannot be
+          # Record a durable, current-commit blocker when auto-merge cannot be
           # reconciled, so the PR is actionable instead of silently green.
           record_auto_merge_blocker() {
             local pr="$1" expected_head="$2" reason="$3" prefix marker body
@@ -471,7 +471,7 @@ jobs:
             fi
           }
 
-          # Exact-head candidate checks shared by eligibility and landing:
+          # Current-commit candidate checks shared by eligibility and landing:
           # controller authorization plus mechanical gates at this head.
           # Returns non-zero to skip this candidate (deny demotes it).
           check_ready_candidate() {
@@ -525,11 +525,11 @@ jobs:
             fi
           }
 
-          # The guarded merge itself, at the exact head: gh first, then the
+          # The guarded merge itself, at the current commit: gh first, then the
           # REST merge (which answers why), then the workflow-capable token.
           # A refusal is recorded once per head and returned; the caller owns
           # claim release and exit status (single path) or batch stop.
-          attempt_exact_head_merge() {
+          attempt_current_commit_merge() {
             local pr="$1" expected_head="$2" merge_method="$3"
             local state refusal reason prefix marker body
             FACTORY_MERGE_ATTEMPT_REASON=''
@@ -547,7 +547,7 @@ jobs:
               return 0
             fi
             # gh refuses on its own merge-state check without asking GitHub;
-            # the REST merge either merges this exact head or returns why not.
+            # the REST merge either merges this current commit or returns why not.
             refusal="$RUNNER_TEMP/factory-merge-refusal-${pr}.json"
             if gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
               -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
@@ -558,7 +558,7 @@ jobs:
             reason="${reason:-$(tr '\n' ' ' < "$refusal" | cut -c1-300)}"
             # The Actions token can never hold the workflows permission. A PR
             # whose head another App pushed with workflow changes merges only
-            # with the operator token, at the same exact head.
+            # with the operator token, at the same current commit.
             if [[ "$reason" == *'without `workflows` permission'* && -n "${WORKFLOW_MERGE_TOKEN:-}" ]]; then
               if GH_TOKEN="$WORKFLOW_MERGE_TOKEN" gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr}/merge" \
                 -f sha="$expected_head" -f merge_method="$merge_method" -f commit_title="$FACTORY_MERGE_SUBJECT" -f commit_message="$FACTORY_MERGE_BODY" > "$refusal" 2>&1; then
@@ -602,7 +602,7 @@ jobs:
           fi
 
           # Eligibility first, merging second: every ready candidate is
-          # checked at its exact head before any merge decision is taken.
+          # checked at its current commit before any merge decision is taken.
           eligible_file="$RUNNER_TEMP/factory-drain-eligible.tsv"
           : > "$eligible_file"
           for candidate in "${ready_prs[@]}"; do
@@ -704,7 +704,7 @@ jobs:
                 python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
                 continue
               fi
-              if attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
+              if attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"; then
                 finish_merge "$pr" "$main_before"
                 exit 0
               fi
@@ -756,7 +756,7 @@ jobs:
             if [[ -n "${FACTORY_AUTO_MERGE_RECONCILED:-}" ]]; then
               echo "PR #${pr}: ${FACTORY_AUTO_MERGE_RECONCILED}"
             fi
-            # Exact-head green is evidence for the landed tree only when the
+            # Current-commit green is evidence for the landed tree only when the
             # head already contains current main. Otherwise CI tested an older
             # base: validate the head-merged-into-main preview before landing.
             if ! base_check="$(python3 .github/scripts/factory_merge_guard.py base-contains --repo "$GITHUB_REPOSITORY" --main "$main_before" --head "$expected_head")"; then
@@ -789,7 +789,7 @@ jobs:
               python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
               exit 0
             fi
-            if attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
+            if attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"; then
               finish_merge "$pr" "$main_before"
               exit 0
             fi
@@ -843,7 +843,7 @@ jobs:
             probes_done=$((probes_done + 1))
           done
 
-          # Batch landing: recheck each exact head, verify the CAS chain
+          # Batch landing: recheck each current commit, verify the CAS chain
           # (claim held, main exactly the expected predecessor), reconcile
           # auto-merge, then merge that one candidate. First failure stops
           # the batch; already-landed candidates are the validated prefix.
@@ -852,7 +852,7 @@ jobs:
             IFS=$'\t' read -r pr expected_head labels <<< "${batch_prs[i]}"
             if ! check_ready_candidate "$pr" "$expected_head"; then
               stopped_at_pr="$pr"
-              stop_reason='exact-head recheck failed at landing time'
+              stop_reason='recheck of the current commit failed at landing time'
               break
             fi
             if ! factory_prepare_merge_message "$pr" "$expected_head"; then
@@ -884,7 +884,7 @@ jobs:
               break
             fi
             FACTORY_MERGE_CONTEXT="onto main ${expected_main} (batch lane)"
-            if ! attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"; then
+            if ! attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"; then
               stopped_at_pr="$pr"
               stop_reason="GitHub refused the merge: ${FACTORY_MERGE_ATTEMPT_REASON:-unknown}"
               break

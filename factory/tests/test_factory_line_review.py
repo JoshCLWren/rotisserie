@@ -267,7 +267,7 @@ def wire(
     monkeypatch.setattr(module, "trusted_review_log", lambda _path, **_kw: log)
     monkeypatch.setattr(module, "gh_json", github)
     monkeypatch.setattr(module, "semantic_repair_heads", lambda *_a, **_kw: set())
-    monkeypatch.setattr(module, "attest_exact_head_author", lambda **_kw: None)
+    monkeypatch.setattr(module, "attest_head_author", lambda **_kw: None)
     monkeypatch.setattr(module, "persist_cross_model_review_marker", lambda **_kw: None)
     return module, transitions, posted
 

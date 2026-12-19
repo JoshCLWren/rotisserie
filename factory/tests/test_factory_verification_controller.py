@@ -415,7 +415,7 @@ def _replay_comment(body: str) -> dict:
 
 
 class _Replay:
-    """Serves the exact-head comment pages and head commit `_authorized_head` reads."""
+    """Serves the current-commit comment pages and head commit `_authorized_head` reads."""
 
     def __init__(self, comments: list[dict]) -> None:
         self.comments = comments

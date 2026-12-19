@@ -352,7 +352,7 @@ def closure_comment(pr_number: int, issue_number: int) -> str:
     return (
         f"<!-- {MERGE_CLOSURE_MARKER}:pr-{pr_number}:issue-{issue_number} -->\n"
         f"Closed automatically: merge automation merged PR #{pr_number} through "
-        "the exact-head factory gates, completing this issue's delivery contract."
+        "the current-commit factory gates, completing this issue's delivery contract."
     )
 
 

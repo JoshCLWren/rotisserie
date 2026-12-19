@@ -29,7 +29,7 @@ stage_trusted_review_controller() {
 }
 
 record_head_contribution() {
-  # Every push that changes a PR head must bind this worker to that exact head,
+  # Every push that changes a PR head must bind this worker to that current commit,
   # including when the worker leaves no resume packet or other comment. Losing
   # this record is not fatal here: review independence then fails closed and the
   # head needs two distinct reviewers instead.
@@ -137,7 +137,7 @@ trusted_completion_action_line() {
   [[ -n "${JEV_ACTION_HEAD:-}" ]] || return 1
   [[ -n "${EXPECTED_HEAD:-}" && "${JEV_ACTION_HEAD}" == "${EXPECTED_HEAD}" ]] || return 1
   completion_action_matches_stage "${JEV_ACTION}" "${ASSIGNED_PR_STAGE:-}" || return 1
-  printf 'The trusted factory decision for this lease selected the %s action at exact head %s. Focus this session on that action and do not re-plan unrelated PR work.' "$JEV_ACTION" "$JEV_ACTION_HEAD"
+  printf 'The trusted factory decision for this lease selected the %s action at current commit %s. Focus this session on that action and do not re-plan unrelated PR work.' "$JEV_ACTION" "$JEV_ACTION_HEAD"
 }
 
 run_agent() {

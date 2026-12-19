@@ -51,7 +51,7 @@ function ownerAuthored(item, owner) {
     || item?.author_association === 'OWNER';
 }
 
-// Latest owner verdict for this exact head. A review binds to its commit; a
+// Latest owner verdict for this current commit. A review binds to its commit; a
 // summary comment binds to the head SHA (7+ characters) it names.
 function verdictAt({ reviews = [], comments = [], head, owner, markerPrefix }) {
   const marker = `${markerPrefix}-factory-`;

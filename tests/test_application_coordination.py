@@ -321,7 +321,7 @@ def test_dispatch_plan_rejects_negative_completion_backlog_even_on_a_zero_work_g
 
 
 def _multi_eligible_snapshot() -> GraphSnapshot:
-    """Five eligible open works plus two works hosting exact-head-ready changes."""
+    """Five eligible open works plus two works hosting changes ready at the current commit."""
 
     eligible = tuple(
         Work(WorkId(REPO, str(index)), f"Eligible {index}", priority=10 - index)

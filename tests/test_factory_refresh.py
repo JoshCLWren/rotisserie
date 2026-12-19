@@ -184,7 +184,7 @@ def test_plan_reports_the_skip_reason_before_any_merge() -> None:
     }
 
 
-# Exact-head approval -------------------------------------------------------
+# Approval on the current commit -------------------------------------------------------
 
 
 def test_approved_at_head_requires_an_approval_of_this_head() -> None:

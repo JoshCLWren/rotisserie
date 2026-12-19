@@ -60,7 +60,7 @@ stop_work_checkpoint() {
 discard_delivered_checkpoint() {
   [[ -n "${GITHUB_RUN_ID:-}" ]] || return 0
   stop_work_checkpoint
-  # Record exact-head validation; canonical open work branches are retained.
+  # Record current-commit validation; canonical open work branches are retained.
   python3 "$TRUSTED_CHECKPOINT_HANDOFF" --repo "$GITHUB_REPOSITORY" \
     --run-id "$GITHUB_RUN_ID" --delivered-pr "$1" --cleanup || \
     log 'checkpoint cleanup deferred to independent reconciliation'

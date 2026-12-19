@@ -20,7 +20,7 @@ target, rejects stage/head drift, and checks the checkout SHA. Fork routing
 rejects head drift too. It does not reconstruct the queue.
 
 Before handing a PR assignment to Entry, the trusted dispatcher attests its
-PR number, exact head and stage on the existing assignment event, in a single
+PR number, current commit and stage on the existing assignment event, in a single
 factory database transaction that proceeds only while the live claim is still
 the current claim. Replaying identical context is
 safe; changing the recorded generation is refused. Pre-session review-abort
@@ -121,7 +121,7 @@ same reserve as scheduled dispatch.
 | Operator provider limits | `factory_provider_budget` | Only `concurrency_limit` and `daily_limit`; the daily cap counts today's `worker_assigned` events |
 | Provider capacity | `factory_provider_reservation` | Written in the same batch as the claim |
 | Provider/model pair reservations | `factory_model_reservation` | Trusted preparation reserves an ordered pair list before the model job starts; tied to the claim, renewed and cleared with it. `model = '*'` serializes a source whose catalog the trusted job cannot read |
-| Exact-head PR retry | `factory_pr_stage_retry` | A new SHA is immediately eligible |
+| Current-commit PR retry | `factory_pr_stage_retry` | A new SHA is immediately eligible |
 | Delivery ranking counters | `factory_worker_metrics` | |
 | Runtime projection idempotence | `factory_runtime_event_keys` | A duplicate completion changes nothing |
 | Lifecycle, assignment and attempt history | `factory_state_events` | `event_id` is UNIQUE; lifecycle events expire after 30 days, raw model attempts after 120 days into daily counts |
@@ -142,7 +142,7 @@ Claims and provider reservations must survive independent workflows because
 Actions artifacts, outputs and concurrency groups cannot atomically reserve a
 worker, all linked targets and provider capacity. A write batch covers only
 claim/renew/clear, never a model session or a GitHub call. GitHub ownership
-is rechecked before label changes; exact-head CI/review/merge gates remain live.
+is rechecked before label changes; CI/review/merge gates for the current commit remain live.
 
 The status job's bounded `factory_state_operations.py prune` step deletes this
 repository's lifecycle events older than 30 days and rolls raw model attempts
@@ -340,10 +340,10 @@ Nothing assigns slots yet: the dispatcher still claims one worker per item.
 ## CI and review completion routing
 
 The check-completion workflow sends an explicit `pr:<number>` triggering event only for
-an open, non-draft PR on its current exact head. It never uses an advisory
+an open, non-draft PR on its current commit. It never uses an advisory
 database snapshot to authorize a merge. Ordinary CI/guard/review success and
 failure events do **no factory database lookup or write**. A failed trusted review transports
-only its exact head and workflow-run ID into the retained
+only its current commit and workflow-run ID into the retained
 `factory_pr_stage_retry` table, idempotently, so a broken reviewer does not
 immediately spin. The lightweight event job still verifies live GitHub PR
 state before dispatch. This replaces the old per-check projection writer and
@@ -457,7 +457,7 @@ published snapshot, and its age is named in the pick reason.
 
 The trusted roster step keeps three **advisory** query results inside its
 private job temp directory for at most 60 seconds: historical review-abort
-rows, exact-head stage-retry cooling rows, and the loop breaker's raw
+rows, current-commit stage-retry cooling rows, and the loop breaker's raw
 terminal-run and park rows. New evidence can take that long to affect
 advisory automatic pause or a loop hold; each worker still matches its exact current
 head, stage, lookback, automatic pause deadline, window and exemptions against the

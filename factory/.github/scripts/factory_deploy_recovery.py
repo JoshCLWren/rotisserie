@@ -98,7 +98,7 @@ def repair_candidates(
     """Select repairs merged after the failed attempt, never reusing an old fix.
 
     The caller must additionally prove ancestry in the checked-out main. Merged
-    deploy-fix PRs retain the repository's ordinary exact-head CI/review gates.
+    deploy-fix PRs retain the repository's ordinary CI/review gates for the current commit.
     Labels on unmerged PRs and arbitrary workflow input never grant a retry.
     """
     completed = str(failed.get("updated_at") or "")

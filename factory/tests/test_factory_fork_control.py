@@ -345,7 +345,7 @@ def _payload(raw: bytes) -> dict[str, object]:
     }
 
 
-def test_static_fork_review_gate_targets_the_exact_head() -> None:
+def test_static_fork_review_gate_targets_the_current_commit() -> None:
     """The Greptile gate must use the reviewed fork head, not the trusted main HEAD."""
     worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     gate = worker.split("greptile_outcome_gate() {", 1)[1].split("\n}\n", 1)[0]

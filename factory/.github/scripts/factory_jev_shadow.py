@@ -561,7 +561,7 @@ def apply_completion_ranking(
     ordinary lane-3 completion candidates that contains it. Any intervening
     issue, main-breakage, user-reported, or otherwise non-completion position is
     a hard boundary, so a model decision can never jump protected work. A stale
-    or missing exact-head reference refuses the decision.
+    or missing current-commit reference refuses the decision.
     """
     if report.get("surface") != "pr-completion" or report.get("status") != "chosen":
         return ordered, False, "no-chosen-action"

@@ -23,7 +23,7 @@ main history.
 ## Red-main repairs
 
 A red default branch admits ready PRs carrying `main-breakage` on the direct
-main-repair fast lane, still under every normal authorization, exact-head and
+main-repair fast lane, still under every normal authorization, current-commit and
 hold check. When no ready PR carries the label, an authorized ready candidate
 without it may be preview-validated with a synthetic merged-tree CI run, and
 only a green preview is landed. When opening or updating a PR intended to
@@ -55,7 +55,7 @@ gh api repos/OWNER/REPO --jq '{
 ```
 
 Repository settings protect manual and external routes. They do not replace
-independent review, exact-head CI, trusted authorization, serialized main
+independent review, CI on the current commit, trusted authorization, serialized main
 verification or post-merge acceptance.
 
 ## Other merge strategies

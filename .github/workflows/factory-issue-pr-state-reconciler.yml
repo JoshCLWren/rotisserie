@@ -2,7 +2,7 @@
 # summary (no new review submission) when it lists open findings for the
 # current head. Only Greptile routing runs for `edited`.
 # Trusted review feedback may route a PR to repair. A formal APPROVED review
-# by the designated formal reviewer (RotisserieOven) on the exact head is the
+# by the designated formal reviewer (RotisserieOven) on the current commit is the
 # merge trigger: it promotes the PR to factory:ready (after its own
 # independence/change-request checks) and dispatches the merge drain, which
 # re-verifies every gate. Other native reviews are not merge authorization.
@@ -120,7 +120,7 @@ jobs:
             }
 
       - name: Report carry eligibility across a pure sync head
-        # A pure sync still gets exact-head review, acceptance and mechanical
+        # A pure sync still gets review of the current commit, acceptance and mechanical
         # gates; carry only informs review eligibility and never mints labels.
         if: >-
           steps.api_budget.outputs.allow != 'false' &&

@@ -673,7 +673,7 @@ def _load_completed_result(
             verdict=verdict,
             findings=findings,
             elapsed_seconds=float(elapsed),
-            detail="resumed exact-head result",
+            detail="resumed current-commit result",
             output_dir=model_dir,
             classification="passed",
         )

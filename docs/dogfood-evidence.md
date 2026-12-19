@@ -25,7 +25,7 @@ branch, pull request, or remote repository state was changed.
 
 The maintainer explicitly approved the write-capable canary on 2026-09-27 and
 clarified that completion should use the Factory model: guarded autonomous
-merge after independent review and exact-head CI evidence, not a human merge
+merge after independent review and CI evidence for the current commit, not a human merge
 gate. Issue #9 was amended accordingly. This approval does not authorize a
 schedule, a forked-PR credential path, or mutation outside the canary scope.
 
@@ -38,7 +38,7 @@ the sole allowlisted canary: issue #9, branch `rotisserie/canary-9`, base
 `main`, and a same-repository head.
 
 The activation commit passed Rotisserie CI in run `36322863043`. Canary run
-`36322913885` failed the compound pull-request identity/exact-head guard before
+`36322913885` failed the compound pull-request identity/current-commit guard before
 mutation. Its dispatch inputs were not recorded by the initial workflow, so it
 does not independently prove which identity field differed. Run `36322935904`
 was cancelled while queued and performed no steps or mutation; it proves

@@ -491,4 +491,4 @@ def test_disabled_greptile_and_quota_notices_require_no_outcomes(tmp_path: Path)
         assert json.loads(result.stdout) == []
         prompt = format_findings(tmp_path, reviews=reviews, body="Greptile disabled.")
         assert "Greptile is optional." in prompt
-        assert "Required CI and independent exact-head semantic/acceptance review remain mandatory" in prompt
+        assert "Required CI and independent semantic/acceptance review of the current commit remain mandatory" in prompt

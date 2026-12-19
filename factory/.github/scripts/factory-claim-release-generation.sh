@@ -8,7 +8,7 @@
 # scripts/check_file_size.py).
 #
 # A no-diff or review-failure marker is only trustworthy evidence when it names
-# the exact head it is about. A head-change diagnosis therefore pins the head
+# the current commit it is about. A head-change diagnosis therefore pins the head
 # the review compared (EXPECTED_HEAD), never the live head: evidence recorded at
 # the previous head can never suppress the genuinely new one, while a diagnosis
 # reported against the current head stays bounded on that head.

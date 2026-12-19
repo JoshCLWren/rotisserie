@@ -1,9 +1,9 @@
-"""Read-only collection of exact-head review-independence evidence from GitHub.
+"""Read-only collection of review-independence evidence for the current commit from GitHub.
 
 This adapter translates GitHub review-thread payloads into the provider-neutral
 :class:`~rotisserie.domain.review.ReviewIndependenceSignals` consumed by the
 domain rule. It performs no mutations: it only reads comment bodies and derives
-the exact-head contributor set, the recorded lineage, the approver set, and
+the contributor set for the current commit, the recorded lineage, the approver set, and
 whether provenance was recorded.
 
 Marker vocabulary is an adopter concern, so the collector is configured with a
@@ -23,8 +23,8 @@ Two anti-forgery rules from the source policy are preserved and applied to
   marker, so a worker cannot forge provenance or an approval by pasting a marker
   into a resume packet, review prose, or a commit message.
 
-Producer identity is taken from the producer attested in the exact-head review
-markers, not from the optional caller parameter. A declared producer that
+Producer identity is taken from the producer attested in the review markers for the current
+commit, not from the optional caller parameter. A declared producer that
 contradicts the attested one, or contradictory attestations for the same head,
 fail closed. This prevents a producer with no recorded contribution from
 appearing as its own eligible reviewer.
@@ -165,7 +165,7 @@ class _ReviewScan:
 
 
 class GitHubReviewEvidence:
-    """Project GitHub review threads into exact-head review-independence signals.
+    """Project GitHub review threads into review-independence signals for the current commit.
 
     The collector is read-only and bound to one repository, one marker
     ``namespace``, and one ``worker_namespace``. Payload text can neither
@@ -304,14 +304,14 @@ class GitHubReviewEvidence:
         head: str,
         producer: str | None = None,
     ) -> ReviewIndependenceSignals:
-        """Build exact-head review-independence signals from a PR's comments.
+        """Build review-independence signals for the current commit from a PR's comments.
 
         ``head`` is the exact 40-character revision under review. The returned
-        signals carry the recorded lineage contributors, the exact-head
+        signals carry the recorded lineage contributors, the current-commit
         approvers, the authoritative producer, and whether a trusted record
-        exists for this exact head. The whole collection is read-only.
+        exists for this current commit. The whole collection is read-only.
 
-        Only a producer attested in the exact-head review markers can authorize
+        Only a producer attested in the review markers for the current commit can authorize
         single review: the returned ``producer_attested`` is ``True`` only for
         that case. The ``producer`` parameter is an optional cross-check that
         must agree with the attestation or the collection fails closed; on its
@@ -325,7 +325,7 @@ class GitHubReviewEvidence:
                 exact 40-character hexadecimal revision; if the ``producer``
                 cross-check is empty or is the reserved ``unknown`` sentinel; if
                 a comment is not an object; if more than one distinct producer is
-                attested for the exact head; or if the ``producer`` cross-check
+                attested for the current commit; or if the ``producer`` cross-check
                 contradicts the attested producer.
         """
 
@@ -344,11 +344,11 @@ class GitHubReviewEvidence:
         bodies = self.trusted_bodies(comments)
         scan = self._scan(bodies, pr=pr, head=head)
         if len(scan.attested_producers) > 1:
-            raise ReviewEvidenceError("contradictory producer attestation for the exact head")
+            raise ReviewEvidenceError("contradictory producer attestation for the current commit")
         attested = next(iter(scan.attested_producers), None)
         if attested is not None and declared is not None and declared != attested:
             raise ReviewEvidenceError(
-                "declared producer contradicts the attested exact-head producer"
+                "declared producer contradicts the attested current-commit producer"
             )
         authoritative = attested if attested is not None else declared
         return ReviewIndependenceSignals(

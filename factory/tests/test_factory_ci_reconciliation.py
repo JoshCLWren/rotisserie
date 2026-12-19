@@ -229,7 +229,7 @@ def test_pending_checks_stay_in_ci(monkeypatch: MonkeyPatch) -> None:
 def test_passing_checks_continue_through_authorization_and_mechanical_gates(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """Green CI proceeds through exact-head authorization and mechanical gating."""
+    """Green CI proceeds through current-commit authorization and mechanical gating."""
     module = load_review_controller()
     mechanical_calls: list[tuple[int, str]] = []
     transitions: list[tuple[int, str, str]] = []
@@ -258,7 +258,7 @@ def test_passing_checks_continue_through_authorization_and_mechanical_gates(
 
     def mechanical_gate(pr_number: int, head: str) -> dict[str, str]:
         mechanical_calls.append((pr_number, head))
-        return {"decision": "pass", "reason": "all exact-head mechanical gates passed"}
+        return {"decision": "pass", "reason": "all mechanical gates on the current commit passed"}
 
     monkeypatch.setattr(module, "mechanical_merge_gate", mechanical_gate)
     monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)

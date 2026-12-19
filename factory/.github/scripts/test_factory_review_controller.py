@@ -239,7 +239,7 @@ def test_ci_reconciliation_classifies_failed_checks_as_repair():
     )
 
 
-def test_ci_reconciliation_promotes_only_authorized_green_exact_head():
+def test_ci_reconciliation_promotes_only_authorized_green_current_commit():
     controller = load_controller()
     assert (
         controller.classify_ci_reconciliation(
@@ -434,7 +434,7 @@ def test_reconcile_ci_does_not_transition_when_findings_persistence_fails(monkey
 def configure_review_handoff(
     monkeypatch, controller, *, verdict="approve", reason="pull request has merge conflicts"
 ):
-    """Configure an independently leased exact-head review with a mechanical denial."""
+    """Configure an independently leased review of the current commit with a mechanical denial."""
     monkeypatch.setattr(
         controller,
         "pr_json",
@@ -469,7 +469,7 @@ def configure_review_handoff(
     monkeypatch.setattr(controller, "run_gh", lambda *_args, **_kwargs: SimpleNamespace(
         stdout="app/feature.py\n", stderr="", returncode=0,
     ))
-    monkeypatch.setattr(controller, "attest_exact_head_author", lambda **_kwargs: None)
+    monkeypatch.setattr(controller, "attest_head_author", lambda **_kwargs: None)
     monkeypatch.setattr(controller, "persist_cross_model_review_marker", lambda **_kwargs: None)
     monkeypatch.setattr(controller, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(
@@ -764,7 +764,7 @@ def test_conflicting_exact_markers_still_detected_with_trailers(tmp_path):
 def test_terse_review_can_be_substantive_without_changed_path(tmp_path):
     log = tmp_path / "review.log"
     log.write_text(
-        "Reviewed the behavior and exact-head constraints. The implementation preserves the trust boundary "
+        "Reviewed the behavior and current-commit constraints. The implementation preserves the trust boundary "
         "and I found no semantic blocker in the requested change."
     )
     result = bash_function(log, f"factory_review_is_substantive {log}")
@@ -812,7 +812,7 @@ def test_diff_inspection_failure_does_not_look_like_approve(monkeypatch):
 
 
 def test_review_comment_bodies_accept_owner_markers(monkeypatch):
-    """Owner-authored exact-head markers must authorize during incident response."""
+    """Owner-authored current-commit markers must authorize during incident response."""
     controller = load_controller()
     marker = controller.review_marker(
         pr=2269,

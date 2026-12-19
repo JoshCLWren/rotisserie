@@ -189,7 +189,7 @@ def test_drain_verifies_main_health_before_reconciling_auto_merge() -> None:
     guard = drain.index("Reconcile factory auto-merge requests")
     health = drain.index("Check main health before merging")
     sweep = drain.index("factory_outside_approval.py sweep")
-    assert sweep < health < guard < drain.index("Drain exact-head ready factory PRs")
+    assert sweep < health < guard < drain.index("Drain current-commit ready factory PRs")
     assert "factory_merge_guard.py reconcile" in drain
     assert "--merge-method" in drain
     assert "--main-health" not in drain and "--drain-only" not in drain
@@ -198,12 +198,12 @@ def test_drain_verifies_main_health_before_reconciling_auto_merge() -> None:
 
 
 def test_single_candidate_at_an_old_base_gets_a_merge_preview() -> None:
-    """Exact-head green is not landed-tree evidence when main has moved."""
+    """Current-commit green is not landed-tree evidence when main has moved."""
     drain = adopter_view("factory-ready-merge-drain.yml")
     single = drain[drain.index("Single candidate: claim, merge one") : drain.index("Batch path:")]
     check = single.index("base-contains --repo")
     probe = single.index('"$batch_script" probe')
-    merge = single.index('attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"')
+    merge = single.index('attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"')
     assert check < probe < merge
     assert "if [[ \"$preview\" != 'green' ]]" in single
     assert "merge preview onto main" in single
@@ -245,7 +245,7 @@ def test_both_merge_paths_recheck_holds_right_before_merging() -> None:
     drain = adopter_view("factory-ready-merge-drain.yml")
     single = drain[drain.index("Single candidate:") : drain.index("Batch path:")]
     batch = drain[drain.index("Batch path:") :]
-    merge = 'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
+    merge = 'attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"'
     for block in (single, batch):
         assert block.index("recheck_holds_before_merge") < block.index(merge)
     # The single path's re-read follows the preview probe it cannot trust.
@@ -257,7 +257,7 @@ def _drain_run_script() -> str:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     for job in workflow["jobs"].values():
         for step in job.get("steps", []):
-            if step.get("name") == "Drain exact-head ready factory PRs":
+            if step.get("name") == "Drain current-commit ready factory PRs":
                 return str(step["run"])
     raise AssertionError("drain step not found")
 
@@ -284,10 +284,10 @@ def test_single_path_refuses_a_hold_applied_after_the_probe(tmp_path: Path) -> N
     script = f"""
 set -Eeuo pipefail
 GITHUB_REPOSITORY=owner/repo
-attempt_exact_head_merge() {{ printf 'merge %s\\n' "$1" >> "$CALL_LOG"; }}
+attempt_current_commit_merge() {{ printf 'merge %s\\n' "$1" >> "$CALL_LOG"; }}
 {_hold_recheck_function()}
 if recheck_holds_before_merge 7; then
-  attempt_exact_head_merge 7 deadbeef squash
+  attempt_current_commit_merge 7 deadbeef squash
 fi
 """
 

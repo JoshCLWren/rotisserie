@@ -3,7 +3,7 @@
 
 Two PRs can each add ``V9__x.sql`` while main has only ``V8``. The migration lane
 serializes them, but after the first merges the second still carries ``V9``. This
-check runs in the exact-head merge gate against the current base branch, so the
+check runs in the current-commit merge gate against the current base branch, so the
 second PR goes back to repair with the reason instead of merging a duplicate.
 """
 
@@ -99,7 +99,7 @@ def _rows(pages: object) -> list[dict[str, Any]]:
 
 
 def gate(repo: str, pr_number: int, expected_head: str, fetch: Fetch) -> tuple[str, str]:
-    """(decision, reason) for the exact head: pass, retry, or deny with every collision."""
+    """(decision, reason) for the current commit: pass, retry, or deny with every collision."""
     declared = migration_families.families()
     if all(family.version is None for family in declared):
         return "pass", "no migration family has ordered versions"

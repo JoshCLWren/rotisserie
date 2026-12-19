@@ -84,7 +84,7 @@ You may merge without asking again only when every gate is true for the exact cu
 - PR is open, non-draft, mergeable, and conflict-free;
 - all required CI checks completed successfully;
 - all actionable current review findings are accounted for;
-- focused validation or exact-head CI establishes the required evidence;
+- focused validation or CI on the current commit establishes the required evidence;
 - declared PR scope is complete and truthful;
 - merge is safe for ownership, migrations, deployment, security, and data;
 - merge method is allowed by repository settings;
@@ -122,7 +122,7 @@ revalidate -> merge when gated -> verify issue closure`
 
 A normal heartbeat while executable work exists must push substantive code/tests/migration,
 repair a blocking defect/conflict/review finding, open a coherent non-draft implementation
-PR, perform a fully gated exact-head merge, create evidence-backed Chromium bug issues during
+PR, perform a fully gated current-commit merge, create evidence-backed Chromium bug issues during
 the backlog-zero phase, or repair factory code that blocks delivery. Comments, labels,
 claims, reviews, PR-body edits, and ready markers alone do not count.
 

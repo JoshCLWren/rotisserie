@@ -97,8 +97,8 @@ function githubFor({
       'factory:building': ['FBCA04', 'A factory is actively implementing or repairing this work'],
       'factory:review': ['D4C5F9', 'The exact current head needs review or re-review'],
       'factory:changes-requested': ['D73A4A', 'Actionable review findings currently block progress'],
-      'factory:ci': ['1D76DB', 'Review passed and required exact-head checks are being verified'],
-      'factory:ready': ['0E8A16', 'All exact-head factory merge gates are satisfied'],
+      'factory:ci': ['1D76DB', 'Review passed and required checks on the current commit are being verified'],
+      'factory:ready': ['0E8A16', 'All current-commit factory merge gates are satisfied'],
       'factory:blocked': ['B60205', 'A genuine human, credential, or external blocker remains'],
     }).map(([name, [color, description]]) => ({ name, color, description })),
     ...extraDefinitions,
@@ -398,7 +398,7 @@ test('429 Retry-After is honored for a bounded retry', async () => {
   assert.deepEqual(sleeps, [2000]);
 });
 
-test('trusted exact-head factory PASS does not mint factory:approved', async () => {
+test('trusted current-commit factory PASS does not mint factory:approved', async () => {
   const calls = [];
   const github = githubFor({
     labels: ['factory', 'factory:review', 'factory:unowned'],

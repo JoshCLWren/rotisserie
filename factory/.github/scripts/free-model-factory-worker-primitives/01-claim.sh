@@ -100,7 +100,7 @@ release_target() {
     # durable marker; never rewrite no-diff failures as factory:blocked.
     replace_labels "$number" 'factory:unowned' "$stage"
     if [[ "$reason" != *no-persisted-change-handoff ]]; then
-      log "review retry recorded for PR #${number}${generation}; this exact head cools down once its failed claims reach the retry limit"
+      log "review retry recorded for PR #${number}${generation}; this current commit cools down once its failed claims reach the retry limit"
     fi
   else
     replace_labels "$number" 'factory:unowned' "$stage"

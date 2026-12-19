@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       evidence:
-        description: JSON containing exact head, actual local reports, completion metadata and original reviewer acceptance
+        description: JSON containing current commit, actual local reports, completion metadata and original reviewer acceptance
         required: true
         type: string
 permissions:

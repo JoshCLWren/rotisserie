@@ -27,7 +27,7 @@ def test_model_scoped_provider_route_never_cools_unrelated_routes():
     assert operations.MODEL_COOLDOWNS["model_unavailable"] == 21600
 
 
-def test_exact_head_checks_are_advisory_not_merge_authorization():
+def test_current_commit_checks_are_advisory_not_merge_authorization():
     workflow = (ROOT.parent / ".github/workflows/factory-check-projection.yml").read_text()
     assert "factory_state_operations.py ingest-check" in workflow
     assert "gh workflow run fixed-model-factory-dispatch.yml" in workflow

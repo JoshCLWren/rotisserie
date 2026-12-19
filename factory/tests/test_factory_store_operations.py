@@ -115,7 +115,7 @@ def test_daily_usage_counts_store_assignments(env) -> None:
     assert usage == {"nvidia": 2, "opencode-free": 1, "mistral": 0}
 
 
-def test_retry_suppression_is_exact_head_and_exact_stage_only(env) -> None:
+def test_retry_suppression_is_current_commit_and_exact_stage_only(env) -> None:
     _, repo = env
     sha = "a" * 40
     event = {

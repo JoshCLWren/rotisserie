@@ -83,7 +83,7 @@ def test_the_duplicate_label_goes_when_only_one_pr_remains() -> None:
 
 def test_retry_cooling_sets_the_cooling_label_and_a_park_does_not() -> None:
     _, found = run(
-        [pr(12, 1), pr(13, 2)], holds={12: "exact-head retry cooling", 13: "held: loop-parked"}
+        [pr(12, 1), pr(13, 2)], holds={12: "current-commit retry cooling", 13: "held: loop-parked"}
     )
     assert actions(found) == {(12, state.COOLING, "add")}
 

@@ -24,7 +24,7 @@ def evidence() -> dict[str, object]:
         {"identity": "local-alpha-session", "head": "a" * 40, "verdict": "approve",
          "kind": "alpha-acp", "model": "openrouter/stealth/crouton-alpha",
          "state": "complete", "model_confirmed": True, "session": "actual-acp-session",
-         "report": "Independent exact-head review found no actionable findings. " * 2 +
+         "report": "Independent review of the current commit found no actionable findings. " * 2 +
                    "FACTORY_GATE_READY"},
         {"identity": "local-codex-session", "head": "a" * 40, "verdict": "approve",
          "kind": "codex", "state": "complete", "model": "gpt-6", "report": "Independent review found no actionable findings. " * 3},
@@ -175,7 +175,7 @@ def test_released_unattested_only_for_unresolved_authors(
 ) -> None:
     """Owner ruling 2026-12-15 (repair on #573): released-unattested
     provenance ingests only when the head author is unresolved; a resolved
-    head still requires exact-head attestation."""
+    head still requires current-commit attestation."""
     import json
     from types import SimpleNamespace
 
@@ -219,6 +219,6 @@ def test_released_unattested_only_for_unresolved_authors(
         module.main()
         assert writes and writes[-1] == (123, "factory:unowned", "factory:ci")
     else:
-        with pytest.raises(RuntimeError, match="exact-head authorship unavailable"):
+        with pytest.raises(RuntimeError, match="current-commit authorship unavailable"):
             module.main()
         assert not writes

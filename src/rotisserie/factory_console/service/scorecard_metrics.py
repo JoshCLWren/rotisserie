@@ -218,7 +218,7 @@ def sync_metric(details: list[Detail], window: str) -> Metric:
 def approval_metric(details: list[Detail], window: str) -> Metric:
     label = "Approvals invalidated by a no-op sync"
     method = (
-        "trusted exact-head approval markers; a PR counts when an approved head is an "
+        "trusted markers approving the current commit; a PR counts when an approved head is an "
         "ancestor and every commit after it is a main-sync merge (proxy: the sync may still "
         "carry a fix from main)"
     )

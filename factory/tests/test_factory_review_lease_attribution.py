@@ -182,7 +182,7 @@ def test_pr_agent_failure_reason_names_the_stage_that_failed(stage: str, expecte
 
 
 def test_repair_agent_failure_release_stays_bounded() -> None:
-    """Renaming the reason keeps the exact-head retry accounting."""
+    """Renaming the reason keeps the current-commit retry accounting."""
     script = """
 current_stage() { printf '%s\\n' 'factory:changes-requested'; }
 replace_labels() { printf '%s\\n' "$3"; }
@@ -200,7 +200,7 @@ release_target 2010 factory:changes-requested repair-agent-failed pr
     assert _run_primitives(script) == "factory:changes-requested"
 
 
-def test_repair_agent_failure_marker_counts_toward_the_exact_head_retry() -> None:
+def test_repair_agent_failure_marker_counts_toward_the_current_commit_retry() -> None:
     """The Python retry ledger must consume the renamed repair marker."""
     marker = (
         f"<!-- {work_policy_base.MARKER_PREFIX}-factory-claim-released-v3:"

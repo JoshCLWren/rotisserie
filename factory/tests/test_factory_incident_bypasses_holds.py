@@ -53,7 +53,7 @@ def checkpoint_pr() -> dict[str, object]:
         "state": "OPEN",
         "isDraft": False,
         "title": "P1 production incident: Roll faces disappear",
-        "body": f"Refs #{INCIDENT}. Keep open until exact-head CI.",
+        "body": f"Refs #{INCIDENT}. Keep open until CI on the current commit.",
         "labels": [{"name": n} for n in ("factory", "factory:unowned", "factory:review")],
         "headRefName": f"factory/work-checkpoints/issue-{INCIDENT}/iceman/45578987720",
         "headRefOid": HEAD,

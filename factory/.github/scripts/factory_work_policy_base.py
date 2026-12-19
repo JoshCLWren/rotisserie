@@ -47,7 +47,7 @@ TRUSTED_ASSOCIATIONS = {'OWNER', 'MEMBER', 'COLLABORATOR'}
 TRUSTED_FACTORY_APP_SLUGS = set(TRUSTED_MARKER_APP_SLUGS)
 REQUIRED_CHECK_FAILURE_STATES = frozenset({'CANCELLED', 'ERROR', 'FAILURE', 'STALE', 'STARTUP_FAILURE', 'TIMED_OUT'})
 # Review-stage failures that say nothing about the code: the worker never
-# produced an authoritative verdict. They share one exact-head retry budget.
+# produced an authoritative verdict. They share one current-commit retry budget.
 TRANSIENT_REVIEW_FAILURE_REASONS = (
     'transient-model-interruption',
     'review-agent-failed',
@@ -65,7 +65,7 @@ TRANSIENT_REVIEW_FAILURE_REASONS = (
 )
 # The subset that is the factory's own failure (a timeout, an unreadable or
 # missing record, a dead agent), never a reviewer's judgment of the code. These
-# get a larger exact-head budget and a short cooldown ceiling so one flaky model
+# get a larger current-commit budget and a short cooldown ceiling so one flaky model
 # cannot park a PR; the other transient reasons keep the strict loop guard.
 INFRASTRUCTURE_REVIEW_FAILURE_REASONS = frozenset({
     'transient-model-interruption',
@@ -77,7 +77,7 @@ INFRASTRUCTURE_REVIEW_FAILURE_REASONS = frozenset({
     'authoritative-diff-read-failed',
     'semantic-review-recovery-failed',
 })
-# The stages whose failed review claims the exact-head cooling hold counts.
+# The stages whose failed review claims the current-commit cooling hold counts.
 REVIEW_RETRY_STAGES = frozenset({'factory:review', 'factory:changes-requested'})
 NO_DIFF_ATTEMPT_RE = re.compile(
     rf'<!--\s*{MARKER_PREFIX}-factory-claim-released-v3:'
@@ -268,7 +268,7 @@ def producer_worker_from_pr(pr: dict[str, Any]) -> str | None:
 
 
 def head_contributors_from_pr(pr: dict[str, Any]) -> frozenset[str]:
-    """Recover controller-recorded contributors of the PR's exact head.
+    """Recover controller-recorded contributors of the PR's current commit.
 
     Only the Rotisserie capture view carries the trusted marker set; the live
     dispatcher list payload does not, and an absent key means "not resolved

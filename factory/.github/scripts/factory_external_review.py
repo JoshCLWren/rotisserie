@@ -84,7 +84,7 @@ def record_summary(
     marker_prefix = ctrl._review_policy.MARKER_PREFIX
     summary = verdicts.latest([], summaries, head=head, owner=owner, marker_prefix=marker_prefix)
     if not summary or ("#" in evidence and evidence != summary["url"]):
-        raise ValueError("no current exact-head review summary by the claimant")
+        raise ValueError("no review summary for the current commit by the claimant")
 
     body = summary["body"]
     model = declared_model(body, ctrl._review_policy)
@@ -98,7 +98,7 @@ def record_summary(
     if summary["verdict"] == "approve":
         approved = approvals.evaluate(ctrl.repo_fetch, pr_number, owner=owner)
         if not approved.approved or approved.head != head or approved.url != summary["url"]:
-            raise ValueError(f"the exact-head outside approval is not valid: {approved.reason}")
+            raise ValueError(f"the current-commit outside approval is not valid: {approved.reason}")
         state = "APPROVED"
         stages = {"factory:review", "factory:ci", "factory:ready"}
     else:
@@ -204,7 +204,7 @@ def _record_verified(
     if provenance.get("status") not in {"attested", "already-attested"} and not (
         unresolved and provenance.get("status") == "released-unattested"
     ):
-        raise RuntimeError("exact-head authorship is unavailable")
+        raise RuntimeError("current-commit authorship is unavailable")
     issue, non_closing = ctrl.linked_issue_mode_for_pr(pr_number, str(pr.get("headRefName") or ""))
     if issue is None:
         raise ValueError("the PR links no issue whose acceptance the review can attest")

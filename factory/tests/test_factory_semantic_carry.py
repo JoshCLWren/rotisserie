@@ -262,7 +262,7 @@ def test_spoofed_markers_carry_nothing() -> None:
     assert api.carried([marker(OLD), marker(NEW, verdict="repair")]) == set()
 
 
-def test_exact_head_approval_is_not_reported_as_carried() -> None:
+def test_current_commit_approval_is_not_reported_as_carried() -> None:
     api = FakeAPI()
     assert api.carried([marker(NEW)]) == set()
 
@@ -319,7 +319,7 @@ def test_reconcile_never_mints_approved_on_a_pure_sync() -> None:
     result, written = reconcile_pull(FakeAPI())
     assert result["minted"] is False
     assert result["carried"] == ["82"]
-    assert "exact-head canonical authorization required" in str(result["reason"])
+    assert "current-commit canonical authorization required" in str(result["reason"])
     assert written == []
 
 

@@ -18,7 +18,7 @@ current review/merge rules. Local work is exempt from remote factory PR/backlog
 admitting new issues limits; preserve claims, provider limits and all engineering required checks.
 
 Own the authorized outcome through implementation → focused verification → push →
-exact-head CI/repair → actual independent review → gated merge → authorized
+CI/repair for the current commit → actual independent review → gated merge → authorized
 deployment → real caller production proof. A PR or scheduled-fleet handoff is
 progress, not ordinary completion. Do not add approval phases or infer production
 or merge authority merely from this skill. Preserve human-controlled parent acceptance.
@@ -36,7 +36,7 @@ or merge authority merely from this skill. Preserve human-controlled parent acce
 - A Codex subagent is a Codex lane; never mislabel it ACP.
   Actual OpenCode work requires `opencode acp`, initialize, session creation,
   exact model selection, prompt submission and a captured actual response.
-- Keep slow workers and CI independent. Poll checkpoints and exact-head CI
+- Keep slow workers and CI independent. Poll checkpoints and CI on the current commit
   snapshots while progressing authorized work. Do not restart a slow live session
   or promise continuation without a real live process/session handle.
 - **Never read full ACP logs or transcripts.** Read only checkpoints,
@@ -59,7 +59,7 @@ The installed skill includes `scripts/local-factory-acp-review.mjs`; use its
 absolute installed path from any repository using Rotisserie checkout. This works before the
 repository wrapper is merged. No dependency on files in the implementation branch.
 
-Before launch, re-read PR head, every exact-head contributor, live issue/PR labels,
+Before launch, re-read PR head, every contributor to the current commit, live issue/PR labels,
 review threads and CI. Preserve another live owner. Atomically set the complete
 truthful label sets to `factory:review` + `factory:local` only while actual local
 independent review runs. Record coordinator identity, independent reviewer/model,
@@ -68,7 +68,7 @@ numbered factory, trusted controller marker or native approval. Clear ownership
 to `factory:unowned` when the session ends.
 
 Use two eligible independent lanes for Crouton: live-model ACP plus separate Codex
-review. Neither reviewer may have authored that head. Give compact exact-head,
+review. Neither reviewer may have authored that head. Give compact current-commit,
 scope, issue/review/CI evidence and read-only prompts; no tests or mutations in
 review lanes. Any repair changes the head and invalidates prior CI/review.
 
@@ -82,7 +82,7 @@ not count as model review. Preserve canonical controller/native approval require
 
 Repair CI and review findings through scoped local required checks, push, and reverify the
 new head. Merge only under existing standing factory/user authorization after
-exact-head CI, independent review, feedback, ownership, conflict and objective
+CI on the current commit, independent review, feedback, ownership, conflict and objective
 required checks pass; pin the expected head and never enable auto-merge.
 
 When opening or updating a PR intended to repair red `main`, include the

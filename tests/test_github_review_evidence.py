@@ -137,7 +137,7 @@ def test_trusted_github_actions_app_slug_is_allowed() -> None:
     assert result.contributors == frozenset({worker("59")})
 
 
-def test_lineage_spans_the_pr_while_provenance_is_exact_head() -> None:
+def test_lineage_spans_the_pr_while_provenance_is_current_commit() -> None:
     evidence = collector()
     comments = [
         bot_comment(contributor_marker(pr=7, head=OTHER_HEAD, worker="59")),
@@ -166,7 +166,7 @@ def test_markers_for_another_pr_are_excluded() -> None:
     assert result.contributors == frozenset()
 
 
-def test_only_approve_verdicts_on_the_exact_head_become_approvers() -> None:
+def test_only_approve_verdicts_on_the_current_commit_become_approvers() -> None:
     evidence = collector()
     comments = [
         bot_comment(
@@ -237,7 +237,7 @@ def test_invalid_configuration_fails_closed(kwargs: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("head", ["xyz", "a" * 39, "A" * 40 + "zz"])
-def test_collect_rejects_non_exact_head(head: str) -> None:
+def test_collect_rejects_non_current_commit(head: str) -> None:
     with pytest.raises(ReviewEvidenceError):
         collector().collect([], pr=7, head=head)
 
@@ -329,7 +329,7 @@ def test_contradictory_producer_attestations_for_one_head_fail_closed() -> None:
 
 
 def test_unknown_producer_marker_is_not_attested() -> None:
-    # Round-2 L1/B5 end-to-end: a producer-unknown approval plus an exact-head
+    # Round-2 L1/B5 end-to-end: a producer-unknown approval plus a current-commit
     # contributor record for a different worker must not authorize a single
     # reviewer, so the real (unexcluded) producer cannot self-approve.
     evidence = collector()

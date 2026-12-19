@@ -3,7 +3,7 @@
 Each label mirrors a fact the sweep already has or reads cheaply:
 
 * ``factory:duplicate``: an open, unheld PR competes for the same acceptance scope and implementation.
-* ``factory:cooling``: the store holds the PR with exact-head retry cooling or
+* ``factory:cooling``: the store holds the PR with current-commit retry cooling or
   review churn, not a park (one store read for the managed PRs).
 * ``factory:gate-rejected``: the newest acceptance-gate record at the PR's head
   is a rejection. The review controller adds it; this pass reads comments only

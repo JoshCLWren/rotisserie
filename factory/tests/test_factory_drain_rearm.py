@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from tests.test_factory_merge_guard import MODULE
-from factory_approval import exact_head_approved
+from factory_approval import approved_at_head
 import factory_deploy_dispatch
 
 
@@ -110,7 +110,7 @@ def test_interpret_check_runs_folds_conclusions() -> None:
     assert MODULE.latest_cancelled_run_id([(99, "CI", "completed", "success")]) is None
 
 
-def test_exact_head_approval_accepts_a_trusted_marker_and_refuses_an_untrusted_one() -> None:
+def test_current_commit_approval_accepts_a_trusted_marker_and_refuses_an_untrusted_one() -> None:
     head = "a" * 40
     prefix = "<!-- x-factory-semantic-review-v1:pr-7:"
     marker = f"{prefix}head-{head}:reviewer-9:producer-1:verdict-approve -->"
@@ -125,11 +125,11 @@ def test_exact_head_approval_accepts_a_trusted_marker_and_refuses_an_untrusted_o
         return gh
 
     trusted = fake("github-actions[bot]", "NONE", "")
-    assert exact_head_approved("owner/repo", 7, head, gh=trusted) is True
+    assert approved_at_head("owner/repo", 7, head, gh=trusted) is True
     untrusted_app = fake("github-actions[bot]", "NONE", "some-worker-app")
-    assert exact_head_approved("owner/repo", 7, head, gh=untrusted_app) is False
+    assert approved_at_head("owner/repo", 7, head, gh=untrusted_app) is False
     stranger = fake("random-user", "NONE", "")
-    assert exact_head_approved("owner/repo", 7, head, gh=stranger) is False
+    assert approved_at_head("owner/repo", 7, head, gh=stranger) is False
 
 
 def _semantic_fake(
@@ -168,31 +168,31 @@ def _semantic_body(
 def test_semantic_approval_is_recognized_at_the_current_head() -> None:
     head = "a" * 40
     valid = _semantic_fake([_semantic_body(head)])
-    assert exact_head_approved("owner/repo", 7, head, gh=valid) is True
+    assert approved_at_head("owner/repo", 7, head, gh=valid) is True
     short = _semantic_fake([_semantic_body(head[:12])])
-    assert exact_head_approved("owner/repo", 7, head, gh=short) is True
+    assert approved_at_head("owner/repo", 7, head, gh=short) is True
     stale = _semantic_fake([_semantic_body("b" * 40)])
-    assert exact_head_approved("owner/repo", 7, head, gh=stale) is False
+    assert approved_at_head("owner/repo", 7, head, gh=stale) is False
     no_model = _semantic_fake([_semantic_body(head, model="")])
-    assert exact_head_approved("owner/repo", 7, head, gh=no_model) is False
+    assert approved_at_head("owner/repo", 7, head, gh=no_model) is False
     trailing = _semantic_fake([_semantic_body(head) + "; repair needed"])
-    assert exact_head_approved("owner/repo", 7, head, gh=trailing) is False
+    assert approved_at_head("owner/repo", 7, head, gh=trailing) is False
     # Canonical factory naming: a >=7-char token prefixing the head anywhere
     # in a body that mentions 'head' qualifies (e.g. a git-show citation).
     split_lines = _semantic_fake(
         [f"Head notes.\n`{head}` mentioned later.\n\nModel: gpt-6-luna\nVerdict: approve"]
     )
-    assert exact_head_approved("owner/repo", 7, head, gh=split_lines) is True
+    assert approved_at_head("owner/repo", 7, head, gh=split_lines) is True
     git_show = _semantic_fake(
         [
-            f"Independent exact-head re-check · `{'a' * 10}15`\n\n"
+            f"Independent re-check of the current head · `{'a' * 10}15`\n\n"
             f"Verified in pushed tree (`git show {'a' * 10}:frontend/x.json`).\n\n"
             "Model: gpt-6-luna (codex-cli)\nVerdict: approve"
         ]
     )
-    assert exact_head_approved("owner/repo", 7, head, gh=git_show) is True
+    assert approved_at_head("owner/repo", 7, head, gh=git_show) is True
     producer_down = _semantic_fake([_semantic_body(head)], producer="FAIL")
-    assert exact_head_approved("owner/repo", 7, head, gh=producer_down) is False
+    assert approved_at_head("owner/repo", 7, head, gh=producer_down) is False
 
 
 def test_semantic_approval_needs_a_distinct_model_and_no_later_repair() -> None:
@@ -201,19 +201,19 @@ def test_semantic_approval_needs_a_distinct_model_and_no_later_repair() -> None:
         [_semantic_body(head, model="opencode-go/subq-savant-1.4-free")],
         producer="subq-savant-1.4-free",
     )
-    assert exact_head_approved("owner/repo", 7, head, gh=self_model) is False
+    assert approved_at_head("owner/repo", 7, head, gh=self_model) is False
     repaired = _semantic_fake([_semantic_body(head), _semantic_body(head, verdict="repair")])
-    assert exact_head_approved("owner/repo", 7, head, gh=repaired) is False
+    assert approved_at_head("owner/repo", 7, head, gh=repaired) is False
     reapproved = _semantic_fake([_semantic_body(head, verdict="repair"), _semantic_body(head)])
-    assert exact_head_approved("owner/repo", 7, head, gh=reapproved) is True
+    assert approved_at_head("owner/repo", 7, head, gh=reapproved) is True
     stranger = _semantic_fake([_semantic_body(head)], login="random-user", assoc="NONE")
-    assert exact_head_approved("owner/repo", 7, head, gh=stranger) is False
+    assert approved_at_head("owner/repo", 7, head, gh=stranger) is False
 
 
 def test_github_approved_review_still_counts_without_comments() -> None:
     head = "a" * 40
     fake = _semantic_fake([], reviews_head=head)
-    assert exact_head_approved("owner/repo", 7, head, gh=fake) is True
+    assert approved_at_head("owner/repo", 7, head, gh=fake) is True
 
 
 def _reconcile_fake(

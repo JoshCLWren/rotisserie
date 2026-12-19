@@ -2,7 +2,7 @@
 """Park only an unheld, live rival supported by the shared scope/implementation comparison.
 
 An issue link is a discovery hint, not grounds to park. The sweep never closes
-a PR. For an exact-head duplicate it leaves a trusted record and keeper context.
+a PR. For a current-commit duplicate it leaves a trusted record and keeper context.
 """
 
 from __future__ import annotations

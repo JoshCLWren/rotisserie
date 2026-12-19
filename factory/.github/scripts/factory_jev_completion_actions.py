@@ -133,7 +133,7 @@ def completion_actions(
             continue
         head = str(pr.get("headRefOid") or "")
         if not head:
-            # Exact-head provenance is required to lease a completion action.
+            # Provenance for the current commit is required to lease a completion action.
             continue
         actions.append(
             CompletionAction(

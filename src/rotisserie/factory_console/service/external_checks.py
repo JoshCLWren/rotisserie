@@ -49,7 +49,7 @@ def _linked_open_issue(github: GitHub, number: int, pr: dict[str, Any]) -> int |
 
 
 def _required_checks_outcome(github: GitHub, number: int) -> str:
-    """Use the same exact-head required-check classification as the dispatcher."""
+    """Use the same current-commit required-check classification as the dispatcher."""
     try:
         values = json.loads(
             github.gh(

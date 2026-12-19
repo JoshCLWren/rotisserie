@@ -38,7 +38,7 @@ if os.environ.get("FAKE_GATE_MALFORMED") == "1":
 else:
     print(json.dumps({
         "decision": os.environ.get("FAKE_GATE_DECISION", "pass"),
-        "reason": os.environ.get("FAKE_GATE_REASON", "all exact-head mechanical gates passed"),
+        "reason": os.environ.get("FAKE_GATE_REASON", "all mechanical gates on the current commit passed"),
     }))
 """
 
@@ -119,7 +119,7 @@ def _fixture(
         "TRUSTED_REVIEW_CONTROLLER": str(trusted / "factory-review-controller.py"),
         "GITHUB_REPOSITORY": "owner/repo",
         "FAKE_GATE_DECISION": "pass",
-        "FAKE_GATE_REASON": "all exact-head mechanical gates passed",
+        "FAKE_GATE_REASON": "all mechanical gates on the current commit passed",
         "FAKE_MERGE_EXIT": "0",
         "FAKE_CLOSURE_OUTCOME": "closed",
     }
@@ -340,7 +340,7 @@ printf 'reason=%s\\n' "${{FACTORY_MERGE_GATE_REASON:-}}"
     assert _merge_calls(_calls(tmp_path)) == []
 
 
-def test_passing_gates_merge_one_exact_head_and_use_trusted_closure(tmp_path: Path) -> None:
+def test_passing_gates_merge_one_current_commit_and_use_trusted_closure(tmp_path: Path) -> None:
     """Dependency-free work merges once, then the trusted closure runs once."""
     fields = _run_route(tmp_path)
     assert fields["status"] == "0"
@@ -405,7 +405,7 @@ def test_unknown_or_failed_closure_is_reported_as_error(tmp_path: Path) -> None:
 
 
 def test_merge_command_failure_does_not_run_closure(tmp_path: Path) -> None:
-    """A failed exact-head merge never invokes issue closure."""
+    """A failed current-commit merge never invokes issue closure."""
     fields = _run_route(tmp_path, FAKE_MERGE_EXIT="1")
     assert fields["status"] == "2"
     assert fields["state"] == "merge-failed"
@@ -483,7 +483,7 @@ def test_worker_call_site_gate_denial_releases_without_merging(tmp_path: Path) -
     assert _merge_calls(calls) == []
     assert _closure_calls(calls) == []
     assert [call for call in calls if call.startswith("release ")] == [
-        f"release {PR} factory/87-4081-opencode-free factory:review gate-denied: all exact-head mechanical gates passed"
+        f"release {PR} factory/87-4081-opencode-free factory:review gate-denied: all mechanical gates on the current commit passed"
     ]
     assert any("decision=retry" in call for call in calls if call.startswith("log "))
     # Pending CI reaches this branch on every attempt; the released lease must
@@ -505,7 +505,7 @@ def test_worker_call_site_deny_decision_releases_as_blocked_before_merge(tmp_pat
 
 
 def test_worker_call_site_merges_then_closes_through_trusted_policy(tmp_path: Path) -> None:
-    """The worker merges through exact-head gates and trusted closure."""
+    """The worker merges through gates on the current commit and trusted closure."""
     calls, _ = _run_call_site(tmp_path)
     assert _merge_calls(calls) == [
         f"gh pr merge {PR} --squash --match-head-commit {HEAD} --delete-branch --subject Correct Roll behavior (#{PR}) --body Correct Roll behavior"

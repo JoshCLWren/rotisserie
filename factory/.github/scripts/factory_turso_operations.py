@@ -23,7 +23,7 @@ from factory_turso_core import HEAD_RE
 REVIEW_ABORT_LIMIT = 2
 REVIEW_ABORT_LOOKBACK_SECONDS = 24 * 3600
 REVIEW_ABORT_MAX_COOLDOWN_SECONDS = 6 * 3600
-RETRY_COOLING = "exact-head retry cooling"
+RETRY_COOLING = "current-commit retry cooling"
 
 
 def roster() -> dict[str, tuple[str, str]]:
@@ -268,7 +268,7 @@ def _stage_retry_rows(db: core.Store, repo: str, now: float) -> list[dict[str, A
 def _cooling_from_rows(
     rows: list[dict[str, Any]], heads: dict[int, tuple[str, str]], now_epoch: int
 ) -> set[int]:
-    """Exact-head/stage cooling whose deadline has not passed at ``now_epoch``."""
+    """Current-commit/stage cooling whose deadline has not passed at ``now_epoch``."""
     cooling = set()
     for row in rows:
         retry_after = row.get("retry_after")
@@ -309,7 +309,7 @@ def _review_churn(db: core.Store, repo: str, heads: dict[int, tuple[str, str]]) 
 def cooling_prs(
     repo: str, heads: dict[int, tuple[str, str]], exempt: frozenset[int] = frozenset()
 ) -> set[int]:
-    """PRs held by exact-head retry cooling, review churn or the item-loop breaker."""
+    """PRs held by current-commit retry cooling, review churn or the item-loop breaker."""
     return set(holds(repo, heads, exempt=exempt))
 
 
@@ -323,7 +323,7 @@ def holds(
 ) -> dict[int, str]:
     """Why each held PR or issue gets no pool worker; the loop breaker's reason wins.
 
-    Retry cooling and review churn are scoped to a PR's exact head and stage. The
+    Retry cooling and review churn are scoped to a PR's current commit and stage. The
     breaker holds a parked PR at its head in any stage, and any looping PR or issue.
     ``exempt`` items carry an owner override or claim: the breaker never holds them.
     """
@@ -343,7 +343,7 @@ def holds(
 
 
 def ingest_check(repo: str, event: dict[str, Any]) -> int:
-    """Record failed-review cooldowns for the exact head; a replayed run counts once."""
+    """Record failed-review cooldowns for the current commit; a replayed run counts once."""
     if not core.enabled():
         raise RuntimeError("review cooldown ingestion requires the factory store")
     run = event.get("workflow_run") or {}

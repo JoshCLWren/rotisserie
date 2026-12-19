@@ -634,7 +634,7 @@ def test_human_gate_and_explicit_prerequisite_hold() -> None:
     assert plan_review(port.view, REQUEST).status is ReviewStatus.SELECTED
 
 
-def test_request_rejects_missing_exact_head_expired_and_unconfigured_authority() -> None:
+def test_request_rejects_missing_current_commit_expired_and_unconfigured_authority() -> None:
     with pytest.raises(ValueError):
         replace(REQUEST, assignment=replace(ASSIGNMENT, change=None))
     with pytest.raises(ValueError):

@@ -29,7 +29,7 @@ target="$(python3 .github/scripts/local_review_contract.py target /tmp/local-rev
 HEAD="$(jq -er .head <<< "$target")"
 ISSUE="$(jq -er .issue <<< "$target")"
 NON_CLOSING="$(jq -er '.non_closing | if type == "boolean" then tostring else error("non_closing must be boolean") end' <<< "$target")"
-echo "Local review: open PR #${PR}, exact head ${HEAD}, issue #${ISSUE}"
+echo "Local review: open PR #${PR}, current commit ${HEAD}, issue #${ISSUE}"
 
 gh_retry gh pr diff "$PR" > /tmp/p.patch
 # Preserve the entire trusted diff; bound only the model-facing excerpt.
@@ -76,7 +76,7 @@ prompt = (
     "Never invent file paths, test outcomes or acceptance evidence. "
     "Use the exact issue number, full head and digest below.\n\nIssue rubric:\n" +
     acceptance.rubric(body) + "\n\nChanged paths:\n" + "\n".join(changed) +
-    "\n\nExact head: " + head + "\nIssue: " + issue +
+    "\n\nCurrent commit: " + head + "\nIssue: " + issue +
     "\nIssue digest: " + acceptance.digest(body) +
     "\n\nPR title:\n" + pr_data.get("title", "") +
     "\n\nPR body (authoritative validation claims; verify them against the diff):\n" +
@@ -165,7 +165,7 @@ if verdict == "APPROVE":
         raise SystemExit("invalid provider acceptance report: " + "; ".join(errors))
 log = (
     f"### Factory semantic review · Factory 77 · {verdict}\n"
-    f"Exact head {head}.\n{reason}\n"
+    f"Current commit {head}.\n{reason}\n"
     f"# {os.environ['FACTORY_MARKER_PREFIX']}-factory-authoritative-diff-evidence\ngh pr diff {pr}\n"
 )
 if verdict == "APPROVE":
@@ -215,7 +215,7 @@ review_result="$(python3 .github/scripts/factory-review-controller.py review --w
   --reviewed-head "$HEAD" --verdict "$controller_verdict" --review-log /tmp/opencode-factory-77.log)"
 printf '%s\n' "$review_result"
 
-# Wake the existing canonical merge drain immediately after exact-head readiness.
+# Wake the existing canonical merge drain immediately after current-commit readiness.
 # It rechecks authorization, required CI, dependencies, main health, and head SHA
 # before merging, and retains sole ownership of post-merge closure/deployment.
 if jq -e --arg head "$HEAD" '.status == "ready" and .head == $head' \

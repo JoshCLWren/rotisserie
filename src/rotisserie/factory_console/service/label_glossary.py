@@ -90,7 +90,7 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:ci",
         "stage",
-        "Review passed. The factory checks the required checks at the exact head.",
+        "Review passed. The factory checks the required checks at the current commit.",
         "The review controller on an approval.",
         "The controllers when the checks pass or fail.",
         "The next step is CI repair when a required check fails.",
@@ -98,7 +98,7 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "factory:ready",
         "stage",
-        "Every exact-head merge gate passes, incl. formal APPROVED on this head.",
+        "Every current-commit merge gate passes, incl. formal APPROVED on this head.",
         "The controllers when the last gate passes; formal-approval promotion.",
         "The controllers; the merge closes the item.",
         "The pool sends no worker to it. It waits for the merge; label grants nothing.",
@@ -116,8 +116,8 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
         "review",
         "Legacy visibility only: code review passed at some head. It is never approval evidence.",
         "Nobody. The controllers no longer set it.",
-        "The merge drain strips it whenever no formal APPROVED review stands on the exact head.",
-        "Information only; approval is solely the formal APPROVED review on the exact head.",
+        "The merge drain strips it when no formal APPROVED review stands on the current commit.",
+        "Information only; approval is solely the formal APPROVED review on the current commit.",
     ),
     (
         "factory:merge-conflict",

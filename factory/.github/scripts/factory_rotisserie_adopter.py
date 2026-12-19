@@ -174,7 +174,7 @@ def graph_snapshot(view: dict[str, Any]) -> dict[str, object]:
             continue
         sha = str(pr.get("headRefOid") or "")
         if len(sha) != 40:
-            raise AdopterInputError(f"pull request {pr['number']} lacks an exact head SHA")
+            raise AdopterInputError(f"pull request {pr['number']} lacks a current commit SHA")
         producer = _producer(pr)
         if producer:
             workers.add(producer)

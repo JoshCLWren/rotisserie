@@ -46,7 +46,7 @@ def test_one_capture_generates_both_versioned_shadow_inputs() -> None:
     assert {item["id"]["repository"]["name"] for item in snapshot["works"]} == {"widgets"}
 
 
-def test_fixture_covers_exact_head_review_completion_and_lease_recovery() -> None:
+def test_fixture_covers_current_commit_review_completion_and_lease_recovery() -> None:
     adapter = load_adapter()
     view = json.loads(FIXTURE.read_text(encoding="utf-8"))
 

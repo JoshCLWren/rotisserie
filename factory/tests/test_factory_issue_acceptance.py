@@ -1,4 +1,4 @@
-"""Regression tests for exact-head issue-contract verification (#4045)."""
+"""Regression tests for current-commit issue-contract verification (#4045)."""
 
 import importlib
 import sys

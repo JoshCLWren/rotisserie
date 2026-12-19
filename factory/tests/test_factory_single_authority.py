@@ -1,4 +1,4 @@
-"""One exact-head authority for approval labels and merge eligibility."""
+"""One current-commit authority for approval labels and merge eligibility."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def wire(
         SimpleNamespace(approval=lambda *_args, **_kwargs: ({"17"}, None)),
     )
     monkeypatch.setattr(
-        controller, "exact_head_provenance", lambda **_kwargs: ({"43"}, True)
+        controller, "provenance_for_head", lambda **_kwargs: ({"43"}, True)
     )
     monkeypatch.setattr(
         controller,
@@ -119,7 +119,7 @@ def test_pass_authorizes_only_after_mechanical_gate(monkeypatch: MonkeyPatch) ->
     writes = wire(
         monkeypatch,
         controller,
-        {"decision": "pass", "reason": "all exact-head mechanical gates passed"},
+        {"decision": "pass", "reason": "all mechanical gates on the current commit passed"},
     )
 
     result = controller.authorize_ready(1)

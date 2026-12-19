@@ -2,7 +2,7 @@
 
 Each held candidate gets its reason in the assignment trace, so the dispatcher's
 ``none`` summary names it. Targeted and operator-forced passes skip this step.
-``exact-head review retries cooling`` reads the same trusted retry markers the
+``review retries cooling for the current commit`` reads the same trusted retry markers the
 controller already parsed, so repeated failed claims on one unchanged head cool
 down without touching unrelated PRs or models.
 """
@@ -52,7 +52,7 @@ INFRASTRUCTURE_MAX_COOLDOWN_FACTOR = 2
 
 @dataclass(frozen=True)
 class ReviewCooling:
-    """An active exact-head review-retry cooldown and the evidence behind it."""
+    """An active cooldown for review retries on the current commit and the evidence behind it."""
 
     count: int
     last_reason: str
@@ -61,7 +61,7 @@ class ReviewCooling:
     def text(self, head: str) -> str:
         short = head[:12] or "unknown head"
         return (
-            f"exact-head review retries cooling: {self.count} failed claims at "
+            f"review retries cooling for the current commit: {self.count} failed claims at "
             f"{short}; last {self.last_reason}"
         )
 
@@ -77,7 +77,7 @@ def transient_review_cooling(
     base_seconds: int = FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS,
     window_seconds: int = FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
 ) -> ReviewCooling | None:
-    """The active cooldown for this exact head and stage; None allows a retry.
+    """The active cooldown for this current commit and stage; None allows a retry.
 
     Only trusted markers the caller already parsed count, and only those pinned
     to ``head_sha`` and ``stage``. A head-change diagnosis therefore applies to
@@ -136,7 +136,7 @@ def _review_cooling(
     attempts: Iterable[Any] | None,
     now_epoch: int | None,
 ) -> dict[int, str]:
-    """Marker-backed exact-head cooling; store-independent and PR-scoped."""
+    """Marker-backed current-commit cooling; store-independent and PR-scoped."""
     moments = int(time.time()) if now_epoch is None else int(now_epoch)
     pr_heads = {int(pr["number"]): str(pr.get("headRefOid") or "") for pr in prs}
     found: dict[int, str] = {}

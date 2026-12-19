@@ -51,7 +51,7 @@ def abort(token, reason="pre-session-abort-run-123"):
     assert leases.release_lease(REPO, "18", token, reason)
 
 
-def test_cooldown_is_exact_head_and_stage_and_never_applies_to_linked_issue(store):
+def test_cooldown_is_current_commit_and_stage_and_never_applies_to_linked_issue(store):
     for token in ("first", "second"):
         claim(store, token)
         abort(token)

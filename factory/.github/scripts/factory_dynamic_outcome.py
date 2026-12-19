@@ -74,7 +74,7 @@ _MODEL_ACCESS = re.compile(
     re.I,
 )
 # A semantic review that ended without an authoritative verdict is the PR's
-# work failure (so project_runtime applies the exact-head PR retry backoff),
+# work failure (so project_runtime applies the current-commit PR retry backoff),
 # never a healthy idle model. The status names come from
 # factory-semantic-verdict.sh.
 _MISSING_VERDICT = re.compile(
@@ -198,7 +198,7 @@ def classify(log: str) -> dict[str, Any]:
     # The worker logs "checked out <kind> #N" once, *before* the first
     # FACTORY_EXECUTION_CANDIDATE marker. Without it the canonical classifier
     # loses the target: exact-model proof, delivered-PR detection and the
-    # per-PR exact-head retry backoff all silently disappear (#5275 regression).
+    # per-PR current-commit retry backoff all silently disappear (#5275 regression).
     if boundary >= 0 and not canonical.TARGET_RE.search(execution_log):
         marker = f"[factory:{worker}]"
         target_line = next(
