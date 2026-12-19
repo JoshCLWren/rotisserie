@@ -90,6 +90,7 @@ def read_board(
 ) -> Board:
     listing = ("list", "--repo", github.repo, "--state", "open", "--json")
     issues = _rows(github.gh("issue", *listing, ISSUE_FIELDS, "--limit", "1000"))
+    issues = runtime.module("factory_split_identity").annotate(github.repo, issues)
     prs = _rows(github.gh("pr", *listing, PR_FIELDS, "--limit", "500"))
     wip_limit = runtime.setting_integer("FACTORY_PR_WIP_LIMIT", variables)
     backlog_limit = runtime.setting_integer("FACTORY_REVIEW_BACKLOG_LIMIT", variables)

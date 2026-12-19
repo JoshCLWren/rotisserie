@@ -204,6 +204,10 @@ def close_merged_pr_issue(
         reopened = github._reopened_by_person(issue_number, str(info.get("created") or ""))
         if reopened:
             return "reopened-by-person" if reopened is True else "reopen-lookup-failed"
+    from factory_split_identity import parent_hold
+
+    if parent_hold(issue_number):
+        return "acceptance-parent-requires-verdict"
     if _acceptance_parent_has_incomplete_gates(labels, issue_body, issue_number):
         return "acceptance-parent-incomplete"
     if _issue_is_acceptance_parent(labels, issue_body):

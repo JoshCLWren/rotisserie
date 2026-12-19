@@ -241,7 +241,9 @@ def closed_issue_rows(repo: str, run: Callable[[list[str]], Any]) -> list[dict[s
 def issue_inventory(repo: str, fetch: Callable[[], list[dict[str, Any]]], *,
                     bodies: bool = True) -> list[dict[str, Any]]:
     """The bounded open-issue inventory, body-free until a decision needs bodies."""
-    rows = discover(repo, 'issue', fetch, ISSUE_SCAN_LIMIT)
+    from factory_split_identity import annotate
+
+    rows = annotate(repo, discover(repo, 'issue', fetch, ISSUE_SCAN_LIMIT))
     if bodies:
         hydrate(repo, 'issue', rows,
                 [int(row['number']) for row in rows if detail_row(row)])

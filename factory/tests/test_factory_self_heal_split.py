@@ -118,7 +118,7 @@ class Hub:
             f"c{n}": {"state": state, "stateReason": reason}
             for n, (state, reason) in self.states.items()
         }
-        return {"data": {"repository": rows}}
+        return {"data": {"repository": {"parent": {"state": "OPEN"}, **rows}}}
 
 
 def record_plan(repo: str) -> dict[str, Any]:
@@ -167,7 +167,7 @@ def test_children_are_created_in_blocker_order_and_the_parent_tracks_them(env) -
         (PARENT, writer, "parent-child"), (reader, schema, "blocks"), (reader, writer, "blocks"),
         (schema, writer, "blocks"),
     }
-    again = Hub(repo)
+    again = Hub(repo, states={n: ("OPEN", "") for n in (reader, schema, writer)})
     assert sweep(repo, again) == [] and again.created == []
 
 
@@ -304,7 +304,7 @@ def test_the_parent_is_left_open_when_every_child_completed(env) -> None:
     assert sweep(repo, Hub(repo, states={n: ("CLOSED", "COMPLETED") for n in children})) == []
 
 
-def test_closing_a_child_as_not_planned_undoes_the_split_and_keeps_the_parent(env) -> None:
+def test_mixed_unaccounted_not_planned_children_do_not_undo_the_split(env) -> None:
     _, repo = env
     record_plan(repo)
     sweep(repo, Hub(repo))
@@ -314,9 +314,11 @@ def test_closing_a_child_as_not_planned_undoes_the_split_and_keeps_the_parent(en
         5003: ("CLOSED", "NOT_PLANNED"),
     }
     hub = Hub(repo, states=states)
-    assert sweep(repo, hub)[0]["status"].startswith("split undone")
+    first = sweep(repo, hub)[0]
+    assert first["status"] == "split held" and "#5001" in first["reason"]
     assert not any(path == f"issues/{PARENT}" for path, _ in hub.writes)
-    assert sweep(repo, Hub(repo, states=states)) == []
+    assert sweep(repo, Hub(repo, states=states)) == [first]
+    assert not split.state(repo)[PARENT]['settled']
 
 
 def test_an_umbrella_issue_with_a_merged_slice_is_split(env) -> None:

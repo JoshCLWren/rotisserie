@@ -209,6 +209,10 @@ def _post_claim_change(
         return "another worker became the GitHub owner after reservation"
     kind, number_text = offer.target.split(":")
     if kind == "issue":
+        snapshot = {**live, "number": int(number_text)}
+        live = runtime.module("factory_split_identity").annotate(github.repo, [snapshot])[0]
+        if live.get("_split_hold"):
+            return str(live["_split_hold"])
         # The same static gate the controller applies: manual-only, epics,
         # blocked/terminal labels and ownership added since the snapshot.
         if not core.issue_is_static_candidate(

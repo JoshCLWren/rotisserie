@@ -94,7 +94,7 @@ def issue_is_static_candidate(
     body = str(issue.get('body') or '')
     if str(issue.get('state') or 'OPEN').upper() != 'OPEN':
         return False
-    if number in NON_EXECUTABLE_ISSUES or number in suppressing_pr_issues:
+    if issue.get('_split_hold') or number in NON_EXECUTABLE_ISSUES or number in suppressing_pr_issues:
         return False
     if labels & {'epic', 'prd'}:
         return False
@@ -487,14 +487,14 @@ def explain_issue_report(
         'dynamic_gates': gates,
     }
     dedicated = intake_guard.dedicated_branch(payload)
-    if dedicated:
+    if dedicated or (hold := payload.get('_split_hold') or issue_map.get(number, {}).get('_split_hold')):
         report['eligible'] = False
         report['reasons'] = [
             reason for reason in report['reasons'] if not reason.startswith('eligible: ')
-        ] + [f"issue requires the dedicated branch {dedicated}"]
+        ] + [f"issue requires the dedicated branch {dedicated}" if dedicated else str(hold)]
     if verdict.eligible and open_blocker:
         report['eligible'] = False
         report['reasons'] = [
-            reason for reason in verdict.reasons if not reason.startswith('eligible: ')
+            reason for reason in report['reasons'] if not reason.startswith('eligible: ')
         ] + ['a live open dependency blocker is reported by GitHub']
     return report

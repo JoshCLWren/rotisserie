@@ -102,15 +102,19 @@ def claim_statements(
             " AND expires_at > unixepoch()))"
         )
         slot_params = {"distinct": int(distinct), "slot_number": number}
+    from factory_split_identity import guard as split_guard
+
+    split_sql, split_params = split_guard(targets[0] if len(targets) == 1 else None)
     free_sql, free_params = core.free_keys_guard(held)
     urgent_sql, urgent_params = core.urgent_reserve_guard(repo, urgent_reserve_targets, targets)
     guard = (
-        f"{free_sql} AND {DAILY_CAP_GUARD} AND {BUDGET_GUARD} AND {slot_sql}"
+        f"{free_sql} AND {DAILY_CAP_GUARD} AND {BUDGET_GUARD} AND {slot_sql} AND {split_sql}"
         f" AND (:wip_seen IS NULL OR {EXTERNAL_WIP} <= :wip_seen)"
         f" AND {ENTRY_CAP_GUARD} AND {urgent_sql}",
         {
             **free_params,
             **slot_params,
+            **split_params,
             "cap": cap,
             "entry_cap": entry_cap,
             "concurrency_default": concurrency_default(source),
