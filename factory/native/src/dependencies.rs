@@ -9,6 +9,8 @@ patterns! {
     LINK = r"\[#(\d+)\]\([^)]*\)";
     REFERENCE = r"#(\d+)";
     TOKEN = r"^#(\d+)$";
+    // Fenced examples are prose about syntax, never declarations.
+    FENCED = r"(?ms)^[ \t]*```[^\n]*\n.*?^[ \t]*```[ \t]*$";
 }
 
 fn normalize(text: &str) -> String {
@@ -71,11 +73,12 @@ fn parse<'py>(
     let output = PySet::empty(body.py())?;
     if body.is_truthy()? {
         let body = Text::new(body)?;
+        let prose = body.erase(&FENCED);
         if read_inline {
-            inline(&body.utf8, &output)?;
+            inline(&prose.utf8, &output)?;
         }
         if read_headings {
-            headings(&body.utf8, &output)?;
+            headings(&prose.utf8, &output)?;
         }
     }
     Ok(output)
