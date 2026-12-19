@@ -43,7 +43,7 @@ reject_out_of_scope_diff() {
   scopes=$((scopes+1))
   if [[ "$MODE" == scope-rejected && "$scopes" -gt 1 ]]; then return 1; fi
   return 0
-}
+}; reject_placeholder_ci_repair_diff() { return 0; }
 factory_run_fast_checks() {
   checks=$((checks+1))
   printf 'Trusted pre-push check failure on attempt %s\n' "$checks" > "$2"

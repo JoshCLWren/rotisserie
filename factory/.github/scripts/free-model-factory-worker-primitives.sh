@@ -47,12 +47,13 @@ else
   source .github/scripts/factory-canonical-merge-route.sh
 fi
 # Exact retry-generation fields for claim-release markers, pinned to the head
-# the work item was reviewed at (see factory-claim-release-generation.sh).
+# the work item was reviewed at (see factory-claim-release-generation.sh), and
+# the placeholder CI-repair guard (see factory-placeholder-ci-repair.sh).
 # shellcheck source=factory-claim-release-generation.sh
 if [[ -f "$(dirname "${BASH_SOURCE[0]}")/factory-claim-release-generation.sh" ]]; then
-  source "$(dirname "${BASH_SOURCE[0]}")/factory-claim-release-generation.sh"
+  source "$(dirname "${BASH_SOURCE[0]}")/factory-claim-release-generation.sh"; source "$(dirname "${BASH_SOURCE[0]}")/factory-placeholder-ci-repair.sh"
 else
-  source .github/scripts/factory-claim-release-generation.sh
+  source .github/scripts/factory-claim-release-generation.sh; source .github/scripts/factory-placeholder-ci-repair.sh
 fi
 FACTORY_PUSH_BLOCKED_REASON=''
 
