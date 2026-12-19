@@ -7,11 +7,19 @@ from rotisserie.adapters.github.canary import CanaryScope
 
 WORKFLOWS = Path(".github/workflows")
 ALLOWED_WORKFLOWS = {"ci.yml", "canary-merge.yml"}
-# One reusable workflow may also be dispatched directly, read-only, so the
-# trusted store lease report is reachable in Rotisserie's own repository where
-# no adopter caller is installed (self-dogfood, #233). Every other reusable
-# workflow stays workflow_call-only.
-READ_DISPATCH_WORKFLOWS = {"rotisserie-label-claim.yml"}
+# One reusable workflow is also triggered in Rotisserie's own repository: the
+# label claim controller answers the same claim events as its adopter caller and
+# may be dispatched directly, read-only, so the trusted store lease report stays
+# reachable where no adopter caller is installed (self-dogfood, #233). Every
+# other reusable workflow stays workflow_call-only.
+SELF_TRIGGERED_WORKFLOWS = {"rotisserie-label-claim.yml"}
+SELF_TRIGGERED_TRIGGERS = {
+    "workflow_call",
+    "workflow_dispatch",
+    "issues",
+    "pull_request_target",
+    "issue_comment",
+}
 FORBIDDEN_TEXT: tuple[str, ...] = (
     "comic-pile",
     "comic_pile",
@@ -41,17 +49,47 @@ def _reusable() -> list[Path]:
 
 
 def test_only_approved_rotisserie_workflows_are_active() -> None:
-    """Every other workflow is reusable: adopters call it, Rotisserie never triggers it."""
+    """Only the approved workflows are active; every other reusable one stays call-only."""
     for path in WORKFLOWS.iterdir():
         assert path.suffix == ".yml", path
     reusable = _reusable()
     assert len(reusable) > 30
     for path in reusable:
         triggers = _triggers(path.read_text(encoding="utf-8"))
-        if path.name in READ_DISPATCH_WORKFLOWS:
-            assert triggers == {"workflow_call", "workflow_dispatch"}, path.name
+        if path.name in SELF_TRIGGERED_WORKFLOWS:
+            assert triggers == SELF_TRIGGERED_TRIGGERS, path.name
         else:
             assert triggers == {"workflow_call"}, path.name
+
+
+def test_label_claim_self_hosting_answers_the_caller_events() -> None:
+    """Rotisserie's own repository starts the controller on its caller's events."""
+    source = (WORKFLOWS / "rotisserie-label-claim.yml").read_text(encoding="utf-8")
+    caller = (Path("factory/install/callers") / "rotisserie-label-claim.yml").read_text(
+        encoding="utf-8"
+    )
+    for event in ("issues", "pull_request_target", "issue_comment"):
+        assert f"\n  {event}:\n" in source, event
+        assert f"\n  {event}:\n" in caller, event
+    for types in (
+        "types: [labeled, unlabeled, closed]",
+        "types: [labeled, unlabeled, opened, ready_for_review, edited, synchronize]",
+        "types: [created]",
+    ):
+        assert types in source, types
+        assert types in caller, types
+    assert "\n  schedule:\n" not in source
+    assert "\n  workflow_call:\n" in source and "\n  workflow_dispatch:\n" in source
+    job_group = re.search(r"(?m)^      group: (.+)$", source)
+    caller_group = re.search(r"(?m)^  group: (.+)$", caller)
+    assert job_group and caller_group
+    assert job_group.group(1) == (
+        "rotisserie-label-claim-job-${{ github.event.issue.number || "
+        "github.event.pull_request.number || 'doctor' }}"
+    )
+    # A job group equal to the caller's workflow group deadlocks the called job.
+    assert job_group.group(1) != caller_group.group(1)
+    assert "      cancel-in-progress: false\n" in source
 
 
 def test_the_read_dispatch_surface_cannot_write() -> None:
