@@ -2,7 +2,7 @@ name: Rotisserie Label Claim Controller
 run-name: Label claim · ${{ github.event.issue.number && format('#{0}', github.event.issue.number) || github.event.pull_request.number && format('#{0}', github.event.pull_request.number) || inputs.mode }} · ${{ github.event_name }} · ${{ github.actor }}
 on:
   issues:
-    types: [labeled, unlabeled]
+    types: [labeled, unlabeled, closed]
   pull_request_target:
     types: [labeled, unlabeled, opened, ready_for_review, edited, synchronize]
   issue_comment:
