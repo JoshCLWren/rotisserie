@@ -191,9 +191,22 @@ def _order(expected: set[str], current: list[str]) -> list[str]:
     return ordered
 
 
+def _duplicates(names: list[str]) -> list[str]:
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for name in names:
+        if name in seen:
+            duplicates.add(name)
+        seen.add(name)
+    return sorted(duplicates)
+
+
 def render_block(path: Path, kind: str, block: list[str]) -> list[str]:
     expected = expected_secrets(path.name, kind)
     current = [m.group(1) for line in block if (m := _ENTRY.match(line))]
+    duplicate = _duplicates(current)
+    if duplicate:
+        raise ValueError(f"{path}: duplicate secret keys in secrets block: {duplicate}")
     ordered = _order(expected, current)
     if kind == "caller":
         return [f"      {name}: ${{{{ secrets.{name} }}}}" for name in ordered]
@@ -227,15 +240,20 @@ def drift() -> dict[str, tuple[set[str], set[str]]]:
 
 
 def write_blocks() -> list[str]:
-    changed: list[str] = []
+    # Render every block first so a malformed block (for example duplicate
+    # keys) refuses the whole write instead of rewriting some files.
+    planned: list[tuple[Path, list[str], int, int, list[str]]] = []
     for path, kind in TARGETS:
         lines = path.read_text(encoding="utf-8").split("\n")
         start, end = _locate_block(lines, path)
         rendered = render_block(path, kind, lines[start:end])
         if rendered != lines[start:end]:
-            lines[start:end] = rendered
-            path.write_text("\n".join(lines), encoding="utf-8")
-            changed.append(str(path))
+            planned.append((path, lines, start, end, rendered))
+    changed: list[str] = []
+    for path, lines, start, end, rendered in planned:
+        lines[start:end] = rendered
+        path.write_text("\n".join(lines), encoding="utf-8")
+        changed.append(str(path))
     return changed
 
 
@@ -245,11 +263,15 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check", action="store_true", help="fail on drift (default)")
     mode.add_argument("--write", action="store_true", help="rewrite blocks from the registry")
     args = parser.parse_args(argv)
-    if args.write:
-        for path in write_blocks():
-            print(f"rewrote secrets block: {path}")
-        return 0
-    problems = drift()
+    try:
+        if args.write:
+            for path in write_blocks():
+                print(f"rewrote secrets block: {path}")
+            return 0
+        problems = drift()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     for path, (missing, extra) in sorted(problems.items()):
         if missing:
             print(f"{path}: declared/passed by derivation but missing: {sorted(missing)}")

@@ -10,6 +10,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 FACTORY = Path(__file__).resolve().parents[1]
 SCRIPT = FACTORY / "scripts" / "generate_factory_workflow_secrets.py"
 SPEC = importlib.util.spec_from_file_location("generate_factory_workflow_secrets", SCRIPT)
@@ -33,6 +35,49 @@ def test_derivation_excludes_anonymous_and_variable_sourced_credentials() -> Non
             assert spec.credential in derived
     for _placeholder, name in registry.ENDPOINT_SUBSTITUTIONS:
         assert name not in derived
+
+
+def _caller_with_duplicate(tmp_path: Path) -> Path:
+    source = FACTORY / "install" / "callers" / "fixed-model-factory-dispatch.yml"
+    lines = source.read_text(encoding="utf-8").split("\n")
+    entry = next(line for line in lines if line.startswith("      AION_API_KEY:"))
+    lines.insert(lines.index(entry) + 1, entry)
+    target = tmp_path / "fixed-model-factory-dispatch.yml"
+    target.write_text("\n".join(lines), encoding="utf-8")
+    return target
+
+
+def test_duplicate_secret_keys_fail_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _caller_with_duplicate(tmp_path)
+    monkeypatch.setattr(gen, "TARGETS", ((target, "caller"),))
+    with pytest.raises(ValueError, match="duplicate"):
+        gen.drift()
+    assert gen.main(["--check"]) == 1
+
+
+def test_duplicate_secret_keys_refuse_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _caller_with_duplicate(tmp_path)
+    before = target.read_text(encoding="utf-8")
+    monkeypatch.setattr(gen, "TARGETS", ((target, "caller"),))
+    with pytest.raises(ValueError, match="duplicate"):
+        gen.write_blocks()
+    assert target.read_text(encoding="utf-8") == before
+    assert gen.main(["--write"]) == 1
+    assert target.read_text(encoding="utf-8") == before
+
+
+def test_render_rejects_duplicate_reusable_keys() -> None:
+    path = FACTORY.parent / ".github" / "workflows" / "free-model-factory-run.yml"
+    block = [
+        "      AION_API_KEY:",
+        "        required: false",
+        "      AION_API_KEY:",
+        "        required: false",
+    ]
+    with pytest.raises(ValueError, match="duplicate"):
+        gen.render_block(path, "reusable", block)
 
 
 def test_caller_blocks_withhold_only_transitional_secrets() -> None:
