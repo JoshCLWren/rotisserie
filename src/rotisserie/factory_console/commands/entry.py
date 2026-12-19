@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
-from rotisserie.factory_console import runtime
+from rotisserie.factory_console import runtime, version_check
 from rotisserie.factory_console.commands._shared import EXIT_INTERRUPTED, EXIT_OK, EXIT_USAGE
 from rotisserie.factory_console.commands.agents import cmd_external, cmd_wait_for_work
 from rotisserie.factory_console.commands.alerts import cmd_alerts
@@ -105,6 +105,7 @@ def main(
     if command is None:
         print(_help_text(), file=console.stream)
         return EXIT_OK
+    version_check.warn_if_stale(stderr or sys.stderr, env=values)
     data: dict[str, object] = {"command": command}
     started = time.time()
     context: Context | None = None
