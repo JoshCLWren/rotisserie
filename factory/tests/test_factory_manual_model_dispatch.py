@@ -242,6 +242,7 @@ def test_model_choice_is_end_to_end_and_never_falls_back():
     dispatch = adopter_view("fixed-model-factory-dispatch.yml")
     entry = adopter_view("free-model-factory-entry.yml")
     runner = adopter_view("free-model-factory-run.yml")
+    runner += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
     assert "Exact runtime provider/model ID" in dispatch
     assert "dispatch-next" in dispatch

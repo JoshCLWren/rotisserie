@@ -63,6 +63,7 @@ def test_reserved_exact_pairs_are_consumed_without_unreserved_failover() -> None
 
 def test_executor_uses_the_trusted_reservation_and_fails_closed_without_one() -> None:
     text = WORKFLOW.read_text()
+    text += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert "FACTORY_RESERVED_PAIRS" in text
     assert "reserved_pairs=$(jq -c '.pairs'" in text
     assert "reserved_exact=true" in text

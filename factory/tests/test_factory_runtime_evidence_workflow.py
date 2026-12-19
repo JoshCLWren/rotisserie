@@ -45,5 +45,6 @@ def test_newer_attempt_evidence_is_ordered_by_run_in_the_store() -> None:
 def test_omniroute_control_plane_requests_retry_transient_tunnel_failures() -> None:
     """A brief Funnel/DNS interruption must not retire the gateway for one probe."""
     workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
 
     assert workflow.count("--retry 5 --retry-all-errors --retry-delay 5") == 1
