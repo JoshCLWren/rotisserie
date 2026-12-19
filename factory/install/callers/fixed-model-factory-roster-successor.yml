@@ -7,6 +7,10 @@ on:
         description: Validated delay before the next roster-mode dispatcher run
         required: true
         type: string
+      roster_ticks_remaining:
+        description: Internal number of remaining roster successor ticks
+        required: false
+        type: string
 permissions:
   contents: read
   actions: write
@@ -19,3 +23,4 @@ jobs:
     uses: JoshCLWren/rotisserie/.github/workflows/fixed-model-factory-roster-successor.yml@main
     with:
       delay_seconds: ${{ inputs.delay_seconds }}
+      roster_ticks_remaining: ${{ inputs.roster_ticks_remaining }}

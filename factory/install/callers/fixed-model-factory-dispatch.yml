@@ -22,6 +22,10 @@ on:
         options:
           - smoke
           - roster
+      roster_ticks_remaining:
+        description: Internal successor budget; leave blank for a fresh roster session
+        required: false
+        type: string
       worker:
         description: Optional active external Factory; blank runs the strategy smoke set
         required: false
@@ -87,6 +91,7 @@ jobs:
       measure: ${{ inputs.measure == true }}
       source_run_id: ${{ inputs.source_run_id }}
       mode: ${{ inputs.mode }}
+      roster_ticks_remaining: ${{ inputs.roster_ticks_remaining || 'start' }}
       worker: ${{ inputs.worker }}
       provider: ${{ inputs.provider }}
       model: ${{ inputs.model }}
