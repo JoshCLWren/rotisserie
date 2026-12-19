@@ -53,7 +53,7 @@ jobs:
           printf '%s  %s\n' "$vale_sha256" "$RUNNER_TEMP/vale.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/vale.tar.gz" -C "$RUNNER_TEMP" vale
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          vale --version
+          "$RUNNER_TEMP/vale" --version
 
       - name: Verify Rotisserie
         run: uv run --locked --python ${{ matrix.python-version }} ./scripts/verify
