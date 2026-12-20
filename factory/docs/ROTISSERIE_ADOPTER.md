@@ -25,7 +25,7 @@ python .github/scripts/factory_rotisserie_adopter.py captured-view.json \
 
 An operator can acquire the input with read-only GitHub CLI calls. The command filters
 to Factory-managed issues and pull requests, binds semantic review markers and checks
-to exact heads, and emits no credential material:
+to current commits, and emits no credential material:
 
 ```bash
 git fetch origin main
@@ -66,7 +66,7 @@ decision policy instead of being hidden inside translation by the repository usi
 | Provenance lane and creation-time ranking | The repository using Rotisserie translates its deterministic issue order into host-neutral numeric graph priorities. |
 | Unknown-producer authorization | Deliberate stricter legacy rule (two reviewers); divergence is retained, never coerced. |
 | No-diff retry generations | Repository using Rotisserie execution policy; a suppressed generation appears blocked in the legacy baseline. |
-| Worker-specific completion ordering | Adopter dispatch policy; normalized completion readiness remains exact-head and worker-neutral. |
+| Worker-specific completion ordering | Adopter dispatch policy; normalized completion readiness remains current-commit and worker-neutral. |
 | Workflow-activity claim liveness | The repository using Rotisserie translates activity into the explicit claim interval before projection. |
 
 The bounded canary switch and physical compare-and-swap are owned by the repository using Rotisserie in

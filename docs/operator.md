@@ -52,7 +52,7 @@ supplied explicitly.
 All commands emit one versioned JSON object on standard output.
 
 - `inspect` reports graph counts.
-- `plan` selects executable work and exact-head-ready changes, reporting the
+- `plan` selects executable work and changes ready at the current commit, reporting the
   resolved `wip_limit`. The limit defaults to the configured worker inventory
   size and can be overridden with `--wip-limit` (also spelled `--max-active`).
 - `claim`, `run`, `review`, `complete`, and `recover` are mutating commands.

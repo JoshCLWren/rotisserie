@@ -134,7 +134,7 @@ after the verdict line is allowed.
 - An approval merges the PR (owner decision, 2026-11-25). A formal
   **Approve** review with a `Model:` line, or a `Verdict: approve` last line,
   at the current head moves the PR to `factory:ready`. The pass that works through all ready PRs then
-  merges it one at a time onto a green `main`, after its usual exact-head
+  merges it one at a time onto a green `main`, after its usual current-commit
   checks. The factory records the approval as the merge authorization in its
   factory database, with your model and the review or comment URL. An outside approval
   needs no acceptance record.
@@ -233,7 +233,7 @@ the claim instead.
   claimed head, submitted as **Approve** or **Request changes**. The review body
   needs one `Model: <exact model id>` line. An approval also needs the issue's
   `FACTORY_ACCEPTANCE_V1=` report (the same report factory reviewers write),
-  because the merge gate requires an acceptance record for the exact head.
+  because the merge gate requires an acceptance record for the current commit.
   An approval moves the PR to `factory:ci`; a change request moves it to
   `factory:changes-requested`. Hand off `.../pull/N#pullrequestreview-ID` to
   name one review, or the PR URL for the claimant's latest one.
@@ -471,5 +471,5 @@ claim in the factory database holds closed.
 External claims count in normal factory WIP and completion automatic pause/throttle; they
 do not consume fictitious numeric provider worker numbers. Owner-promoted priorities and
 review independence remain in force. Completing the task needs independent
-exact-head review, required CI, acceptance and production verification through
+review of the current commit, required CI, acceptance and production verification through
 the existing pipeline.

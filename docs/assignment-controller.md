@@ -88,7 +88,7 @@ acknowledgements, changed human required checks, dispatch refusal and compensati
 
 ## Remaining issue #29 work
 
-The portable exact-head review and completion capabilities are described below.
+The portable review of the current commit and completion capabilities are described below.
 A public effect/caller boundary backed by concrete repository using Rotisserie CAS enforcement
 remains follow-on work. Formal
 host approvals alone must never grant that authority. Current product eligibility
@@ -186,12 +186,12 @@ CAS; this extraction deliberately bounds each call and requires durable CAS.
 Trusted comment authors/markers, pagination, workflow/job identity resolution,
 local/fixed worker differences, owner labels, credential scope and TTL selection
 remain repository using Rotisserie adapters/configuration. This slice supplies no production host
-adapter, golden live same-view parity, exact-head review/completion handoff or
+adapter, golden live same-view parity, review/completion of the current commit handoff or
 observed cutover. The first repository using Rotisserie, workflows and archived evidence remain unchanged;
 issue #29 remains open.
 
 
-## Bounded exact-head independent-review handoff
+## Bounded current-commit independent-review handoff
 
 The third issue #29 slice provides `ReviewAssignmentController.tick`, pure
 `plan_review`, typed `ReviewRequest`/`ReviewView`/`ReviewEffect`, and version-1
@@ -214,7 +214,7 @@ Each candidate contains the existing domain `ReviewIndependenceSignals` and an
 explicit fresh, complete, trusted acquisition attestation. Its contributor set
 must include the producer and the entire required reachable implementation
 lineage, including earlier repairers. Selection uses the domain
-`excluded_reviewers()` rule. It additionally requires recorded exact-head
+`excluded_reviewers()` rule. It additionally requires recorded current-commit
 provenance, an attested known producer matching the graph, and resolved
 contributor/semantic-approver identities. Missing, unknown, contradictory,
 incomplete, untrusted, future or stale provenance yields `provenance_hold`.
@@ -227,7 +227,7 @@ not authorize this controller to claim work. Formal host reviews in the graph
 are not authority inputs. The existing read-only `GitHubReviewEvidence` collector
 provides domain signals, not a complete acquisition/claim adapter: it neither
 attests pagination completeness nor supplies producer attestations before the
-first semantic review. Adopters must provide trusted exact-head producer
+first semantic review. Adopters must provide trusted current-commit producer
 acquisition rather than upgrade a branch/body cross-check to an attestation.
 
 `no_eligible_review_work` describes only this review lane. It is distinct from
@@ -297,7 +297,7 @@ means malformed input/configuration. Fixtures are contract examples, not live
 mutation authority or same-view parity evidence.
 
 Tests cover all contributor exclusions, ambiguous/untrusted/stale provenance,
-formal approval non-authority, exact heads, human gates, explicit prerequisites,
+formal approval non-authority, current commits, human gates, explicit prerequisites,
 duplicate suppression, bounded ordered selection, unknown acquisition/liveness,
 capacity/backlog distinctions, races before and inside each mutation, renewed or
 replaced ownership, missing bindings, lost acknowledgements and proven refusal.
@@ -333,7 +333,7 @@ rollback/cutover remain follow-on work. No repository using Rotisserie file, wor
 archived evidence changed. No Rotisserie issue was executed autonomously.
 Issue #29 remains open.
 
-## Bounded exact-head completion and guarded merge
+## Bounded current-commit completion and guarded merge
 
 The fourth issue #29 slice supplies `CompletionController.tick`, pure
 `plan_completion`, `CompletionRequest`, `CompletionEvidence`, `CompletionView`,
@@ -343,7 +343,7 @@ attempts at most one merge through `CompletionPort.acquire`, `claim` and
 `complete`. A held first demand is never skipped. No repair/review loop, worker
 execution, label normalization or post-merge operation is performed.
 
-This follows the first adopter's working path: semantic exact-head authorization,
+This follows the first adopter's working path: semantic current-commit authorization,
 contributor exclusion, required CI, mechanical readiness, then an expected-head
 merge. The existing contributor-set domain verdict is reused directly. The
 older `readiness_decision` and `CoordinationService.completion` remain local
@@ -354,14 +354,14 @@ thread can still block through mechanical readiness evidence supplied by the rep
 
 ### Authority and observations
 
-`ReviewCandidate` is reused as complete, trusted, fresh exact-head provenance.
+`ReviewCandidate` is reused as complete, trusted, fresh provenance for the current commit.
 The producer must be known, attested, match the graph and belong to the complete
 reachable contributor lineage. All contributor/approver identities must resolve
 to known graph workers. Missing provenance holds even with two approvals: the
 domain's historical fallback does not confer controller mutation authority.
 
 Completion evidence separately includes complete trusted latest semantic review
-records and exact-head CI/readiness `Check` values. Its attestation covers every
+records and CI/readiness `Check` values for the current commit. Its attestation covers every
 required read, pagination, identity ambiguity, revoked reviews and invalidated
 checks. The approved semantic workers must equal the provenance approver set;
 no required pending/rejected review, stale revision or contributor approval can
@@ -474,7 +474,7 @@ Repository using Rotisserie main was fetched read-only on 2026-10-09 at exact SH
   `interpret_required_checks`, `current_head_review_gate`, `interpret_review_threads`,
   `poll_mergeable_gate`, `handle_review`, `record_contribution`) and
   `factory_review_policy.py` (`head_contributor_provenance`,
-  `head_has_authorized_approval`, `trusted_comment_bodies`): exact-head semantic
+  `head_has_authorized_approval`, `trusted_comment_bodies`): current-commit semantic
   approval, contributor lineage and mechanical fail-closed behavior inform this
   controller; payload/marker/actor translation remains owned by the adapter.
 - `.github/workflows/factory-ready-merge-drain.yml`: current authorization and
@@ -499,7 +499,7 @@ are deliberately insufficient for controller mutation authority.
 | --- | --- | --- |
 | Semantic approval at current head | Required before merge | Complete trusted semantic records; formal approvals cannot substitute |
 | Producer and prior repairers excluded | Current contributor lineage rule | Complete attested producer/lineage before ownership mutation |
-| Required checks / mechanical gates | Missing, failed, unknown or unresolved gates block | Explicit exact-head CI/readiness sets and complete trusted acquisition |
+| Required checks / mechanical gates | Missing, failed, unknown or unresolved gates block | Explicit CI/readiness sets for the current commit and complete trusted acquisition |
 | Merge head guard | Host `--match-head-commit` | Required at actual effect, alongside full-view CAS enforcement |
 | Iteration and retries for working through all ready PRs | Adapter-declared demand order | One attempt, no skip over holds and no automatic uncertain retry |
 | Ownership / concurrency | Source controller and host serialization | Atomic durable exact binding, full-view CAS and explicit fresh liveness |

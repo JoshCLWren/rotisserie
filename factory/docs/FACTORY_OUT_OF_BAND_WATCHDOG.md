@@ -75,7 +75,7 @@ Useful flags: `--repo`, `--stale-minutes`, `--retry-seconds`, `--local-model`,
 
 - The timer never claims work itself. The local lane follows the normal
   local factory protocol: atomic label claim with `factory:local` and
-  `via:local/<model>`, a private worktree, targeted gates, exact-head review,
+  `via:local/<model>`, a private worktree, targeted gates, review of the current commit,
   and a merge that waits for the required checks. Remote workers ignore `factory:local` work.
 - The local lane runs in an archived OpenCode session with `--auto`; it is
   bounded by `--local-timeout-seconds` and stops after one issue.
