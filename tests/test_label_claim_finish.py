@@ -13,13 +13,13 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-from test_label_claims import ACTIONS_ENV, REPO, FakeGitHub, Neon, event
+from test_label_claims import ACTIONS_ENV, REPO, FakeGitHub, Neon, event  # type: ignore[import-not-found]
 
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import external, labelclaims
 
 
-class PrGitHub(FakeGitHub):
+class PrGitHub(FakeGitHub):  # type: ignore[misc]
     """FakeGitHub that also answers PR reads with a live head SHA."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
