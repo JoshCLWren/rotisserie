@@ -836,9 +836,7 @@ def reconcile_contradictory_labels(
         owner = external_claim_owner(current_labels) or owner_of(current_labels)
         # Operator holds such as ralph-status:blocked with no live factory:NN
         # lease must not be rewritten to factory:unowned + factory:blocked.
-        if current_labels & BLOCKED_LABELS and (
-            owner is None or owner == 'factory:unowned'
-        ):
+        if current_labels & BLOCKED_LABELS and (owner is None or owner == 'factory:unowned'):
             continue
 
         norm_owner, norm_stage = normalize_target_state(current_labels, owner)
