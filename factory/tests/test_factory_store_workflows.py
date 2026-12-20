@@ -31,8 +31,16 @@ def test_selftest_masks_its_secrets_and_cleans_its_namespace() -> None:
 def test_export_reads_with_the_read_only_token_for_one_day() -> None:
     text, workflow = _load("factory-state-export.yml")
     assert workflow["permissions"] == {"contents": "read"}
-    assert "FACTORY_TURSO_READ_TOKEN" in text
-    assert "secrets.FACTORY_TURSO_TOKEN " not in text and "secrets.FACTORY_TURSO_TOKEN}" not in text
+    workflow_call = ((workflow.get(True) or {}).get("workflow_call") or {})
+    secrets = workflow_call.get("secrets") or {}
+    # Read-token-only callers still work: read token is declared and preferred.
+    assert secrets["FACTORY_TURSO_READ_TOKEN"]["required"] is False
+    # Token-only callers now work: write-capable token is an accepted fallback.
+    assert secrets["FACTORY_TURSO_TOKEN"]["required"] is False
+    assert "TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN || secrets.FACTORY_TURSO_TOKEN }}" in text
+    # Neither token present still fails closed when a store URL is configured
+    # (the export step requires a resolved token before touching the store).
+    assert 'The FACTORY_TURSO_URL, a FACTORY_TURSO_READ_TOKEN (or FACTORY_TURSO_TOKEN), and FACTORY_EXPORT_KEY secrets are required' in text
     steps = workflow["jobs"]["export"]["steps"]
     files = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact")]
     assert files[0]["with"]["retention-days"] == 1

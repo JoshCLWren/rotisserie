@@ -38,8 +38,16 @@ def test_every_store_job_removes_the_token_and_uses_the_right_token() -> None:
     for path in found:
         text = path.read_text()
         doc = yaml.safe_load(text)
-        token = "FACTORY_TURSO_READ_TOKEN" if path.name in READ_ONLY else "FACTORY_TURSO_TOKEN"
-        assert f"token: ${{{{ secrets.{token} }}}}" in text, path.name
+        if path.name in READ_ONLY:
+            # Read-oriented workflows prefer the read token but accept the
+            # write-capable token as a fallback for repos that only provision it.
+            assert "token: ${{ secrets.FACTORY_TURSO_READ_TOKEN || secrets.FACTORY_TURSO_TOKEN }}" in text, path.name
+            workflow_call = ((doc.get(True) or {}).get("workflow_call") or {})
+            secrets = workflow_call.get("secrets") or {}
+            assert secrets["FACTORY_TURSO_READ_TOKEN"]["required"] is False, path.name
+            assert secrets["FACTORY_TURSO_TOKEN"]["required"] is False, path.name
+        else:
+            assert "token: ${{ secrets.FACTORY_TURSO_TOKEN }}" in text, path.name
         assert "asyncpg" not in text and "FACTORY_STATE_DSN_FILE" not in text, path.name
         assert "factory-state-cache" not in text and "NEON_PROJECT_ID" not in text, path.name
         assert "FACTORY_STATE_REQUIRED: ${{ secrets.FACTORY_TURSO_URL != ''" in text, path.name
@@ -51,6 +59,14 @@ def test_every_store_job_removes_the_token_and_uses_the_right_token() -> None:
                 assert last["run"] == 'rm -f "$RUNNER_TEMP/factory-store-token"', (path.name, name)
 
 
+def test_empty_workflow_call_secret_declaration_normalizes_to_no_secrets() -> None:
+    # A valid empty `workflow_call:` YAML mapping parses as None, not {}.
+    doc = yaml.safe_load("name: x\non:\n  workflow_call:\n")
+    workflow_call = ((doc.get(True) or {}).get("workflow_call") or {})
+    declared = set((workflow_call.get("secrets") or {}))
+    assert declared == set()
+
+
 def test_callers_pass_store_secrets_and_neon_only_to_the_migration() -> None:
     for path in sorted(CALLERS.glob("*.yml")):
         text = path.read_text()
@@ -58,11 +74,22 @@ def test_callers_pass_store_secrets_and_neon_only_to_the_migration() -> None:
             assert "NEON_API_KEY" not in text, path.name
         name = path.name
         if (WORKFLOWS / name).exists() and STORE_STEP in (WORKFLOWS / name).read_text():
-            token = "FACTORY_TURSO_READ_TOKEN" if name in READ_ONLY else "FACTORY_TURSO_TOKEN"
-            assert f"{token}: ${{{{ secrets.{token} }}}}" in text, name
             assert "FACTORY_TURSO_URL: ${{ secrets.FACTORY_TURSO_URL }}" in text, name
-        if name in READ_ONLY:
-            assert "FACTORY_TURSO_TOKEN:" not in text, name
+            if name in READ_ONLY:
+                # Read-token-only callers remain valid (read token passed), and
+                # token-only repos can work because the caller also passes the
+                # write-capable token through to the reusable workflow's fallback.
+                assert "FACTORY_TURSO_READ_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}" in text, name
+                assert "FACTORY_TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_TOKEN }}" in text, name
+            else:
+                assert "FACTORY_TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_TOKEN }}" in text, name
+        # No caller may pass a secret the reusable workflow does not declare.
+        if (WORKFLOWS / name).exists():
+            wf = yaml.safe_load((WORKFLOWS / name).read_text()) or {}
+            workflow_call = (wf.get(True) or {}).get("workflow_call") or {}
+            declared = set((workflow_call.get("secrets") or {}))
+            passed = set(re.findall(r"^\s+([A-Z0-9_]+):\s+\$\{\{\s*secrets\.", text, re.MULTILINE))
+            assert passed <= declared, (name, passed - declared)
 
 
 def test_step_env_never_blanks_the_store_url() -> None:

@@ -8,6 +8,10 @@ on:
         required: false
       FACTORY_TURSO_READ_TOKEN:
         required: false
+      # Write-capable token accepted as a fallback for repos that only
+      # provision FACTORY_TURSO_TOKEN; the read token remains preferred.
+      FACTORY_TURSO_TOKEN:
+        required: false
       # Kept until every adopter re-runs the installer: a caller that still
       # passes it keeps the store required, so the job fails closed.
       NEON_API_KEY:
@@ -59,7 +63,7 @@ jobs:
         uses: ./.github/actions/factory-store
         with:
           url: ${{ secrets.FACTORY_TURSO_URL }}
-          token: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}
+          token: ${{ secrets.FACTORY_TURSO_READ_TOKEN || secrets.FACTORY_TURSO_TOKEN }}
 
       - name: Read controller-ranked frontier
         shell: bash
