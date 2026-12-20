@@ -200,6 +200,21 @@ def test_a_sqlite_store_without_turso_never_pauses_on_usage(env, monkeypatch) ->
     assert ledger.acquire_lease(repo, support.uncapped_workers(1)[0], [7])
 
 
+def test_a_self_hosted_libsql_url_never_pauses_on_turso_usage(monkeypatch) -> None:
+    core = importlib.import_module("factory_turso_core")
+    usage = importlib.import_module("factory_turso_usage")
+    real_from_env = usage.from_env
+    monkeypatch.setenv("FACTORY_TURSO_URL", "https://store.example.ts.net:8443")
+    monkeypatch.setenv("FACTORY_TURSO_API_TOKEN", "test-token")
+    monkeypatch.setattr(usage, "from_env", lambda env: pytest.fail("Turso quota must not be read"))
+    assert core.claims_paused() == ""
+    monkeypatch.delenv("FACTORY_TURSO_API_TOKEN", raising=False)
+    assert core.claims_paused() == ""
+    report = real_from_env({"FACTORY_TURSO_URL": "https://store.example.ts.net:8443"})
+    assert report["status"] == "not_configured"
+    assert "local or self-hosted" in report["reasons"][0]
+
+
 def test_the_published_snapshot_never_overrides_live_usage(env, monkeypatch, tmp_path) -> None:
     _db, repo, _tmp = env
     first, second = support.uncapped_workers(2)

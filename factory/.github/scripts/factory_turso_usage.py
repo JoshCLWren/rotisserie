@@ -54,6 +54,12 @@ class UsageError(RuntimeError):
     """The usage API could not be read; the message never holds the token."""
 
 
+def is_turso_cloud_url(url: str) -> bool:
+    """True when the store URL points at Turso Cloud (and has Platform usage)."""
+    host = (urllib.parse.urlsplit(url if "://" in url else f"https://{url}").hostname or "").lower()
+    return host == "turso.io" or host.endswith(".turso.io")
+
+
 def parse_database_url(url: str, org: str = "", database: str = "") -> tuple[str, str]:
     """``https://{database}-{org}.{region}.turso.io`` to (org, database).
 
@@ -332,9 +338,17 @@ def from_env(
 ) -> dict[str, Any]:
     """One trusted read. Turso is in use wherever the workflow has the store URL."""
     moment = now or datetime.now(UTC)
-    in_use = bool(env.get("FACTORY_TURSO_URL", ""))
-    token = env.get("FACTORY_TURSO_API_TOKEN", "")
     url = env.get("FACTORY_TURSO_URL", "")
+    if url and not is_turso_cloud_url(url):
+        return {
+            "status": "not_configured",
+            "reasons": ["local or self-hosted libSQL store: no Turso usage quota"],
+            "in_use": False,
+            "label": "local store",
+            "checked_at": moment.astimezone(UTC).isoformat(),
+        }
+    in_use = bool(url)
+    token = env.get("FACTORY_TURSO_API_TOKEN", "")
     missing = [
         n for n, v in (("FACTORY_TURSO_API_TOKEN", token), ("FACTORY_TURSO_URL", url)) if not v
     ]
