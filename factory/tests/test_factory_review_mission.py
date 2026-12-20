@@ -102,6 +102,10 @@ def test_review_mission_is_read_only_contract_first_and_compact(tmp_path: Path) 
     assert "build  pass" in output
     assert "Prior review context" in output
     assert "MANDATORY FINAL ANSWER" in output
+    # No review starts without an explicit lease verdict; empty labels are not one.
+    assert "LEASE PREFLIGHT" in output
+    assert "LEASE_VERDICT=clear" in output
+    assert "NOT proof that no lease exists" in output
     assert "even when the findings list is empty" in output
     assert "a record only written to a file is never read" in output
     # A review must not receive the repair task or the edit framing.

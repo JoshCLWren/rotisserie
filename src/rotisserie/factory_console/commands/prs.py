@@ -6,6 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import asdict
 
+from rotisserie.factory_console.commands import lease_preflight
 from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
 from rotisserie.factory_console.commands.parser_insight import _common
 from rotisserie.factory_console.commands.prs_ready import cmd_prs_ready
@@ -129,6 +130,8 @@ def cmd_sync(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 def cmd_leases(context: Context, arguments: argparse.Namespace) -> Outcome:
+    if getattr(arguments, "verdict", False):
+        return lease_preflight.command(context, arguments)
     console = context.console
     numbers = [_split_target(value)[1] for value in arguments.what]
     if arguments.release_expired:

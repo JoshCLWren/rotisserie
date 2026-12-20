@@ -72,6 +72,20 @@ TITLES = {
 }
 
 
+def preflight(target: str) -> str:
+    """The mandatory lease and ownership line every dispatch brief starts with."""
+    return (
+        f"Before any other action, run the read-only lease and ownership preflight: "
+        f"`baste leases {target} --via github --verdict`. Keep its one `LEASE_VERDICT=` "
+        "line. `LEASE_VERDICT=clear` is the only verdict that starts this lane. "
+        "`LEASE_VERDICT=held-by-<holder>` means another lane owns it: stop. "
+        "`LEASE_VERDICT=unavailable-with-evidence-<reason>` means the store could not "
+        "be read: do not review or merge; report the verdict and stop (a merge goes "
+        "through the canonical ready-merge drain). Empty or missing owner labels are "
+        "NOT proof of no lease."
+    )
+
+
 def _short(text: str) -> str:
     line = " ".join(text.split())
     return line if len(line) <= MAX_DETAIL else line[: MAX_DETAIL - 3] + "..."
@@ -184,6 +198,8 @@ def comment(target: str, agent: str, task: str, marker: str) -> str:
             marker,
             f"**Assigned to `agent:{agent}`.** That label holds this item: factory workers "
             "stay off it while it is there.",
+            "",
+            preflight(target),
             "",
             task.strip(),
             "",

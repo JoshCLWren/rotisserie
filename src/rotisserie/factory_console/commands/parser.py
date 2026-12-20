@@ -11,6 +11,7 @@ from rotisserie.factory_console.commands import (
     heal,
     incident,
     labels,
+    lease_preflight,
     recap,
     schema,
     scorecard,
@@ -412,18 +413,7 @@ def add_parser(
     syncer.add_argument("--yes", "-y", action="store_true", help="sync without asking")
     _common(syncer)
 
-    holds = commands.add_parser(
-        "leases",
-        help="who holds which factory item (store leases, or owner labels without the store)",
-    )
-    holds.add_argument("what", nargs="*", help="pr:N or issue:N (default: every lease)")
-    holds.add_argument(
-        "--release-expired",
-        action="store_true",
-        help="delete lease rows that expired over an hour ago (never an active claim)",
-    )
-    _via(holds)
-    _common(holds)
+    lease_preflight.add_parser(commands)
 
     groom = commands.add_parser(
         "groom",

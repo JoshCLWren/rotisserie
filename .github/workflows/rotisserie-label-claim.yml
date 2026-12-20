@@ -199,6 +199,31 @@ jobs:
           jq -r '"Status: \(.status // .mode // "unknown")  Reason: \(.reason // "none")"' \
             "$RUNNER_TEMP/label-claim.json" >> "$GITHUB_STEP_SUMMARY" || true
 
+      # A startup or runtime failure used to end with no report at all, so a
+      # waiting lane saw only silence (issue #709: #704/#685). Always leave one
+      # valid JSON report for the artifact step, carrying the run as evidence.
+      - name: Record an unavailable report after a failure
+        if: always() && failure()
+        shell: bash
+        env:
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+          RUN_CONCLUSION: ${{ steps.run.conclusion }}
+        run: |
+          set -Eeuo pipefail
+          report="$RUNNER_TEMP/label-claim.json"
+          if [[ -s "$report" ]] && jq -e . "$report" >/dev/null 2>&1; then exit 0; fi
+          jq -n \
+            --arg outcome "${RUN_OUTCOME:-unknown}" \
+            --arg conclusion "${RUN_CONCLUSION:-unknown}" \
+            --arg event "$GITHUB_EVENT_NAME" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{status: "unavailable",
+              reason: ("the label claim controller failed before publishing a report (" + $outcome + ")"),
+              evidence: {run_url: $url, event: $event, step_outcome: $outcome,
+                         step_conclusion: $conclusion}}' > "$report"
+          jq -r '"Status: unavailable  Reason: the controller failed before publishing a report"' \
+            >> "$GITHUB_STEP_SUMMARY"
+
       # Closures need no merged PR. The existing hourly pass catches lost events
       # and dependencies that closed before the current merge window.
       - name: Recover blocked dependents

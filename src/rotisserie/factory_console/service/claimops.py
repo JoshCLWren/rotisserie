@@ -142,7 +142,13 @@ def run_result(github: GitHub, row: dict[str, object]) -> dict[str, object]:
             github, run_id, LABEL_ARTIFACT.format(run_id=run_id), str(row.get("url"))
         )
     except bridge.BridgeError as exc:
-        return {"result": "unavailable", "reason": str(exc)}
+        # Never a bare silence: the run's own conclusion and URL are evidence.
+        return {
+            "result": "unavailable",
+            "reason": str(exc),
+            "run_conclusion": row.get("conclusion"),
+            "run_url": row.get("url"),
+        }
 
 
 def run_report(github: GitHub, run_id: int) -> dict[str, object]:
@@ -275,7 +281,16 @@ def finish(
 def _summarize(answer: dict[str, object]) -> dict[str, object]:
     result = answer.get("result")
     data = result if isinstance(result, dict) else {}
-    keys = ("status", "reason", "claim_id", "expires_at", "operation", "evidence")
+    keys = (
+        "status",
+        "reason",
+        "claim_id",
+        "expires_at",
+        "operation",
+        "evidence",
+        "run_conclusion",
+        "run_url",
+    )
     return {key: data[key] for key in keys if key in data}
 
 
