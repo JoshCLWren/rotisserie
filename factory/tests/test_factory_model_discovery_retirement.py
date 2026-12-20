@@ -29,6 +29,10 @@ def test_provider_catalogs_never_turn_into_model_pins(source: str) -> None:
         free = ["deepseek-v4.1-flash-1017"]
         parsed = CATALOG.discover(source, json.dumps({"data": [{"id": m} for m in free]}))
         assert {m.model for m in parsed.candidates} == set(free)
+    elif source == "gemini-free":
+        free = ["models/gemini-helium"]
+        parsed = CATALOG.discover(source, json.dumps({"data": [{"id": m} for m in free]}))
+        assert {m.model for m in parsed.candidates} == set(free)
     elif source == "meta":
         free = ["muse-ember-1.1"]
         rows = [*free, "muse-spark-1.1", "llama-4-maverick"]
