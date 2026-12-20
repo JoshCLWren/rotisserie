@@ -13,7 +13,13 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-from test_label_claims import ACTIONS_ENV, REPO, FakeGitHub, Neon, event  # type: ignore[import-not-found]
+from test_label_claims import (  # type: ignore[import-not-found]
+    ACTIONS_ENV,
+    REPO,
+    FakeGitHub,
+    Neon,
+    event,
+)
 
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import external, labelclaims
