@@ -13,7 +13,7 @@ it can do safely:
 - anything else is skipped with its file list for a person.
 
 It never force-pushes, never touches labels or claims, and never pushes to the
-default branch. A refreshed head is a new head, so the approval on the current commit has
+default branch. A refreshed head is a new head, so the exact-head approval has
 to be renewed afterwards.
 """
 
@@ -167,7 +167,7 @@ def _plan_one(
     reason = refresh.holds(pull)
     if reason:
         return refresh.plan(pull, behind=None, conflicts=None, reason=reason)
-    # Approval on the current commit is always re-read: neither the factory:ready label
+    # Exact-head approval is always re-read: neither the factory:ready label
     # nor a row-level reviewDecision is tied to this head SHA here.
     try:
         reviews = _reviews(context.github, pull.number)
@@ -418,7 +418,7 @@ def cmd_refresh(context: Context, arguments: argparse.Namespace) -> Outcome:
     if arguments.execute:
         pushed = sum(1 for result in results if result["status"] == "pushed")
         console.note(f"{pushed} of {len(results)} actionable pull request(s) pushed.")
-        console.note("A refreshed head needs a new approval on the current commit.")
+        console.note("A refreshed head needs a new exact-head approval.")
     else:
         console.line("Dry run: nothing was merged or pushed. Add --execute to do it.")
     data: dict[str, object] = {

@@ -51,10 +51,10 @@ def test_contributor_reviewer_overlap_is_never_independent() -> None:
     assert not verdict.satisfied
     assert verdict.eligible_reviewers == frozenset()
     assert verdict.exclusions == (ReviewIndependenceBlock.NO_ELIGIBLE_REVIEWER,)
-    assert "independent of the contributor set for the current commit" in verdict.reasons[0]
+    assert "independent of the exact-head contributor set" in verdict.reasons[0]
 
 
-def test_producer_cannot_approve_its_own_current_commit() -> None:
+def test_producer_cannot_approve_its_own_exact_head() -> None:
     verdict = evaluate_review_independence(
         signals(
             approvers=frozenset({worker("18")}),

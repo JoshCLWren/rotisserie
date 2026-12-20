@@ -176,7 +176,7 @@ def _convert(fields: list[str], row: Row, kind: str) -> Row:
 
 
 def _pr_snapshot(row: Row, detail: JSON = None) -> Row:
-    """Use one current-commit snapshot, or retain the list row without merge evidence."""
+    """Use one exact-head snapshot, or retain the list row without merge evidence."""
     head = _ref(row, "head").get("sha")
     base = _ref(row, "base").get("sha")
     if (

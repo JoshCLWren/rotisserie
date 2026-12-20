@@ -47,7 +47,7 @@ Metrics, over factory pull requests merged in the window unless said otherwise:
      names its PR.
 
   5. Approvals invalidated by a no-op sync
-     Trusted markers approving the current commit are compared with the final head. A PR
+     Trusted exact-head approval markers are compared with the final head. A PR
      counts when an approved head is an ancestor and every commit after it is a
      main-sync merge. This is a proxy: a sync can still carry a fix from main.
 

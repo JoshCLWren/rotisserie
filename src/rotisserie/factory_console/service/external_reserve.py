@@ -31,7 +31,7 @@ EVIDENCE_REQUIRED = {
         "then hand off the pull request's URL"
     ),
     "review": (
-        "Submit a formal GitHub review (Approve or Request changes) on this current commit. "
+        "Submit a formal GitHub review (Approve or Request changes) on this exact head. "
         "Its body needs one 'Model: <your exact model id>' line; an approval also needs "
         "the issue's FACTORY_ACCEPTANCE_V1= report. Then hand off the review's URL"
     ),
@@ -88,7 +88,7 @@ def handoff_packet(
         ),
         "report": offer.url,
         "review_and_merge_gates": (
-            "Handoff is not approval. Existing current-commit independent review, required CI, "
+            "Handoff is not approval. Existing exact-head independent review, required CI, "
             "acceptance, merge authorization and production verification still decide."
         ),
     }

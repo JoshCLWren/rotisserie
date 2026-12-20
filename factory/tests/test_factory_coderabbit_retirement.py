@@ -33,7 +33,7 @@ def _thread(login: str) -> dict:
     }
 
 
-def test_current_commit_coderabbit_thread_is_ignored_but_human_thread_blocks() -> None:
+def test_exact_head_coderabbit_thread_is_ignored_but_human_thread_blocks() -> None:
     gate = controller_module().interpret_review_threads
     assert gate([_thread("coderabbitai[bot]")], head=HEAD)["decision"] == "pass"
     assert gate([_thread("coderabbitai")], head=HEAD)["decision"] == "pass"

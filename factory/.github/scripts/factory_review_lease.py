@@ -45,7 +45,7 @@ def validate_review_lease(
         return {"status": "already-ready"}
     if is_owned(pr_number, worker):
         # The lease owner moved the stage itself while reviewing. Its verdict
-        # describes the current commit it was assigned; accept it and let the
+        # describes the exact head it was assigned; accept it and let the
         # verdict record the truthful next stage.
         return None
     raise RuntimeError(f"PR #{pr_number} is not in factory:review")

@@ -138,7 +138,7 @@ def test_merge_drain_reads_claims_with_the_python_it_runs() -> None:
     text = (SCRIPTS.parents[2] / ".github" / "workflows" / "factory-ready-merge-drain.yml").read_text()
     store = text.index("uses: ./.github/actions/factory-store")
     parsers = text.index("uses: ./.github/actions/factory-syntax")
-    drain = text.index("name: Drain current-commit ready factory PRs")
+    drain = text.index("name: Drain exact-head ready factory PRs")
     assert store < parsers < drain
     assert "asyncpg" not in text
     assert "FACTORY_STATE_REQUIRED: ${{ secrets.FACTORY_TURSO_URL != ''" in text

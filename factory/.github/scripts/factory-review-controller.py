@@ -442,7 +442,7 @@ def review_comment_bodies(pr_number: int) -> list[str]:
 
     Factory workers post through ``GITHUB_TOKEN`` as ``github-actions[bot]``.
     The repository owner may also run the review controller during incidents;
-    those OWNER-authored current-commit markers must remain visible to authorize /
+    those OWNER-authored exact-head markers must remain visible to authorize /
     drain or ready PRs get falsely demoted (incident #2309 observation).
     """
     return trusted_comment_bodies(issue_comment_records(pr_number))
@@ -458,7 +458,7 @@ def model_comment_bodies(pr_number: int) -> list[str]:
     return controller_comment_bodies(issue_comment_records(pr_number))
 
 
-def provenance_for_head(
+def exact_head_provenance(
     *,
     reviewer_comments: list[str],
     model_comments: list[str],
@@ -466,14 +466,14 @@ def provenance_for_head(
     head: str,
     producer: str | None,
 ) -> tuple[set[str], bool]:
-    """Return trusted contributors to the current commit and whether authorship is recorded.
+    """Return trusted exact-head contributors and whether authorship is recorded.
 
     Contributor markers and author-model markers come from different trust
     streams: contributor markers may also be written by the owner during
     incidents, while author and reviewer model markers are trusted only from the
-    controller bot. An author attestation for the current commit is complete provenance for
+    controller bot. An exact-head author attestation is complete provenance for
     the same reason a head-contributor marker is: it names who authored this
-    current commit, so one independent approval authorizes it exactly as it does for
+    exact head, so one independent approval authorizes it exactly as it does for
     a wrapper-pushed head. A head with neither record still fails closed at two
     distinct approvals.
 
@@ -498,13 +498,13 @@ def provenance_for_head(
 
 
 def wrapper_recorded_contributors(pr_number: int, *, head: str) -> set[str]:
-    """Return the wrapper's own record of contributors to the current commit, or an empty set.
+    """Return the wrapper's own exact-head contributor record, or an empty set.
 
     The contributor-repair path must not read the owner-writable reviewer stream:
     owner, member, and collaborator accounts include Cursor cloud agents that can
     post a plausible head-contributor marker, and minting a controller-bot author
-    marker from one would let a spoofed comment supply provenance for the author of the
-    current commit. `record_contribution` writes through `GITHUB_TOKEN`, so the
+    marker from one would let a spoofed comment supply exact-head author
+    provenance. `record_contribution` writes through `GITHUB_TOKEN`, so the
     wrapper's own record is always on the controller-bot stream.
 
     Args:
@@ -512,7 +512,7 @@ def wrapper_recorded_contributors(pr_number: int, *, head: str) -> set[str]:
         head: Exact commit SHA being repaired.
 
     Returns:
-        Worker ids the controller bot recorded against this current commit.
+        Worker ids the controller bot recorded against this exact head.
     """
     return current_head_contributors(
         model_comment_bodies(pr_number), pr=pr_number, head=head
@@ -527,7 +527,7 @@ def roster_model_for_worker(worker: str) -> str | None:
 
 
 def persist_author_model_marker(*, pr_number: int, head: str, worker: str) -> str | None:
-    """Write the controller author-model marker for one current commit.
+    """Write the controller author-model marker for one exact head.
 
     Args:
         pr_number: Pull request number.
@@ -613,22 +613,22 @@ def inherited_base_merge_identity(
     return None
 
 
-def attest_head_author(
+def attest_exact_head_author(
     *,
     pr_number: int,
     head: str,
     pr: dict[str, Any],
     model_comments: list[str] | None = None,
 ) -> tuple[str, str] | None:
-    """Write the missing controller author attestation for one current commit.
+    """Write the missing controller author attestation for one exact head.
 
     A head created by hand or by a local agent has no wrapper
     ``record-contribution`` marker, so the cross-model gate cannot establish its
     author and the pull request can never become ready. This is the single
     repair path for that case, and every branch of it is controller-authored and
-    bound to the current commit:
+    bound to the exact head:
 
-    1. the controller bot's own current-commit head-contributor record names the
+    1. the controller bot's own exact-head head-contributor record names the
        numbered worker that pushed it, so the missing author marker is repaired
        from that worker's roster pin. Only the controller-bot stream is trusted
        here: contributor markers on the owner stream are attacker-controlled and
@@ -747,11 +747,11 @@ def reconciliation_marker(*, pr: int, head: str, model: str, agent: str) -> str:
 def reconcile_provenance(
     pr_number: int, expected_head: str | None = None
 ) -> dict[str, Any]:
-    """Explicitly reconcile provenance for the current commit for a wrapper-less head.
+    """Explicitly reconcile exact-head provenance for a wrapper-less head.
 
     A head advanced outside the numbered-worker wrapper - an owner-pushed merge
     or rebase, or trusted repository automation - has no controller-authored
-    author marker, so the current-commit cross-model gate fails closed forever and
+    author marker, so the exact-head cross-model gate fails closed forever and
     the PR is parked in ``factory:blocked``. This command establishes that
     provenance from GitHub-authoritative evidence without inventing a worker
     identity, then releases the head back to review so any approvals already
@@ -759,7 +759,7 @@ def reconcile_provenance(
 
     Args:
         pr_number: Pull request number to reconcile.
-        expected_head: Optional current commit the caller believes is current. A
+        expected_head: Optional exact head the caller believes is current. A
             mismatch fails closed so a moved head is never attested blindly.
 
     Returns:
@@ -785,7 +785,7 @@ def reconcile_provenance(
     ) is not None:
         replace_factory_labels(pr_number, "factory:unowned", "factory:review")
         return {"pr": pr_number, "status": "already-attested", "head": head}
-    identity = attest_head_author(pr_number=pr_number, head=head, pr=pr)
+    identity = attest_exact_head_author(pr_number=pr_number, head=head, pr=pr)
     if identity is None:
         # Nothing is invented; an unattributable head stays honestly unknown (warning only).
         replace_factory_labels(pr_number, "factory:unowned", "factory:review")
@@ -794,7 +794,7 @@ def reconcile_provenance(
             "status": "released-unattested",
             "head": head,
             "reason": (
-                "no trusted author identity for the current commit (the pull-request author, "
+                "no trusted exact-head author identity (the pull-request author, "
                 "the head commit identity, or the Model trailer is untrusted); "
                 "released to review unattributable: any recorded approval counts by "
                 "reviewer attestation; attesting the author or a 'Model:' trailer is preferred"
@@ -879,7 +879,7 @@ def review_eligibility(
     approvers: set[str] | list[str] | tuple[str, ...],
     model_comments: list[str] | None = None,
 ) -> Any:
-    """The owner's review rule for one current commit; every promoter calls this one function.
+    """The owner's review rule for one exact head; every promoter calls this one function.
 
     The shared resolver supplies the excluded models (a sync head carries its
     author; the owner's allow-self-review label lifts the exclusion).
@@ -991,7 +991,7 @@ def post_review_comment(
 
 
 def formal_head_approval(pr_number: int, head: str) -> bool:
-    """Sole merge-approval signal: formal APPROVED on current commit, reviewer != author."""
+    """Sole merge-approval signal: formal APPROVED on exact head, reviewer != author."""
     return factory_approval.formal_head_approval(REPO, pr_number, head, repo_fetch)
 
 
@@ -1271,7 +1271,7 @@ def outside_claim(pr_number: int, pr: Mapping[str, Any]) -> str | None:
 
 
 def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
-    """Reconcile one CI PR using current-commit controller authorities."""
+    """Reconcile one CI PR using exact-head controller authorities."""
     pr = pr_json(pr_number)
     labels = labels_of(pr)
     if str(pr.get("state")) != "OPEN" or "factory:ci" not in labels:
@@ -1320,7 +1320,7 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
         comments = review_comment_bodies(pr_number)
         model_comments = model_comment_bodies(pr_number)
         approvers, strict_comments = _carry.approval(comments, pr=pr_number, head=head, repo=REPO)
-        contributors, provenance_complete = provenance_for_head(
+        contributors, provenance_complete = exact_head_provenance(
             reviewer_comments=strict_comments if strict_comments is not None else comments,
             model_comments=model_comments,
             pr_number=pr_number,
@@ -1383,7 +1383,7 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
             pr_number=pr_number,
             findings=str(mechanical["reason"]),
             reviewer="controller",
-            note=f"Mechanical gates on the current commit failed for {head}; repair is required.",
+            note=f"Exact-head mechanical gates failed for {head}; repair is required.",
         )
     return {
         "pr": pr_number,
@@ -1414,7 +1414,7 @@ def interpret_review_threads(
     head: str,
     has_next_page: bool = False,
 ) -> GateResult:
-    """Pure current-commit unresolved-thread interpretation."""
+    """Pure exact-head unresolved-thread interpretation."""
     if has_next_page:
         return gate_result("retry", "review thread pagination was incomplete")
     if not isinstance(nodes, list):
@@ -1545,7 +1545,7 @@ def poll_mergeable_gate(
     poll_attempts: int = MERGEABLE_POLL_ATTEMPTS,
     poll_interval: float = MERGEABLE_POLL_INTERVAL_SECONDS,
 ) -> GateResult:
-    """Poll GitHub's asynchronous mergeability computation for a current commit."""
+    """Poll GitHub's asynchronous mergeability computation for an exact head."""
     for attempt in range(max(1, poll_attempts)):
         try:
             info = pr_json(pr_number)
@@ -1778,7 +1778,7 @@ def declared_dependency_gate(pr_number: int) -> GateResult:
 def mechanical_merge_gate(
     pr_number: int, expected_head: str, *, skip_checks: bool = False
 ) -> GateResult:
-    """Mechanical gates on the current commit used only through the single authority."""
+    """Exact-head mechanical gates used only through the single authority."""
     # A hold label is authoritative at fire time: ready+blocked can coexist
     # during a multi-controller label race, and GitHub auto-merge never sees
     # labels at all. Nothing lands while one is present.
@@ -1805,7 +1805,7 @@ def mechanical_merge_gate(
     for later in (lambda: declared_dependency_gate(pr_number), lambda: __import__("factory_migration_versions").merge_gate(REPO, pr_number, expected_head, gh_json)):
         if (result := later())["decision"] != "pass":
             return result
-    return gate_result("pass", "all mechanical gates on the current commit passed")
+    return gate_result("pass", "all exact-head mechanical gates passed")
 
 
 def target_owned_by_worker(number: int, worker: str) -> bool:
@@ -1941,7 +1941,7 @@ def handle_review(
 
     # Check for self-review first (takes precedence). The declared producer
     # authored every head of its own branch, so the producer is part of the
-    # trusted contributor set for this current commit.
+    # trusted contributor set for this exact head.
     head_comments = review_comment_bodies(pr_number)
     contributors, _ = head_contributor_provenance(
         head_comments, pr=pr_number, head=reviewed_head, producer=producer
@@ -1957,7 +1957,7 @@ def handle_review(
                 excerpt=excerpt,
                 note=(
                     "Verdict ignored because the reviewer is the producing factory. "
-                    "A different factory must independently review this current commit."
+                    "A different factory must independently review this exact head."
                 ),
                 status="self-review-blocked",
                 head=reviewed_head,
@@ -1972,7 +1972,7 @@ def handle_review(
                 verdict="not-ready",
                 excerpt=excerpt,
                 note=(
-                    "Verdict ignored because this worker contributed to the current commit under "
+                    "Verdict ignored because this worker contributed to the exact head under "
                     "review, so it cannot attest its own code. A worker that authored none of "
                     f"this head must review it; current contributors: {sorted(contributors)}."
                 ),
@@ -2218,12 +2218,12 @@ def handle_review(
                 "reason": reason_messages[verdict]}
 
     # A head created by hand or by a local agent has no numbered wrapper
-    # contribution record, so establish its author attestation for the current commit here
+    # contribution record, so establish its exact-head author attestation here
     # from trusted evidence instead of stranding it. This is what makes such a
     # head reviewable exactly like a wrapper-pushed one.
-    operation = "attest_head_author"
+    operation = "attest_exact_head_author"
     try:
-        attest_head_author(pr_number=pr_number, head=reviewed_head, pr=pr)
+        attest_exact_head_author(pr_number=pr_number, head=reviewed_head, pr=pr)
         operation = "persist_cross_model_review_marker"
         persist_cross_model_review_marker(
             pr_number=pr_number,
@@ -2252,7 +2252,7 @@ def handle_review(
                 "Blocked: trusted controller provenance could not be recorded. "
                 f"operation={operation}. {detail}. Repair the trusted "
                 "controller/roster bundle or GitHub provenance-write access, "
-                "then reconcile this current commit. "
+                "then reconcile this exact head. "
                 "Do not re-review this unchanged head while the infrastructure "
                 "failure remains."
             ),
@@ -2303,7 +2303,7 @@ def handle_review(
         pr=pr_number,
         head=reviewed_head,
     )
-    contributors, provenance_complete = provenance_for_head(
+    contributors, provenance_complete = exact_head_provenance(
         reviewer_comments=promoted_comments,
         model_comments=model_comment_bodies(pr_number),
         pr_number=pr_number,
@@ -2345,7 +2345,7 @@ def handle_review(
         persist_repair_handoff(
             pr_number=pr_number, findings=str(mechanical["reason"]), branch=branch,
             worker=worker, reviewer=worker,
-            note="Semantic approval recorded, but mechanical gates on the current commit failed. "
+            note="Semantic approval recorded, but exact-head mechanical gates failed. "
                  "The PR is returning to repair.",
         )
         return {"status": "approved-mechanical-failure",
@@ -2489,7 +2489,7 @@ def authorize_ready(
     skip_checks: bool = False,
     demote: bool = True,
 ) -> dict[str, Any]:
-    """Validate one ready PR through the single current-commit authority."""
+    """Validate one ready PR through the single exact-head authority."""
     # review_comment_bodies and model_comment_bodies are read only by
     # factory_merge_authority; this wrapper never derives its own approval.
     result = factory_merge_authority.evaluate(

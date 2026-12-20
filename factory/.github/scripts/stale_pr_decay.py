@@ -412,7 +412,7 @@ def record_stale_expiration(
     """Refuse legacy age-only expiration, including direct callers.
 
     Jev advice alone cannot prove supersession. An independent reviewer must
-    verify current-commit replacement evidence before a distinct manual closure.
+    verify exact-head replacement evidence before a distinct manual closure.
     """
     raise RuntimeError(
         "age-based PR expiration is disabled; consult Jev and independently "
@@ -476,7 +476,7 @@ def process_stale_prs(
 
     # Consult Jev once per bounded batch of aged, non-deferred PRs. Even
     # a closure-review suggestion is not authority to mutate a PR: a separate
-    # current-commit equivalence check and explicit close action would be required.
+    # exact-head equivalence check and explicit close action would be required.
     aged = {result["pr"]: result for result in results
             if result.get("status") == "stale-preserved"}
     if aged:

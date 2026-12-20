@@ -1,8 +1,8 @@
-"""Formal APPROVED review on the current commit is the only merge-approval signal.
+"""Formal APPROVED review on the exact head is the only merge-approval signal.
 
 Labels never grant approval: the drain strips a stale ``factory:approved``
 label, the merge authority denies without the formal reviewer's approval on
-the current commit, and the drain wakes on formal approval events plus its
+the exact head, and the drain wakes on formal approval events plus its
 schedule sweep.
 """
 
@@ -35,7 +35,7 @@ def review(
     login: str = "RotisserieOven",
     commit: str = HEAD,
     at: str = "2026-12-19T00:00:00Z",
-    body: str = "Approved on the current commit.",
+    body: str = "Approved on the exact head.",
 ) -> dict:
     return {
         "user": {"login": login},
@@ -47,7 +47,7 @@ def review(
     }
 
 
-def test_formal_approval_requires_current_commit_and_reviewer() -> None:
+def test_formal_approval_requires_exact_head_and_reviewer() -> None:
     assert factory_approval.formal_approval([review()], head=HEAD) is not None
     assert factory_approval.formal_approval([review(commit=OLD)], head=HEAD) is None
     assert factory_approval.formal_approval([review(login="someone-else")], head=HEAD) is None
@@ -144,7 +144,7 @@ def test_merge_authority_denies_without_formal_even_when_semantic_passes() -> No
         review_comment_bodies=lambda _n: [],
         model_comment_bodies=lambda _n: [],
         _carry=SimpleNamespace(approval=lambda *_a, **_k: ({"9"}, [])),
-        provenance_for_head=lambda **_k: ({"1"}, True),
+        exact_head_provenance=lambda **_k: ({"1"}, True),
         review_eligibility=lambda *_a, **_k: SimpleNamespace(
             eligible=True, cleared_agents=(), reason="ok"
         ),
@@ -240,7 +240,7 @@ def test_drain_reusable_sweeps_promotion_and_strip_before_merging() -> None:
     ).read_text(encoding="utf-8")
     strip_at = reusable.index("strip-stale-approved")
     sweep_at = reusable.index("factory_outside_approval.py sweep")
-    merge_at = reusable.index("Drain current-commit ready factory PRs")
+    merge_at = reusable.index("Drain exact-head ready factory PRs")
     assert strip_at < merge_at and sweep_at < merge_at
 
 

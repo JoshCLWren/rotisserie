@@ -26,7 +26,7 @@ HEAD = "b65ac536217a64c10071ff8e8371571491d153b8"
 CONTROLLER_BODY = """#!/usr/bin/env python3
 import json
 
-print(json.dumps({"decision": "pass", "reason": "all mechanical gates on the current commit passed"}))
+print(json.dumps({"decision": "pass", "reason": "all exact-head mechanical gates passed"}))
 """
 
 CLOSURE_BODY = """#!/usr/bin/env python3
@@ -176,7 +176,7 @@ def test_drain_reconciles_auto_merge_and_reports_a_refusal_as_non_success() -> N
     """The drain reconciles before merging and fails instead of ending green."""
     drain = adopter_view("factory-ready-merge-drain.yml")
     reconcile = drain.index('factory_reconcile_auto_merge "$pr" "$expected_head"')
-    attempt_call = drain.index('attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"')
+    attempt_call = drain.index('attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"')
     merge = drain.index('gh pr merge "$pr"')
     assert reconcile < attempt_call
     assert merge < attempt_call  # attempt helper is defined before its call sites

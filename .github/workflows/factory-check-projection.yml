@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 4
     concurrency:
       # Backstop for adopters that have not synced the caller yet: serialise per
-      # PR, never cancel. A failed review persists a cooldown for the current commit row
+      # PR, never cancel. A failed review persists an exact-head cooldown row
       # (ingest-check -> factory_pr_stage_retry) that no later completion
       # replays, so a cancelled run would lose it. The caller carries the same
       # policy. Advisory wake dispatches in this job are recoverable; the store
@@ -76,7 +76,7 @@ jobs:
           url: ${{ secrets.FACTORY_TURSO_URL }}
           token: ${{ secrets.FACTORY_TURSO_TOKEN }}
 
-      - name: Persist review transport failure for the current commit
+      - name: Persist exact-head review transport failure
         if: env.REVIEW_FAILURE == 'true'
         shell: bash
         run: |
@@ -88,7 +88,7 @@ jobs:
           python3 .github/scripts/factory_state_operations.py ingest-check \
             --repo "$GITHUB_REPOSITORY" --file "$GITHUB_EVENT_PATH"
 
-      - name: Wake current-commit PR on check/review completion
+      - name: Wake exact-head PR on check/review completion
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,7 +176,7 @@ jobs:
               continue
             fi
             # Several workflows complete per head (CI, guards, review). Wake
-            # once, when the last check run on this current commit has finished.
+            # once, when the last check run on this exact head has finished.
             pending="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
               --jq '[.check_runs[] | select(.status != "completed")] | length')"
             if [[ "$pending" != 0 ]]; then

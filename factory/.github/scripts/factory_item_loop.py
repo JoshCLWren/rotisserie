@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 
 RUNS = 4
 # Infrastructure review failures on one head that park the item despite not
-# counting toward RUNS, read over their own window. The current-commit cooling hold only
+# counting toward RUNS, read over their own window. The exact-head cooling hold only
 # begins after 12 such failures (3 x its limit of 4) and then spaces retries to
 # about one an hour, so the breaker's 6h window can never see 12 of them. The
 # backstop therefore looks across the cooling reset window (24h,

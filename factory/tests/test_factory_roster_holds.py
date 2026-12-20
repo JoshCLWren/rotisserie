@@ -1,6 +1,6 @@
 """The roster shares raw stage-retry and loop-evidence rows, never the decision.
 
-Each worker still recomputes current commit/stage matches, cooldown deadlines,
+Each worker still recomputes exact head/stage matches, cooldown deadlines,
 park heads, windows and exemptions from the shared rows. Unset, expired,
 malformed or wrong-tag caches read the store live.
 """

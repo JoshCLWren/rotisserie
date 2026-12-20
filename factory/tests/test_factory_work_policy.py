@@ -153,7 +153,7 @@ def test_producer_can_receive_repair_work_without_self_approving():
 
 
 def test_recorded_repairer_cannot_receive_semantic_review_of_its_own_repair():
-    """Queue selection excludes every worker that authored the current commit.
+    """Queue selection excludes every worker that authored the exact head.
 
     #2846: the producer opened the PR and a different factory repaired it. The
     controller refuses that repairer's verdict, so selection must not keep

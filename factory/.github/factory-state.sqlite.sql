@@ -137,7 +137,7 @@ CREATE INDEX IF NOT EXISTS idx_factory_model_health_blocking
     ON factory_model_health (repo, cooldown_until)
     WHERE status IN ('retired', 'unavailable', 'cooling');
 
--- Current-commit PR stage retry not-before; a new head SHA is a new row.
+-- Exact-head PR stage retry not-before; a new head SHA is a new row.
 CREATE TABLE IF NOT EXISTS factory_pr_stage_retry (
     repo TEXT NOT NULL,
     pr_number INTEGER NOT NULL,

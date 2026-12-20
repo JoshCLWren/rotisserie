@@ -347,6 +347,6 @@ def test_ci_repair_requires_actual_failed_check_evidence() -> None:
     assert [action.pr for action in jev.completion_actions([], prs)] == [37002]
 
 
-def test_missing_current_commit_is_not_offered() -> None:
+def test_missing_exact_head_is_not_offered() -> None:
     prs = [pr(37101, "factory:review", head="")]
     assert jev.completion_actions([], prs) == []

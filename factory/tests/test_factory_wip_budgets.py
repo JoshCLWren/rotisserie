@@ -243,7 +243,7 @@ def test_loop_held_repairs_do_not_create_slots() -> None:
 
 
 def test_no_diff_loop_breaker_counts_unaffected_by_derivation() -> None:
-    """Deriving slots never resets current-commit no-diff retry counts."""
+    """Deriving slots never resets exact-head no-diff retry counts."""
     attempts = [
         policy.NoDiffAttempt(
             kind="pr", number=40, epoch=1_700_000_000 + index, sha="a" * 40,

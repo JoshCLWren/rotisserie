@@ -6,9 +6,9 @@ The owner account approves with a formal APPROVED review that carries a
 ``Model:`` line, or with a ``Verdict: approve`` line under the rules of
 factory_outside_verdict.py. The designated formal reviewer
 (``FACTORY_FORMAL_REVIEWER``, default ``RotisserieOven``) approves with a
-formal APPROVED review on the current commit; that review alone is evidence
-(current commit only, never carried across a head change). That approval makes the PR ``factory:ready``, and
-the ready drain merges it after its usual gates on the current commit. Safeguards: the
+formal APPROVED review on the exact head; that review alone is evidence
+(exact head only, never carried across a head change). That approval makes the PR ``factory:ready``, and
+the ready drain merges it after its usual exact-head gates. Safeguards: the
 approval is on the current head, the approver's model authored no commit on
 the PR and is not the recorded head author, and no change request from anyone
 stands on the same head. A head change (a rebase, a base retarget) does not void
@@ -290,7 +290,7 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> 
         return Approval(False, "the PR is not an open, ready pull request", head)
     reviews = _paged(fetch, f"pulls/{pr}/reviews")
     comments = exclusion.comment_records(fetch, pr)
-    # Formal lane: designated reviewer's APPROVED on current commit stands alone
+    # Formal lane: designated reviewer's APPROVED on exact head stands alone
     # (no Model: line, no patch carry); account independence + model check if named.
     formal = factory_approval.formal_approval(
         reviews, head=head,

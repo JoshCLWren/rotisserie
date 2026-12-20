@@ -1,7 +1,7 @@
 """Fail-closed pagination for every factory review-thread lookup.
 
 Covers the worker findings helper (threads and comments nested in each thread)
-and the current-commit ``current_head_review_blockers`` merge gate in every
+and the exact-head ``current_head_review_blockers`` merge gate in every
 wrapper. A truncated listing must never look like "no unresolved threads".
 """
 

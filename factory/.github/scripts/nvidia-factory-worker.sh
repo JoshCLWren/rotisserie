@@ -29,7 +29,7 @@ if [[ -f "$(dirname "${BASH_SOURCE[0]}")/factory-dispatch-production-deploy.sh" 
 else
   source .github/scripts/factory-dispatch-production-deploy.sh
 fi
-# Canonical current-commit merge route (see factory-canonical-merge-route.sh).
+# Canonical exact-head merge route (see factory-canonical-merge-route.sh).
 # Worker-direct merges run the same trusted controller gates as the scheduled
 # drain and close through the trusted post-merge policy, never a raw
 # ``gh pr merge`` + ``gh issue close``.
@@ -350,7 +350,7 @@ persist_issue_pr() {
   pr="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number // empty')"
   if [[ -z "$pr" ]]; then
     title="$(gh issue view "$number" --json title --jq .title)"
-    body="$(printf 'Closes #%s.\n\nModel: %s\nWorker: %s\n\nProduced by OpenCode NVIDIA Factory %s. Normal current-commit factory merge gates apply.\n' \
+    body="$(printf 'Closes #%s.\n\nModel: %s\nWorker: %s\n\nProduced by OpenCode NVIDIA Factory %s. Normal exact-head factory merge gates apply.\n' \
       "$number" "$MODEL" "$WORKER_ID" "$WORKER")"
     gh pr create --base main --head "$branch" --title "$title" --body "$body" >/tmp/factory-pr-url
     pr="$(gh pr list --state open --head "$branch" --json number --jq '.[0].number')"
@@ -401,7 +401,7 @@ stage_trusted_review_controller() {
 }
 
 record_head_contribution() {
-  # Every push that changes a PR head must bind this worker to that current commit,
+  # Every push that changes a PR head must bind this worker to that exact head,
   # including when the worker leaves no resume packet. Losing this record is not
   # fatal here: review independence then fails closed and needs two reviewers.
   local pr="$1" reason="$2" head
@@ -530,7 +530,7 @@ while (( $(remaining) > 480 )); do
       fi
       replace_labels "$pr" "$OWNER" 'factory:review'
       # A newly created PR is unlabeled and record_contribution refuses anything
-      # that is not a factory pull request, so the producer's current-commit record
+      # that is not a factory pull request, so the producer's exact-head record
       # must follow the label write. Without it this producer is covered only by
       # the weaker branch/body fallback and the head fails closed to two reviews.
       record_head_contribution "$pr" 'pr-opened-handoff' || true
@@ -560,7 +560,7 @@ while (( $(remaining) > 480 )); do
 
   current="$(git rev-parse HEAD)"
   if grep -q 'FACTORY_GATE_READY' "/tmp/opencode-factory-${WORKER}.log"; then
-    # Merge only through the canonical current-commit route: the trusted controller
+    # Merge only through the canonical exact-head route: the trusted controller
     # gates (issue acceptance, exact-commit review/CI, substantive delivery and a
     # fresh declared/native dependency check) must return JSON decision "pass",
     # the head is pinned with --match-head-commit, and closure must use the

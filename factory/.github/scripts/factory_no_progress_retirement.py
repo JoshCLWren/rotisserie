@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retire current-commit factory PRs that exhausted substantive no-progress repairs.
+"""Retire exact-head factory PRs that exhausted substantive no-progress repairs.
 
 This is not a provider/CI failure circuit breaker. An attempted implementation
 is archived as a closed PR, with its branch and SHA retained for the next
@@ -203,7 +203,7 @@ def restore_issue_intake(issue: dict[str, Any]) -> None:
 
 
 def retire_pr(number: int, *, now_epoch: int) -> dict[str, Any]:
-    """Close only after a fresh current-commit and issue-owner revalidation."""
+    """Close only after a fresh exact-head and issue-owner revalidation."""
     pr = read_pr(number)
     branch = str((pr.get("head") or {}).get("ref") or "")
     linked = linked_issue_from_branch(branch)
@@ -223,7 +223,7 @@ def retire_pr(number: int, *, now_epoch: int) -> dict[str, Any]:
             f"Factory no-progress retirement for #{number} at {sha}.\n\n"
             f"Evidence: {reason}. The PR attempt is being closed, not merged. "
             f"**Preserved implementation:** PR #{number}, branch "
-            f"{branch}, current commit {sha}, with its commits, reviews and diff. "
+            f"{branch}, exact head {sha}, with its commits, reviews and diff. "
             "The next worker must inspect and reuse applicable code/tests rather "
             "than assume this partial implementation is deployed. The original "
             "issue remains open for a clean implementation and acceptance.\n\n"
@@ -266,7 +266,7 @@ def retire_pr(number: int, *, now_epoch: int) -> dict[str, Any]:
     gh([
         "pr", "close", str(number), "--repo", REPO, "--comment",
         f"Closed after {reason}. Original issue #{linked} was requeued. "
-        f"Do not delete branch {branch}; preserve this current commit for reuse: {sha}.",
+        f"Do not delete branch {branch}; preserve this exact head for reuse: {sha}.",
     ])
     return {"pr": number, "issue": linked, "status": "retired", "head": sha}
 

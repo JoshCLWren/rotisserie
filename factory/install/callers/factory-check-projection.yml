@@ -13,7 +13,7 @@ permissions:
   pull-requests: read
 concurrency:
   # Per-PR serialisation, never cancellation. On a failed PR-Agent or Local
-  # Ollama review the wake job persists a cooldown for the current commit row
+  # Ollama review the wake job persists an exact-head cooldown row
   # (factory_state_operations.py ingest-check -> factory_pr_stage_retry), and a
   # later completion carries a different event that never replays it. Four
   # workflows complete per PR, so the lane stays per PR but queues in order.

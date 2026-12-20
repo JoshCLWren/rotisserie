@@ -2,7 +2,7 @@
 """The trusted controller's line-anchored review step.
 
 It reads the reviewer's findings record from the trusted log, validates it
-against the current commit's diff, decides the verdict, posts the valid findings as
+against the exact head's diff, decides the verdict, posts the valid findings as
 one PR review with inline comments anchored by path, line and side, verifies
 each anchor, and resolves the factory's own threads that the new review
 replaces. ``ctl`` is the loaded review controller, so GitHub calls share its
@@ -183,7 +183,7 @@ def run(
     if decided == findings.APPROVE and gate_markers(text)[-1:] == [BLOCKED_MARKER]:
         # The reviewer asserted a blocker but the record names nothing to fix.
         # Prose alone must not approve, and there is no finding to hand to a
-        # repairer, so send the current commit back for another independent review.
+        # repairer, so send the exact head back for another independent review.
         return Outcome(
             findings.FAILED,
             review=review,

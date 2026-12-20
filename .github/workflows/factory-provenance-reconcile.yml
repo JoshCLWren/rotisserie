@@ -1,8 +1,8 @@
-# Explicit, maintainer-triggered reconciliation of provenance for the current commit for an
+# Explicit, maintainer-triggered reconciliation of exact-head provenance for an
 # owner-authored factory PR whose head was advanced outside the numbered-worker
 # wrapper (a local merge or rebase, or trusted repository automation).
 #
-# Without this step such a head can never satisfy the current-commit cross-model
+# Without this step such a head can never satisfy the exact-head cross-model
 # gate, so the review controller parks it in `factory:blocked` forever. The
 # controller only attests an identity GitHub already attributes to the owner or
 # to trusted automation, and it never invents a numbered-worker identity.
@@ -47,7 +47,7 @@ jobs:
       - name: Install factory syntax parsers
         uses: ./.github/actions/factory-syntax
 
-      - name: Reconcile provenance for the current commit
+      - name: Reconcile exact-head provenance
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}

@@ -385,7 +385,7 @@ def _classify(github: GitHub, pull: pull_backlog.Pull, *, include_owned: bool) -
         return _skip(
             pull,
             code,
-            f"no approval on the current commit: {reason}",
+            f"no exact-head approval: {reason}",
             checks_now=state,
             approval_model=model,
         )

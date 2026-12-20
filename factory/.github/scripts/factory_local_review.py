@@ -83,7 +83,7 @@ def main() -> None:
     pr_number = payload["pr"]
     head = payload["head"]
     if not isinstance(pr_number, int) or not re.fullmatch(r"[0-9a-f]{40}", head):
-        raise ValueError("PR number and current commit required")
+        raise ValueError("PR number and exact head required")
     pr = controller.pr_json(pr_number)
     if pr.get("headRefOid") != head or pr.get("state") != "OPEN" or pr.get("isDraft"):
         raise RuntimeError("PR moved, closed or draft")
@@ -100,13 +100,13 @@ def main() -> None:
     )
     # Owner ruling 2026-12-15: an unresolved author (unattributable or
     # unrecorded-worker) may be released unattested; resolved heads still
-    # require current-commit attestation, mirroring factory_external_review.
+    # require exact-head attestation, mirroring factory_external_review.
     unresolved = exclusion.source in ("unattributable", "unrecorded-worker")
     provenance = controller.reconcile_provenance(pr_number=pr_number, expected_head=head)
     if provenance.get("status") not in {"attested", "already-attested"} and not (
         unresolved and provenance.get("status") == "released-unattested"
     ):
-        raise RuntimeError("current-commit authorship unavailable")
+        raise RuntimeError("exact-head authorship unavailable")
     comments = controller.review_comment_bodies(pr_number)
     contributors, _ = controller.head_contributor_provenance(comments, pr=pr_number, head=head)
     declared = payload.get("contributors")

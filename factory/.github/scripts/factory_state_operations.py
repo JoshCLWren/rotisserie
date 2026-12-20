@@ -3,7 +3,7 @@
 
 Only trusted Actions controllers use these functions. Agent/model runner jobs
 must never receive the store token. GitHub remains authoritative for review,
-code, checks on the current commit, labels and merges. Store projections are hints and
+code, exact-head checks, labels and merges. Store projections are hints and
 capacity reservations, never merge authorization. The implementation lives in
 the ``factory_turso_*`` modules; this module keeps the public names and the
 command line that workflows call.

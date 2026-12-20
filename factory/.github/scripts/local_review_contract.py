@@ -32,7 +32,7 @@ def _issue_policy() -> Any:
 
 
 def target(pr: Mapping[str, Any], expected_head: str | None = None) -> dict[str, Any]:
-    """Resolve an open, unclaimed current-commit PR and its canonical linked issue."""
+    """Resolve an open, unclaimed exact-head PR and its canonical linked issue."""
     if pr.get("state") != "open" or pr.get("draft") is not False:
         raise ReviewContractError("review target is not an open, non-draft PR")
     head = pr.get("head", {}).get("sha") if isinstance(pr.get("head"), dict) else None
@@ -65,7 +65,7 @@ def select_review_candidate(prs: list[Mapping[str, Any]]) -> int | None:
     """Choose the oldest unclaimed PR whose linked issue can actually be reviewed.
 
     Reject invalid issue links before dispatching an expensive GPU run. The
-    reviewer still re-fetches current commit, lease and issue before inference.
+    reviewer still re-fetches exact head, lease and issue before inference.
     """
     policy = _issue_policy()
     candidates: list[int] = []

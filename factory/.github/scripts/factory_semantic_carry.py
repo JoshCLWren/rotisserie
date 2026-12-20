@@ -21,7 +21,7 @@ Safeguards (issue #520), defined operationally from diff paths:
   markers left in the patch also void.
 - A later ``repair``/``reject`` verdict for the same PR vetoes the approval.
 - Producer/approver separation is not re-decided here: callers still run
-  the contributor to the current commit and cross-model gates, and CI still runs on
+  the exact-head contributor and cross-model gates, and CI still runs on
   the actual (new) head.
 """
 
@@ -241,7 +241,7 @@ def carried_approvers(
     ``comments`` must be trusted bodies in posted order (callers pass
     ``policy.trusted_comment_bodies`` output, so a marker from any other
     actor is already invisible here); a later repair/reject verdict vetoes
-    an earlier approval. Approvals on the current commit are skipped. An older head
+    an earlier approval. Exact-head approvals are skipped. An older head
     binds only when it shares history with ``head`` (``_shares_history``)
     and its patch identity matches the current patch exactly.
     """
@@ -321,10 +321,10 @@ class Approval(NamedTuple):
 
 
 def approval(comments: Iterable[str], *, pr: int, head: str, repo: str) -> Approval:
-    """Current-commit approvers plus any carry, with the strict history used for both.
+    """Exact-head approvers plus any carry, with the strict history used for both.
 
     ``comments`` must be trusted bodies. When an incomplete history makes a
-    carry unprovable, the result is current-commit only and ``strict_bodies`` is
+    carry unprovable, the result is exact-head only and ``strict_bodies`` is
     ``None``: no carry is ever granted with an uncertain exclusion.
     """
     bodies = [str(body or "") for body in comments]
@@ -363,7 +363,7 @@ def approval(comments: Iterable[str], *, pr: int, head: str, repo: str) -> Appro
 
 
 def approvers(comments: Iterable[str], *, pr: int, head: str, repo: str) -> set[str]:
-    """Current-commit semantic approvers, plus any carried across a pure sync head."""
+    """Exact-head semantic approvers, plus any carried across a pure sync head."""
     return approval(comments, pr=pr, head=head, repo=repo).approvers
 
 
@@ -391,7 +391,7 @@ def reconcile(
     """Report carried approval eligibility without minting labels.
 
     Carry can inform the controller's review-eligibility read, but it never
-    promotes a stage or projects ``factory:approved``: review of the current commit,
+    promotes a stage or projects ``factory:approved``: exact-head review,
     issue acceptance, and mechanical gates must pass through the single
     authorization decision on the new head first.
     """
@@ -453,7 +453,7 @@ def reconcile(
         "pr": pr,
         "minted": False,
         "carried": sorted(carried),
-        "reason": "current-commit canonical authorization required",
+        "reason": "exact-head canonical authorization required",
     }
 
 

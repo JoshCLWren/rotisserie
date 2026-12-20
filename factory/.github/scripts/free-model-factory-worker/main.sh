@@ -155,7 +155,7 @@ if [[ "$MODE" == 'issue' ]]; then
       exit 0
     fi
     replace_labels "$pr" "$OWNER" 'factory:review'
-    # The controller records this producer against the current commit it just
+    # The controller records this producer against the exact head it just
     # created so a later repair cannot make it an eligible reviewer. A newly
     # created PR is unlabeled, and record_contribution refuses anything that is
     # not a factory pull request, so this must follow the label write.

@@ -5,14 +5,14 @@ The ready-merge drain used to land one PR per run, so N ready PRs took N
 full main-CI cycles. This module instead applies the oldest ready
 candidates (bounded) onto main as one synthetic tree, runs product CI once
 on that combined tree, and lands candidates sequentially -- each under its
-own current-commit CAS -- only while the validated prefix stays green. The
+own exact-head CAS -- only while the validated prefix stays green. The
 first red candidate stops the batch; nothing past it lands. The
 single-candidate path is unchanged (legacy serialized gate, no probe).
 
 Native merge queue evaluation (issue #525, recorded first per safeguards):
 GitHub merge queue cannot express the factory gates: (1) admission is
 GitHub requirements only -- no ``factory:ready`` filter, no controller
-semantic authorization (producer != reviewer over the current-commit
+semantic authorization (producer != reviewer over the exact-head
 contributor set), and anyone with write access can enqueue or auto-merge;
 (2) ``expectedHeadOid`` pins only at enqueue, after which GitHub merges --
 the per-merge CAS claim on the exact main SHA becomes unenforceable;
@@ -25,7 +25,7 @@ protection on main, one ruleset requiring only ``CI Summary``, no queue
 rule). Native therefore contradicts the binding safeguards; this minimal
 custom batch is the fallback they allow.
 
-Preserved verbatim: green-main gate, per-merge current-commit CAS, red-main
+Preserved verbatim: green-main gate, per-merge exact-head CAS, red-main
 routing only to the main-repair lane, per-candidate approval semantics.
 Evidence is the CI runs on the exact synthetic SHA; synthetic-tree effects
 live in ``factory_merge_probe``, re-exported here for the drain CLI.

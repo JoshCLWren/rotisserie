@@ -45,7 +45,7 @@ def test_pr_repair_uses_free_coding_route(monkeypatch: pytest.MonkeyPatch) -> No
     )
 
 
-def test_current_commit_review_uses_free_reasoning_route(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_exact_head_review_uses_free_reasoning_route(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FACTORY_OMNIROUTE_ENABLED", "on")
     assert (
         ROUTES.route_for_assignment("pr", "factory:review")

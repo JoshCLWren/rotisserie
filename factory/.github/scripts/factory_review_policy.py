@@ -89,7 +89,7 @@ def classify_ci_reconciliation(
     authorized: bool,
     mechanical_decision: str | None = None,
 ) -> str:
-    """Classify one CI on the current commit-stage PR without invoking a worker.
+    """Classify one exact-head CI-stage PR without invoking a worker.
 
     The caller supplies decisions from the authoritative GitHub reads and
     gate functions.  This pure boundary makes the lifecycle ordering explicit
@@ -149,7 +149,7 @@ def parse_review_marker(line: str) -> dict[str, str] | None:
 
 
 def parse_head_contributor_marker(line: str) -> dict[str, str] | None:
-    """Parse one current commit contributor marker line."""
+    """Parse one exact head contributor marker line."""
     match = HEAD_CONTRIBUTOR_RE.fullmatch(line.strip())
     return match.groupdict() if match else None
 
@@ -309,11 +309,11 @@ def head_contributor_provenance(
     only the workers recorded against ``head`` would let an earlier repairer
     approve a later head that still carries its own commits, which is the #2846
     defect one repair cycle later. ``provenance_complete`` reports whether a
-    controller-authored contributor marker exists for this current commit; when one
+    controller-authored contributor marker exists for this exact head; when one
     does not, review independence must fail closed instead of assuming the
     apparent reviewer never touched the head. A caller that also holds a
-    controller-authored author attestation for the current commit composes that in; see
-    :func:`factory-review-controller.provenance_for_head`.
+    controller-authored exact-head author attestation composes that in; see
+    :func:`factory-review-controller.exact_head_provenance`.
     """
     exact = current_head_contributors(comments, pr=pr, head=head)
     contributors = recorded_pr_contributors(comments, pr=pr)
@@ -384,7 +384,7 @@ def head_has_authorized_approval(
     provenance_complete: bool = False,
     model_cleared: Iterable[str] = (),
 ) -> bool:
-    """Return whether approvals on the current commit include one independent approval.
+    """Return whether exact-head approvals include one independent approval.
 
     A worker recorded as a contributor (or the declared producer) is not
     independent by worker identity. The owner's rule is about models, though:
@@ -669,7 +669,7 @@ def head_has_cross_model_review(
     approvers: Iterable[str] = (),
     author_unresolved: bool = False,
 ) -> bool:
-    """Return whether the current commit has a review that is not known self-review.
+    """Return whether the exact head has a review that is not known self-review.
 
     Thin boolean over :func:`evaluate_review_eligibility`; see it for the rule.
     """
@@ -859,10 +859,10 @@ ReviewEligibilityStatus = Literal[
 
 @dataclass(frozen=True)
 class ReviewEligibility:
-    """Whether one current commit has an approval that is not known self-review.
+    """Whether one exact head has an approval that is not known self-review.
 
     Attributes:
-        eligible: An approval of the current commit may count toward merge.
+        eligible: An approval of the exact head may count toward merge.
         status: Stable machine reason.
         author_models: The current head's author models, excluded from approving it.
         qualifying: Reviewer models whose approval counts.
@@ -893,7 +893,7 @@ def evaluate_review_eligibility(
     excluded: Sequence[str] | None = None,
     author_unresolved: bool = False,
 ) -> ReviewEligibility:
-    """Apply the owner's review rule (2026-11-24) to one current commit.
+    """Apply the owner's review rule (2026-11-24) to one exact head.
 
     Only the current head's author models may not approve it; see :func:`head_author_record`.
     ``excluded`` replaces that lookup with an already resolved set. The reviewer's model comes
@@ -985,7 +985,7 @@ def evaluate_review_eligibility(
         status="no-approval",
         qualifying=(),
         cleared_agents=(),
-        reason="No approval of this current commit yet." + (f" {warning}" if warning else ""),
+        reason="No approval of this exact head yet." + (f" {warning}" if warning else ""),
         **common,
     )
 
@@ -1036,7 +1036,7 @@ def owner_attested_head_identity(
         trusted_logins: Push identities trusted for owner-authored heads.
 
     Returns:
-        ``(model, agent)`` for the current commit, or ``None`` when provenance
+        ``(model, agent)`` for the exact head, or ``None`` when provenance
         cannot be established without fabrication.
 
     """

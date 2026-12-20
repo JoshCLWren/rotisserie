@@ -516,7 +516,7 @@ def contributor_marker(pr: int, head: str, worker: str) -> str:
 def test_dispatcher_routes_a_repairers_head_to_another_reviewer(
     controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Selection reads provenance for the current commit so the repairer is never re-dispatched.
+    """Selection reads exact-head provenance so the repairer is never re-dispatched.
 
     #3059 requires queue selection to choose another eligible reviewer without
     human intervention. Refusing the verdict in the review controller is not

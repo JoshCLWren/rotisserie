@@ -231,7 +231,7 @@ def test_formal_approval_and_legacy_readiness_cannot_grant_completion() -> None:
 @pytest.mark.parametrize(
     "mutation", ["missing", "pending", "failed", "stale", "not_required", "wrong_name"]
 )
-def test_required_current_commit_gates(lane: str, status: CompletionStatus, mutation: str) -> None:
+def test_all_required_exact_head_gates(lane: str, status: CompletionStatus, mutation: str) -> None:
     check = getattr(EVIDENCE, lane)[0]
     checks = {
         "missing": (),

@@ -79,7 +79,7 @@ def trusted_markers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(retire, "comment_is_trusted", lambda _: True)
 
 
-def test_current_commit_retry_limit_no_progress_attempts_qualify() -> None:
+def test_exact_head_retry_limit_no_progress_attempts_qualify() -> None:
     assert retire.candidate_reason(
         pr(), issue(), releases(), now_epoch=NOW
     ) == (

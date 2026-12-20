@@ -3,7 +3,7 @@
 
 The owner's rule (2026-11-25): a review is its findings. The reviewer prints one
 ``FACTORY_REVIEW_FINDINGS_V1=`` record. Each finding names a path and a line (or
-range) on the right side of the PR's current-commit diff, a severity and the fix.
+range) on the right side of the PR's exact-head diff, a severity and the fix.
 A blocking finding outside the diff is not dropped: it becomes a blocker that
 requires repair (mark problems in unchanged code non-blocking). Zero blocking
 findings and blockers approves; any requests changes; no record is a failed run.

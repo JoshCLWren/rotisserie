@@ -542,7 +542,7 @@ def test_hostile_stdout_is_not_in_receipts_or_journal(tmp_path: Path) -> None:
         assert "ghp_" not in path.read_text()
 
 
-def test_current_commit_assignment_is_verified_against_graph_and_worktree(tmp_path: Path) -> None:
+def test_exact_head_assignment_is_verified_against_graph_and_worktree(tmp_path: Path) -> None:
     assigned = assignment()
     config = operator(tmp_path, bridge(tmp_path, response()), assigned)
     assert config.execution is not None
@@ -583,7 +583,7 @@ def test_current_commit_assignment_is_verified_against_graph_and_worktree(tmp_pa
     stale = replace(
         assigned, authority=replace(assigned.authority, revision=RevisionId(REPOSITORY, "old"))
     )
-    with pytest.raises(ValueError, match="current commit"):
+    with pytest.raises(ValueError, match="exact head"):
         execute_assignment(stale, config, journal, "stale")
     subprocess.run(
         [

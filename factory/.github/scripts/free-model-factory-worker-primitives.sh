@@ -39,7 +39,7 @@ if [[ -f "$(dirname "${BASH_SOURCE[0]}")/factory-fast-checks.sh" ]]; then
 else
   source .github/scripts/factory-fast-checks.sh
 fi
-# Canonical current-commit merge route, loaded before any PR checkout (worker merges run only trusted gates).
+# Canonical exact-head merge route, loaded before any PR checkout (worker merges run only trusted gates).
 # shellcheck source=factory-canonical-merge-route.sh
 if [[ -f "$(dirname "${BASH_SOURCE[0]}")/factory-canonical-merge-route.sh" ]]; then
   source "$(dirname "${BASH_SOURCE[0]}")/factory-canonical-merge-route.sh"
@@ -222,7 +222,7 @@ while (( $(remaining) > 480 )); do
   current="$(git rev-parse HEAD)"
   if [[ "$SOURCE" != 'kilo-auto' ]] && \
     grep -q 'FACTORY_GATE_READY' "/tmp/opencode-factory-${WORKER}.log"; then
-    # Merge only through the canonical current-commit route: the trusted controller
+    # Merge only through the canonical exact-head route: the trusted controller
     # gates (issue acceptance, exact-commit review/CI, substantive delivery and a
     # fresh declared/native dependency check) must return JSON decision "pass",
     # the head is pinned with --match-head-commit, and closure must use the

@@ -143,7 +143,7 @@ def test_linked_issue_claim_blocks_pr_review() -> None:
     assert "#7" in " ".join(result.offers[0].hold_reasons)
 
 
-def test_review_provenance_and_current_commit_are_not_assumed() -> None:
+def test_review_provenance_and_exact_head_are_not_assumed() -> None:
     result = snapshot(
         [],
         [pr(8, "factory:review", head="")],

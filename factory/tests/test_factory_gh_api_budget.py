@@ -81,7 +81,7 @@ def _wake(tmp_path: Path, labels: list[str], pending: int) -> subprocess.Complet
     (bindir / "gh").chmod(0o755)
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}",
            "GITHUB_EVENT_PATH": str(event), "GITHUB_REPOSITORY": "o/r"}
-    script = _step("factory-check-projection.yml", "Wake current-commit PR on check/review completion")
+    script = _step("factory-check-projection.yml", "Wake exact-head PR on check/review completion")
     return subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True, check=False)
 
 

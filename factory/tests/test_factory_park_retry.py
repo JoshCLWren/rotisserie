@@ -98,7 +98,7 @@ def pull(*labels: str, merge_state: str = "MERGEABLE") -> dict[str, Any]:
 
 
 def failed_runs(repo: str, pr: int = PR, count: int = loop.RUNS, head: str = HEAD) -> None:
-    """Counted no-change worker runs that name one current commit."""
+    """Counted no-change worker runs that name one exact head."""
     worker = support.uncapped_workers(1)[0]
     events.record_events(
         repo,

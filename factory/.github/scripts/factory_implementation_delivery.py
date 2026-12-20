@@ -1,6 +1,6 @@
 """Conservative mechanical evidence that a PR changes executable behavior.
 
-This check is intentionally not a correctness proof. The independent current-commit
+This check is intentionally not a correctness proof. The independent exact-head
 reviewer still has to verify each linked-issue requirement and its tests.
 """
 
@@ -338,7 +338,7 @@ def pr_delivers_implementation(
 ) -> tuple[bool, str]:
     """Reject non-delivering implementations without judging feature correctness.
 
-    Returns whether the behavioral-diff prerequisite holds for this current commit,
+    Returns whether the behavioral-diff prerequisite holds for this exact head,
     plus an actionable reason. A missing diff never counts as evidence.
     """
     if not is_implementation_issue(issue_body):

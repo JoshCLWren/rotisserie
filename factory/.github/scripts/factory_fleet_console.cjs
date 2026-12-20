@@ -84,7 +84,7 @@
     '<button class="f-button" data-clear>Clear</button></div>';
   const next=(type,x)=>{if(type==="pr"){
       if(ciFor(x).length)return "Wait for CI, do not assign";
-      return ({"changes-requested":"Repair review findings",review:"Independent review of the current commit",ci:"Verify checks on the current commit",
+      return ({"changes-requested":"Repair review findings",review:"Independent exact-head review",ci:"Verify exact-head checks",
         ready:"Verify merge gates",blocked:"Resolve documented blocker",building:"Check active lease before takeover"})[stage(x)]||"Inspect policy and next action";
     }
     if(type==="run")return inFlight(x)?"Observe in-progress run, do not duplicate":"Inspect outcome and handoff";
@@ -139,7 +139,7 @@
         '<div class="f-empty">No actionable observations in the loaded window. This is not proof the backlog is empty.</div>')+
       '</div><div class="f-grid"><div class="f-panel"><h2>Execution ≠ delivery</h2><p>Timeout, persisted commit, open PR, merge, and production acceptance are distinct outcomes.</p>'+
       '<div class="f-note">If a run failed but created a durable PR, count the execution failure and persisted delivery separately. Unverified fields remain unknown.</div>'+
-      '</div><div class="f-panel"><h2>CI-aware allocation</h2><p>Running checks are observation-only. The controller must recheck the current commit before a new lease.</p>'+
+      '</div><div class="f-panel"><h2>CI-aware allocation</h2><p>Running checks are observation-only. The controller must recheck the exact head before a new lease.</p>'+
       '<strong style="font-size:27px">'+(s.loaded?s.runs.filter(inFlight).length:"—")+'</strong><div class="f-small">In-flight workflow runs in fetched window</div></div></div>';
   };
   const workerView=()=>'<div class="f-panel"><div class="f-head"><div><h2>Provider-derived worker slots</h2>'+
@@ -186,7 +186,7 @@
     ])),"No matching issues in fetched window")+"</div>";
   const runView=()=>{const baseline=s.runs.find(r=>String(r.id)===s.compare);
     return '<div class="f-panel"><div class="f-head"><div><h2>GitHub Actions handoffs</h2>'+
-      '<p>Recent workflow execution, current commit, and historical run comparison.</p></div>'+status(s.runs.length+" fetched")+'</div>'+
+      '<p>Recent workflow execution, exact head, and historical run comparison.</p></div>'+status(s.runs.length+" fetched")+'</div>'+
       filters()+'<div class="f-filters"><select data-compare class="f-field"><option value="">Select baseline run…</option>'+
       s.runs.map(r=>'<option value="'+e(r.id)+'"'+(s.compare===String(r.id)?" selected":"")+'>'+
         e(r.name+" #"+r.run_number+" · "+(r.conclusion||r.status))+'</option>').join("")+'</select></div>'+

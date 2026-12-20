@@ -5,11 +5,11 @@ from pathlib import Path
 from tests.workflow_files import adopter_view
 
 
-def test_dispatcher_drains_ready_factory_prs_with_current_commit_gates() -> None:
-    """Ready PRs are drained only after current-commit merge gates pass."""
+def test_dispatcher_drains_ready_factory_prs_with_exact_head_gates() -> None:
+    """Ready PRs are drained only after exact-head merge gates pass."""
     dispatcher = adopter_view("free-model-factory-dispatch.yml")
 
-    assert 'Drain current-commit ready factory PRs' in dispatcher
+    assert 'Drain exact-head ready factory PRs' in dispatcher
     assert "--label 'factory:ready'" in dispatcher
     assert 'checks: read' in dispatcher
     assert 'contents: write' in dispatcher
@@ -28,7 +28,7 @@ def test_ready_drain_reuses_dispatch_runner_without_blocking_dispatch() -> None:
     assert '\n  dispatch:\n' in dispatcher
     assert '\n  drain-ready:\n' not in dispatcher
     assert 'continue-on-error: true' in dispatcher
-    assert dispatcher.index('Drain current-commit ready factory PRs') < dispatcher.index('Resolve and dispatch fixed workers')
+    assert dispatcher.index('Drain exact-head ready factory PRs') < dispatcher.index('Resolve and dispatch fixed workers')
 
 
 def test_repair_guard_cancels_superseded_pr_heads() -> None:

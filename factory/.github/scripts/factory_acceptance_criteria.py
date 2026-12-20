@@ -1,4 +1,4 @@
-"""Issue criteria extraction, deferral and citation rules for current-commit acceptance.
+"""Issue criteria extraction, deferral and citation rules for exact-head acceptance.
 
 Context headings: a bug report's observed behavior, repro steps, related work,
 file list and verbatim reporter evidence describe the problem. No changed file

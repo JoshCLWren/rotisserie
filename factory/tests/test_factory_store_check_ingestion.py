@@ -64,7 +64,7 @@ def test_successful_ci_does_not_write_the_store(env) -> None:
     assert _retry_rows(db, repo) == []
 
 
-def test_failed_review_is_current_commit_and_idempotent_by_run(env) -> None:
+def test_failed_review_is_exact_head_and_idempotent_by_run(env) -> None:
     db, repo = env
     event = review_event()
     assert operations.ingest_check(repo, event) == 1

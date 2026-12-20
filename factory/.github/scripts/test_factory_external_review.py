@@ -268,15 +268,15 @@ def test_same_account_summary_finishes_after_repair_stage_was_projected(ctrl, mo
 @pytest.mark.parametrize(
     ("comment", "reason"),
     [
-        ({"user": {"login": "someone-else"}}, "no review summary for the current commit by the claimant"),
-        ({"created_at": "2026-12-19T12:59:59Z"}, "no review summary for the current commit by the claimant"),
+        ({"user": {"login": "someone-else"}}, "no current exact-head"),
+        ({"created_at": "2026-12-19T12:59:59Z"}, "no current exact-head"),
         (
             {"body": f"{OLDER}\nModel: claude-opus-5-5\nVerdict: changes-requested"},
-            "no review summary for the current commit by the claimant",
+            "no current exact-head",
         ),
         (
             {"body": f"{HEAD[:12]}\nModel: claude-opus-5-5\nVerdict: changes-requested"},
-            "no review summary for the current commit by the claimant",
+            "no current exact-head",
         ),
     ],
 )

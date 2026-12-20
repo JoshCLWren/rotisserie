@@ -489,7 +489,7 @@ def test_assign_wakes_exhausted_pr_after_new_head(
     controller: types.ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Current-commit retry accounting must not suppress a later push."""
+    """Exact-head retry accounting must not suppress a later push."""
     # Exercise the selected PR/lease branch, not the Actions identity gate.
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("FACTORY_OMNIROUTE_ENABLED", "on")
@@ -588,7 +588,7 @@ def test_required_ci_outcome_waits_for_all_terminal_checks(
     states: list[str],
     outcome: str,
 ) -> None:
-    """Only terminal CI on the current commit results can unlock a model assignment."""
+    """Only terminal exact-head CI results can unlock a model assignment."""
     monkeypatch.setattr(
         controller, "run_gh",
         lambda *args, **kwargs: json.dumps(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single current-commit merge authority for factory pull requests.
+"""Single exact-head merge authority for factory pull requests.
 
 Semantic review, issue acceptance, ownership claims, holds, and mechanical
 gates are evaluated together here. Promotion labels, the merge drain, the
@@ -7,7 +7,7 @@ canonical merge route and the auto-merge guard consume this decision instead of
 re-deriving approval from labels or review markers.
 
 Approval itself is formal only: the designated formal reviewer's APPROVED
-review on the current commit is required. Semantic markers and outside verdicts
+review on the exact head is required. Semantic markers and outside verdicts
 remain review evidence (and can waive acceptance via the outside-approval
 reader), but they never authorize a merge on their own, and no label does.
 """
@@ -120,7 +120,7 @@ def evaluate(
     approvers, strict_comments = controller._carry.approval(
         comments, pr=pr_number, head=head, repo=controller.REPO
     )
-    contributors, provenance_complete = controller.provenance_for_head(
+    contributors, provenance_complete = controller.exact_head_provenance(
         reviewer_comments=strict_comments if strict_comments is not None else comments,
         model_comments=model_comments,
         pr_number=pr_number,
@@ -158,7 +158,7 @@ def evaluate(
     }
     # Formal approval is the only merge-approval signal: labels and semantic
     # markers are evidence, never authorization. The designated formal
-    # reviewer's APPROVED review on this current commit (reviewer != PR author,
+    # reviewer's APPROVED review on this exact head (reviewer != PR author,
     # enforced by the controller reader) must be present before any merge.
     formal_fn = getattr(controller, "formal_head_approval", None)
     formal = bool(formal_fn(pr_number, head)) if callable(formal_fn) else False
@@ -168,7 +168,7 @@ def evaluate(
             {
                 "decision": "deny",
                 "reason": (
-                    "no formal reviewer APPROVED review on the current commit "
+                    "no formal reviewer APPROVED review on the exact head "
                     "(labels and semantic markers never grant approval)"
                 ),
                 "_early": "unauthorized",
@@ -180,7 +180,7 @@ def evaluate(
             {
                 "decision": "deny",
                 "reason": getattr(review_gate, "reason", "")
-                or "no authorized approval on the current commit",
+                or "no authorized exact-head approval",
                 "_early": "unauthorized",
             }
         )

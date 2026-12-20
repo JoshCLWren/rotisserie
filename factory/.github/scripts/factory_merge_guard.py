@@ -117,9 +117,9 @@ def auto_merge_arm_decision(
     if state != "MERGEABLE":
         return {"action": "leave", "reason": f"mergeable state is {state}; not arming"}
     if approved_at_head is False:
-        return {"action": "disarm", "reason": "no approval on the current commit"}
+        return {"action": "disarm", "reason": "no exact-head approval"}
     if approved_at_head is None:
-        return {"action": "leave", "reason": "approval on the current commit could not be verified; not arming"}
+        return {"action": "leave", "reason": "exact-head approval could not be verified; not arming"}
     if checks == "failed":
         return {"action": "disarm", "reason": "checks failed at this head"}
     if base_contains is False:
@@ -128,7 +128,7 @@ def auto_merge_arm_decision(
         return {"action": "disarm", "reason": "no checks reported at this head; not arming"}
     if base_contains is None:
         return {"action": "leave", "reason": "base containment could not be verified; not arming"}
-    # Run-independent drain routing: reaching here means approval on the current commit
+    # Run-independent drain routing: reaching here means exact-head approval
     # verified, so this is an approval-gated ready PR however it became ready
     # (promoted this run, by the state reconciler, or carried over). It always
     # queues for the serialized drain; native GitHub auto-merge never arms it.
@@ -271,9 +271,9 @@ def _next_action(reason: str) -> str:
     r = reason.lower()
     for needle, action in [
         ("head lacks main", "Rebase/merge main into this branch (or let drain merge-preview land it) so head contains main, then rerun reconcile."),
-        ("no approval on the current commit", "Get an independent approval on the current commit for this head SHA, then rerun reconcile."),
-        ("checks failed", "Fix failing checks on this current commit, push a fix, and get fresh approval on the current commit."),
-        ("no checks reported", "Ensure CI reports checks for this current commit, then rerun reconcile."),
+        ("no exact-head approval", "Get an independent exact-head approval for this head SHA, then rerun reconcile."),
+        ("checks failed", "Fix failing checks on this exact head, push a fix, and get fresh exact-head approval."),
+        ("no checks reported", "Ensure CI reports checks for this exact head, then rerun reconcile."),
         ("merge conflicts", "Resolve merge conflicts against base and push an updated head."),
         ("active owner label", "Wait for the active owner to finish/release, or clear a proven-stale owner label, then rerun reconcile."),
         ("base containment could not be verified", "Restore GitHub API access/health and rerun reconcile."),

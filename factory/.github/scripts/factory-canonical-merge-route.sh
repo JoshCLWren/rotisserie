@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Canonical current-commit merge route for worker-direct factory merges.
+# Canonical exact-head merge route for worker-direct factory merges.
 #
 # Worker wrappers that merge without the scheduled drain must run the same
-# trusted controller gate as the drain: mechanical gates on the current commit plus the
+# trusted controller gate as the drain: exact-head mechanical gates plus the
 # controller's issue-level acceptance, exact-commit review/CI and substantive
 # delivery safeguards, including a fresh declared/native dependency check. After
 # the merge they must use the canonical trusted post-merge closure policy instead
@@ -211,7 +211,7 @@ factory_merge_with_canonical_gates() {
   fi
   main_before="$(printf '%s' "$serial" | python3 -c 'import json,sys; print(json.load(sys.stdin)["main"]["sha"])')"
 
-  # CI on the current commit only describes the landed tree when the head already
+  # Exact-head CI only describes the landed tree when the head already
   # contains current main. This route has no merge-preview probe, so a stale
   # base is deferred to the serialized drain instead of rewriting a reviewed head.
   # Compare status is head-relative: ahead/identical means main is contained.

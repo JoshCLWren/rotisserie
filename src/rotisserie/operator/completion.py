@@ -117,7 +117,7 @@ def completion_view_from_dict(value: object) -> CompletionView:
             value,
             {"provenance", "reviews", "ci", "readiness", "observed_at", "complete", "trusted"},
         )
-        # Reuse the established strict provenance for the current commit acquisition contract.
+        # Reuse the established strict exact-head provenance acquisition contract.
         provenance = review_view_from_dict(
             {
                 "schema_version": 1,

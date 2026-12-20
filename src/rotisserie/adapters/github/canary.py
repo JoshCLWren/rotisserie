@@ -1,4 +1,4 @@
-"""Guarded, current-commit merge adapter for the Rotisserie self-dogfood canary."""
+"""Guarded, exact-head merge adapter for the Rotisserie self-dogfood canary."""
 
 from __future__ import annotations
 
@@ -64,9 +64,7 @@ def merge_canary(
         or _path(pull, "head", "ref") != scope.branch
         or head != expected_head
     ):
-        raise CanaryMergeError(
-            "pull request identity or current commit is outside the canary scope"
-        )
+        raise CanaryMergeError("pull request identity or exact head is outside the canary scope")
 
     body = pull.get("body")
     if not isinstance(body, str) or not re.search(
@@ -91,13 +89,13 @@ def merge_canary(
         expected_head=expected_head,
         producer=scope.producer,
     ):
-        raise CanaryMergeError("current commit lacks independent semantic review evidence")
+        raise CanaryMergeError("exact head lacks independent semantic review evidence")
     reviews = _array(run(("gh", "api", f"repos/{repository}/pulls/{pull_request}/reviews")))
     if any(
         review.get("state") == "CHANGES_REQUESTED" and review.get("commit_id") == expected_head
         for review in reviews
     ):
-        raise CanaryMergeError("current commit has a blocking review")
+        raise CanaryMergeError("exact head has a blocking review")
 
     checks = _array(
         run(
@@ -116,9 +114,9 @@ def merge_canary(
     )
     states = {str(check.get("name")): check.get("state") for check in checks}
     if set(states) != scope.required_checks:
-        raise CanaryMergeError("current commit lacks the complete required CI set")
+        raise CanaryMergeError("exact head lacks the complete required CI set")
     if any(state != "SUCCESS" for state in states.values()):
-        raise CanaryMergeError("current commit has unsuccessful required CI")
+        raise CanaryMergeError("exact head has unsuccessful required CI")
 
     refreshed = _object(run(("gh", "api", f"repos/{repository}/pulls/{pull_request}")))
     if _path(refreshed, "head", "sha") != expected_head:

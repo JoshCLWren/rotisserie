@@ -25,6 +25,6 @@ def test_the_sweep_has_its_own_ungated_step_before_the_main_health_gate() -> Non
 
 
 def test_the_gated_drain_step_no_longer_holds_the_sweep() -> None:
-    drain = next(s for s in _steps() if s.get("name") == "Drain current-commit ready factory PRs")
+    drain = next(s for s in _steps() if s.get("name") == "Drain exact-head ready factory PRs")
     assert "--sweep" not in drain["run"]
     assert 'python3 "$closure_script" --pr "$pr"' in drain["run"]

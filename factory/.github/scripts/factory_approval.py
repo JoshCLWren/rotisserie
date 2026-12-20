@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Approval on the current commit recognition for the factory merge guard.
+"""Exact-head approval recognition for the factory merge guard.
 
 Approval at a head is the union of three proofs:
 
@@ -72,7 +72,7 @@ def _trusted(comment: dict[str, object]) -> bool:
 
 
 def _marker_approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
-    """A trusted current-commit semantic approve marker among the PR comments."""
+    """A trusted exact-head semantic approve marker among the PR comments."""
     for comment in _comments(repo, pr, gh):
         if not _trusted(comment):
             continue
@@ -201,7 +201,7 @@ def formal_approval(
 def formal_approved_at_head(
     repo: str, pr: int, head: str, *, reviewer: str | None = None, gh=_gh
 ) -> bool:
-    """True when the formal reviewer APPROVED this current commit on GitHub."""
+    """True when the formal reviewer APPROVED this exact head on GitHub."""
     try:
         out = gh(
             [
@@ -291,7 +291,7 @@ def strip_stale_approved(repo: str, rows: list[dict], gh=_gh) -> dict[str, objec
     return {"stripped": stripped, "kept": kept, "errors": errors}
 
 
-def approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
+def exact_head_approved(repo: str, pr: int, head: str, gh=_gh) -> bool:
     """GitHub approval at this head, the trusted marker, or a semantic approval."""
     return (
         _approved_at_head(repo, pr, head, gh=gh)

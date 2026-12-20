@@ -1,4 +1,4 @@
-"""One current-commit completion claim and guarded merge; no post-merge authority."""
+"""One exact-head completion claim and guarded merge; no post-merge authority."""
 
 from __future__ import annotations
 
@@ -375,7 +375,7 @@ def plan_completion(view: CompletionView, request: CompletionRequest) -> Complet
     ):
         return hold(CompletionStatus.REVIEW)
     if any(x.required and x not in e.ci for x in s.current_checks(change.id)):
-        # Two incompatible current-commit readings are not authoritative evidence.
+        # Two incompatible exact-head readings are not authoritative evidence.
         return hold(CompletionStatus.CI)
     for checks, names, status in (
         (e.ci, r.required_ci, CompletionStatus.CI),

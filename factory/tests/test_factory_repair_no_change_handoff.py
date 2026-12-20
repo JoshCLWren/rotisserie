@@ -184,7 +184,7 @@ def _run_release_script(script: str, *, check: bool = True) -> subprocess.Comple
 
 
 def test_pr_no_diff_release_marker_pins_head_generation() -> None:
-    """No-diff PR releases record the current commit, stage, and conflict state."""
+    """No-diff PR releases record the exact head, stage, and conflict state."""
     script = f"""
 source <(sed '/^ensure_owner_label$/,$d' \"{PRIMITIVES}\")
 marker_file="$(mktemp)"

@@ -2,7 +2,7 @@
 
 A coordinator merging by hand needs one classification of every open PR:
 ready (base is ``main``, not a draft, GitHub calls it mergeable, and every
-check run on its current commit completed green with a successful ``CI Summary``
+check run on its exact head completed green with a successful ``CI Summary``
 conclusion), pending, failed, conflicting, draft, or
 stacked on a non-``main`` base (never ready for a ``main`` merge).
 

@@ -136,7 +136,7 @@ def wire_controller(
     else:
         gate_result = {
             "decision": "pass" if mechanical else "deny",
-            "reason": "green" if mechanical else "checks on the current commit failed",
+            "reason": "green" if mechanical else "exact-head checks failed",
         }
     monkeypatch.setattr(
         module,
@@ -208,8 +208,8 @@ def test_raw_ready_token_is_not_controller_authorization() -> None:
     )
 
 
-def test_independent_current_commit_approval_can_promote() -> None:
-    """A distinct reviewer with green mechanical gates can authorize one current commit."""
+def test_independent_exact_head_approval_can_promote() -> None:
+    """A distinct reviewer with green mechanical gates can authorize one exact head."""
     assert approval_can_promote(
         producer="43",
         provenance_complete=True,
@@ -521,7 +521,7 @@ def test_unknown_author_does_not_block_a_trusted_approval(
         monkeypatch, module, [payload, payload, payload], comments=unattributed, mechanical=True
     )
     monkeypatch.setattr(module, "review_eligibility", real_gate)
-    monkeypatch.setattr(module, "attest_head_author", lambda **_kw: None)
+    monkeypatch.setattr(module, "attest_exact_head_author", lambda **_kw: None)
     result = module.handle_review(
         worker="17", pr_number=1390, verdict="approve",
         reviewed_head=REVIEWED_HEAD, review_log="/tmp/model.log",
@@ -533,7 +533,7 @@ def test_unknown_author_does_not_block_a_trusted_approval(
 def test_controller_mechanical_failure_routes_to_repair(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """Failed gates on the current commit route to repairs instead of re-reviewing the same code."""
+    """Failed exact-head gates route to repairs instead of re-reviewing the same code."""
     module = load_review_controller()
     payload = pr_payload(worker="17", branch_worker="43")
     transitions, posted, _commands = wire_controller(
@@ -581,7 +581,7 @@ def test_controller_defers_pending_ci_to_cheap_reconciliation(
     assert transitions[-1]["pr_stage"] == "factory:ci"
     assert all(item["pr_stage"] != "factory:review" for item in transitions)
     approval_markers = [item for item in posted if item.get("marker") is not None]
-    assert approval_markers, "deferred approvals must persist their current-commit marker"
+    assert approval_markers, "deferred approvals must persist their exact-head marker"
 
 
 def test_controller_refuses_verdict_when_head_moved_during_review(
@@ -1081,7 +1081,7 @@ def test_head_has_authorized_approval_with_contributors() -> None:
 
 
 def test_approval_can_promote_blocks_contributors() -> None:
-    """A contributor cannot promote the current commit they contributed to."""
+    """A contributor cannot promote the exact head they contributed to."""
     head_aaa = "a" * 40
     head_bbb = "b" * 40
     # Independent reviewer can promote.
@@ -1188,8 +1188,8 @@ def test_earlier_repairer_cannot_approve_a_head_that_still_carries_its_commits()
 
     #2846's shape one repair cycle later: producer A opens, repairer B pushes,
     then repairer C pushes again. C's head is stacked on B's, so B's commits are
-    still reachable from it, yet B has no marker bound to C's current commit. Binding
-    exclusion to the current commit alone would let B attest its own code.
+    still reachable from it, yet B has no marker bound to C's exact head. Binding
+    exclusion to the exact head alone would let B attest its own code.
     """
     head_1 = "a" * 40
     head_2 = "b" * 40
@@ -1200,7 +1200,7 @@ def test_earlier_repairer_cannot_approve_a_head_that_still_carries_its_commits()
         contributor_comment(head=head_3, worker="77", epoch=3),
     ]
 
-    # The current-commit record alone proves insufficient, which is why it must not
+    # The exact-head record alone proves insufficient, which is why it must not
     # be what eligibility is derived from.
     assert current_head_contributors(comments, pr=123, head=head_3) == {"77"}
     assert recorded_pr_contributors(comments, pr=123) == {"29", "59", "77"}
@@ -1237,7 +1237,7 @@ def test_superseded_record_still_fails_closed_for_its_own_head() -> None:
     """A head with no record of its own is never treated as fully accounted for.
 
     Excluding the whole lineage widens who is disqualified, so the
-    single-reviewer shortcut must still depend on a record for the current commit.
+    single-reviewer shortcut must still depend on a record for the exact head.
     """
     head_2 = "b" * 40
     head_3 = "c" * 40
@@ -1400,7 +1400,7 @@ def test_missing_provenance_still_excludes_the_known_producer() -> None:
     assert head_has_authorized_approval(approvers={"17", "21"}, contributors=set())
 
 
-def test_controller_records_contribution_for_the_current_commit(
+def test_controller_records_contribution_for_the_exact_head(
     monkeypatch: MonkeyPatch,
 ) -> None:
     """The controller binds the pushing worker to the head it actually produced."""
@@ -1618,7 +1618,7 @@ def test_controller_rechecks_contributor_record_before_promoting(
 
     The controller reads comments before it decides whether the reviewer is a
     contributor and again after it posts the verdict. A repairer's record for
-    this current commit can land in between, so promotion must use the second read
+    this exact head can land in between, so promotion must use the second read
     rather than the snapshot taken before the review was written.
     """
     module = load_review_controller()
@@ -1881,7 +1881,7 @@ def test_every_scheduled_auto_merge_route_runs_the_controller_gate_first() -> No
         gate_call = content.index('authorized --pr')
         merge_call = content.index('gh pr merge "$pr"')
         assert gate_call < merge_call, f"{workflow} merges before the dependency gate"
-        assert '--match-head-commit' in content, f"{workflow} must merge one current commit"
+        assert '--match-head-commit' in content, f"{workflow} must merge one exact head"
 
 
 def _cross_model_comments(
@@ -1894,7 +1894,7 @@ def _cross_model_comments(
     reviewer_agent: str = "17",
     include_author: bool = True,
 ) -> list[str]:
-    """Build trusted provenance for one current-commit cross-model review.
+    """Build trusted provenance for one exact-head cross-model review.
 
     Args:
         pr: Pull request number.
@@ -1951,7 +1951,7 @@ def test_same_model_review_is_rejected() -> None:
 
 
 def test_different_model_review_is_accepted() -> None:
-    """A different Cursor model on the current commit satisfies the merge gate."""
+    """A different Cursor model on the exact head satisfies the merge gate."""
     comments = _cross_model_comments(
         author_model="grok-4.6",
         reviewer_model="claude-opus-5-5",
@@ -2290,7 +2290,7 @@ def test_controller_writes_review_model_marker_on_approve(
         ),
     ],
 )
-def test_attest_head_author_attests_hand_and_local_heads(
+def test_attest_exact_head_author_attests_hand_and_local_heads(
     monkeypatch: MonkeyPatch,
     case: str,
     pr_author: str,
@@ -2323,7 +2323,7 @@ def test_attest_head_author_attests_hand_and_local_heads(
         },
     )
     monkeypatch.setattr(module, "run_gh", lambda args: sent.append(args))
-    result = module.attest_head_author(
+    result = module.attest_exact_head_author(
         pr_number=1390, head=REVIEWED_HEAD, pr=payload
     )
     assert result == expected, case
@@ -2335,7 +2335,7 @@ def test_attest_head_author_attests_hand_and_local_heads(
         )
 
 
-def test_attest_head_author_repairs_from_worker_record(
+def test_attest_exact_head_author_repairs_from_worker_record(
     monkeypatch: MonkeyPatch,
 ) -> None:
     """A partial wrapper record is repaired from the named worker, not the trailer."""
@@ -2360,7 +2360,7 @@ def test_attest_head_author_repairs_from_worker_record(
         lambda _args: pytest.fail("worker repair must not read commit evidence"),
     )
     monkeypatch.setattr(module, "run_gh", lambda args: sent.append(args))
-    assert module.attest_head_author(
+    assert module.attest_exact_head_author(
         pr_number=1390, head=REVIEWED_HEAD, pr=payload
     ) == ("z-ai-glm-4.7-flash", "58")
     assert sent[-1][-1] == agent_model_author_marker(
@@ -2368,7 +2368,7 @@ def test_attest_head_author_repairs_from_worker_record(
     )
 
 
-def test_attest_head_author_ignores_owner_stream_contributor_marker(
+def test_attest_exact_head_author_ignores_owner_stream_contributor_marker(
     monkeypatch: MonkeyPatch,
 ) -> None:
     """A contributor marker on the owner-writable stream must never name the author.
@@ -2404,7 +2404,7 @@ def test_attest_head_author_ignores_owner_stream_contributor_marker(
         },
     )
     monkeypatch.setattr(module, "run_gh", lambda args: sent.append(args))
-    assert module.attest_head_author(
+    assert module.attest_exact_head_author(
         pr_number=1390, head=REVIEWED_HEAD, pr=payload
     ) == ("gpt-6", "interactive-acme")
     assert sent[-1][-1] == agent_model_author_marker(
@@ -2412,7 +2412,7 @@ def test_attest_head_author_ignores_owner_stream_contributor_marker(
     )
 
 
-def test_attest_head_author_fails_closed_on_conflicting_workers(
+def test_attest_exact_head_author_fails_closed_on_conflicting_workers(
     monkeypatch: MonkeyPatch,
 ) -> None:
     """Two recorded contributors for one head is ambiguous and must not attest."""
@@ -2439,7 +2439,7 @@ def test_attest_head_author_fails_closed_on_conflicting_workers(
         module, "run_gh", lambda *_a: pytest.fail("ambiguous records must not attest")
     )
     assert (
-        module.attest_head_author(pr_number=1390, head=REVIEWED_HEAD, pr=payload)
+        module.attest_exact_head_author(pr_number=1390, head=REVIEWED_HEAD, pr=payload)
         is None
     )
 
@@ -2450,7 +2450,7 @@ def test_author_attestation_counts_as_complete_provenance() -> None:
     author = agent_model_author_marker(
         pr=1390, head=REVIEWED_HEAD, model="gpt-6", agent="interactive-acme"
     )
-    _, provenance_complete = module.provenance_for_head(
+    _, provenance_complete = module.exact_head_provenance(
         reviewer_comments=[],
         model_comments=[author],
         pr_number=1390,
@@ -2472,7 +2472,7 @@ def test_handmade_head_is_promotable_by_one_independent_review(
 
     This exercises the real ordering and the real cross-model gate: the review
     writes the author attestation, then the cross-model review marker, then the
-    current-commit gate, then promotion.
+    exact-head gate, then promotion.
     """
     module = load_review_controller()
     store: list[dict[str, Any]] = []
@@ -2569,13 +2569,13 @@ def test_handmade_head_is_promotable_by_one_independent_review(
     assert head_has_cross_model_review(bodies, pr=1390, head=REVIEWED_HEAD) is True
 
 
-def test_provenance_for_head_ignores_untrusted_streams() -> None:
+def test_exact_head_provenance_ignores_untrusted_streams() -> None:
     """An author marker only counts on the controller-bot stream, never on the owner stream."""
     module = load_review_controller()
     author = agent_model_author_marker(
         pr=1390, head=REVIEWED_HEAD, model="gpt-6", agent="interactive-acme"
     )
-    _, provenance_complete = module.provenance_for_head(
+    _, provenance_complete = module.exact_head_provenance(
         reviewer_comments=[author],
         model_comments=[],
         pr_number=1390,
@@ -2939,7 +2939,7 @@ def test_attestation_is_idempotent_and_never_rewrites_a_recorded_head(
         module, "run_gh", lambda *_a: pytest.fail("attested heads must not be re-recorded")
     )
     assert (
-        module.attest_head_author(pr_number=1390, head=REVIEWED_HEAD, pr=payload)
+        module.attest_exact_head_author(pr_number=1390, head=REVIEWED_HEAD, pr=payload)
         is None
     )
 
@@ -2954,7 +2954,7 @@ def test_provenance_reconcile_workflow_runs_trusted_main() -> None:
     assert "pull-requests: write" in workflow
 
 
-@pytest.mark.parametrize("phase", ["attest_head_author", "persist_cross_model_review_marker"])
+@pytest.mark.parametrize("phase", ["attest_exact_head_author", "persist_cross_model_review_marker"])
 @pytest.mark.parametrize("error", [
     ModuleNotFoundError("No module named 'factory_roster'"),
     FileNotFoundError("trusted roster snapshot is missing"),
@@ -2970,7 +2970,7 @@ def test_provenance_infrastructure_failure_blocks_unchanged_review_head(
     transitions, posted, _commands = wire_controller(
         monkeypatch, module, [payload], comments=producer_contribution(),
     )
-    monkeypatch.setattr(module, "attest_head_author", lambda **_kwargs: None)
+    monkeypatch.setattr(module, "attest_exact_head_author", lambda **_kwargs: None)
     monkeypatch.setattr(module, "persist_cross_model_review_marker", lambda **_kwargs: None)
 
     def fail(**_kwargs: object) -> None:
@@ -2992,7 +2992,7 @@ def test_provenance_infrastructure_failure_blocks_unchanged_review_head(
     assert "ghp_abcdefghijklmnopqrstuvwxyz" not in note
 
 
-@pytest.mark.parametrize("phase", ["attest_head_author", "persist_cross_model_review_marker"])
+@pytest.mark.parametrize("phase", ["attest_exact_head_author", "persist_cross_model_review_marker"])
 @pytest.mark.parametrize("fallback_error", [
     OSError("GitHub API unreachable while writing the diagnostic comment"),
     RuntimeError("gh: comment write failed after the provenance failure"),
@@ -3007,7 +3007,7 @@ def test_provenance_failure_with_failed_fallback_comment_still_blocks(
     transitions, posted, _commands = wire_controller(
         monkeypatch, module, [payload], comments=producer_contribution(),
     )
-    monkeypatch.setattr(module, "attest_head_author", lambda **_kwargs: None)
+    monkeypatch.setattr(module, "attest_exact_head_author", lambda **_kwargs: None)
     monkeypatch.setattr(module, "persist_cross_model_review_marker", lambda **_kwargs: None)
 
     def fail(**_kwargs: object) -> None:
@@ -3446,7 +3446,7 @@ def test_mechanical_merge_gate_refuses_open_dependency(
         issue_bodies={4010: "Resolve the duplicate snapshot bug.\nDepends on #4008"},
         issue_states={4008: "open"},
     )
-    # Every earlier current-commit gate already passed: CI is green and the review
+    # Every earlier exact-head gate already passed: CI is green and the review
     # is authorized. The dependency gate must still stop the merge.
     monkeypatch.setattr(
         module,
@@ -3499,7 +3499,7 @@ def test_mechanical_merge_gate_allows_merge_after_dependency_closes(
     )
     result = module.mechanical_merge_gate(4024, REVIEWED_HEAD)
     assert result["decision"] == "pass"
-    assert result["reason"] == "all mechanical gates on the current commit passed"
+    assert result["reason"] == "all exact-head mechanical gates passed"
 
 
 def test_declared_dependency_gate_records_one_durable_block_reason(
@@ -3535,7 +3535,7 @@ def test_declared_dependency_gate_records_one_durable_block_reason(
 def test_controller_projects_approval_after_authorized_ready(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """Only a fully authorized review of the current commit can project approval."""
+    """Only a fully authorized exact-head review can project approval."""
     module = load_review_controller()
     payload = pr_payload(worker="17", branch_worker="43")
     transitions, posted, _commands = wire_controller(
@@ -3691,7 +3691,7 @@ def test_review_route_rejects_inconsistent_runtime_provenance(
 def test_review_restores_per_worker_provider_instead_of_a_shared_composite() -> None:
     """Review must not force all independent workers onto one quota domain."""
     workflow = adopter_view("free-model-factory-run.yml")
-    assert "reason='current-commit-semantic-review-only'" not in workflow
+    assert "reason='exact-head-semantic-review-only'" not in workflow
     assert "Register composite OpenRouter model for semantic review only" not in workflow
     assert "Factory $worker: routing leased semantic review via" not in workflow
     # Each worker's provider comes from its generated slot (#5213).
@@ -3812,7 +3812,7 @@ def test_attestation_inherits_the_author_through_a_clean_base_merge(
     )
     posted: list[list[str]] = []
     monkeypatch.setattr(module, "run_gh", lambda args, **_kw: posted.append(args))
-    identity = module.attest_head_author(
+    identity = module.attest_exact_head_author(
         pr_number=7, head=MERGE_HEAD, pr={"baseRefName": "main"}
     )
     assert identity == ("opencode-go-hy4-flash-free", "43")

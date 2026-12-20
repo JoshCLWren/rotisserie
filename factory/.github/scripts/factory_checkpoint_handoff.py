@@ -317,7 +317,7 @@ def work_body(issue: dict, saved: dict, run: dict, run_id: str) -> str:
             "This is the actual issue implementation PR. Continue fixing this branch. "
             "Work is persisted before validation; a model interruption or failed local check "
             "leaves this same PR available for another factory or interactive agent.\n\n"
-            "Validation: incomplete until current-commit local checks, required CI and independent "
+            "Validation: incomplete until exact-head local checks, required CI and independent "
             "review pass. Publication is not approval or evidence of issue completion.\n")
 
 
@@ -335,7 +335,7 @@ def validation_marker(run_id: str, head: str) -> str:
 
 
 def validated_head(repo: str, pr: dict, run_id: str) -> bool:
-    """Only a trusted current-commit wrapper record can preserve validation state."""
+    """Only a trusted exact-head wrapper record can preserve validation state."""
     wanted = validation_marker(run_id, pr["head"]["sha"])
     comments = pages(f"repos/{repo}/issues/{pr['number']}/comments")
     return any(comment.get("user", {}).get("login") == "github-actions[bot]" and comment.get("body", "").strip() == wanted for comment in comments)
@@ -417,7 +417,7 @@ def set_work_labels(repo: str, pr: dict, issue: dict | None, saved: dict, run: d
 
 
 def record_producer(repo: str, pr: dict, saved: dict) -> None:
-    """Use the canonical trusted controller for actual current-commit authorship."""
+    """Use the canonical trusted controller for actual exact-head authorship."""
     head = pr["head"]["sha"]
     if head != saved["head"] or saved.get("resumed"):
         return  # An ordinary later commit belongs to its actual later producer.
@@ -434,7 +434,7 @@ def record_producer(repo: str, pr: dict, saved: dict) -> None:
                              "--pr", str(pr["number"]), "--head", head], capture_output=True, text=True, timeout=90,
                             env={**os.environ, "GITHUB_REPOSITORY": repo})
     if result.returncode:
-        raise RuntimeError("Canonical current-commit producer recording failed; retry required")
+        raise RuntimeError("Canonical exact-head producer recording failed; retry required")
 
 
 def handoff_comment(repo: str, pr: dict, saved: dict, run: dict, run_id: str) -> None:
@@ -450,7 +450,7 @@ def handoff_comment(repo: str, pr: dict, saved: dict, run: dict, run_id: str) ->
         "If this legacy tracking head is not yet on the work branch, fetch that ref "
         "and reconcile its changes here without replacing another owner’s work.\n"
         "Continue this issue PR and its existing acceptance criteria. Local validation "
-        "is incomplete unless a current-commit wrapper validation record says otherwise. "
+        "is incomplete unless an exact-head wrapper validation record says otherwise. "
         "If the source run exited, fixes are available for the next eligible agent."
     ))
 

@@ -1,4 +1,4 @@
-# Incident #2309: promote one current-commit factory PR as github-actions[bot]
+# Incident #2309: promote one exact-head factory PR as github-actions[bot]
 # so Factory Ready Merge Drain can merge without human intervention.
 name: Factory Incident Bot Promote
 on:

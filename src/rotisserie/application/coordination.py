@@ -164,7 +164,7 @@ class DispatchPlan:
 
     ``status`` separates two cases. :attr:`DispatchStatus.NO_ELIGIBLE_WORK` is a
     *trustworthy zero*: no implementation work was eligible to start and no
-    change ready at the current commit was available to drain, so a bounded session may end
+    exact-head-ready change was available to drain, so a bounded session may end
     rather than chain a successor. :attr:`DispatchStatus.WORK_AVAILABLE` means
     eligible work exists this tick; ``production`` and ``completion`` carry the
     capacity-bounded work to act on and may both be empty when eligible work is
@@ -172,7 +172,7 @@ class DispatchPlan:
 
     ``selection`` and ``ready`` record the full, uncapped sets the capacity-bounded
     view was cut from: ``selection`` is every work eligible to start after intake
-    backpressure, and ``ready`` is every change ready at the current commit. ``production`` is
+    backpressure, and ``ready`` is every exact-head-ready change. ``production`` is
     always a prefix of ``selection`` and ``completion`` a prefix of ``ready``.
     :meth:`to_dict` serializes only the capacity-bounded view, so a consumer of
     the serialized plan sees exactly the work to act on this tick; the uncapped
@@ -256,7 +256,7 @@ class CoordinationService:
 
         The graph is read exactly once. The trustworthy-zero verdict is decided
         from *pre-pressure* eligibility: when no implementation work is eligible
-        to start and no change ready at the current commit is available to drain, the plan
+        to start and no exact-head-ready change is available to drain, the plan
         reports :attr:`DispatchStatus.NO_ELIGIBLE_WORK` without allocating
         capacity, reading further, or issuing any effect. Work that is eligible
         but held back by WIP capacity or intake backpressure keeps the tick at
@@ -293,7 +293,7 @@ class CoordinationService:
         )
 
     def completion_drain(self, *, limit: int) -> tuple[ChangeId, ...]:
-        """Select changes ready at the current commit in stable identity order."""
+        """Select exact-head-ready changes in stable identity order."""
 
         if limit < 0:
             raise ValueError("completion drain limit cannot be negative")

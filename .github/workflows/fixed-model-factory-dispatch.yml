@@ -1005,7 +1005,7 @@ jobs:
           # Only advisory retry/loop history, model-exclusion rows,
           # capacity-cooldown rows, worker-metrics rows, today's assignment
           # counts and runtime-view rows are shared (raw rows for at most 60
-          # seconds; current commit/stage, deadlines, exemptions and ranking
+          # seconds; exact head/stage, deadlines, exemptions and ranking
           # recomputed per worker). Each assignment still refreshes live
           # claims/heads and changed comments before selecting its lease, and
           # eligibility, budgets, WIP and leases always read live.
@@ -1284,7 +1284,7 @@ jobs:
           prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
             --json number,isDraft,labels,headRefName,body)"
           # Preflight linked-issue syntax before consuming a GPU review slot.
-          # The reviewer re-fetches the PR and validates the current commit/lease.
+          # The reviewer re-fetches the PR and validates the exact head/lease.
           pr="$(python3 .github/scripts/local_review_contract.py select /dev/stdin \
             <<< "$prs" | jq -r '.pr // empty')"
           if [[ -z "$pr" ]]; then

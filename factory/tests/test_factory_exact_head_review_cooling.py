@@ -107,7 +107,7 @@ def test_repeated_transient_failures_hold_the_unchanged_head() -> None:
         now_epoch=NOW,
     )
     assert held[PR] == (
-        "review retries cooling for the current commit: 4 failed claims at aaaaaaaaaaaa; "
+        "exact-head review retries cooling: 4 failed claims at aaaaaaaaaaaa; "
         "last conflicting-semantic-verdict"
     )
 

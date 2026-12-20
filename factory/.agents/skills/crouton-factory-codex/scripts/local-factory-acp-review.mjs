@@ -70,7 +70,7 @@ export async function runReview({ cwd, head, base = 'origin/main', output, model
   cwd = resolve(cwd);
   output = resolve(output);
   if (!/^[a-f0-9]{40}$/.test(head) || git(cwd, 'rev-parse', 'HEAD') !== head) {
-    throw new Error('Expected current commit does not match checkout');
+    throw new Error('Expected exact HEAD does not match checkout');
   }
   if (git(cwd, 'status', '--porcelain')) throw new Error('Review checkout must be clean');
   // Resolve the base once: an updated tracking ref cannot silently change this review.

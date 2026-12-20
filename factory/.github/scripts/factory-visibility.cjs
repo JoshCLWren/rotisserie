@@ -38,10 +38,10 @@ const DEFINITIONS = {
   'factory:unowned': ['BFDADC', 'Factory work has no current next-action owner'],
   'factory:building': ['FBCA04', 'A factory is actively implementing or repairing this work'],
   'factory:review': ['D4C5F9', 'The exact current head needs review or re-review'],
-  'factory:approved': ['8A63D2', 'Canonical current-commit factory authorization passed'],
+  'factory:approved': ['8A63D2', 'Canonical exact-head factory authorization passed'],
   'factory:changes-requested': ['D73A4A', 'Actionable review findings currently block progress'],
-  'factory:ci': ['1D76DB', 'Review passed and required checks on the current commit are being verified'],
-  'factory:ready': ['0E8A16', 'All current-commit factory merge gates are satisfied'],
+  'factory:ci': ['1D76DB', 'Review passed and required exact-head checks are being verified'],
+  'factory:ready': ['0E8A16', 'All exact-head factory merge gates are satisfied'],
   'factory:blocked': ['B60205', 'A genuine human, credential, or external blocker remains'],
   // Derived observability label (issue #3138). It is never a stage: it stays out
   // of STAGE_LABELS, precedence, BLOCKED_LABELS, and queue selection.
@@ -73,7 +73,7 @@ const BLOCKED_LABELS = new Set(['factory:blocked', 'ralph-status:blocked', 'wont
 
 // Derived observability labels describe GitHub-reported state; they are never
 // stages and never affect precedence, blockers, or queue selection (#3138).
-// The reconciler owns their presence on the current commit, so every label-set
+// The reconciler owns their presence on the exact head, so every label-set
 // replacement rebuilds them from live mergeability instead of inheriting them.
 const MERGE_CONFLICT_LABEL = 'factory:merge-conflict';
 const DERIVED_LABELS = new Set([MERGE_CONFLICT_LABEL]);
@@ -453,7 +453,7 @@ async function unresolvedReviewerBotThreads(github, context, number, options = {
 }
 
 // Greptile re-reviews often only rewrite the PR-body summary. Parse its
-// findings list for the current commit it reviewed. Returns null when the body has
+// findings list for the exact head it reviewed. Returns null when the body has
 // no Greptile summary, else { commit, findings: [{ title, discussionId }] }.
 function greptileSummaryFindings(body) {
   const lines = String(body || '').split(/\r?\n/);

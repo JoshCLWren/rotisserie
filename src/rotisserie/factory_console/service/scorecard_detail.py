@@ -1,10 +1,9 @@
 """Bounded per-PR reads behind ``baste scorecard``.
 
 One batched GraphQL read covers every sampled pull request: its commits (main
-syncs and approval ancestry), its comments (trusted markers approving the
-current commit) and its label timeline (entries onto
-``factory:merge-conflict``). A GraphQL outage falls back to three REST
-reads per PR. Any per-PR failure turns
+syncs and approval ancestry), its comments (trusted exact-head approval
+markers) and its label timeline (entries onto ``factory:merge-conflict``). A
+GraphQL outage falls back to three REST reads per PR. Any per-PR failure turns
 that part of one PR into ``unknown`` and never invents a zero.
 """
 

@@ -6,7 +6,7 @@ hands a PR back. When that reason is one of ``INFRASTRUCTURE_REVIEW_FAILURE_REAS
 nothing about the PR's code, so the item-loop breaker does not count it (below its
 backstop, see ``factory_item_loop``).
 
-Only a review counts: the release stage must be one the current-commit cooling hold
+Only a review counts: the release stage must be one the exact-head cooling hold
 covers (``REVIEW_RETRY_STAGES``), so a failure the dispatcher can bound is the only
 kind the breaker forgives. The release line must follow the worker's last
 ``agent exit status`` or ``recovery exit status`` line (the trusted wrapper logs one

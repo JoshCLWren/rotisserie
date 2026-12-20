@@ -160,7 +160,7 @@ def parse_no_diff_attempts_from_comments(
             if transient and match.group('kind') != 'pr':
                 continue
             # A head-change diagnosis is usable evidence only when the marker
-            # pins the current commit the worker compared. An unscoped legacy
+            # pins the exact head the worker compared. An unscoped legacy
             # marker is inert, and a marker pinned to a previous head can
             # never suppress a genuinely new one.
             if reason == 'semantic-review-head-changed' and not match.group('sha'):

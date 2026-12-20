@@ -262,10 +262,10 @@ def from_snapshot(
         url = f"https://github.com/{repository}/{'issues' if kind == 'issue' else 'pull'}/{number}"
         goal = {
             "implement": "Implement the issue's acceptance criteria and produce a PR",
-            "review": "Independently review this current commit and report valid findings",
+            "review": "Independently review this exact head and report valid findings",
             "ci-repair": "Repair this PR's own failing checks without broadening scope",
             "review-findings": "Resolve verified review findings on this PR",
-            "merge-conflict": "Resolve its merge conflicts and rerun checks on the current commit",
+            "merge-conflict": "Resolve its merge conflicts and rerun exact-head checks",
         }.get(action, "Inspect the current stage; controller authorization is required")
         reason = f"controller lane {candidate.lane}, priority {candidate.priority}"
         lease = next((leases[n] for n in touched if n in leases), None)

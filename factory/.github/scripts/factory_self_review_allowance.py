@@ -3,7 +3,7 @@
 
 A person adds ``factory:allow-self-review`` to one pull request. While the label
 stays on, the model that authored the current head may review and approve it.
-Every other gate (current commit, CI, acceptance, main health) still applies.
+Every other gate (exact head, CI, acceptance, main health) still applies.
 
 Fail closed: the most recent ``labeled`` event for the label must come from a
 human GitHub account, not a bot or GitHub Actions. The exception binds to one
@@ -177,7 +177,7 @@ def auto_marker(pr: int, head: str) -> str:
 
 
 def auto_granted(comments: Iterable[str], pr: int, head: str) -> bool:
-    """A trusted comment whose first line is the automatic grant for this current commit.
+    """A trusted comment whose first line is the automatic grant for this exact head.
 
     Only the first line counts: trusted comments quote model text (verdict
     excerpts, closing summaries), and a quoted marker must never grant.

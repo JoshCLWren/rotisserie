@@ -15,7 +15,7 @@ def test_factory_gate_workflows_ensure_json_capable_github_cli() -> None:
         setup = text.index("Ensure GitHub CLI supports JSON PR checks")
         # The drain merges; the dispatcher still reconciles CI through the gates.
         anchor = (
-            "Drain current-commit ready factory PRs"
+            "Drain exact-head ready factory PRs"
             if name == "factory-ready-merge-drain.yml"
             else "Reconcile unowned factory CI PRs"
         )

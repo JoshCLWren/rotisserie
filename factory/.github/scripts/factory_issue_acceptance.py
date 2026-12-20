@@ -1,4 +1,4 @@
-"""Issue-level acceptance evidence for current-commit factory approvals."""
+"""Issue-level acceptance evidence for exact-head factory approvals."""
 
 import hashlib
 import json
@@ -305,7 +305,7 @@ def mission(
         "The following is a SHAPE ONLY, not approval: replace EVERY unverified"
         " placeholder with your independently corroborated status, a real changed"
         " file, implementation evidence and the actual test/check observed."
-        " The current-commit diff (`gh pr diff`) is the only authoritative changed-file"
+        " The exact-head diff (`gh pr diff`) is the only authoritative changed-file"
         " list: every cited file must appear there, and a path from the issue's"
         " Files section is not evidence unless this PR changes it. `file` takes only"
         " changed paths; put a command or check name in `test`, never in `file`."
@@ -364,7 +364,7 @@ def replace_report_line(text: str, report: Mapping[str, Any]) -> str:
 
 
 def report_matches_mission(report: Mapping[str, Any] | None, mission_text: str) -> bool:
-    """Shape-check a model report against the trusted current-commit issue mission.
+    """Shape-check a model report against the trusted exact-head issue mission.
 
     This is a preliminary fail-closed check, never an acceptance attestation.
     The review controller still re-fetches the current issue and independently

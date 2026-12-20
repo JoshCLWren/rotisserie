@@ -249,7 +249,7 @@ class RuntimeResult:
 
 
 def validate_assignment(assignment: Assignment, snapshot: GraphSnapshot, *, at: int) -> None:
-    """Revalidate leased work, human gates and current-commit authority before execution."""
+    """Revalidate leased work, human gates and exact-head authority before execution."""
     if at < 0:
         raise ValueError("execution timestamp cannot be negative")
     work = assignment.authority.work
@@ -275,7 +275,7 @@ def validate_assignment(assignment: Assignment, snapshot: GraphSnapshot, *, at: 
     if assignment.change is not None:
         change = next((item for item in snapshot.changes if item.id == assignment.change), None)
         if change is None or change.work != work or change.head != assignment.authority.revision:
-            raise ValueError("assignment change does not match the leased work and current commit")
+            raise ValueError("assignment change does not match the leased work and exact head")
 
 
 class WorkerRuntime:

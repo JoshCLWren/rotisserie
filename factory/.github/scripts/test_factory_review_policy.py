@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression coverage for current-commit independent factory review policy."""
+"""Regression coverage for exact-head independent factory review policy."""
 from __future__ import annotations
 
 from factory_review_policy import (
@@ -29,7 +29,7 @@ def test_all_worker_body_formats_recover_producer() -> None:
     ) == "16"
 
 
-def test_producer_cannot_approve_own_current_commit_under_new_provenance() -> None:
+def test_producer_cannot_approve_own_exact_head_under_new_provenance() -> None:
     producer = producer_worker_from_pr(
         branch="legacy/noncanonical",
         body="Worker: opencode-nvidia-factory-18",
@@ -55,7 +55,7 @@ def test_producer_cannot_approve_own_current_commit_under_new_provenance() -> No
     )
 
 
-def test_approval_remains_scoped_to_current_commit() -> None:
+def test_approval_remains_scoped_to_exact_head() -> None:
     assert not approval_can_promote(
         producer="18",
         provenance_complete=True,

@@ -453,7 +453,7 @@ jobs:
             echo "::warning::Store terminal write failed; retrying attempt $((attempt + 1))/4" >&2
             sleep "$((1 << attempt))"
           done
-          # Confirm the current-commit ledger record before the generic delivery
+          # Confirm the exact-head ledger record before the generic delivery
           # classifier can fail this step. A review is not an implementation delivery.
           if jq -e '.kind == "pr"' <<< "$INPUT_ASSIGNMENT" >/dev/null; then
             PYTHONPATH=.github/scripts python3 - <<'PY'

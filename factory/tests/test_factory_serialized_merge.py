@@ -326,7 +326,7 @@ def test_only_the_serialized_drain_merges_ready_prs() -> None:
     assert "group: factory-ready-merge-drain" in drain
     assert "cancel-in-progress: false" in drain
     merge = drain.index('gh pr merge "$pr"')
-    attempt_call = 'attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"'
+    attempt_call = 'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
     # The serialized gate runs before the merge attempt on both paths: the
     # single-candidate gate, and the batch CAS step inside the landing loop.
     assert drain.index('"$main_health" gate --repo') < drain.index(attempt_call)
@@ -356,10 +356,10 @@ def test_red_main_without_label_previews_authorized_repair_candidates() -> None:
     assert '"$batch_script" probe' in fallback
     assert "if [[ \"$preview\" != 'green' ]]" in fallback
     assert fallback.index('"$batch_script" probe') < fallback.index(
-        'attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"'
+        'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
     )
     assert fallback.index('"$main_health" release --repo') < fallback.index(
-        'attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"'
+        'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
     )
     # Red main no longer drops unlabeled ready candidates before eligibility.
     assert '[[ "${MAIN_STATE:-}" == red &&",${labels}," != *",main-breakage,"* ]]' not in drain
@@ -380,9 +380,9 @@ def test_red_main_repair_probe_fallback_is_bounded_per_run() -> None:
     increment = fallback.index('repair_probes=$((repair_probes + 1))', non_green)
     bounded_exit = fallback.index("exit 0", increment)
     assert non_green < release < increment < bounded_exit
-    # A green preview still falls through to the current-commit merge path.
+    # A green preview still falls through to the exact-head merge path.
     merge_attempt = fallback.index(
-        'attempt_current_commit_merge "$pr" "$expected_head" "$merge_method"'
+        'attempt_exact_head_merge "$pr" "$expected_head" "$merge_method"'
     )
     assert non_green < merge_attempt
     # The start rotates by run so the bound cannot starve the tail; the modulo

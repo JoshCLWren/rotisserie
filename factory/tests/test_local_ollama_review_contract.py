@@ -22,7 +22,7 @@ HEAD = "a" * 40
 def target(*, state: str = "open", draft: bool = False,
            head: str = HEAD, body: str = "Closes #4964.",
            labels: list[dict[str, str]] | None = None) -> dict:
-    """Build a current-commit PR fixture with the requested state."""
+    """Build an exact-head PR fixture with the requested state."""
     return {
         "state": state,
         "draft": draft,
@@ -40,7 +40,7 @@ def response(content: str, finish: str = "stop") -> dict:
     }
 
 
-def test_target_uses_canonical_link_and_preserves_current_commit() -> None:
+def test_target_uses_canonical_link_and_preserves_exact_head() -> None:
     """Resolve only authoritative issue references at an unchanged PR head."""
     assert contract.target(target(), expected_head=HEAD) == {
         "head": HEAD, "issue": 4964, "non_closing": False
@@ -113,7 +113,7 @@ def test_reject_requires_actionable_reason_and_cannot_fake_approval() -> None:
 
 
 def test_script_uses_controller_and_never_claims_truncated_or_stale_review() -> None:
-    """Keep current-commit and merge authorization behind the trusted controller."""
+    """Keep exact-head and merge authorization behind the trusted controller."""
     script = (ROOT / ".github/scripts/local-ollama-review.sh").read_text()
     workflow = (ROOT.parent / ".github/workflows/local-ollama-review.yml").read_text()
     assert 'ISSUE="4825"' not in script

@@ -353,7 +353,7 @@ OLD_HEAD = "b" * 40
 
 
 def test_approval_state_is_proven_against_the_current_head() -> None:
-    """Approval on the current commit only: an older head's approval never counts as ``yes``."""
+    """Exact-head approval only: an older head's approval never counts as ``yes``."""
     pulls = pull_backlog.classify_rows(
         [
             node(

@@ -28,7 +28,7 @@ def review_capacity_worker(worker: str, *, review_backlog: int = 0) -> bool:
 def candidate_is_independent_for_worker(candidate: Candidate, worker: str) -> bool:
     """Prevent a contributing factory from being assigned semantic review of its PR.
 
-    Issue #3059 makes every worker that authored the current commit ineligible to
+    Issue #3059 makes every worker that authored the exact head ineligible to
     attest it, not only the worker that opened the PR. Excluding contributors at
     selection time is what lets queue selection hand the head to another
     eligible reviewer automatically instead of churning the same worker
