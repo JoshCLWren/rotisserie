@@ -79,10 +79,14 @@ def claims_paused() -> str:
     every request on its own. Explicit operator targets bypass this
     pause in ``acquire_lease``.
     """
-    from factory_turso_usage import pause_new_claims
+    from factory_turso_usage import is_turso_cloud_url, pause_new_claims
 
-    if not (os.environ.get("FACTORY_TURSO_API_TOKEN") and os.environ.get("FACTORY_TURSO_URL")):
-        if os.environ.get("FACTORY_TURSO_URL"):
+    url = os.environ.get("FACTORY_TURSO_URL", "")
+    if url and not is_turso_cloud_url(url):
+        # A local or self-hosted libSQL server has no Turso Platform quota.
+        return ""
+    if not (os.environ.get("FACTORY_TURSO_API_TOKEN") and url):
+        if url:
             return (
                 "Turso usage cannot be read: the Platform API token is not configured "
                 "for this job; new claims are paused until it can be read"
