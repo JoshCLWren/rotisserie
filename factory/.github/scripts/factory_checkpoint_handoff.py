@@ -223,7 +223,7 @@ def marker(run_id: str) -> str:
     return f"<!-- factory-checkpoint-handoff:v1 run={run_id} -->"
 
 
-OWNER_RE = re.compile(r"factory:(?:local|[1-9][0-9]*)")
+OWNER_RE = re.compile(r"factory:(?:local|claimed|[1-9][0-9]*)")
 STAGES = {"factory:building", "factory:review", "factory:changes-requested", "factory:ci",
           "factory:ready", "factory:blocked"}
 HOLDS = {"factory:blocked", "needs-human", "do-not-merge", "security-review"}

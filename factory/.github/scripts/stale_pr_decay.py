@@ -399,7 +399,7 @@ def replace_factory_labels(number: int, owner: str, stage: str | None = None) ->
            input_json={"labels": sorted(set(labels))})
 
 
-OWNER_RE = re.compile(r"^factory:(?:unowned|local|[1-9][0-9]*)$")
+OWNER_RE = re.compile(r"^factory:(?:unowned|local|claimed|[1-9][0-9]*)$")
 STAGE_LABELS = {'factory:building', 'factory:review', 'factory:changes-requested', 'factory:ci', 'factory:ready', 'factory:blocked'}
 
 

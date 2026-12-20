@@ -38,6 +38,15 @@ MANUAL_ONLY_MARKER = '<!-- factory-execution:manual-only -->'
 # held lease, so it can preserve it without widening every owner check here.
 OWNER_RE = re.compile(r'^factory:(?:unowned|local|[1-9][0-9]*)$')
 
+# Every mutually-exclusive owner assertion, including the outside label claim.
+# OWNER_RE stays the durable-lease vocabulary; writers use this wider set so an
+# owner transition removes factory:claimed instead of stacking unowned beside it.
+OWNER_LABEL_RE = re.compile(r'^factory:(?:unowned|local|claimed|[1-9][0-9]*)$')
+
+CLAIMED_OWNER_LABEL = 'factory:claimed'
+VIA_LABEL_RE = re.compile(r'^via:(?P<source>[^/]+)/')
+LOCAL_VIA_SOURCE = 'local'
+
 FIXED_OWNER_RE = re.compile(r'^factory:(?P<worker>[6-9]|[1-9][0-9]+)$')
 
 STAGE_LABELS = {'factory:building', 'factory:review', 'factory:changes-requested', 'factory:ci', 'factory:ready', 'factory:blocked'}
@@ -190,6 +199,23 @@ def owner_of(labels: Iterable[str]) -> str | None:
     if active:
         return sorted(active)[0]
     return 'factory:unowned' if 'factory:unowned' in owners else None
+
+
+def external_claim_owner(labels: Iterable[str]) -> str | None:
+    """Return factory:claimed when a non-local via: marks an outside claim.
+
+    The claim handler owns the real lease in the store; a label-only sweep
+    cannot read it. Treating this visible request as an owner keeps a live
+    outside claim from being normalized back to factory:unowned.
+    """
+    names = set(labels)
+    if CLAIMED_OWNER_LABEL not in names:
+        return None
+    for label in names:
+        match = VIA_LABEL_RE.match(label)
+        if match and match.group('source') != LOCAL_VIA_SOURCE:
+            return CLAIMED_OWNER_LABEL
+    return None
 
 
 def linked_issue_from_branch(branch: str | None) -> int | None:
