@@ -34,6 +34,18 @@ Loaded identity is SHA-256 of the source text actually running in the tab. The
 version is the first 12 hex characters of that hash. The deployed hash is
 SHA-256 of the deployed bridge source file on disk.
 
+## Publishing (in-repo builder)
+
+The running bridge tab/status writer is outside this repo. In-repo producers
+should build rows with `build_bridge_snapshot_row(...)` and the snapshot
+document with `build_bridge_snapshot(...)` from
+`factory/scripts/factory_bridge_status.py`. The builder derives `loadedHash` and
+`loadedVersion` from the loaded source text actually running (or accepts a
+precomputed loaded hash) so the passive reader can compare it to the deployed
+source without probing a tab. The resulting snapshot is the same JSON shape
+consumed by `factory-status.py --bridge-status` and
+`factory_watchdog.py --bridge-status`.
+
 ## Alert thresholds
 
 Visible `ALERT` lines are emitted when:

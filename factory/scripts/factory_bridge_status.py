@@ -66,6 +66,46 @@ def loaded_code_identity(source_text: object = None, loaded_hash: object = None)
     return {"hash": None, "version": None, "source": "missing"}
 
 
+def build_bridge_snapshot_row(
+    *,
+    name: str,
+    loaded_source: str | None = None,
+    loaded_hash: str | None = None,
+    last_tick_at: str | None = None,
+    tick_age_seconds: float | None = None,
+    deployed_path: str | None = None,
+    deployed_hash: str | None = None,
+) -> dict[str, Any]:
+    """Build one bridge status snapshot row carrying derived loaded identity.
+
+    This is the in-repo publisher/builder path: callers that produce a bridge
+    status snapshot (the running bridge tab or its status writer) should build
+    rows through this function so the reader receives loadedHash/loadedVersion
+    derived from the code actually running, not a hand-written fixture shape.
+    """
+    identity = loaded_code_identity(loaded_source, loaded_hash)
+    row: dict[str, Any] = {
+        "name": name,
+        "loadedHash": identity["hash"],
+        "loadedVersion": identity["version"],
+        "loadedSource": loaded_source,
+    }
+    if last_tick_at is not None:
+        row["lastTickAt"] = last_tick_at
+    if tick_age_seconds is not None:
+        row["tickAgeSeconds"] = tick_age_seconds
+    if deployed_path is not None:
+        row["deployedPath"] = deployed_path
+    if deployed_hash is not None:
+        row["deployedHash"] = deployed_hash
+    return row
+
+
+def build_bridge_snapshot(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build a bridge status snapshot document from published rows."""
+    return {"bridge_tabs": rows}
+
+
 def deployed_code_hash(path: str | Path | None) -> str | None:
     """Hash the deployed bridge source on disk, or None when unavailable."""
     if path is None:
@@ -138,13 +178,18 @@ def summarize_bridge(
         _first(row, "loadedSource", "loaded_source", "sourceText", "source_text"),
         _first(row, "loadedHash", "loaded_hash", "loadedCodeHash", "loaded_code_hash"),
     )
+    explicit_deployed_path = deployed_path
     row_deployed_hash = _text(_first(row, "deployedHash", "deployed_hash", "deployedCodeHash"))
-    row_deployed_path = deployed_path or _text(
+    row_deployed_path = explicit_deployed_path or _text(
         _first(row, "deployedPath", "deployed_path", "deployedSourcePath", "deployed_source_path")
     )
-    effective_deployed_hash = deployed_hash or row_deployed_hash
-    if effective_deployed_hash is None and row_deployed_path:
-        effective_deployed_hash = deployed_code_hash(row_deployed_path)
+    configured_unreadable = explicit_deployed_path is not None and deployed_hash is None
+    effective_deployed_hash = deployed_hash
+    if not configured_unreadable:
+        if effective_deployed_hash is None:
+            effective_deployed_hash = row_deployed_hash
+        if effective_deployed_hash is None and row_deployed_path:
+            effective_deployed_hash = deployed_code_hash(row_deployed_path)
     age = tick_age_seconds(row, now)
     alerts = evaluate_bridge_alerts(
         loaded_hash=identity["hash"],
@@ -152,6 +197,8 @@ def summarize_bridge(
         age_seconds=age,
         stale_after_seconds=stale_after_seconds,
     )
+    if configured_unreadable:
+        alerts = ["configured deployed source unreadable", *alerts]
     return {
         "name": _bridge_name(row, index),
         "loaded_hash": identity["hash"],

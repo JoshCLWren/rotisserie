@@ -146,7 +146,7 @@ def test_render_bridge_report_shows_thresholds_and_alert_lines(tmp_path: Path) -
     report = bridge_status.render_bridge_report(summaries)
     assert "Bridge telemetry: BRIDGE ALERT" in report
     assert "tick stale > 300s (5 minutes) or tick age unknown" in report
-    assert "loaded hash does not match deployed hash or either hash missing => ALERT" in report
+    assert "loaded hash != deployed hash or either hash missing => ALERT" in report
     assert "ALERT: buffy:" in report
     assert "loaded=" in report
     assert "deployed=" in report
@@ -217,6 +217,63 @@ def test_factory_status_loads_bridge_snapshot_file(tmp_path: Path) -> None:
     assert summaries is not None
     assert summaries[0]["status"] == "OK"
     assert summaries[0]["alerts"] == []
+
+
+def test_builder_publishes_loaded_identity_through_real_snapshot_path(tmp_path: Path) -> None:
+    deployed = tmp_path / "bridge.js"
+    deployed.write_text("console.log('deployed');\n", encoding="utf-8")
+    running_source = "console.log('deployed');\n"
+    row = bridge_status.build_bridge_snapshot_row(
+        name="buffy",
+        loaded_source=running_source,
+        last_tick_at="2026-12-19T11:59:30Z",
+        deployed_path=str(deployed),
+    )
+    snapshot = bridge_status.build_bridge_snapshot([row])
+    # Persist/load through the same snapshot file path the reader consumes.
+    status_path = tmp_path / "bridge-status.json"
+    status_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    loaded_snapshot = bridge_status.load_bridge_status(status_path)
+    summaries = bridge_status.summarize_bridges(
+        loaded_snapshot,
+        now=NOW,
+        deployed_source=deployed,
+    )
+    assert len(summaries) == 1
+    summary = summaries[0]
+    assert summary["name"] == "buffy"
+    assert summary["loaded_hash"] == bridge_status.code_hash(running_source)
+    assert summary["loaded_version"] == bridge_status.code_version(running_source)
+    assert summary["deployed_hash"] == bridge_status.deployed_code_hash(deployed)
+    assert summary["status"] == "OK"
+    assert summary["alerts"] == []
+
+
+def test_unreadable_configured_deployed_reference_alerts_even_if_row_hash_matches(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing-bridge.js"
+    running_source = "console.log('same');\n"
+    digest = bridge_status.code_hash(running_source)
+    row = bridge_status.build_bridge_snapshot_row(
+        name="buffy",
+        loaded_source=running_source,
+        last_tick_at="2026-12-19T11:59:30Z",
+        deployed_hash=digest,  # row claims match
+    )
+    snapshot = bridge_status.build_bridge_snapshot([row])
+    summaries = bridge_status.summarize_bridges(
+        snapshot,
+        now=NOW,
+        deployed_source=missing,  # explicitly configured but unreadable
+    )
+    assert len(summaries) == 1
+    summary = summaries[0]
+    assert summary["status"] == "ALERT"
+    assert "configured deployed source unreadable" in summary["alerts"]
+    # Must not fall back to row hash and look healthy.
+    assert summary["deployed_hash"] is None
+    assert "loaded hash != deployed hash" not in " ".join(summary["alerts"])
 
 
 def test_watchdog_prints_bridge_status_every_round(tmp_path: Path, monkeypatch) -> None:
