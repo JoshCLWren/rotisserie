@@ -169,6 +169,20 @@ def test_stale_or_foreign_clients_cannot_touch_a_claim(env) -> None:
     assert {r["claim_id"] for r in owners} == {newer["claim_id"]}
 
 
+def test_external_holder_reports_the_claimed_head(env) -> None:
+    # The label-claim finish step reads the holder to tell a released claim
+    # (no new commit) from a hand-off (new commits). A holder without the
+    # claimed head makes every finish look like a hand-off (comic-pile #7446).
+    _, db, repo = env
+    claim = _reserve(repo, "agent-a", [7, 44])
+    assert claim["status"] == "reserved"
+    holder = ledger.external_holder(repo, 44)
+    assert holder["head"] == HEAD
+    assert holder["claim_id"] == claim["claim_id"]
+    _expire_all(db, repo, 7200)
+    assert ledger.external_holder(repo, 44)["head"] == HEAD
+
+
 def test_failed_handoff_verification_rolls_back_and_keeps_the_claim(env) -> None:
     _, db, repo = env
     token = _reserve(repo, "agent-a", [7, 44])["claim_id"]
