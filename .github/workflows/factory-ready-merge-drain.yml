@@ -354,6 +354,12 @@ jobs:
           python3 .github/scripts/factory_outside_approval.py sweep \
             --repo "$GITHUB_REPOSITORY" || echo 'Formal-approval promotion sweep failed; retrying on the next drain' >&2
 
+      # Red-main flake protocol (issue #711): classify the newest failed main
+      # run, spend at most ONE failed-job rerun only for a single-job first
+      # attempt, then wait for its verdict. A rerun reports pending, never
+      # green: the drain step stays closed until a later read is green. Any
+      # other red -- several jobs, a spent rerun, uncertain classification --
+      # stays red and keeps the main-repair lane. Never merge into red main.
       - name: Check main health before merging
         id: main_health
         shell: bash
@@ -376,6 +382,11 @@ jobs:
           printf '%s\n' "$result" > "$snapshot"
           state="$(jq -r '.main.state' <<< "$result")"
           jq -r '.main.explanation' <<< "$result"
+          # Quote the run and job identity behind any stop or rerun decision.
+          recovery="$(jq -r '.recovery.reason // empty' <<< "$result")"
+          [[ -z "$recovery" ]] || echo "Main flake protocol: ${recovery}"
+          failed_jobs="$(jq -r '(.recovery.failed_jobs // []) | join(", ")' <<< "$result")"
+          [[ -z "$failed_jobs" ]] || echo "Main flake protocol failed job(s): ${failed_jobs}"
           dispatched="$(jq -r '.dispatched | join(", ")' <<< "$result")"
           [[ -z "$dispatched" ]] || echo "Dispatched product CI on main: ${dispatched}"
           echo "state=$state" >> "$GITHUB_OUTPUT"
@@ -402,7 +413,8 @@ jobs:
       - name: Drain exact-head ready factory PRs
         # Green main merges normally; red main admits main-breakage PRs, and
         # otherwise preview-validates an authorized ready candidate's merged tree
-        # before landing it as a main repair. Pending/unverified main waits.
+        # before landing it as a main repair. Pending/unverified main waits,
+        # including a red main whose one bounded flake rerun is in flight.
         if: steps.main_health.outputs.state == 'green' || steps.main_health.outputs.state == 'red'
         shell: bash
         env:

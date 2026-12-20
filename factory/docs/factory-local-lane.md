@@ -33,3 +33,9 @@ session. Work exactly one item, then stop.
 If a required check cannot run in this environment, record the limitation truthfully in
 the PR and leave the next action explicit. Never fabricate review or CI
 evidence, and never push directly to `main`.
+
+A red `main` is not yours to waive. Never treat a red tip as ignorable because a
+failure looks pre-existing or baseline-only: the drain classifies the newest
+failed run, requests at most one failed-job rerun for a single-job first attempt,
+and only a green rerun reopens merging. Every other red is a real break for the
+`main-breakage` repair lane.

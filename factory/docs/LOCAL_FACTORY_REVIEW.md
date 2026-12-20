@@ -50,7 +50,9 @@ strips whenever no formal approval backs it, and stage/claim labels
 (`factory:ready`, `factory:review`, `factory:ci`, owner and WIP labels) only
 route work. Approved therefore implies mergeable implies merged: if the head
 moves, the approval is stale and the PR returns to review; if it conflicts or
-checks go red, it routes to repair; if main is red it waits in the drain queue.
+checks go red, it routes to repair; if main is red it waits in the drain queue,
+which classifies the newest failed run and spends at most one failed-job rerun --
+only a green rerun reopens merging, every other red stays a real break for repair.
 
 Before posting a formal approval, the reviewer must verify on the current commit:
 `mergeable == MERGEABLE` and required checks green, rechecking a bounded number

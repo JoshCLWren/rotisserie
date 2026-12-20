@@ -18,6 +18,9 @@ resulting ``main`` commit is verified before the next merge:
   both saw the same green ``main`` cannot both merge onto it.
 * ``after-merge`` releases the claim and dispatches product CI on the new
   ``main`` (deduplicated), so the next merge waits for its verification.
+* ``recover_failed_main_run`` classifies the newest failed ``main`` run and
+  spends at most one failed-job rerun when it is a single-job flake. A rerun
+  is never health evidence: merges stay closed until a later read is green.
 
 The pure classification and decision rules live in the sibling
 ``factory_main_health_policy`` module; this file owns GitHub I/O, claims and
@@ -50,10 +53,14 @@ if _SCRIPT_DIR not in sys.path:
 from factory_main_health_policy import (  # noqa: E402
     CLAIM_PREFIX,
     CLAIM_TTL_SECONDS,
+    PASS_CONCLUSIONS,
+    RERUN_ATTEMPT_LIMIT,
     Health,
     claim_is_stale,
     classify,
+    complete_jobs_page,
     configured_workflows,
+    flake_recovery,
     merge_decision,
     summarize,
 )
@@ -136,6 +143,79 @@ def dispatch_verification(repo: str, health: Health, branch: str = "main") -> li
         _gh(["workflow", "run", name, "--repo", repo, "--ref", branch])
         dispatched.append(name)
     return dispatched
+
+
+def run_details(repo: str, run_id: int) -> Mapping[str, object]:
+    """One workflow run's live metadata: exact commit, status and attempt."""
+    data = _api(f"repos/{repo}/actions/runs/{run_id}")
+    if not isinstance(data, Mapping):
+        raise GitHubError(f"workflow run {run_id} response is not an object")
+    return data
+
+
+def failed_jobs_page(repo: str, run_id: int) -> object:
+    """The latest-attempt jobs page for one run; the pure policy classifies it."""
+    page = _api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    try:
+        complete_jobs_page(page)
+    except ValueError as exc:
+        raise GitHubError(f"run {run_id}: {exc}") from exc
+    return page
+
+
+def rerun_failed_jobs(repo: str, run_id: int) -> None:
+    """Spend this run's single failed-job rerun through the Actions API."""
+    _gh(["api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"])
+
+
+def recover_failed_main_run(repo: str, health: Health) -> dict[str, object]:
+    """Classify the newest failed ``main`` run and spend at most one rerun.
+
+    A ``rerun`` result is not health evidence: the caller must keep merges
+    closed until a later read sees the rerun's verdict. Every ``stop`` result
+    quotes the run and failed job identities for the lane report.
+    """
+    failed_runs = [
+        row
+        for row in health["runs"]
+        if row["status"] == "completed" and row["conclusion"] not in PASS_CONCLUSIONS
+    ]
+    if not failed_runs:
+        return {"action": "stop", "failed_jobs": [],
+                "reason": "main is red but no completed failed run is identifiable"}
+    if len(failed_runs) > 1:
+        ids = ", ".join(str(row["id"]) for row in failed_runs)
+        return {"action": "stop", "failed_jobs": [],
+                "reason": f"multiple failed main runs ({ids}); not a single-job flake"}
+    newest = failed_runs[0]
+    run_id = int(newest["id"])
+    details = run_details(repo, run_id)
+    if details.get("head_sha") != health["sha"] or details.get("status") != "completed":
+        return {"action": "stop", "run": run_id, "failed_jobs": [],
+                "reason": f"run {run_id} no longer describes red main {health['sha'][:12]}"}
+    attempt = details.get("run_attempt")
+    attempt = attempt if isinstance(attempt, int) else 0
+    # Read the jobs page only while a rerun is still possible; a spent attempt
+    # stops from the attempt number alone.
+    jobs_page = (
+        failed_jobs_page(repo, run_id)
+        if 1 <= attempt <= RERUN_ATTEMPT_LIMIT
+        else None
+    )
+    decision = flake_recovery(jobs_page, run_attempt=attempt)
+    result: dict[str, object] = {"run": run_id, "workflow": newest["workflow"], **decision}
+    if decision["action"] == "rerun":
+        try:
+            rerun_failed_jobs(repo, run_id)
+        except GitHubError as exc:
+            result.update(action="stop", reason=f"rerun of run {run_id} was refused: {exc}")
+            return result
+        result["reason"] = (
+            f"run {run_id} ({newest['workflow']}) failed only {decision['failed_jobs']!r} "
+            f"on attempt {attempt}; requested exactly one failed-job rerun. Merges wait "
+            "for its verdict; a red rerun stops the lane."
+        )
+    return result
 
 
 def _claim_ref(sha: str) -> str:
@@ -360,8 +440,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             out: object = evaluate(args.repo, args.target)
         elif args.command == "ensure-verification":
             health = evaluate(args.repo, args.target)
-            out = {"main": health, "dispatched": dispatch_verification(args.repo, health)}
+            dispatched = dispatch_verification(args.repo, health)
+            main_record: Mapping[str, object] = health
+            recovery: dict[str, object] = {}
             if health["state"] == "red" and not args.target:
+                try:
+                    recovery = recover_failed_main_run(args.repo, health)
+                except GitHubError as exc:
+                    recovery = {"action": "stop", "failed_jobs": [],
+                                "reason": f"flake classification unavailable: {exc}"}
+                if recovery.get("action") == "rerun":
+                    # A rerun is pending, never green: the next read is the only
+                    # evidence that may reopen the merge lane.
+                    main_record = {
+                        **health,
+                        "state": "pending",
+                        "explanation": f"main {health['sha'][:12]} is red; {recovery['reason']}",
+                    }
+            out = {"main": main_record, "dispatched": dispatched}
+            if recovery:
+                out["recovery"] = recovery
+            if main_record["state"] == "red" and not args.target:
                 from factory_main_repair_owner import ensure
 
                 try:
