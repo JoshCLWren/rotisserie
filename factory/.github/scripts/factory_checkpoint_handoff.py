@@ -462,7 +462,7 @@ def via_label(source: str, model: str) -> str:
 
 
 def mark_via(repo: str, targets: list[dict | None], saved: dict) -> None:
-    """Show the model whose saved bytes are the current tip of the work."""
+    """Add the saving model's via: beside the author's; never rewrite provenance."""
     source, model = saved.get("source", ""), saved.get("model", "")
     if not source or source == "unknown" or not model or model == "unknown-model":
         return
@@ -478,10 +478,10 @@ def mark_via(repo: str, targets: list[dict | None], saved: dict) -> None:
         number = target["number"]
         try:
             current = labels_of(obj(f"repos/{repo}/issues/{number}"))
-            if name not in current:
-                api(f"repos/{repo}/issues/{number}/labels", "POST", labels=[name])
-            for old in sorted(label for label in current if label.startswith("via:") and label != name):
-                api(f"repos/{repo}/issues/{number}/labels/{quote(old, safe='')}", "DELETE")
+            if any(label.startswith("via:") and label.rsplit("/", 1)[-1] == name.rsplit("/", 1)[-1]
+                   for label in current):
+                continue
+            api(f"repos/{repo}/issues/{number}/labels", "POST", labels=[name])
         except RuntimeError as exc:
             print(f"::warning::Could not set {name} on #{number}: {exc}", file=sys.stderr)
 
