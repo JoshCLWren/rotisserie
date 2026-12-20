@@ -141,22 +141,45 @@ def test_migration_lane_release_uses_its_own_lane_not_the_dispatch_group() -> No
     assert resolved_group(_job_group(workflow), {}) == "factory-migration-lane-release"
 
 
-def test_two_roster_passes_get_distinct_groups_and_can_overlap_read_phase() -> None:
-    """Roster and schedule passes are run-unique; only store claims serialize them."""
-    first = _dispatch_group({"run_id": "111"}, mode="roster")
-    second = _dispatch_group({"run_id": "222"}, mode="roster")
-    assert first.startswith("fixed-model-factory-dispatch-run-")
-    assert first != second
-    assert _dispatch_group({"run_id": "333"}) != first
-    assert _dispatch_group({"run_id": "111"}, mode="smoke") == first
+def test_roster_dispatches_queue_per_target_not_globally() -> None:
+    """Roster dispatches coalesce per target so disjoint targets overlap (issue #519).
+
+    The dispatch group expression keys on target first, so a roster-mode
+    dispatch with a target queues in the same per-target lane as a plain
+    targeted dispatch: same target serializes; different targets are
+    independent groups. A plain roster/smoke pass with no target/provider
+    keeps a run-unique lane so read phases overlap; store batch claims remain
+    the real mutex.
+    """
+    first = _dispatch_group({"run_id": "111"}, mode="roster", target="issue:5")
+    second = _dispatch_group({"run_id": "222"}, mode="roster", target="issue:5")
+    assert first == second == "fixed-model-factory-dispatch-target-issue:5-advance"
+    # Plain targeted dispatches use the same per-target lane (must not weaken).
+    assert _dispatch_group(target="issue:5") == first
+    assert _dispatch_group(target="issue:5") != _dispatch_group(target="issue:6")
+    assert _dispatch_group({"run_id": "111"}, mode="roster", target="issue:6") != first
+    assert _dispatch_group({"run_id": "111"}, mode="roster", target="issue:5", action="review") != first
+    # Plain roster/smoke passes with no target still get a run-unique lane
+    # (no target to key on) so their read phases overlap; only store claims
+    # serialize them.
+    run_unique = _dispatch_group({"run_id": "111"}, mode="roster")
+    assert run_unique.startswith("fixed-model-factory-dispatch-run-")
+    assert run_unique != _dispatch_group({"run_id": "222"}, mode="roster")
+    assert _dispatch_group({"run_id": "111"}, mode="smoke") == run_unique
 
 
 def test_provider_and_force_slot_dispatches_queue_per_provider() -> None:
-    """Provider runs (force-slot included) coalesce per provider/model, not globally."""
+    """Provider runs (force-slot/roster included) coalesce per provider/model (issue #519)."""
     group = _dispatch_group(provider="openai", model="auto")
     assert group == "fixed-model-factory-dispatch-provider-openai-auto"
+    # Same provider/model serializes with itself, including roster-mode runs.
     assert group == _dispatch_group(provider="openai", target="issue:5")
+    assert group == _dispatch_group({"run_id": "111"}, mode="roster", provider="openai", model="auto")
+    assert group == _dispatch_group({"run_id": "222"}, mode="roster", provider="openai", model="auto", force_slot="true")
+    # Different providers/models resolve to different concurrency groups.
     assert group != _dispatch_group(provider="nvidia", model="auto")
+    assert group != _dispatch_group({"run_id": "111"}, mode="roster", provider="nvidia", model="auto")
+    # A plain roster pass (no provider/target) is not the provider lane.
     assert group != _dispatch_group({"run_id": "111"}, mode="roster")
     assert group != OLD_GLOBAL_GROUP
 

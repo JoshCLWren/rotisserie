@@ -152,7 +152,12 @@ def test_roster_chain_gates_on_dispatched_count_and_dispatch_failed() -> None:
     assert "steps.dispatch_workers.outputs.dispatch_failed" in chain_step
     assert '[[ "$dispatch_failed" == "true" || ( "$dispatched_count" =~ ^[0-9]+$ && "$dispatched_count" -gt 0 ) ]]' in chain_step
     assert '[[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" && "$backlog_count" == "0" ]]' in chain_step
+    # Zero-work must not kill the fast chain (issue #519): even an empty
+    # backlog chains the bounded successor; only tick-budget exhaustion or
+    # quota/reset plausibility guards terminate the chain.
     assert "Trustworthy zero-work tick with an empty discovery backlog" in chain_step
+    assert "chaining bounded roster successor" in chain_step
+    assert "no active roster session; hourly watchdog cron remains armed" not in chain_step
     assert "factory-discovery.json" in chain_step
     # The dispatcher immediately queues the timer, which sleeps outside the
     # lease lock before dispatching a single roster-mode cycle.

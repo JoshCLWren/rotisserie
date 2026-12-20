@@ -239,3 +239,41 @@ def test_concurrent_slot_and_singleton_writers_cannot_both_reserve(env) -> None:
     assert slot_won != target_won
     assert bool(_slot_rows(db, repo)) == slot_won
     assert (ledger.target_lease(repo, ISSUE) is not None) == target_won
+
+
+def _acquire_issue(repo: str, worker: str, number: int, slots: list[str], distinct: str) -> dict[str, Any]:
+    return ledger.acquire_slot(repo, worker, number, slots, 600, distinct=distinct)
+
+
+def test_concurrent_dispatches_on_disjoint_targets_claim_without_double_claim(env) -> None:
+    """Two roster/target dispatches in separate groups claim different targets at once.
+
+    Collision-freedom proof for per-target grouping (issue #519): the store
+    batch claim is the real mutex, so dispatches that GitHub concurrency no
+    longer serializes still cannot double-claim a slot or a target.
+    """
+    _, db, repo = env
+    workers = ONE_PER_PROVIDER[:2]
+    issues = [ISSUE, ISSUE + 1]
+    environment, _, _ = env
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=2, mp_context=context) as pool:
+        futures = [
+            pool.submit(
+                support.in_child, environment, _acquire_issue, repo, workers[i], issues[i], ["attempt-1"], "provider"
+            )
+            for i in range(2)
+        ]
+        answers = [future.result() for future in futures]
+    assert [a["status"] for a in answers] == ["reserved", "reserved"]
+    assert len({a["claim_id"] for a in answers}) == 2
+    # One slot row per target, each owned by its distinct worker.
+    for number, worker in zip(issues, workers):
+        rows = db.read(
+            "SELECT lease_key, claim_id AS claim, worker FROM factory_lease"
+            " WHERE repo = :r AND kind = 'slot' AND number = :n ORDER BY lease_key",
+            {"r": repo, "n": number},
+        )
+        assert len(rows) == 1
+        assert rows[0]["worker"] == worker
+        assert rows[0]["lease_key"] == "attempt-1"

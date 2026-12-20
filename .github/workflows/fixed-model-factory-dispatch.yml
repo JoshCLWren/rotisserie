@@ -1537,12 +1537,12 @@ jobs:
             echo "No dispatch, but ${UNAVAILABLE_COUNT} worker(s) were unavailable; chaining roster successor"
             chain_roster_successor
           elif [[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" && "$backlog_count" == "0" ]]; then
-            if [[ -n "$ticks" && "$ticks" != "start" ]]; then
-              echo "Trustworthy zero-work tick in an active roster session; chaining successor"
-              chain_roster_successor
-            else
-              echo "Trustworthy zero-work tick with an empty discovery backlog: no active roster session; hourly watchdog cron remains armed"
-            fi
+            # Zero-work must not kill the fast chain (issue #519): keep the
+            # bounded successor alive so newly-arriving work is picked up before
+            # the hourly watchdog. Only bounded conditions end the chain: tick
+            # budget exhaustion (above) and quota/reset plausibility guards.
+            echo "Trustworthy zero-work tick with an empty discovery backlog; chaining bounded roster successor (cron remains watchdog fallback)"
+            chain_roster_successor
           elif [[ "$dispatched_count" == "0" && "$dispatch_failed" == "false" ]]; then
             echo "Trustworthy zero-work tick but the discovery backlog is ${backlog_count:-unknown}; chaining roster successor instead of ending the chain"
             chain_roster_successor
