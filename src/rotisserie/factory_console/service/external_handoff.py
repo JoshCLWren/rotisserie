@@ -13,7 +13,11 @@ from urllib.parse import quote
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, obj, string
-from rotisserie.factory_console.service.external_checks import _linked_open_issue
+from rotisserie.factory_console.service import handoff_receipt
+from rotisserie.factory_console.service.external_checks import (
+    _linked_open_issue,
+    _required_checks_outcome,
+)
 
 REPAIRS = frozenset({"review-findings", "ci-repair", "merge-conflict"})
 COMPLETION_STAGES = frozenset({"factory:review", "factory:ci", "factory:changes-requested"})
@@ -178,7 +182,7 @@ def _verify_and_project_handoff(
     claim: dict[str, Any],
     evidence: str,
     environment: dict[str, str] | None = None,
-) -> None:
+) -> dict[str, object] | None:
     """Validate evidence against the fenced task, then hand the PR to review.
 
     Runs inside the ledger's locked handoff transaction: if anything here
@@ -254,7 +258,18 @@ def _verify_and_project_handoff(
                 review=review,
                 environment=environment or {},
             )
-        return
+        return handoff_receipt.Receipt(
+            target=f"{kind}:{number}",
+            worker=actor,
+            mode=handoff_receipt.MODE_CONTROLLER,
+            state=handoff_receipt.PUBLISHED,
+            head=head,
+            claim_id=str(claim.get("claim_id") or ""),
+            client=str(claim.get("client") or ""),
+            checks="unknown",  # the review is the evidence; CI runs in its own gate
+            next_owner="factory review/merge gate",
+            notes=("review recorded; publication is not verification",),
+        ).as_dict()
     else:
         raise ValueError("unsupported claimed action")
 
@@ -267,10 +282,39 @@ def _verify_and_project_handoff(
     )
     if authors[-1][0] != head:
         raise ValueError("the pull request moved during handoff; hand off its new head")
+    # Reread GitHub at publication: the head, body and labels may have changed
+    # since the claim was accepted. A moved head is a blocker with both SHAs.
+    fresh = obj(github.repo_api(f"pulls/{pr_number}"))
+    fresh_head = string(obj(fresh.get("head")), "sha")
+    fresh_labels = core.labels_of(fresh)
+    if fresh_head != head:
+        raise ValueError(f"head moved: expected {head}, actual {fresh_head}; hand off the new head")
+    via = next((name for name in sorted(fresh_labels) if name.startswith("via:")), "")
+    declared = via.split("/", 1)[1] if "/" in via else ""
+    receipt_labels = set(fresh_labels)
+    if action == "implement" and core.stage_of(fresh_labels) is None:
+        receipt_labels.add("factory:review")  # the projection below sets it
+    receipt = handoff_receipt.validate_publication(
+        target=f"{kind}:{number}",
+        worker=str(claim.get("actor") or claim.get("client") or "external"),
+        expected_head=head,
+        actual_head=fresh_head,
+        body=string(fresh, "body"),
+        issue=number if action == "implement" else None,
+        labels=receipt_labels,
+        commit_models=[model for _, model in authors],
+        declared_model=declared,
+        author_lane=via,
+        checks=_required_checks_outcome(github, pr_number),
+        gates_complete=False,
+    )
+    if receipt.blockers:
+        raise ValueError("; ".join(receipt.blockers))
     # Every handoff gets the bridge's trusted author records for the commits
     # it delivers; the review controller cannot attest every outside head.
     _record_authors(github, pr_number, authors, str(claim["client"]), environment or {})
     _project_review_stage(github, core, pr_number, head, in_scope)
+    return receipt.as_dict()
 
 
 REVIEW_ID = re.compile(r"#pullrequestreview-(?P<id>[0-9]+)\Z")

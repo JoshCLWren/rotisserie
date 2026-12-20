@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from types import ModuleType
 
 from rotisserie.factory_console.github import GitHub, GitHubError, obj, string
-from rotisserie.factory_console.service import external_target, frontier
+from rotisserie.factory_console.service import external_target, frontier, handoff_receipt
 from rotisserie.factory_console.service import sync as branch_sync
 from rotisserie.factory_console.service.external_checks import (
     _bypasses_wip,
@@ -256,6 +256,35 @@ def reserve_next(
                 "retry": "check_lease_before_retry",
             }
         return {"status": "conflict", "reason": str(exc), "retry": "refresh_frontier"}
+    accept = handoff_receipt.accept_controller(
+        target=chosen.target,
+        actor=actor,
+        client=client,
+        claim_id=claim_id,
+        expires_at=str(outcome.get("expires_at") or ""),
+        head=chosen.head_sha or "",
+        requested_client=client,
+        requested_claim_id=claim_id,
+    )
+    if accept.blockers:
+        if not _rollback(
+            store, github, actor, client, claim_id, "accept-receipt-rejected"
+        ):
+            return {
+                "status": "held",
+                "reason": "accept receipt rejected and the claim could not be undone: "
+                + "; ".join(accept.blockers),
+                "claim_id": claim_id,
+                "receipt": accept.as_dict(),
+                "retry": "check_lease_before_retry",
+            }
+        return {
+            "status": "conflict",
+            "reason": "; ".join(accept.blockers),
+            "receipt": accept.as_dict(),
+            "retry": "refresh_frontier",
+        }
+    outcome["accept"] = accept.as_dict()
     outcome["handoff"] = handoff_packet(
         github,
         chosen,
@@ -308,6 +337,13 @@ def claim_action(
         raise ValueError("handoff evidence must be a same-repository GitHub URL")
     actor = principal(github, environment)
     store = ledger()
+    receipt: dict[str, object] = {}
+
+    def verify(claim: dict[str, object]) -> None:
+        answer = _verify_and_project_handoff(github, claim, evidence, environment)
+        if isinstance(answer, dict):
+            receipt.update(answer)
+
     result: dict[str, object] = store.external_lease_action(
         github.repo,
         actor,
@@ -315,13 +351,11 @@ def claim_action(
         claim_id,
         operation=operation,
         evidence=evidence,
-        verify=(
-            (lambda claim: _verify_and_project_handoff(github, claim, evidence, environment))
-            if operation == "handoff"
-            else None
-        ),
+        verify=verify if operation == "handoff" else None,
         evidence_target=_evidence_pr(github, evidence) if operation == "handoff" else None,
     )
+    if receipt:
+        result = {**result, "receipt": receipt}
     return result
 
 

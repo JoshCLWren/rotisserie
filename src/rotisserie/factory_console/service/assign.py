@@ -25,7 +25,7 @@ from rotisserie.factory_console.github import (
     string,
     timestamp,
 )
-from rotisserie.factory_console.service import assign_task, claimops
+from rotisserie.factory_console.service import assign_task, claimops, handoff_receipt
 from rotisserie.factory_console.tracker import Clock
 
 PREFIX = "agent:"
@@ -147,6 +147,27 @@ def assign(
     data["label_created"] = _ensure_label(github, label)
     data["replaced"] = remove_agent_labels(github, number, keep=label)
     github.repo_api(f"issues/{number}/labels", method="POST", fields={"labels[]": label})
+    # Reread the owner state before recording the manual accept: the labels and
+    # the open pull request's head are what this receipt claims, not the request.
+    fresh = obj(github.repo_api(f"issues/{number}"))
+    head = ""
+    if target.startswith("pr:"):
+        head = string(obj(obj(github.repo_api(f"pulls/{number}")).get("head")), "sha")
+    store_error = ""
+    try:
+        from rotisserie.factory_console.service import external
+
+        external.holder(github, number)
+    except Exception as exc:  # noqa: BLE001 - unknown store is recorded, never inferred free
+        store_error = type(exc).__name__
+    accept = handoff_receipt.accept_manual(
+        target=target,
+        worker=agent,
+        labels=label_names(fresh),
+        head=head,
+        store_error=store_error,
+    )
+    data["accept"] = accept.as_dict()
     digest = hashlib.sha256(task.strip().encode()).hexdigest()[:12]
     marker = MARKER.format(agent=agent, digest=digest)
     existing = _posted(github, number, marker)
@@ -154,6 +175,7 @@ def assign(
         data["comment_url"], data["comment"] = existing, "already posted"
     else:
         body = assign_task.comment(target, agent, task, marker)
+        body += "\n\n" + "\n".join(handoff_receipt.receipt_lines(accept))
         posted = obj(
             github.repo_api(f"issues/{number}/comments", method="POST", fields={"body": body})
         )

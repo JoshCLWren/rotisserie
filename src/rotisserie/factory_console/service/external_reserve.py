@@ -62,6 +62,7 @@ def handoff_packet(
         "target": offer.target,
         "url": offer.url,
         "task_title": title,
+        "claim_mode": "controller",
         "action": offer.action,
         "goal": offer.instruction,
         "rank": offer.rank,

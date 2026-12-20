@@ -89,6 +89,8 @@ class GitHubDouble:
             return json.dumps({"full_name": self.full_name})
         if args[:2] == ("pr", "list"):
             return json.dumps(self.open_prs)
+        if args[:2] == ("pr", "checks"):
+            return json.dumps([{"state": "SUCCESS"}])
         if args[:3] == ("api", "--paginate", "--slurp") and "/commits" in args[3]:
             return json.dumps(
                 [[{"sha": sha, "commit": {"message": msg}} for sha, msg in self._commits()]]
@@ -171,7 +173,7 @@ class LedgerDouble:
             return {
                 "status": "reserved",
                 "claim_id": "11111111-1111-4111-8111-111111111111",
-                "expires_at": "2026-11-22T23:00:00Z",
+                "expires_at": "2999-01-01T00:00:00Z",
             }
 
     def external_lease_action(
@@ -806,7 +808,7 @@ def test_handoff_packet_carries_lease_identity_and_both_bridges(setup: LedgerDou
     )
     handoff = result["handoff"]
     assert isinstance(handoff, dict)
-    assert handoff["expires_at"] == "2026-11-22T23:00:00Z"
+    assert handoff["expires_at"] == "2999-01-01T00:00:00Z"
     assert handoff["claim_id"] == TOKEN
     assert "gh workflow run rotisserie-external-claim.yml" in str(handoff["renew_github"])
     assert "-f operation=handoff" in str(handoff["handoff_github"])
