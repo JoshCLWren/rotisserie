@@ -5,10 +5,10 @@ import re
 from datetime import datetime, timedelta
 
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
-    Outcome,
     TARGET,
+    Command,
+    Outcome,
     _common,
     _split_target,
 )

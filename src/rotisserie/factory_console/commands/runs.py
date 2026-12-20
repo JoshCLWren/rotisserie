@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import re
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import ci_job_stats, ci_stats, claimops, workflow_runs

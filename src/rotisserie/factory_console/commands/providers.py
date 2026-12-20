@@ -5,7 +5,7 @@ from collections import Counter
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands import _shared
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.fleet import _reason, _report, _switch_words
 from rotisserie.factory_console.commands.stats import _count, _load_stats, _provider_rows, _window
 from rotisserie.factory_console.context import Context, UsageError
@@ -233,6 +233,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(fleet)
 
 
-COMMANDS = (
-    Command("providers", cmd_providers),
-)
+COMMANDS = (Command("providers", cmd_providers),)

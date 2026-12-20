@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, timedelta
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.context import Context
 from rotisserie.factory_console.github import (
@@ -23,7 +23,7 @@ from rotisserie.factory_console.service import public_dashboard, reliability
 from rotisserie.factory_console.service import report as shared
 from rotisserie.factory_console.service.failures import runs_since
 from rotisserie.factory_console.service.public_dashboard import Dashboard
-from rotisserie.factory_console.tracker import DISPATCH_WORKFLOW, Result, Tracker, WORKER_WORKFLOW
+from rotisserie.factory_console.tracker import DISPATCH_WORKFLOW, WORKER_WORKFLOW, Result, Tracker
 from rotisserie.factory_console.ui import Console, duration, local_time, since
 from rotisserie.factory_console.work import current_work, one_per_worker
 
@@ -199,6 +199,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(report)
 
 
-COMMANDS = (
-    Command("report", cmd_report),
-)
+COMMANDS = (Command("report", cmd_report),)

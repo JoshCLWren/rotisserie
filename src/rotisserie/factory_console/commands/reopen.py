@@ -3,8 +3,8 @@ from __future__ import annotations
 import argparse
 
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
+    Command,
     Outcome,
     _common,
     _rows,

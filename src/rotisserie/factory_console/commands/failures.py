@@ -4,11 +4,11 @@ import argparse
 from datetime import UTC, datetime
 
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
     OUTCOME_WORDS,
-    Outcome,
     TARGET,
+    Command,
+    Outcome,
     _common,
     _split_target,
 )
@@ -140,6 +140,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(failed)
 
 
-COMMANDS = (
-    Command("failures", cmd_failures),
-)
+COMMANDS = (Command("failures", cmd_failures),)

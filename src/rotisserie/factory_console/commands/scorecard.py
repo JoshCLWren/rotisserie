@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHubError
@@ -157,6 +157,4 @@ def cmd_scorecard(context: Context, arguments: argparse.Namespace) -> Outcome:
     return Outcome(Result.COMPLETED, EXIT_OK, found.to_dict())
 
 
-COMMANDS = (
-    Command("scorecard", cmd_scorecard),
-)
+COMMANDS = (Command("scorecard", cmd_scorecard),)

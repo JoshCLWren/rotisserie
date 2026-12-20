@@ -4,7 +4,7 @@ import argparse
 import os
 from datetime import datetime
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common, _rows
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _rows
 from rotisserie.factory_console.context import (
     Context,
     UsageError,

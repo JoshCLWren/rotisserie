@@ -4,11 +4,11 @@ import argparse
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
     OUTCOME_WORDS,
-    Outcome,
     STATS_BRANCH,
+    Command,
+    Outcome,
     _common,
     _via,
 )
@@ -305,6 +305,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(stats)
 
 
-COMMANDS = (
-    Command("stats", cmd_stats),
-)
+COMMANDS = (Command("stats", cmd_stats),)

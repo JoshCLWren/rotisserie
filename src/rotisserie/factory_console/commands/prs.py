@@ -5,8 +5,8 @@ from collections.abc import Sequence
 from dataclasses import asdict
 
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
+    Command,
     Outcome,
     _common,
     _split_target,

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import re
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import run_outcome
 from rotisserie.factory_console.tracker import Result
@@ -88,6 +88,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(result)
 
 
-COMMANDS = (
-    Command("outcome", cmd_outcome),
-)
+COMMANDS = (Command("outcome", cmd_outcome),)

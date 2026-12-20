@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from rotisserie.factory_console.commands import turning as turning_view
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.app_budget import show_app_budget
 from rotisserie.factory_console.commands.crashes import crash_line
 from rotisserie.factory_console.commands.status import parse_since
@@ -23,7 +23,6 @@ from rotisserie.factory_console.service import (
 )
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 from rotisserie.factory_console.ui import Console, duration, local_time
-
 
 GOAL_WORDS = {
     "met": "done",

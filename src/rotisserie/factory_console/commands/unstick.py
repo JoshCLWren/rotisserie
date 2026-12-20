@@ -4,7 +4,7 @@ import argparse
 from dataclasses import asdict
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, TARGET, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, TARGET, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import baseline, unstick, unstick_run
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
@@ -204,6 +204,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(clear)
 
 
-COMMANDS = (
-    Command("unstick", cmd_unstick),
-)
+COMMANDS = (Command("unstick", cmd_unstick),)

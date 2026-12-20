@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHubError
@@ -175,6 +175,4 @@ def cmd_store(context: Context, arguments: argparse.Namespace) -> Outcome:
     return Outcome(result, EXIT_OK if passed else EXIT_CODES[Result.FAILED], data)
 
 
-COMMANDS = (
-    Command("store", cmd_store),
-)
+COMMANDS = (Command("store", cmd_store),)

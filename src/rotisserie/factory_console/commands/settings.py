@@ -5,10 +5,10 @@ from datetime import datetime
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
-    Outcome,
     PRIORITY_LABELS,
+    Command,
+    Outcome,
     _common,
     _split_target,
 )

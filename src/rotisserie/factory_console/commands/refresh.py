@@ -23,7 +23,7 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHub, GitHubError, items, obj
 from rotisserie.factory_console.service import refresh, refresh_git, sync
@@ -437,6 +437,4 @@ def cmd_refresh(context: Context, arguments: argparse.Namespace) -> Outcome:
     )
 
 
-COMMANDS = (
-    Command("refresh", cmd_refresh),
-)
+COMMANDS = (Command("refresh", cmd_refresh),)

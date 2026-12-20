@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common, _via
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _via
 from rotisserie.factory_console.commands.claims import _show_claim_answer
 from rotisserie.factory_console.commands.why import (
     _bridge_failed,

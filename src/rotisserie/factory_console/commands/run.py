@@ -5,14 +5,14 @@ import os
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import (
-    ACTIONS,
     ACTION_WORDS,
-    Command,
+    ACTIONS,
     FORCE_EXPLANATION,
-    Outcome,
-    Request,
     TAKE_OVER_ATTEMPTS,
     TARGET,
+    Command,
+    Outcome,
+    Request,
     _common,
     _split_target,
     discover_models,
@@ -420,6 +420,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(run)
 
 
-COMMANDS = (
-    Command("run", cmd_run),
-)
+COMMANDS = (Command("run", cmd_run),)

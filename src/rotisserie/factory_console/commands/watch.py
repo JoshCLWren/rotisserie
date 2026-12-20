@@ -387,6 +387,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(watch)
 
 
-COMMANDS = (
-    Command("watch", cmd_watch),
-)
+COMMANDS = (Command("watch", cmd_watch),)

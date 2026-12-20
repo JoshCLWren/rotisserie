@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
+    Command,
     Outcome,
     _common,
     _split_target,
@@ -55,6 +55,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(ok)
 
 
-COMMANDS = (
-    Command("approve", cmd_approve),
-)
+COMMANDS = (Command("approve", cmd_approve),)

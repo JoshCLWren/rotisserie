@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import drain, drain_arm
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
@@ -153,6 +153,4 @@ def _show(
     console.note(f"{armed} armed, {len(actions) - armed} failed.")
 
 
-COMMANDS = (
-    Command("drain", cmd_drain),
-)
+COMMANDS = (Command("drain", cmd_drain),)

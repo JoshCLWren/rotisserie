@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 
 from rotisserie.factory_console import runtime, work
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHub, GitHubError
 from rotisserie.factory_console.service import doctor, main_health, pull_backlog, refill
@@ -278,6 +278,4 @@ def _show(
     console.note("One item: baste why pr:N · one PR: baste checks pr:N · dispatch: baste run")
 
 
-COMMANDS = (
-    Command("refill", cmd_refill),
-)
+COMMANDS = (Command("refill", cmd_refill),)

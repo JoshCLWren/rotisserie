@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import re
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common, _via
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _via
 from rotisserie.factory_console.commands.claims import cmd_label_doctor
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import label_explain, label_glossary
@@ -113,6 +113,4 @@ def _show_item(context: Context, data: dict[str, object]) -> None:
         console.line(f"Next: not clear from the labels; run {hint}")
 
 
-COMMANDS = (
-    Command("labels", cmd_labels),
-)
+COMMANDS = (Command("labels", cmd_labels),)

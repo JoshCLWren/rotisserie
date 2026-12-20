@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from datetime import datetime, timedelta
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.crashes import crash_line
 from rotisserie.factory_console.commands.pause import show_pause
 from rotisserie.factory_console.commands.status import parse_since
@@ -276,6 +276,4 @@ def cmd_turning(context: Context, arguments: argparse.Namespace) -> Outcome:
         context.clock.sleep(every.total_seconds())
 
 
-COMMANDS = (
-    Command("turning", cmd_turning),
-)
+COMMANDS = (Command("turning", cmd_turning),)

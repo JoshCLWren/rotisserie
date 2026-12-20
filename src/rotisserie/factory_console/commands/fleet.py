@@ -8,8 +8,8 @@ from typing import Any
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands import _shared, availability
 from rotisserie.factory_console.commands._shared import (
-    Command,
     EXIT_OK,
+    Command,
     Outcome,
     _common,
     discover_models,
@@ -305,6 +305,4 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(fleet)
 
 
-COMMANDS = (
-    Command("models", cmd_models),
-)
+COMMANDS = (Command("models", cmd_models),)

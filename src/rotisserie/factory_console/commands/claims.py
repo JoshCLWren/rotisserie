@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common, _rows
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _rows
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHubError

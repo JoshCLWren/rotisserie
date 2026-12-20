@@ -4,7 +4,7 @@ import argparse
 import time
 from pathlib import Path
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import cache_trim
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
@@ -78,6 +78,4 @@ def cache_trim_size(size: int) -> str:
     raise AssertionError("unreachable")
 
 
-COMMANDS = (
-    Command("cache-trim", cmd_cache_trim),
-)
+COMMANDS = (Command("cache-trim", cmd_cache_trim),)

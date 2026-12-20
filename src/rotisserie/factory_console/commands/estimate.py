@@ -4,7 +4,7 @@ import argparse
 import os
 from typing import Any, cast
 
-from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.history import local_time
 from rotisserie.factory_console.commands.why import _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
