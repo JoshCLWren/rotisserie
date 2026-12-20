@@ -109,7 +109,8 @@ do not steal it back.
 
 1. Claim with an atomic full label-set replacement (`gh api -X PUT .../issues/N/labels` with
    the complete set — never sequential add/remove): issue gets `ralph-status:in-progress`,
-   `factory`, `factory:building`, one owner, and `via:local/<model>`. Follow the `github-issue-kanban` skill and
+   `factory`, `factory:building`, one owner, and `via:local/<model>` beside any existing
+   `via:*`. Follow the `github-issue-kanban` skill and
    `docs/AUTONOMOUS_FACTORY_POLICY.md`.
 2. Commit (imperative, component-scoped), push the branch, open a **ready-for-review** PR
    (never draft unless Josh asks). PR body states the verification evidence run.
@@ -119,8 +120,8 @@ do not steal it back.
 
    | Target | Labels |
    |---|---|
-   | Issue | `ralph-status:in-review`, `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ priority/task/quality labels) |
-   | PR | `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` |
+   | Issue | `ralph-status:in-review`, `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ every existing `via:*` and priority/task/quality label) |
+   | PR | `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ every existing `via:*`) |
 
    When opening or updating a PR intended to repair red `main`, add `main-breakage` to its
    PR label set (and keep it when setting review ownership). That label gets the direct
@@ -132,7 +133,10 @@ do not steal it back.
 
    `via:local/<model>` is required on every issue and PR this session works on. `<model>` is
    the short name of the model running this session (for example `via:local/claude-opus-5-5`),
-   cut to 50 characters. Keep exactly one `via:` label: drop the previous one in the same PUT.
+   cut to 50 characters. Never drop an existing `via:` label: the first one is the author's
+   provenance. Add `via:local/<model>` only when no existing `via:` names the same model (the
+   part after `/`); a different route for the same model is a no-op. Coexisting author and
+   actor `via:` labels are expected.
    Create a missing label first with `gh label create <name> --color c5def5 --force`.
 
    Replace each set atomically via `gh api -X PUT repos/OWNER/REPO/issues/N/labels`
@@ -180,4 +184,5 @@ not grant merge authorization or replace review of the current commit requiremen
 - Never edit `docs/changelog.md` / `docs/changelog.d/` for implementation PRs.
 - Never enable auto-merge; never merge without every current-commit gate verified.
 - Never leave an open factory PR without `factory`, one workflow-state label, one owner
-  label, and one `via:` label that names the model that last worked on it.
+  label, and a `via:` label that names the model that last worked on it. Add that label;
+  never remove another `via:` to keep only one.
