@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
 from rotisserie.factory_console.commands.pause import show_pause
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.commands.turning import decorate
@@ -176,3 +175,8 @@ def cmd_recap(context: Context, arguments: argparse.Namespace) -> Outcome:
     show_pause(context, data)
     render(context.console, data)
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (
+    Command("recap", cmd_recap),
+)

@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.context import Context
 from rotisserie.factory_console.service import recap, self_heal
@@ -56,3 +55,8 @@ def cmd_heal(context: Context, arguments: argparse.Namespace) -> Outcome:
         "healed": [heal.to_dict() for heal in found],
     }
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (
+    Command("heal", cmd_heal),
+)

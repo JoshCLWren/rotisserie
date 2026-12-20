@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge, _snapshot
 from rotisserie.factory_console.context import Context
 from rotisserie.factory_console.service import bridge
@@ -115,3 +115,8 @@ def cmd_ready(context: Context, arguments: argparse.Namespace) -> Outcome:
     _show_bridge(console, snapshot)
     data["bridge"] = snapshot.get("bridge")
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (
+    Command("ready", cmd_ready),
+)

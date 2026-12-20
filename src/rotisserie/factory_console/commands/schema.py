@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome
 from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import bridge, schema
@@ -128,3 +128,8 @@ def cmd_schema(context: Context, arguments: argparse.Namespace) -> Outcome:
     if arguments.apply and data.get("applied") != "ok":
         return Outcome(Result.FAILED, EXIT_CODES[Result.FAILED], data)
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (
+    Command("schema", cmd_schema),
+)

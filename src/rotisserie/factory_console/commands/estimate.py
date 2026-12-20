@@ -4,13 +4,14 @@ import argparse
 import os
 from typing import Any, cast
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
 from rotisserie.factory_console.commands.history import local_time
 from rotisserie.factory_console.commands.why import _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHubError
 from rotisserie.factory_console.service import bridge, estimate, estimate_model, estimate_source
 from rotisserie.factory_console.service import estimate_neon as neon
+from rotisserie.factory_console.service.estimate import DEFAULT_SAMPLE, SAMPLE_RANGE
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 from rotisserie.factory_console.ui import duration
 
@@ -184,3 +185,57 @@ def cmd_estimate_history(context: Context, arguments: argparse.Namespace) -> Out
     )
     context.console.line(f"estimate history: {data['status']} ({data.get('rows_read', 0)} rows)")
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    guess = commands.add_parser(
+        "estimate",
+        help="expected attempts, time to merge and unattended chance, from similar past items",
+        description=(
+            "Compare the item with recent finished factory work in the same category, "
+            "intake labels and issue size. Each figure shows a median, the middle 80% and "
+            "how many past items it used. With too few similar items it gives no number."
+        ),
+    )
+    guess.add_argument("what", help="issue:N or pr:N")
+    guess.add_argument(
+        "--sample",
+        type=int,
+        default=DEFAULT_SAMPLE,
+        help=f"recent closed factory PRs to read ({SAMPLE_RANGE[0]} to {SAMPLE_RANGE[1]}, "
+        f"default {DEFAULT_SAMPLE})",
+    )
+    guess.add_argument(
+        "--via",
+        choices=("direct", "github"),
+        default="direct",
+        help="direct: count attempts from GitHub markers (default); github: run the label "
+        "claim workflow to read exact attempts from store history, falling back to GitHub",
+    )
+    guess.add_argument(
+        "--no-wait", action="store_true", help="with --via github, start the run and return"
+    )
+    guess.add_argument(
+        "--run", type=int, help="use the store history an earlier --via github run published"
+    )
+    _common(guess)
+
+    trusted = commands.add_parser(
+        "estimate-history",
+        help="publish bounded per-item store history for estimates (trusted Actions only)",
+    )
+    low, high = neon.DAYS_RANGE
+    trusted.add_argument(
+        "--days", type=int, default=neon.DEFAULT_DAYS, help=f"days to read ({low} to {high})"
+    )
+    low, high = neon.ROWS_RANGE
+    trusted.add_argument(
+        "--rows", type=int, default=neon.DEFAULT_ROWS, help=f"row cap ({low} to {high})"
+    )
+    _common(trusted)
+
+
+COMMANDS = (
+    Command("estimate", cmd_estimate),
+    Command("estimate-history", cmd_estimate_history),
+)

@@ -4,7 +4,7 @@ import argparse
 import os
 from datetime import datetime
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common, _rows
 from rotisserie.factory_console.context import (
     Context,
     UsageError,
@@ -62,3 +62,22 @@ def cmd_use(context: Context, arguments: argparse.Namespace) -> Outcome:
     context.console.line(f"Using {context.repo}")
     context.console.line(f"  Saved default: {saved or 'none (set one: baste use owner/name)'}")
     return Outcome(Result.COMPLETED, EXIT_OK, {"default": saved, "using": context.repo})
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    timeline = commands.add_parser(
+        "history", help="label changes, close/reopen, factory markers and controller runs"
+    )
+    timeline.add_argument("what", help="issue:N or pr:N")
+    timeline.add_argument("--limit", type=int, default=40, help="timeline items (40)")
+    _common(timeline)
+
+    choose = commands.add_parser("use", help="show or save the default factory repository")
+    choose.add_argument("repository", nargs="?", help="owner/name to save as the default")
+    _common(choose)
+
+
+COMMANDS = (
+    Command("history", cmd_history),
+    Command("use", cmd_use),
+)

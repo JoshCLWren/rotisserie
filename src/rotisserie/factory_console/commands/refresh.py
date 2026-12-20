@@ -23,8 +23,7 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHub, GitHubError, items, obj
 from rotisserie.factory_console.service import refresh, refresh_git, sync
@@ -436,3 +435,8 @@ def cmd_refresh(context: Context, arguments: argparse.Namespace) -> Outcome:
         EXIT_CODES[Result.FAILED] if failed else EXIT_OK,
         data,
     )
+
+
+COMMANDS = (
+    Command("refresh", cmd_refresh),
+)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rotisserie.factory_console.commands import prs
+from rotisserie.factory_console.commands import leases
 from rotisserie.factory_console.service import sync
 from rotisserie.factory_console.ui import Console
 
@@ -58,7 +58,7 @@ def test_lease_report_names_the_owning_run_and_its_state(
     report = found.to_dict()
     assert hub.paths == ["actions/runs/45470929112"]
     stream = io.StringIO()
-    prs._show_leases(Console(stream), report)
+    leases._show_leases(Console(stream), report)
     assert "Owning run" in stream.getvalue() and "45470929112" in stream.getvalue()
 
 

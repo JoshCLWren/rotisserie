@@ -3,7 +3,15 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
+from rotisserie.factory_console.commands._shared import (
+    Command,
+    EXIT_OK,
+    Outcome,
+    _common,
+    _rows,
+    _split_target,
+    _via,
+)
 from rotisserie.factory_console.commands.settings import _variables
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import bridge, claimops, frontier, pr_why, queue
@@ -339,3 +347,37 @@ def _bridge_failed(context: Context, exc: bridge.BridgeError, what: str) -> Outc
     if exc.url:
         data["bridge"] = {"url": exc.url}
     return Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], data)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    explain = commands.add_parser(
+        "why",
+        aliases=["explain"],
+        help="why the factory is or is not picking up an issue",
+        description=(
+            "Explain, from the dispatcher's own rules, why an issue would or would not be "
+            "picked up right now. With no argument, summarize every open issue."
+        ),
+    )
+    explain.add_argument("what", nargs="?", help="issue:N (or just N); omit for every open issue")
+    _via(explain)
+    _common(explain)
+
+    next_work = commands.add_parser(
+        "next",
+        help="read the ranked work frontier for external agents (never claims work)",
+        description=(
+            "Inspect versioned, ranked controller candidates and all known holds. "
+            "Store ownership is authoritative and unavailable lease evidence holds closed. "
+            "The result is read-only; a separate trusted claim is required before work."
+        ),
+    )
+    _via(next_work)
+    _common(next_work)
+
+
+COMMANDS = (
+    Command("why", cmd_why),
+    Command("explain", cmd_why),
+    Command("next", cmd_next),
+)

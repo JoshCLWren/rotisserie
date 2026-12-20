@@ -7,8 +7,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from rotisserie.factory_console.commands._shared import (
+    Command,
     EXIT_OK,
     Outcome,
+    _common,
     _split_target,
 )
 from rotisserie.factory_console.commands.status import _stop_worker
@@ -140,3 +142,54 @@ def cmd_close(context: Context, arguments: argparse.Namespace) -> Outcome:
         done.append(closed.to_dict())
     result = Result.COMPLETED if len(done) == len(plan) else Result.FAILED
     return Outcome(result, EXIT_CODES[result], {"closed": done})
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    shut = commands.add_parser(
+        "close",
+        help="close a pull request that should not be done, and the issue it delivers",
+        description=(
+            "Stop any worker holding the pull request, close it with your reason as the "
+            "comment, and close the issue it delivers as 'not planned' so intake does not "
+            "pick it up again."
+        ),
+    )
+    shut.add_argument("what", nargs="+", help="pr:N (one or more)")
+    shut.add_argument("--reason", required=True, help="why; posted as the closing comment")
+    shut.add_argument(
+        "--keep-issue", action="store_true", help="close only the pull request, not its issue"
+    )
+    shut.add_argument("--yes", "-y", action="store_true", help="do not ask first")
+    _common(shut)
+
+    groom = commands.add_parser(
+        "groom",
+        help="inventory the whole open backlog, then apply reviewed corrections",
+        description=(
+            "inventory reads every open issue and PR with evidence for each; apply checks a "
+            "reviewed JSON plan against live state and, with --yes, performs it."
+        ),
+    )
+    groom_steps = groom.add_subparsers(dest="step", required=True)
+    survey = groom_steps.add_parser("inventory", help="every open issue and PR, with evidence")
+    survey.add_argument("--out", help="also write the full inventory (JSON) to this file")
+    survey.add_argument(
+        "--all", action="store_true", help="list every item, not only those with evidence"
+    )
+    survey.add_argument(
+        "--no-timelines",
+        action="store_true",
+        help="skip per-issue merged-PR lookups (faster, less evidence)",
+    )
+    _common(survey)
+    fix = groom_steps.add_parser("apply", help="check a reviewed plan; --yes performs it")
+    fix.add_argument("plan", help="JSON plan file (see docs/factory-console.md)")
+    fix.add_argument("--yes", "-y", action="store_true", help="perform it (default: dry run)")
+    fix.add_argument("--log", help="append each result (JSON lines) to this audit file")
+    _common(fix)
+
+
+COMMANDS = (
+    Command("close", cmd_close),
+    Command("groom", cmd_groom),
+)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _split_target
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _split_target
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHubError, obj, string
 from rotisserie.factory_console.service import review
@@ -80,3 +80,8 @@ def cmd_allow_self_review(context: Context, arguments: argparse.Namespace) -> Ou
         return Outcome(Result.FAILED, EXIT_CODES[Result.FAILED], data)
     console.ok(f"PR #{number}: self-review allowed by owner (label by {person})")
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (
+    Command("allow-self-review", cmd_allow_self_review),
+)

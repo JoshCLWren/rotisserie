@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from rotisserie.factory_console.commands.report import _by_action, _split_failures
+from rotisserie.factory_console.commands.stats import _by_action, _split_failures
 from rotisserie.factory_console.github import Obj
 from rotisserie.factory_console.service.efficiency import (
     ACTION_MIN_ATTEMPTS,

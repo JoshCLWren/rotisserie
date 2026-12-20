@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands._shared import Command, EXIT_OK, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import ci_watchdog
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
@@ -179,3 +178,8 @@ def _show(
         )
     if dry_run:
         console.note("Dry run: no workflow was dispatched.")
+
+
+COMMANDS = (
+    Command("ci-watchdog", cmd_ci_watchdog),
+)
