@@ -6,9 +6,8 @@ import shutil
 import subprocess
 from datetime import datetime, timedelta
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.crashes import crash_line
-from rotisserie.factory_console.commands.parser_insight import _common
 from rotisserie.factory_console.commands.pause import show_pause
 from rotisserie.factory_console.commands.status import parse_since
 from rotisserie.factory_console.context import Context, UsageError
@@ -275,3 +274,6 @@ def cmd_turning(context: Context, arguments: argparse.Namespace) -> Outcome:
                 notify(f"{face}: {data['text']}")
             return Outcome(Result.COMPLETED, code, {**data, "changes": changes, "alert": True})
         context.clock.sleep(every.total_seconds())
+
+
+COMMANDS = (Command("turning", cmd_turning),)

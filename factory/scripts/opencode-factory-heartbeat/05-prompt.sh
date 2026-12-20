@@ -89,6 +89,12 @@ You may merge without asking again only when every gate is true for the exact cu
 - merge is safe for ownership, migrations, deployment, security, and data;
 - merge method is allowed by repository settings;
 - pass the exact expected head SHA to the merge operation.
+LEASE PREFLIGHT BEFORE EVERY REVIEW OR MERGE: run
+`baste leases <issue:N|pr:N> --via github --verdict` and keep its one
+`LEASE_VERDICT=` line. Start only on `LEASE_VERDICT=clear`; stop on
+`LEASE_VERDICT=held-by-<holder>`. On `LEASE_VERDICT=unavailable-with-evidence-<reason>`
+do not merge from this lane: route the PR through the canonical ready-merge drain.
+Empty or missing owner labels are NOT proof that no lease exists.
 Never enable auto-merge. Never merge a moved SHA. If any gate cannot be verified, repair the
 branch or select other work. After merge, verify issue closure and continue remaining issue
 work if the issue did not truthfully close.

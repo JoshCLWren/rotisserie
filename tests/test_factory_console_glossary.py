@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from rotisserie.factory_console import commands
-from rotisserie.factory_console.commands import entry
+from rotisserie.factory_console.commands import _shared
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import disposition, glossary
 from rotisserie.factory_console.tracker import Clock
@@ -258,7 +258,7 @@ def run_cli(
 
 
 def test_help_lists_both_commands() -> None:
-    text = entry._help_text()
+    text = _shared.help_text()
     assert "baste glossary [TERM]" in text
     assert "baste disposition" in text
     root = argparse.ArgumentParser()

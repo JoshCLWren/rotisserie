@@ -8,7 +8,13 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.commands._shared import ACTION_WORDS, Outcome, Request
+from rotisserie.factory_console.commands._shared import (
+    ACTION_WORDS,
+    Command,
+    Outcome,
+    Request,
+    _common,
+)
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import (
     GitHub,
@@ -371,3 +377,14 @@ def cmd_watch(context: Context, arguments: argparse.Namespace) -> Outcome:
             context.console.note(f"Working on #{number}: {held[0].title}")
         return _watch_worker(context, tracker, assignment, data, follow=arguments.follow)
     raise UsageError("That run is not a factory scheduler or worker run.")
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    watch = commands.add_parser("watch", help="resume watching a request (run ID or URL)")
+    watch.add_argument("run", help="scheduler or worker run ID or URL")
+    watch.add_argument("--follow", action="store_true", help="watch until the worker finishes")
+    watch.add_argument("--decision", action="store_true", help="stop at the scheduler's decision")
+    _common(watch)
+
+
+COMMANDS = (Command("watch", cmd_watch),)

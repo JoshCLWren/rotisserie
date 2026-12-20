@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _via
 from rotisserie.factory_console.commands.claims import _show_claim_answer
 from rotisserie.factory_console.commands.why import (
     _bridge_failed,
@@ -240,3 +240,87 @@ def _show_external(context: Context, outcome: dict[str, object]) -> Outcome:
     context.console.warn(f"External claim not acquired: {outcome.get('reason', state)}")
     _show_bridge(context.console, outcome)
     return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], outcome)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    wait_work = commands.add_parser(
+        "wait-for-work",
+        help="wait until there is work an outside agent can reserve",
+        description=(
+            "Check the ranked work list until it offers an unheld candidate for an action "
+            "you can do, then show it. Nothing is reserved: run reserve-next next."
+        ),
+    )
+    wait_work.add_argument(
+        "--can",
+        action="append",
+        choices=sorted(external.ACTIONS),
+        default=[],
+        help="action the agent can perform (repeat; default all supported actions)",
+    )
+    wait_work.add_argument(
+        "--interval",
+        type=int,
+        default=None,
+        help="seconds between checks (default 60, or 300 with --via github)",
+    )
+    wait_work.add_argument(
+        "--timeout",
+        type=int,
+        default=3600,
+        help="give up after this many seconds (default 3600; 0 waits until stopped)",
+    )
+    wait_work.add_argument(
+        "--claim",
+        action="store_true",
+        help="claim the first takeable item by label and show the controller's answer",
+    )
+    _via(wait_work)
+    _common(wait_work)
+
+    reserve = commands.add_parser(
+        "reserve-next",
+        help="reserve the highest ranked eligible work for an external agent",
+    )
+    reserve.add_argument("--client", required=True, help="stable agent/client identifier")
+    reserve.add_argument("--target", default="", help="optional expected top offer (issue:N/pr:N)")
+    reserve.add_argument(
+        "--advertised-at", default="", help="optional timestamp from a frontier manifest"
+    )
+    reserve.add_argument(
+        "--can",
+        action="append",
+        choices=sorted(external.ACTIONS),
+        default=[],
+        help="action the agent can perform (repeat; default all supported actions)",
+    )
+    _via(reserve)
+    _common(reserve)
+
+    revoke = commands.add_parser(
+        "revoke", help="remove an external agent's claim (operator override, logged)"
+    )
+    revoke.add_argument("claim_id", help="claim UUID shown by 'leases' or 'next'")
+    revoke.add_argument("--reason", required=True, help="why the claim is being removed")
+    _common(revoke)
+
+    for verb in ("renew", "release", "handoff"):
+        lease = commands.add_parser(verb, help=f"{verb} an external fenced claim")
+        lease.add_argument("claim_id", help="UUID returned by reserve-next")
+        lease.add_argument("--client", required=True, help="the original agent/client identifier")
+        if verb == "handoff":
+            lease.add_argument(
+                "--evidence", required=True, help="same-repository GitHub issue, PR, or run URL"
+            )
+        _via(lease)
+        _common(lease)
+
+
+COMMANDS = (
+    Command("wait-for-work", cmd_wait_for_work),
+    Command("reserve-next", cmd_external),
+    Command("renew", cmd_external),
+    Command("release", cmd_external),
+    Command("handoff", cmd_external),
+    Command("revoke", cmd_external),
+)

@@ -11,23 +11,24 @@ worker_via_label() {
 }
 
 mark_worker_via() {
-  # Required "current model" label: provider and model now working on the
-  # target. The numeric owner label stays the lease key.
-  local number="$1" name current old attempt
-  local -a args
+  # Readable model provenance. The first via: label on a target belongs to the
+  # author and is never rewritten: a later actor only adds its own beside it.
+  # A different route for the same model is a no-op, so local/... and
+  # opencode-free/... spellings never normalize each other.
+  local number="$1" name current old model attempt
   [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 0
   name="$(LC_ALL=C worker_via_label)"
+  model="${name#*/}"
   for attempt in 1 2 3; do
     if current="$(gh issue view "$number" --json labels \
         --jq '.labels[].name | select(startswith("via:"))' 2>/dev/null)"; then
-      [[ "$current" == "$name" ]] && return 0
+      while IFS= read -r old; do
+        [[ -n "$old" ]] || continue
+        [[ "$old" == "$name" || "${old#*/}" == "$model" ]] && return 0
+      done <<< "$current"
       if gh label create "$name" --color c5def5 \
           --description 'Factory provider and model currently working on this' --force >/dev/null 2>&1; then
-        args=(--add-label "$name")
-        while IFS= read -r old; do
-          [[ -n "$old" && "$old" != "$name" ]] && args+=(--remove-label "$old")
-        done <<< "$current"
-        gh issue edit "$number" "${args[@]}" >/dev/null 2>&1 && return 0
+        gh issue edit "$number" --add-label "$name" >/dev/null 2>&1 && return 0
       fi
     fi
     sleep $(( attempt * 2 ))
@@ -217,7 +218,19 @@ _persist_issue_pr_untraced() {
       --run-id "$GITHUB_RUN_ID" --check-write --mode issue --number "$number" \
       --worker "$WORKER" --work-branch "$branch" || return 1
   fi
-  git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2
+  # 7448: skip no-op persist ONLY when tree unchanged vs base AND HEAD unchanged
+  # vs last persisted head for same target. Last-persist source: EXPECTED_HEAD,
+  # recorded by checkout_target as the target branch/PR head at checkout time.
+  local last_persisted_head="$EXPECTED_HEAD"
+  if git diff --cached --quiet "$base_ref" && [[ "$(git rev-parse HEAD)" == "$last_persisted_head" ]]; then
+    log "persist: tree unchanged vs ${base_ref} and HEAD unchanged vs last persisted head ${last_persisted_head}; skipping no-op persist for issue #${number}" >&2
+    return 1
+  fi
+  # Adoption can leave HEAD already at the desired tree; keep the advance marker
+  # commit (empty) so the adopted content is pushed without reapplying it.
+  local allow_empty=()
+  git diff --cached --quiet HEAD && allow_empty=(--allow-empty)
+  git commit ${allow_empty[@]+"${allow_empty[@]}"} -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2
   # The agent may be running on a local worktree branch whose name differs from
   # the target branch. Push the exact commit we just created, then verify that
   # GitHub's branch ref is actually at that commit before reporting success.
@@ -309,12 +322,24 @@ _persist_pr_changes_untraced() {
     log "PR #${pr} corrected fast-check failures in the same lease; safe persistence gates passed"
   fi
   git add -A
+  # 7448: skip no-op persist ONLY when tree unchanged vs base AND HEAD unchanged
+  # vs last persisted head for same target. Last-persist source: EXPECTED_HEAD,
+  # recorded by checkout_target as the target branch/PR head at checkout time.
+  local last_persisted_head="$EXPECTED_HEAD"
+  if git diff --cached --quiet "$base_ref" && [[ "$(git rev-parse HEAD)" == "$last_persisted_head" ]]; then
+    log "persist: tree unchanged vs ${base_ref} and HEAD unchanged vs last persisted head ${last_persisted_head}; skipping no-op persist for PR #${pr}" >&2
+    return 1
+  fi
   if [[ -n "${TRUSTED_CHECKPOINT_HANDOFF:-}" ]]; then
     python3 "$TRUSTED_CHECKPOINT_HANDOFF" --repo "$GITHUB_REPOSITORY" \
       --run-id "$GITHUB_RUN_ID" --check-write --mode pr --number "$pr" \
       --worker "$WORKER" --work-branch "$branch" || return 1
   fi
-  git commit --allow-empty -m "factory: advance PR #${pr} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}"
+  # Adoption can leave HEAD already at the desired tree; keep the advance marker
+  # commit (empty) so the adopted content is pushed without reapplying it.
+  local allow_empty=()
+  git diff --cached --quiet HEAD && allow_empty=(--allow-empty)
+  git commit ${allow_empty[@]+"${allow_empty[@]}"} -m "factory: advance PR #${pr} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}"
   local pushed_head remote_head push_credential
   pushed_head="$(git rev-parse HEAD)"
   if [[ -n "$FACTORY_PUSH_REPOSITORY" ]]; then

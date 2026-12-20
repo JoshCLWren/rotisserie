@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import re
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import run_outcome
 from rotisserie.factory_console.tracker import Result
@@ -68,3 +68,24 @@ def cmd_outcome(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.line(f"  Still {found.status}. Wait for it: baste outcome {number} --follow")
         return Outcome(Result.PENDING, EXIT_OK, data)
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    result = commands.add_parser(
+        "outcome",
+        help="what one worker run did: outcome class, notices, error, failing step, links",
+        description=(
+            "Read every job log of one run (not the truncated 'gh run view --log') and show "
+            "the [factory-outcome-class] record, notices, the error annotation and the job "
+            "and step that failed. --follow waits for an unfinished run and retries GitHub "
+            "errors that a dropped connection causes."
+        ),
+    )
+    result.add_argument("run", help="workflow run ID or URL")
+    result.add_argument("--follow", action="store_true", help="wait until the run finishes")
+    result.add_argument("--interval", type=int, default=30, help="seconds between checks (30)")
+    result.add_argument("--timeout", type=int, default=3600, help="give up after (3600; 0 never)")
+    _common(result)
+
+
+COMMANDS = (Command("outcome", cmd_outcome),)

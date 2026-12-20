@@ -45,8 +45,8 @@ outside a worker-editable checkout. Execution is POSIX-only in this adapter.
 
 Use a dedicated checkout with a credential-free `origin` matching the configured
 host, owner and repository. An applied operation verifies its checkout root and,
-when supplied, exact HEAD. The assignment must match configured repository and
-worker inventory, an active lease, its leased work, and any exact-head change.
+when supplied, current commit. The assignment must match configured repository and
+worker inventory, an active lease, its leased work, and any current-commit change.
 An unsatisfied human gate refuses execution. Authority may not outlive the lease.
 
 The executor receives a minimal environment and a temporary empty HOME. It does
@@ -147,7 +147,7 @@ rotisserie --config operator.toml execute --assignment assignment.json \
   --resume resume.json --apply
 ```
 
-The lease, authority and exact head are revalidated. A changed head or expired
+The lease, authority and current commit are revalidated. A changed head or expired
 lease needs a new assignment/lease, not stale authority reuse. Resume packets
 must identify the original assignment, worker and authorized revision. An active
 bridge retains the lock descriptors even if the operator is forcibly killed;
@@ -170,7 +170,7 @@ topology and release writing remain adopter concerns. The archive is unchanged.
 
 The next operational slice is a Rotisserie-owned controller over the current
 graph/effect protocols: configured host acquisition, scoped claim/release,
-execution, and exact-head review/completion. Then the first adopter can consume a pinned
+execution, and review/completion of the current commit. Then the first adopter can consume a pinned
 runtime with small bridges/configuration, validate same-view parity, observe a
 bounded canary, and delete duplicates after rollback is proven. Release
 publication is not on this interim cutover's critical path. This issue activates

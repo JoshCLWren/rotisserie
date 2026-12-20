@@ -7,7 +7,9 @@ from rotisserie.factory_console.commands._shared import (
     EXIT_OK,
     OUTCOME_WORDS,
     TARGET,
+    Command,
     Outcome,
+    _common,
     _split_target,
 )
 from rotisserie.factory_console.commands.status import parse_since
@@ -119,3 +121,23 @@ def cmd_failures(context: Context, arguments: argparse.Namespace) -> Outcome:
         data["sampled_runs"] = len(window.runs)
         data["truncated"] = True
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    failed = commands.add_parser(
+        "failures",
+        help="failed worker runs grouped by job and step, with error, class and run links",
+    )
+    failed.add_argument(
+        "what",
+        nargs="?",
+        help="only this item: pr:N, issue:N, or a bare N (matches either)",
+    )
+    failed.add_argument(
+        "--since", default="10h", help="how far back: 10h, 2d, or a date (default 10h)"
+    )
+    failed.add_argument("--limit", type=int, default=60, help="newest failed runs to read (60)")
+    _common(failed)
+
+
+COMMANDS = (Command("failures", cmd_failures),)

@@ -62,8 +62,16 @@ jobs:
             exit 1
           fi
 
+          # Replace only the factory owner, stage and availability from the live
+          # set. The shared projection carries every other label through
+          # verbatim, so an author's via: provenance (and priority, bug and
+          # other labels) is never wiped by this transition.
+          labels="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels?per_page=100" \
+            --jq '[.[].name]')"
+          target="$(python3 .github/scripts/factory_claim_label_write.py \
+            --labels-json "$labels" --owner "factory:${worker}" --stage factory:review)"
           gh api --method PUT "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" \
-            --input - <<< "$(jq -nc --arg w "factory:$worker" '["factory","factory:review",$w]')"
+            --input - <<< "$target"
 
           log="/tmp/opencode-factory-${worker}.sanitized.log"
           {

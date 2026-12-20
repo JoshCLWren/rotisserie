@@ -1,0 +1,137 @@
+#!/bin/sh
+# Conservative Docker volume cleanup for the test runner and the host cleanup hook.
+#
+# A volume is removed only when every check says yes:
+#   1. its name matches --pattern (default: an anonymous 64-hex id);
+#   2. it does not match --keep-pattern (reusable named caches);
+#   3. no container references it, including stopped and merely created ones;
+#   4. its creation time is known and strictly older than --age-hours
+#      (0 disables the age check for volumes owned by one run);
+#   5. with --owned-since, it was absent from that pre-run snapshot.
+# Anything unknown or ambiguous is kept: an unreadable timestamp, a failed
+# docker query, a missing snapshot, a named volume, or a referenced volume.
+#
+# The host cleanup hook calls it with the 24-hour default. scripts/test-in-docker
+# calls it with --owned-since and --age-hours 0 so it only removes anonymous
+# volumes that appeared during that run. Named volumes such as
+# rotisserie-test-cache-<uid> and rotisserie-test-venvs-<uid> never match the
+# default anonymous pattern and are always preserved.
+#
+# PRUNE_NOW_EPOCH overrides the clock in tests.
+set -eu
+
+age_hours=24
+pattern='^[0-9a-f]{64}$'
+keep_pattern=''
+owned_since=''
+apply=0
+
+usage() {
+  cat <<'EOF'
+usage: prune-test-volumes [--age-hours N] [--pattern REGEX] [--keep-pattern REGEX]
+                          [--owned-since SNAPSHOT] [--apply]
+
+Without --apply it only reports what it would remove.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --age-hours) age_hours="${2:?--age-hours needs a value}"; shift 2 ;;
+    --pattern) pattern="${2:?--pattern needs a value}"; shift 2 ;;
+    --keep-pattern) keep_pattern="${2:?--keep-pattern needs a value}"; shift 2 ;;
+    --owned-since) owned_since="${2:?--owned-since needs a value}"; shift 2 ;;
+    --apply) apply=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "prune-test-volumes: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+case "$age_hours" in
+  ''|*[!0-9]*) echo "prune-test-volumes: --age-hours must be a whole number" >&2; exit 2 ;;
+esac
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "prune-test-volumes: docker not installed, nothing to prune"
+  exit 0
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo "prune-test-volumes: docker daemon unavailable, nothing to prune"
+  exit 0
+fi
+
+now="${PRUNE_NOW_EPOCH:-$(date +%s)}"
+cutoff=$((now - age_hours * 3600))
+
+# GNU date (Linux hosts and CI) parses Docker's RFC3339 timestamps. Without it
+# the age is inconclusive, so the caller keeps that volume; the per-run
+# ownership mode does not need a timestamp.
+epoch_of() {
+  date -d "$1" +%s 2>/dev/null
+}
+
+removed=0
+kept=0
+
+for name in $(docker volume ls -q 2>/dev/null); do
+  if ! printf '%s\n' "$name" | grep -Eq "$pattern"; then
+    kept=$((kept + 1))
+    continue
+  fi
+  if [ -n "$keep_pattern" ] && printf '%s\n' "$name" | grep -Eq "$keep_pattern"; then
+    kept=$((kept + 1))
+    continue
+  fi
+  if [ -n "$owned_since" ]; then
+    # A missing snapshot is ambiguous: keep everything rather than guess.
+    if [ ! -r "$owned_since" ]; then
+      kept=$((kept + 1))
+      continue
+    fi
+    if grep -Fqx "$name" "$owned_since"; then
+      kept=$((kept + 1))
+      continue
+    fi
+  fi
+  # A failed query must never turn into a deletion.
+  if ! references="$(docker ps -aq --filter "volume=$name" 2>/dev/null)"; then
+    kept=$((kept + 1))
+    continue
+  fi
+  if [ -n "$references" ]; then
+    kept=$((kept + 1))
+    continue
+  fi
+  if [ "$age_hours" -ne 0 ]; then
+    if ! created="$(docker volume inspect --format '{{.CreatedAt}}' "$name" 2>/dev/null)"; then
+      kept=$((kept + 1))
+      continue
+    fi
+    if ! epoch="$(epoch_of "$created")"; then
+      kept=$((kept + 1))
+      continue
+    fi
+    case "$epoch" in
+      ''|*[!0-9]*) kept=$((kept + 1)); continue ;;
+    esac
+    # Strictly older than the cutoff: exactly 24 hours old is kept.
+    if [ "$epoch" -ge "$cutoff" ]; then
+      kept=$((kept + 1))
+      continue
+    fi
+  fi
+  if [ "$apply" -eq 1 ]; then
+    if docker volume rm "$name" >/dev/null 2>&1; then
+      removed=$((removed + 1))
+      echo "prune-test-volumes: removed $name"
+    else
+      kept=$((kept + 1))
+      echo "prune-test-volumes: kept $name (remove failed)" >&2
+    fi
+  else
+    removed=$((removed + 1))
+    echo "prune-test-volumes: would remove $name"
+  fi
+done
+
+echo "prune-test-volumes: $removed eligible, $kept kept"

@@ -45,6 +45,14 @@ def _reusable() -> list[Path]:
     ]
 
 
+READABLE_DIRECT_DISPATCH = {
+    # Authoritative ready/work frontier (baste ready --via github).
+    "rotisserie-external-frontier.yml": {"workflow_call", "workflow_dispatch"},
+    # Read-only operator surface, same payload shape as the adopter caller.
+    "rotisserie-operator-read.yml": {"workflow_call", "workflow_dispatch"},
+}
+
+
 def test_only_approved_rotisserie_workflows_are_active() -> None:
     """Only the approved workflows are active; every other reusable one stays call-only."""
     for path in WORKFLOWS.iterdir():
@@ -55,8 +63,8 @@ def test_only_approved_rotisserie_workflows_are_active() -> None:
         triggers = _triggers(path.read_text(encoding="utf-8"))
         if path.name in SELF_TRIGGERED_WORKFLOWS:
             assert triggers == SELF_TRIGGERED_TRIGGERS, path.name
-        elif path.name == "rotisserie-external-frontier.yml":
-            assert triggers == {"workflow_call", "workflow_dispatch"}, path.name
+        elif path.name in READABLE_DIRECT_DISPATCH:
+            assert triggers == READABLE_DIRECT_DISPATCH[path.name], path.name
         else:
             assert triggers == {"workflow_call"}, path.name
 
@@ -89,6 +97,16 @@ def test_label_claim_self_hosting_answers_the_caller_events() -> None:
     # A job group equal to the caller's workflow group deadlocks the called job.
     assert job_group.group(1) != caller_group.group(1)
     assert "      cancel-in-progress: false\n" in source
+
+
+def test_label_claim_failure_still_publishes_an_unavailable_report() -> None:
+    """A startup failure is evidence, not silence (#709: #704/#685 had no report)."""
+    source = (WORKFLOWS / "rotisserie-label-claim.yml").read_text(encoding="utf-8")
+    assert "- name: Record an unavailable report after a failure" in source
+    assert "if: always() && failure()" in source
+    assert 'status: "unavailable"' in source
+    assert "run_url: $url" in source
+    assert "step_outcome: $outcome" in source
 
 
 def test_the_read_dispatch_surface_cannot_write() -> None:

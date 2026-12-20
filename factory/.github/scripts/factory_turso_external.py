@@ -435,6 +435,7 @@ def external_holder(repo: str, number: int) -> dict[str, Any] | None:
         "client": str(detail.get("client") or ""),
         "target": str(detail.get("target") or ""),
         "action": str(detail.get("action") or ""),
+        "head": detail.get("head"),
         "targets": [int(n) for n in json.loads(row["targets"])],
         "expires_at": _iso(row["expires_at"]),
     }

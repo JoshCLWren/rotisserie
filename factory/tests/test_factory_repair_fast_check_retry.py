@@ -66,6 +66,12 @@ replace_labels() { printf 'stage:%s\n' "$3" >&2; }
 git() {
   case "$1" in
     status) printf ' M repaired.rs\n' ;;
+    diff)
+      # 7448 no-op guard: this scenario models a real correction that produced
+      # staged changes (tree differs from base), so the guard must not fire.
+      if [[ "${2:-}" == "--cached" && "${3:-}" == "--quiet" ]]; then return 1; fi
+      printf 'git:%s\n' "$*" >&2
+      ;;
     rev-parse) printf 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' ;;
     ls-remote) printf 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\trefs/heads/branch\n' ;;
     *) printf 'git:%s\n' "$1" >&2 ;;

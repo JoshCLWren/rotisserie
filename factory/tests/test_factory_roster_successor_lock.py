@@ -59,8 +59,10 @@ def test_dispatcher_releases_both_locks_before_roster_delay() -> None:
     assert '"delay_seconds=$delay_seconds"' in script
 
     # Keep the quota/reset bounds for both deferred and unreadable budgets.
-    # Only a trustworthy zero with a proven-empty discovery backlog ends the
-    # chain; zero-with-backlog (or an unreadable snapshot) defers to the timer.
+    # A bounded session chains through a trustworthy zero even with a proven
+    # empty backlog (issue #519); a legacy caller with no tick budget keeps
+    # its prior behavior. Zero-with-backlog (or an unreadable snapshot) always
+    # defers to the timer.
     assert 'BUDGET_UNREADABLE:-' in script
     assert 'QUOTA_DEFERRED:-' in script
     assert 'BUDGET_DEFERRED:-' in script
@@ -222,11 +224,25 @@ def test_zero_work_with_nonempty_backlog_schedules_successor(tmp_path: Path) -> 
     ]
 
 
-def test_zero_work_with_empty_backlog_ends_the_chain(tmp_path: Path) -> None:
+def test_zero_work_with_empty_backlog_ends_a_legacy_chain(tmp_path: Path) -> None:
+    """No tick budget (old caller) keeps its prior empty-tick behavior."""
     result, calls = _run_chain(tmp_path, '{"issues": [], "prs": []}')
     assert result.returncode == 0, result.stderr
-    assert "empty discovery backlog" in result.stdout
+    assert "no bounded session" in result.stdout
     assert calls == []
+
+
+def test_zero_work_with_empty_backlog_keeps_a_bounded_session(tmp_path: Path) -> None:
+    """Issue #519: zero work spends a tick and chains instead of ending."""
+    result, calls = _run_chain(
+        tmp_path, '{"issues": [], "prs": []}', ROSTER_TICKS_REMAINING="1"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "chaining bounded roster successor" in result.stdout
+    assert calls == [
+        "gh workflow run fixed-model-factory-roster-successor.yml "
+        "--repo acme/widgets --ref main -f delay_seconds=240 -f roster_ticks_remaining=0"
+    ]
 
 
 def test_zero_work_with_unknown_backlog_schedules_successor(tmp_path: Path) -> None:

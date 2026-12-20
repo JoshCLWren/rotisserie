@@ -2,8 +2,14 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands._shared import (
+    EXIT_OK,
+    Command,
+    Outcome,
+    _common,
+    _rows,
+    _split_target,
+)
 from rotisserie.factory_console.commands.why import _bridge_failed
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import bridge, loops, reopen, review
@@ -223,3 +229,9 @@ def cmd_parks(context: Context, arguments: argparse.Namespace) -> Outcome:
         )
     data: dict[str, object] = {"parks": found}
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (
+    Command("reopen", cmd_reopen),
+    Command("parks", cmd_parks),
+)

@@ -123,7 +123,7 @@ No system can preserve edits after the last snapshot if its runner is destroyed.
 
 ## Retention and outcome evidence
 
-Reporting distinguishes saved code, published work PR and exact-head validated
+Reporting distinguishes saved code, published work PR and current-commit validated
 delivery. A failed/canceled worker remains failed even when its code is saved.
 There is no age-based deletion. Open canonical PR branches are never deleted as
 disposable snapshots. Tracking refs can retire only after the source completes,

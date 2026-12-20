@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import disposition as disposition_service
 from rotisserie.factory_console.service import glossary as glossary_service
@@ -141,3 +140,9 @@ def cmd_disposition(context: Context, arguments: argparse.Namespace) -> Outcome:
     console.finish()
     console.line(str(data["sentence"]))
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (
+    Command("glossary", cmd_glossary),
+    Command("disposition", cmd_disposition),
+)

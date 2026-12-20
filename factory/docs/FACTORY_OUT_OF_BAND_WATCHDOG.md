@@ -6,14 +6,14 @@ The factory has one actuator family: GitHub Actions. Worker sessions start from
 stop together and the factory goes dark even though the repository using Rotisserie is
 healthy.
 
-A fresh roster pass with a proven empty backlog does not start a session. On
-updated adopters, a pass that queues a successor starts a budget of twelve timer
-wakes. An already-started session retains its cadence through an empty pass,
-and each wake consumes one tick regardless of work found. Quota deferrals and
-rescue retries carry the same remaining budget. At zero, the hourly watchdog
-and independent completion wakes remain available. Reinstall both dispatcher
-and successor callers together to enable the budget; old callers retain their
-prior empty-tick behavior.
+A zero-work tick does not kill the fast chain: a trustworthy empty-backlog tick
+still queues a bounded successor so newly-arriving work is picked up before the
+hourly watchdog. On updated adopters, a pass that queues a successor starts a
+budget of twelve timer wakes. Each wake consumes one tick regardless of work
+found. Quota deferrals and rescue retries carry the same remaining budget. At
+zero, the hourly watchdog and independent completion wakes remain available.
+Reinstall both dispatcher and successor callers together to enable the budget;
+old callers retain their prior empty-tick behavior.
 
 The out-of-band timer is a workstation timer that does not depend on GitHub's scheduler:
 
@@ -75,7 +75,7 @@ Useful flags: `--repo`, `--stale-minutes`, `--retry-seconds`, `--local-model`,
 
 - The timer never claims work itself. The local lane follows the normal
   local factory protocol: atomic label claim with `factory:local` and
-  `via:local/<model>`, a private worktree, targeted gates, exact-head review,
+  `via:local/<model>`, a private worktree, targeted gates, review of the current commit,
   and a merge that waits for the required checks. Remote workers ignore `factory:local` work.
 - The local lane runs in an archived OpenCode session with `--auto`; it is
   bounded by `--local-timeout-seconds` and stops after one issue.

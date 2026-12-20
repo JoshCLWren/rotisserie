@@ -441,7 +441,7 @@ The serialized runner that works through all ready PRs normally takes one pull r
 approved, `baste drain` makes that decision for the whole open backlog in one
 bounded pass, oldest first, and can arm them all:
 
-- **exact-head approval**: the merge gate's own verdict at the current head --
+- **approval on the current commit**: the merge gate's own verdict at the current head --
   a comment or review naming that head, a `Model:` line, a final
   `Verdict: approve`, a model distinct from the head's authors, and no
   standing repair or change-request verdict at the same head. An approval
@@ -669,7 +669,7 @@ cannot read is `unknown`, never zero.
 | Oldest open PR | now | age and factory stage label of the oldest open factory PR from one oldest-first GraphQL read (REST fallback) |
 | Oldest open issue | now | age and factory stage label of the oldest open issue from one oldest-first GraphQL read (REST fallback) |
 | Re-merge rounds per PR (median / worst) | `--since` | merge commits (two or more parents, message starts `Merge `) on each sampled final head; a factory branch only merges its base; the newest 12 merged PRs are sampled and the worst row names its PR |
-| Approvals invalidated by a no-op sync | `--since` | trusted exact-head approval markers whose approved head is an ancestor and every later commit is a main-sync merge; a proxy, because a sync can still carry a fix from main |
+| Approvals invalidated by a no-op sync | `--since` | trusted approval markers for a prior ancestor head (not the current commit), counted when every commit after that approved head is a main-sync merge; a proxy, because a sync can still carry a fix from main |
 | Collision repairs per merged change | `--since` | entries onto `factory:merge-conflict` in each sampled PR's label timeline, per PR and in total; a proxy for routing into conflict repair, not proof it succeeded |
 | Dispatcher crashes (fingerprints / occurrences) | `--since` | the existing crash groups recounted over the window and grouped by fingerprint; dispatcher groups lead, other factory scripts stay in the total |
 | Quota exhaustion events | not instrumented | `unknown` until the rate-limit lane lands an explicit quota-exhaustion state; throttles are not counted as exhaustions |
@@ -860,7 +860,7 @@ head moved since it was inspected, and it never writes authorship markers.
 When no other reviewer is available (for example during a production
 incident), a person may add `factory:allow-self-review` to one pull request.
 While the label stays on, the model that authored the current head may review
-and approve it. Every other gate still applies: the exact head, green CI,
+and approve it. Every other gate still applies: the current commit, green CI,
 acceptance and main health.
 
 - Only a person can grant it. The most recent `labeled` event for the label
@@ -912,7 +912,7 @@ says to take it over (`run … --action ci-repair --take-over`).
 `--since 2h` sets the window; `--all` also follows routine scheduler passes,
 one row per worker each pass started.
 
-The factory merges a PR only when every check reported on its exact head is
+The factory merges a PR only when every check reported on its current commit is
 green, not just the ones branch rules require. Rules often require one
 aggregate check while path-filtered workflows (a Rust build that runs only when
 Rust files change) report beside it; a red one of those still blocks the merge,
@@ -1055,7 +1055,7 @@ committed and pushed to the PR's own branch; a snapshot-only conflict is
 resolved by running `--regenerate-command` and then `--check-command` in the
 clone and committing only the regenerated snapshot. If the branch moved, the
 push is refused and reported. Labels and claims are never touched. A refreshed
-head is a new head, so its exact-head approval has to be renewed (a pure sync
+head is a new head, so its approval on the current commit has to be renewed (a pure sync
 merge keeps its approval under the review policy; a merge that edited files,
 such as a regenerated snapshot, does not).
 
@@ -1536,7 +1536,7 @@ landing-time renumbering is the wrong layer for this factory: the
 migration lane is a label-only controller whose workflow holds
 `contents: read`, so it cannot push a rename to a worker branch without a
 permission escalation; any push changes the head and invalidates the
-exact-head review and checks that gate the merge; and regenerating a
+review of the current commit and checks that gate the merge; and regenerating a
 schema fixture at landing needs a database the lane does not run. The
 resource is also avoidable in the first place: refinery (and tools like
 it) can apply unversioned migrations (`U<epoch-seconds>__slug.sql`) in any
@@ -1675,8 +1675,8 @@ Workers build and review concurrently, but merges are serialized:
 4. After a merge, the route dispatches product CI on the new main. The next
    merge waits for that verdict.
 5. A `red` main admits the main-repair fast lane: ready PRs carrying
-   `main-breakage`, still under every normal authorization and exact-head
-   required checks. When no ready PR carries the label, an authorized ready candidate
+   `main-breakage`, still under every normal authorization and the required
+   checks on the current commit. When no ready PR carries the label, an authorized ready candidate
    without it may be preview-validated with a synthetic merged-tree CI run;
    only a green preview is landed. Each pass that works through all ready PRs probes at most
    `FACTORY_DRAIN_REPAIR_PROBE_LIMIT` non-green repair previews (default 3,

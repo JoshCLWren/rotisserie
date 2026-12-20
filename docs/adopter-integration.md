@@ -41,7 +41,7 @@ rotisserie --config operator.toml decide \
   --at 1790596800 > rotisserie-decision-evidence.json
 ```
 
-`decide` evaluates eligibility, ranking, active ownership, exact-head review,
+`decide` evaluates eligibility, ranking, active ownership, review of the current commit,
 completion readiness, and expired-claim recovery. Its decision snapshot
 explicitly declares all six dimensions even when a dimension has no subjects,
 so empty recovery or ranking queues still count as observed coverage. The
@@ -181,7 +181,7 @@ adapter.
 
 The first repository using Rotisserie's read-only capture was exercised on 2026-09-28 against fetched
 upstream commit `cbea5e1ee3bff4cd76f4a7dc64d48f796b80e5f4`. The captured host view
-contained 44 work nodes, three linked changes, 26 exact-head checks, one semantic
+contained 44 work nodes, three linked changes, 26 checks on the current commit, one semantic
 review, and no active claims. Its source digest was
 `d1bf88323897d965f005a7acd56e5bbea2257136fc213ada7cd09900c37a75e5`.
 
@@ -204,7 +204,7 @@ still required before a canary could be entered.
 
 A second read-only observation was captured on 2026-09-28 from a commit in the repository using Rotisserie
 `657fe86d9a4af8f914ec8f36412368deb3027e70`. The capture again contained 44
-work nodes, three linked changes, 26 exact-head checks, one semantic review, and no
+work nodes, three linked changes, 26 checks on the current commit, one semantic review, and no
 active claims. Its source digest was
 `e03cb2f7181302bc067c1f64d71c21be1c00d3811e9e5b21648ef06e083289ba`.
 

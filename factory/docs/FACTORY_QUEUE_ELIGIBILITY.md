@@ -143,7 +143,7 @@ same trusted-marker parser and retry limits consume the refreshed rows. Failed
 reads never return stale cached evidence. Other callers keep their ordinary full
 reads, and the next dispatch pass starts with a new snapshot.
 
-Ownership, leases, dependencies, contributor exclusions and exact-head reads are
+Ownership, leases, dependencies, contributor exclusions and current-commit reads are
 not cached. A deleted comment can remain conservatively counted until the next
 pass; an edited comment is refreshed in the current pass. Snapshots are also
 discarded after an hour or when their repository/window metadata does not match.
@@ -151,11 +151,11 @@ The `attempt-history` log records `source`, `pages_read`, `comments` and
 `full_history_pages`, so real dispatches can demonstrate reduced reads without
 changing quota reserves or inferring savings from elapsed time.
 
-## Exact-head review retry cooling
+## Review of the current commit retry cooling
 
 A semantic review or repair that fails before producing a verdict leaves the PR
 head unchanged. Trusted `factory-claim-released-v3` markers for those transient
-reasons carry the exact head, stage and conflict state, and the dispatcher holds
+reasons carry the current commit, stage and conflict state, and the dispatcher holds
 the PR once `FACTORY_NO_DIFF_RETRY_LIMIT` of them share the current head and
 stage. The hold starts at `FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS` and doubles
 with each further failure up to six hours, so one unchanged head cannot consume
@@ -171,7 +171,7 @@ current head is an infrastructure failure and counts like any other transient
 failure. Substantive no-change repairs are separate: they feed no-progress
 retirement, not this automatic pause, and never become a penalty point for a bad review. The hold is
 reported in the assignment trace and on the dispatcher's stderr as
-`exact-head review retries cooling`, with the failure count and last reason.
+`exact-head review retries cooling: …`, with the failure count and last reason.
 Other PRs and other stages keep their own budgets, so one unhealthy PR never
 throttles the repository.
 
@@ -203,7 +203,7 @@ assignment, so the derived limit binds across sequential claims in a tick.
 repairs, never a guarantee. Setting it lower is authoritative -- the
 derived value never exceeds it -- and the review WIP limit
 (`FACTORY_WIP_REVIEW`, default 8) is the hard sanity ceiling above even a
-raised operator ceiling. Loop-held PRs and exact-head no-diff holds are
+raised operator ceiling. Loop-held PRs and current-commit no-diff holds are
 unchanged: held PRs do not count as waiting repairs and still create no
 places. Within the derived places, ordering is the existing priority order,
 so a main-breakage repair ranks ahead of normal repairs via its priority

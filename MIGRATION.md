@@ -72,7 +72,7 @@ policy.
 
 The write side exposes typed credential and transport protocols rather than
 shelling out to `gh`. Every mutation is bound to one repository installation
-and an allowlisted issue or change. Change mutations require an exact head;
+and an allowlisted issue or change. Change mutations require a current commit;
 labels and state are reconciled as one complete operation; and a content-derived
 retry marker is persisted only after the returned state matches the request.
 Dry-run mode records a credential-free plan and performs no credential lookup,
@@ -151,7 +151,7 @@ operation record.
 The maintainer approved a manual, write-capable merge canary on 2026-09-27 and
 amended issue #9 to use guarded autonomous merging rather than a human merge
 gate. The canary is restricted to issue #9 and branch
-`rotisserie/canary-9`, requires independent exact-head semantic review evidence
+`rotisserie/canary-9`, requires independent semantic-review evidence for the current commit
 and required CI, rejects forks, and revalidates the head before an expected-SHA
 merge. Producer/reviewer separation uses durable Rotisserie worker identities,
 matching the first adopter's single-account Factory contract; formal GitHub approval is
@@ -269,13 +269,13 @@ lock, scheduled worker numbering, and model catalogs. Rotisserie takes only the
 portable idea: derive the worker set and its capacity bound from configuration,
 with no numeric maximum compiled into code.
 
-## Exact-head review independence
+## Review independence for the current commit
 
 The generic review-independence semantics from the first adopter's
 `.github/scripts/factory_review_policy.py` (`head_has_authorized_approval` and
 the head-contributor provenance it consumes) now live as a pure domain rule in
 `src/rotisserie/domain/review.py`. A reviewer is eligible only when absent from
-the exact-head contributor set — the recorded change lineage unioned with the
+the contributor set for the current commit — the recorded change lineage unioned with the
 attested producer, because a repair stacks commits onto the prior head rather
 than rewriting it. One independent approval authorizes the head. (Until
 2026-11-22 a missing record or unattested producer demanded two approvals; the
@@ -294,7 +294,7 @@ decodes trusted review-thread comments into those signals. Marker and worker
 vocabularies are adopter configuration, so no adopter marker strings enter the
 domain. Contributor and semantic-review markers are honored only when the entire
 comment body is one marker, closing marker-in-prose forgery for both families.
-The producer is taken from the identity attested in the exact-head review
+The producer is taken from the identity attested in the review of the current commit
 markers; a caller-supplied producer that contradicts it, or contradictory
 attestations for one head, fail closed. The trusted-author set is empty by
 default — a shared `GITHUB_TOKEN` Actions job posting as `github-actions[bot]`
@@ -345,7 +345,7 @@ The versioned `controller-plan` entrypoint and fixture-backed thin caller record
 exact input digests without credentials, remote effects, graph initialization or
 worker execution. The live source audit is pinned to adopter
 `b83a5a7f2c82eaa4764ade87681c5be5db23d2e7`. This is the fresh-assignment slice,
-not completion or full live-controller parity: recovery, exact-head independent
+not completion or full live-controller parity: recovery, current-commit independent
 review/completion, concrete adopter enforcement, golden live comparison and
 observed cutover/rollback remain under issue #29. The port obligations and
 remaining boundaries are in [`docs/assignment-controller.md`](docs/assignment-controller.md).
@@ -365,14 +365,14 @@ The read-only source refresh used adopter main
 `8692c718458282af9300edffce72035145ff6655` on 2026-10-09; source functions,
 deliberate strengthening and adapter enforcement obligations are recorded in
 [`docs/assignment-controller.md`](docs/assignment-controller.md). Production
-CAS enforcement, exact-head review/completion, golden live parity, provider
+CAS enforcement, review/completion of the current commit, golden live parity, provider
 bridges and observed rollback/cutover remain follow-on work. No external
 repository, workflow or archived artifact changed.
 
 
 ## Bounded independent-review controller
 
-The next issue #29 capability adds one exact-head independent-review assignment
+The next issue #29 capability adds one current-commit independent-review assignment
 and handoff over explicit acquisition, trusted liveness, atomic durable
 claim/request CAS and dispatch ports. Complete trusted contributor-set and
 producer provenance is required before mutation; formal host approvals and the
@@ -394,11 +394,11 @@ active workflows and archived evidence are unchanged.
 
 ## Bounded completion controller
 
-Issue #29 now includes one exact-head completion decision, durable claim and
+Issue #29 now includes one current-commit completion decision, durable claim and
 expected-head merge handoff through explicit application ports. It reuses
 complete trusted contributor-set provenance and domain independent review,
-requires separate semantic-review and all configured exact-head CI/readiness
-evidence, and preserves human gates, prerequisites, ownership, liveness and
+requires separate semantic-review and all configured CI/readiness
+evidence for the current commit, and preserves human gates, prerequisites, ownership, liveness and
 capacity. Every effect requires fresh reacquisition and full-view/full-binding
 CAS; the actual merge requires a host-enforced expected-head fence. Durable
 attempting/unknown records preserve uncertain outcomes without compensation or

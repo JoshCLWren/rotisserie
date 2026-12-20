@@ -1,180 +1,31 @@
 from __future__ import annotations
 
 import argparse
-import os
-import re
 from collections.abc import Sequence
 from dataclasses import asdict
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _rows, _split_target
-from rotisserie.factory_console.commands.parser_insight import _common
+from rotisserie.factory_console.commands._shared import (
+    EXIT_OK,
+    Command,
+    Outcome,
+    _common,
+    _split_target,
+)
 from rotisserie.factory_console.commands.prs_ready import cmd_prs_ready
 from rotisserie.factory_console.commands.status import parse_since
-from rotisserie.factory_console.commands.why import _bridge_failed, _show_bridge
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import Obj, integer, string
 from rotisserie.factory_console.service import (
     baseline,
-    bridge,
     checks,
-    claimops,
     code_review,
-    conflicts,
     main_health,
     pull_backlog,
     review,
     stalls,
 )
-from rotisserie.factory_console.service import sync as branch_sync
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 from rotisserie.factory_console.ui import Console, duration
-
-
-def cmd_conflicts(context: Context, arguments: argparse.Namespace) -> Outcome:
-    kind, number = _split_target(arguments.what)
-    if kind != "pr":
-        raise UsageError("conflicts takes a pull request: pr:N")
-    console = context.console
-    report = conflicts.pr_conflicts(context.github, number)
-    if not report.overlaps:
-        console.ok(report.text)
-    else:
-        console.warn(report.text)
-        for item in report.overlaps:
-            gone = " (deleted on main)" if item.deleted else ""
-            console.line(f"  {console.dot} {item.path}{gone}: {item.change or 'unknown change'}")
-        console.line()
-        if report.prs:
-            console.line(
-                "Both sides changed these files. If the merged change already did this PR's "
-                "work, close it: baste close pr:"
-                f"{number} --reason TEXT. Otherwise a person may need to merge by hand."
-            )
-    return Outcome(Result.COMPLETED, EXIT_OK, report.to_dict())
-
-
-def _pr_numbers(values: Sequence[str], command: str) -> list[int]:
-    numbers: list[int] = []
-    for value in values:
-        kind, number = _split_target(value)
-        if kind != "pr":
-            raise UsageError(f"{command} takes pull requests: pr:N")
-        numbers.append(number)
-    return numbers
-
-
-def cmd_sync(context: Context, arguments: argparse.Namespace) -> Outcome:
-    console = context.console
-    numbers = _pr_numbers(arguments.what, "sync")
-    if bool(numbers) == bool(arguments.all_stale):
-        raise UsageError("Name pull requests (pr:N) or pass --all-stale, not both.")
-    if arguments.max < 1:
-        raise UsageError("--max must be 1 or more.")
-    if arguments.contains and not re.fullmatch(r"[0-9a-f]{40}", arguments.contains):
-        raise UsageError("--contains takes a full 40-character commit SHA.")
-    rows = branch_sync.open_pull_rows(context.github)  # the one PR read this pass shares
-    plan = (
-        branch_sync.stale_plan(context.github, rows)
-        if arguments.all_stale
-        else branch_sync.explicit_plan(numbers, target=arguments.contains)
-    )
-    data: dict[str, object] = plan.to_dict()
-    console.heading(f"Sync with main ({len(plan.candidates)})")
-    for item in plan.candidates:
-        console.line(f"  {console.dot} PR #{item.pr}: {item.why}")
-    for held in plan.held:
-        console.line(f"  {console.dot} {held.text}")
-    for problem in plan.problems:
-        console.warn(problem)
-    if not plan.candidates:
-        console.line("Nothing needs a sync.")
-        return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
-    if arguments.dry_run:
-        console.line("Dry run: nothing was changed.")
-        return Outcome(Result.COMPLETED, EXIT_OK, data)
-    if not arguments.yes:
-        if not context.interactive:
-            console.line("Nothing was changed. Add --yes to sync these pull requests.")
-            return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
-        if not context.prompt.confirm(f"Sync {len(plan.candidates)} PR(s) with main?"):
-            console.line("Nothing was changed.")
-            return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
-    ledger, why = branch_sync.load_ledger()
-    if ledger is None and not arguments.now:
-        console.line(f"The factory store is not reachable from here: {why}.")
-        console.line("Queueing instead: the scheduler syncs each one under a store lease.")
-        queued = branch_sync.queue(context.github, plan, rows)
-        for entry in queued:
-            (console.ok if entry.ok else console.warn)(entry.text)
-        data["queued"] = [asdict(entry) for entry in queued]
-        data["neon"] = False
-        result = Result.SUBMITTED if any(entry.ok for entry in queued) else Result.NO_WORK
-        return Outcome(result, EXIT_CODES[result], data)
-    holder = f"console-{os.environ.get('GITHUB_RUN_ID') or os.getpid()}"
-    changes, note = branch_sync.execute(
-        context.github, plan, rows, holder=holder, limit=arguments.max, now=arguments.now
-    )
-    if note:
-        console.warn(
-            f"The store was not consulted: {note}. Owner labels decided who holds each PR."
-        )
-    for change in changes:
-        (console.ok if change.ok else console.warn)(change.text)
-    data["synced"] = [change.to_dict() for change in changes]
-    data["neon"] = not note
-    if any(change.status == "error" for change in changes):
-        return Outcome(Result.FAILED, EXIT_CODES[Result.FAILED], data)
-    result = Result.SUBMITTED if any(change.ok for change in changes) else Result.NO_WORK
-    return Outcome(result, EXIT_CODES[result], data)
-
-
-def cmd_leases(context: Context, arguments: argparse.Namespace) -> Outcome:
-    console = context.console
-    numbers = [_split_target(value)[1] for value in arguments.what]
-    if arguments.release_expired:
-        purged, why = branch_sync.release_expired(context.github)
-        if purged is None:
-            console.fail(f"Cannot release leases: {why}.")
-            return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], {"note": why})
-        console.ok(f"Removed {purged} lease row(s) that expired over an hour ago.")
-        return Outcome(Result.COMPLETED, EXIT_OK, {"released": purged})
-    if arguments.via == "github":
-        console.waiting("Reading store leases through the label claim workflow on GitHub")
-        try:
-            data = claimops.leases(
-                context.github, context.clock, list(arguments.what), started=context.progress
-            )
-        except bridge.BridgeError as exc:
-            return _bridge_failed(context, exc, "The leases could not be read")
-        console.finish()
-    else:
-        data = branch_sync.lease_report(context.github, numbers=numbers, owners=True).to_dict()
-    _show_leases(console, data)
-    return Outcome(Result.COMPLETED, EXIT_OK, data)
-
-
-def _show_leases(console: Console, data: dict[str, object]) -> None:
-    if data.get("note"):
-        console.warn(f"{data['note']}. Showing owner labels instead.")
-    console.heading(f"Leases ({'store' if data.get('source') == 'neon' else 'owner labels'})")
-    rows = _rows(data.get("rows"))
-    if not rows:
-        console.line("Nothing is held.")
-    else:
-        console.table(
-            ["Item", "Held by", "State", "Expires", "Owning run"],
-            [
-                [
-                    str(row.get("target")),
-                    str(row.get("holder")),
-                    "active" if row.get("active") else "expired",
-                    str(row.get("expires_at")),
-                    str(row.get("owner_run") or "-"),
-                ]
-                for row in rows
-            ],
-        )
-    _show_bridge(console, data)
 
 
 def _workflow_run_urls(listings: Sequence[object]) -> dict[int, str]:
@@ -424,6 +275,26 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     _common(parser)
 
+    red = commands.add_parser("checks", help="why checks fail on a PR or branch, one line each")
+    red.add_argument("what", help="pr:N, main or branch:NAME")
+    _common(red)
+
+    gate = commands.add_parser(
+        "review",
+        help="whose review counts on a pull request: known self-review versus missing metadata",
+    )
+    gate.add_argument("what", nargs="*", help="pr:N (one or more)")
+    gate.add_argument(
+        "--blocked", action="store_true",
+        help="every open factory PR parked in factory:blocked",
+    )  # fmt: skip
+    gate.add_argument(
+        "--requeue", action="store_true",
+        help="move PRs the retired review gate blocked back to review for another model",
+    )  # fmt: skip
+    gate.add_argument("--yes", action="store_true", help="requeue without asking")
+    _common(gate)
+
 
 def cmd_prs(context: Context, arguments: argparse.Namespace) -> Outcome:
     if arguments.ready:
@@ -490,3 +361,10 @@ def _show_backlog(console: Console, backlog: pull_backlog.Backlog) -> None:
             console.line(f"      {pull.gate_reason[:180]}{times}")
     console.line()
     console.note("One PR: baste checks pr:N, baste review pr:N, baste conflicts pr:N")
+
+
+COMMANDS = (
+    Command("checks", cmd_checks),
+    Command("review", cmd_review),
+    Command("prs", cmd_prs),
+)

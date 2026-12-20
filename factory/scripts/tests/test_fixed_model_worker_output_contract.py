@@ -62,7 +62,9 @@ def test_persist_issue_pr_stdout_is_reserved_for_pr_number() -> None:
     assert '_persist_issue_pr_untraced "$@"' in _function_body('persist_issue_pr')
     body = _function_body('_persist_issue_pr_untraced')
 
-    assert 'git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2' in body
+    # 7448 dedupe: single commit emission with conditional --allow-empty (adoption
+    # HEAD==index advances as empty marker; staged changes commit normally).
+    assert 'git commit ${allow_empty[@]+"${allow_empty[@]}"} -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2' in body
     assert '--set-upstream origin "HEAD:$branch" >&2' in body
     assert re.search(r'(?m)^  echo "\$pr"$', body)
 
@@ -145,6 +147,52 @@ def test_reject_out_of_scope_diff_uses_trusted_guard_and_git_state() -> None:
 
     for marker in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'git ls-files -u', 'conflict'):
         assert marker in _function_body('unclean_git_state_json')
+
+
+def test_persist_pr_changes_stops_on_unchanged_tree() -> None:
+    body = _function_body('_persist_pr_changes_untraced')
+    # 7448: unchanged tree-vs-last-persist must stop before commit/push.
+    # Skip ONLY when tree unchanged vs base AND head unchanged vs last persisted head.
+    assert 'git diff --cached --quiet "$base_ref"' in body
+    assert 'last_persisted_head="$EXPECTED_HEAD"' in body
+    assert '[[ "$(git rev-parse HEAD)" == "$last_persisted_head" ]]' in body
+    assert 'skipping no-op persist' in body
+    # Loop-chase skip branch boundaries: 7448 guard if ... return 1 ... fi.
+    # The skip branch must not commit (including --allow-empty) — scoped to this branch,
+    # not the whole function (adoption HEAD==index keeps a legitimate --allow-empty advance).
+    skip_match = re.search(
+        r'(?ms)# 7448: skip no-op persist ONLY when.*?'
+        r'if git diff --cached --quiet "\$base_ref".*?\n  fi\n',
+        body,
+    )
+    assert skip_match is not None, 'loop-chase skip guard branch not found'
+    skip_branch = skip_match.group(0)
+    assert 'return 1' in skip_branch
+    assert 'git commit --allow-empty' not in skip_branch
+    assert 'git commit ' not in skip_branch
+
+
+def test_persist_issue_pr_stops_on_unchanged_tree() -> None:
+    body = _function_body('_persist_issue_pr_untraced')
+    # 7448: unchanged tree-vs-last-persist must stop before commit/push.
+    # Skip ONLY when tree unchanged vs base AND head unchanged vs last persisted head.
+    assert 'git diff --cached --quiet "$base_ref"' in body
+    assert 'last_persisted_head="$EXPECTED_HEAD"' in body
+    assert '[[ "$(git rev-parse HEAD)" == "$last_persisted_head" ]]' in body
+    assert 'skipping no-op persist' in body
+    # Loop-chase skip branch boundaries: 7448 guard if ... return 1 ... fi.
+    # The skip branch must not commit (including --allow-empty) — scoped to this branch,
+    # not the whole function (adoption HEAD==index keeps a legitimate --allow-empty advance).
+    skip_match = re.search(
+        r'(?ms)# 7448: skip no-op persist ONLY when.*?'
+        r'if git diff --cached --quiet "\$base_ref".*?\n  fi\n',
+        body,
+    )
+    assert skip_match is not None, 'loop-chase skip guard branch not found'
+    skip_branch = skip_match.group(0)
+    assert 'return 1' in skip_branch
+    assert 'git commit --allow-empty' not in skip_branch
+    assert 'git commit ' not in skip_branch
 
 
 def test_persist_uses_expected_head_not_current_head() -> None:
