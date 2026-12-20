@@ -45,6 +45,14 @@ def _reusable() -> list[Path]:
     ]
 
 
+READABLE_DIRECT_DISPATCH = {
+    # Authoritative ready/work frontier (baste ready --via github).
+    "rotisserie-external-frontier.yml": {"workflow_call", "workflow_dispatch"},
+    # Read-only operator surface, same payload shape as the adopter caller.
+    "rotisserie-operator-read.yml": {"workflow_call", "workflow_dispatch"},
+}
+
+
 def test_only_approved_rotisserie_workflows_are_active() -> None:
     """Only the approved workflows are active; every other reusable one stays call-only."""
     for path in WORKFLOWS.iterdir():
@@ -55,8 +63,8 @@ def test_only_approved_rotisserie_workflows_are_active() -> None:
         triggers = _triggers(path.read_text(encoding="utf-8"))
         if path.name in SELF_TRIGGERED_WORKFLOWS:
             assert triggers == SELF_TRIGGERED_TRIGGERS, path.name
-        elif path.name == "rotisserie-external-frontier.yml":
-            assert triggers == {"workflow_call", "workflow_dispatch"}, path.name
+        elif path.name in READABLE_DIRECT_DISPATCH:
+            assert triggers == READABLE_DIRECT_DISPATCH[path.name], path.name
         else:
             assert triggers == {"workflow_call"}, path.name
 

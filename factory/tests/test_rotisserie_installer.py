@@ -51,7 +51,8 @@ SELF_TRIGGERED = {
         "issues",
         "pull_request_target",
         "issue_comment",
-    }
+    },
+    "rotisserie-operator-read.yml": {"workflow_dispatch"},
 }
 LEVEL = {"none": 0, "read": 1, "write": 2}
 # A called workflow may request cache writes these triggers would not grant.

@@ -110,6 +110,34 @@ def test_next_marks_a_blocked_issue_held_with_its_blocker(monkeypatch: pytest.Mo
     assert found.cycles == ((4, 5),)
 
 
+def test_ready_direct_and_github_project_identical_ready_and_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot = capture(monkeypatch).to_dict()
+    direct = cast(
+        dict[str, Any],
+        ready_service.project(snapshot, repository=REPO, via="direct", caller_dispatchable=True),
+    )
+    # The --via github path reads the workflow artifact, which is the same
+    # frontier snapshot (rotisserie factory next --json) plus bridge metadata.
+    github = cast(
+        dict[str, Any],
+        ready_service.project(
+            {**snapshot, "bridge": {"workflow": "rotisserie-external-frontier.yml"}},
+            repository=REPO,
+            via="github",
+            caller_dispatchable=False,
+        ),
+    )
+    assert direct["ready"] == github["ready"]
+    assert direct["ready_count"] == github["ready_count"]
+    assert direct["held"] == github["held"]
+    assert direct["cycles"] == github["cycles"]
+    # Only the store-authority presentation differs when the store is unread;
+    # the ready/held result (the queue) does not.
+    assert direct["store_checked"] == github["store_checked"] is False
+
+
 def test_baste_ready_prints_the_list_and_the_cycle(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
