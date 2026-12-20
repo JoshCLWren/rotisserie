@@ -1,0 +1,60 @@
+# Rule 9.3: do not make a phrasal verb. A verb and a particle together
+# mean something that neither word means alone, and a reader who looks up
+# each word does not find it.
+extends: substitution
+message: "'%[2]s' is a phrasal verb. Use one verb, such as '%[1]s'."
+link: https://www.asd-ste100.org
+level: error
+ignorecase: true
+swap:
+  bring about: cause
+  brings about: causes
+  carry out: do
+  carries out: does
+  carried out: did
+  come across: find
+  come up with: make
+  figure out: find
+  figures out: finds
+  find out: find
+  finds out: finds
+  found out: found
+  get rid of: remove
+  give up: stop
+  go over: read
+  hold off: wait
+  leave out: omit
+  leaves out: omits
+  left out: omitted
+  look into: examine
+  look up: find
+  point out: show
+  points out: shows
+  put off: delay
+  put together: assemble
+  put up with: accept
+  rule out: remove
+  run into: hit
+  run out of: use all of
+  runs out of: uses all of
+  sort out: correct
+  speed up: increase the speed of
+  speeds up: increases the speed of
+  take place: occur
+  takes place: occurs
+  took place: occurred
+  use up: use all of
+  work out: calculate
+  works out: calculates
+
+tests:
+  - name: fires
+    input: |
+      Carry out the test. If the pump runs out of oil, stop the engine.
+    want: |
+      1:1:STE.PhrasalVerbs:'Carry out' is a phrasal verb. Use one verb, such as 'do'.
+      1:33:STE.PhrasalVerbs:'runs out of' is a phrasal verb. Use one verb, such as 'uses all of'.
+  - name: clean
+    input: |
+      Do the test. If the pump uses all of the oil, stop the engine. Take the cover out of the box.
+    want: ""

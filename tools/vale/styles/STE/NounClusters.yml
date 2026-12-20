@@ -1,0 +1,41 @@
+# Rule 2.1: a noun cluster has three words at most. In "main gear door
+# actuator bolt" each noun changes the next, and the reader has to work
+# out how. Use a hyphen, or "of" and "for", to show which words go
+# together.
+extends: script
+message: "'%s' is a cluster of %s nouns. The limit is three."
+link: https://www.asd-ste100.org
+level: error
+scope: sentence
+script: |
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  matches := []
+  toks := vale.tagged(scope)
+  i := 0
+  for i < len(toks) {
+    j := i
+    // A plural ends a cluster: the tagger reads a verb such as "maps" as
+    // one, and the nouns inside a name are singular.
+    for j < len(toks) && ste.is_noun(toks[j].tag) {
+      j++
+      if toks[j-1].tag == "NNS" || toks[j-1].tag == "NNPS" { break }
+    }
+    if j - i > 3 {
+      b := toks[i].begin
+      e := toks[j-1].end
+      matches = append(matches, {begin: b, end: e, args: [scope[b:e], string(j - i)]})
+    }
+    i = j > i ? j : i + 1
+  }
+
+tests:
+  - name: fires
+    input: |
+      Replace the pump pressure relief valve.
+    want: |
+      1:13:STE.NounClusters:'pump pressure relief valve' is a cluster of 4 nouns. The limit is three.
+  - name: clean
+    input: |
+      Replace the relief valve of the pump. Open the gear door.
+    want: ""

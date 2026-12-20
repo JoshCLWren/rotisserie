@@ -1,0 +1,48 @@
+# Rule 3.6: use the active voice. A participle that gives a state ("the
+# valve is closed") is an adjective and is left alone; what is flagged is
+# a passive with its agent ("is closed by the operator") or with a helping
+# verb before it ("must be removed", "has been installed").
+extends: script
+message: "'%s' is passive. Say who or what does the action."
+link: https://www.asd-ste100.org
+level: error
+scope: sentence
+script: |
+  text := import("text")
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  helped := {be: true, been: true, being: true}
+  matches := []
+  toks := vale.tagged(scope)
+  for i := 0; i + 1 < len(toks); i++ {
+    w := text.to_lower(toks[i].text)
+    if !ste.is_be(w) { continue }
+    j := i + 1
+    for j < len(toks) && toks[j].tag == "RB" { j++ }
+    if j >= len(toks) || toks[j].tag != "VBN" || ste.is_be(toks[j].text) { continue }
+    agent := false
+    for k := j + 1; k < len(toks) && k <= j + 4; k++ {
+      if text.to_lower(toks[k].text) == "by" { agent = true }
+    }
+    if agent || !is_undefined(helped[w]) {
+      b := toks[i].begin
+      e := toks[j].end
+      matches = append(matches, {begin: b, end: e, args: [scope[b:e]]})
+    }
+  }
+
+tests:
+  - name: fires
+    input: |
+      The circuits are connected by a relay. The filter must be replaced each year.
+    want: |
+      1:14:STE.Passive:'are connected' is passive. Say who or what does the action.
+      1:56:STE.Passive:'be replaced' is passive. Say who or what does the action.
+  - name: a state is an adjective
+    input: |
+      The valve is closed. Make sure that the door is locked.
+    want: ""
+  - name: clean
+    input: |
+      A relay connects the circuits. Replace the filter each year.
+    want: ""

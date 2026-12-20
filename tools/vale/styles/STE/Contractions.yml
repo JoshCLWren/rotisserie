@@ -1,0 +1,45 @@
+# Rule 4.2: do not leave words out to make a sentence shorter. A
+# contraction is two words written as one.
+extends: substitution
+message: "Use '%s' instead of '%s'."
+link: https://www.asd-ste100.org
+level: error
+ignorecase: true
+action:
+  name: replace
+swap:
+  aren't: are not
+  can't: cannot
+  couldn't: could not
+  didn't: did not
+  doesn't: does not
+  don't: do not
+  hasn't: has not
+  haven't: have not
+  isn't: is not
+  it's: it is
+  mustn't: must not
+  shouldn't: should not
+  that's: that is
+  there's: there is
+  they're: they are
+  wasn't: was not
+  we're: we are
+  weren't: were not
+  won't: will not
+  wouldn't: would not
+  you'll: you will
+  you're: you are
+  you've: you have
+
+tests:
+  - name: fires
+    input: |
+      Don't touch the valve if it isn't cold.
+    want: |
+      1:1:STE.Contractions:Use 'do not' instead of 'Don't'.
+      1:29:STE.Contractions:Use 'is not' instead of 'isn't'.
+  - name: clean
+    input: |
+      Do not touch the valve if it is not cold. The pump's cover is red.
+    want: ""

@@ -1,0 +1,45 @@
+# Rule 3.5: no -ing form of a verb, except in a technical name ("landing
+# gear", "the wiring"). An -ing form before a noun or after an article is
+# read as part of a name and left alone, and so is a term of your
+# vocabulary.
+extends: script
+message: "'%s' is an -ing form of a verb. Write a full clause or a command."
+link: https://www.asd-ste100.org
+level: error
+scope: sentence
+script: |
+  text := import("text")
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  named := {DT: true, JJ: true, "PRP$": true, CD: true}
+  skip := {according: true, during: true, following: true}
+  matches := []
+  toks := vale.tagged(scope)
+  // One word alone is a label, such as the head of a column.
+  if len(toks) < 2 { toks = [] }
+  for i := 0; i < len(toks); i++ {
+    t := toks[i]
+    if t.tag != "VBG" || !is_undefined(skip[text.to_lower(t.text)]) { continue }
+    name := false
+    for v in vocab { if text.to_lower(v) == text.to_lower(t.text) { name = true } }
+    if name { continue }
+    if i + 1 < len(toks) && (ste.is_noun(toks[i+1].tag) || toks[i+1].tag == "JJ") { continue }
+    if i > 0 {
+      p := toks[i-1]
+      // Tenses reports "is turning".
+      if !is_undefined(named[p.tag]) || ste.is_noun(p.tag) || ste.is_be(p.text) || p.tag == "RB" { continue }
+    }
+    matches = append(matches, {begin: t.begin, end: t.end})
+  }
+
+tests:
+  - name: fires
+    input: |
+      Using the tool, tighten the nut. Clean the part before installing it.
+    want: |
+      1:1:STE.IngForms:'Using' is an -ing form of a verb. Write a full clause or a command.
+      1:56:STE.IngForms:'installing' is an -ing form of a verb. Write a full clause or a command.
+  - name: clean
+    input: |
+      Use the tool to tighten the nut. Clean the part before you install it. Retract the landing gear. Examine the wiring.
+    want: ""
