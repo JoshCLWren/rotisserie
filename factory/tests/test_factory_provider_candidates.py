@@ -40,6 +40,9 @@ def test_all_compatible_registry_providers_have_catalog_adapters() -> None:
         elif source == "cheapllm-free":
             model = "deepseek-v4.1-flash-1017"
             row["id"] = model
+        elif source == "gemini-free":
+            model = "models/gemini-helium"
+            row["id"] = model
         elif source == "meta":
             model = "muse-ember-1.1"
             row["id"] = model

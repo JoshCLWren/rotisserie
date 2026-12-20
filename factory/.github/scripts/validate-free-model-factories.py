@@ -55,6 +55,8 @@ def validate() -> None:
             suffix = "-free"
         if source == "cheapllm-free":
             return [{"id": "deepseek-v4.1-flash-1017"}]
+        if source == "gemini-free":
+            return [{"id": "models/gemini-helium"}]
         if source == "meta":
             return [{"id": "muse-ember-1.1"}]
         return [
