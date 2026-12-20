@@ -1,11 +1,27 @@
-"""Static contract for 7448: dispatch must not displace an approved PR head."""
+"""7448: dispatch/claim must not displace an approved PR head."""
 
 from pathlib import Path
+import importlib.util
+import sys
 
 
 SRC = Path('.github/scripts/factory-work-controller.py').read_text(encoding='utf-8')
 GUARDS = Path('.github/scripts/factory_approval_guards.py').read_text(encoding='utf-8')
 CLAIM = Path('.github/scripts/free-model-factory-worker-primitives/01-claim.sh').read_text(encoding='utf-8')
+
+
+def _load_guards():
+    scripts = str(Path('.github/scripts').resolve())
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    spec = importlib.util.spec_from_file_location(
+        'factory_approval_guards', Path('.github/scripts/factory_approval_guards.py')
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def test_dispatch_assign_candidate_skips_formal_approved_head_no_findings() -> None:
@@ -19,6 +35,33 @@ def test_dispatch_assign_candidate_skips_formal_approved_head_no_findings() -> N
 
 def test_worker_claim_unowned_pr_skips_formal_approved_head_no_findings() -> None:
     assert 'pr_head_has_formal_approval_no_findings() {' in CLAIM
-    assert 'factory_approval.formal_head_approval(repo, pr, head, fetch)' in CLAIM
+    # 7448 dedupe: claim uses shared helper, not an inline review scan.
+    assert 'from factory_approval_guards import head_has_formal_approval_no_findings' in CLAIM
+    assert 'head_has_formal_approval_no_findings(repo, pr, head, gh_json)' in CLAIM
     assert 'if [[ -n "$head" ]] && pr_head_has_formal_approval_no_findings "$number" "$head"; then' in CLAIM
     assert 'skip claim: PR #${number} has formal APPROVE with no findings' in CLAIM
+
+
+def test_simulated_double_claim_dispatch_guard_behavior() -> None:
+    """7448: approved head + dispatch attempt => skipped; unapproved => dispatch proceeds."""
+    guards = _load_guards()
+    head = 'a' * 40
+    other = 'b' * 40
+
+    def fake_formal(repo, pr, h, fetch):
+        return h == head
+
+    guards.factory_approval.formal_head_approval = fake_formal
+
+    def gh_json_no_blocks(args):
+        return [[{'user': {'login': 'reviewer'}, 'state': 'APPROVED', 'commit_id': head}]]
+
+    def gh_json_blocked(args):
+        return [[{'user': {'login': 'reviewer'}, 'state': 'CHANGES_REQUESTED', 'commit_id': head}]]
+
+    # Approved head: dispatch/claim must skip (owner preserved).
+    assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, head, gh_json_no_blocks) is True
+    # Unapproved head: dispatch/claim may proceed.
+    assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, other, gh_json_no_blocks) is False
+    # Approved but blocking current-head CHANGES_REQUESTED => do not skip.
+    assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, head, gh_json_blocked) is False

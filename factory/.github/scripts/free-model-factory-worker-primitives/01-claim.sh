@@ -243,38 +243,22 @@ claim_issue() {
 }
 
 pr_head_has_formal_approval_no_findings() {
-  # 7448: reuse factory_approval.formal_head_approval (no parallel approval parser).
+  # 7448: single shared helper (no parallel approval/review scan).
   local number="$1" head="$2"
   python3 - "$number" "$head" <<'PY'
 import json, os, subprocess, sys
 sys.path.insert(0, '.github/scripts')
-import factory_approval
+from factory_approval_guards import head_has_formal_approval_no_findings
 repo = os.environ['GITHUB_REPOSITORY']
 pr, head = int(sys.argv[1]), sys.argv[2]
-def fetch(path):
-    p = subprocess.run(['gh', 'api', f'repos/{repo}/{path.lstrip("/")}'],
-                       text=True, capture_output=True, check=False)
+
+def gh_json(args):
+    p = subprocess.run(['gh', *args], text=True, capture_output=True, check=False)
     if p.returncode:
         raise RuntimeError(p.stderr.strip())
     return json.loads(p.stdout) if p.stdout.strip() else {}
-if not factory_approval.formal_head_approval(repo, pr, head, fetch):
-    raise SystemExit(1)
-p = subprocess.run(['gh', 'api', '--paginate', '--slurp',
-                    f'repos/{repo}/pulls/{pr}/reviews?per_page=100'],
-                   text=True, capture_output=True, check=False)
-if p.returncode:
-    raise SystemExit(2)
-pages = json.loads(p.stdout) if p.stdout.strip() else []
-rows = []
-for page in pages:
-    rows.extend(page if isinstance(page, list) else [page])
-for review in rows:
-    author = ((review.get('user') or {}).get('login') or '')
-    if author in {'coderabbitai', 'coderabbitai[bot]'}:
-        continue
-    if review.get('state') == 'CHANGES_REQUESTED' and review.get('commit_id') == head:
-        raise SystemExit(1)
-raise SystemExit(0)
+
+raise SystemExit(0 if head_has_formal_approval_no_findings(repo, pr, head, gh_json) else 1)
 PY
 }
 

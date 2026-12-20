@@ -162,7 +162,7 @@ def test_persist_issue_pr_stops_on_unchanged_tree() -> None:
     assert 'git commit --allow-empty' not in body
 
 
-def test_persist_uses_expected_head_not_current_head() -> None: -> None:
+def test_persist_uses_expected_head_not_current_head() -> None:
     """Persistence must diff against and reset to the checked-out target head.
 
     Using `git rev-parse HEAD` would let a model-committed merge be treated as

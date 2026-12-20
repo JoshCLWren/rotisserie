@@ -217,12 +217,18 @@ _persist_issue_pr_untraced() {
       --run-id "$GITHUB_RUN_ID" --check-write --mode issue --number "$number" \
       --worker "$WORKER" --work-branch "$branch" || return 1
   fi
-  # 7448: never push a no-op commit; stop when tree matches last persist.
+  # 7448: never push a no-op commit; stop when tree matches last persist (base).
+  # Adoption can leave HEAD already at the desired tree; keep the advance marker
+  # commit (empty) so the adopted content is pushed without reapplying it.
   if git diff --cached --quiet "$base_ref"; then
     log "persist: tree unchanged vs ${base_ref}; skipping no-op persist for issue #${number}" >&2
     return 1
   fi
-  git commit -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2
+  if git diff --cached --quiet HEAD; then
+    git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2
+  else
+    git commit -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2
+  fi
   # The agent may be running on a local worktree branch whose name differs from
   # the target branch. Push the exact commit we just created, then verify that
   # GitHub's branch ref is actually at that commit before reporting success.
@@ -314,7 +320,9 @@ _persist_pr_changes_untraced() {
     log "PR #${pr} corrected fast-check failures in the same lease; safe persistence gates passed"
   fi
   git add -A
-  # 7448: never push a no-op commit; stop when tree matches last persist.
+  # 7448: never push a no-op commit; stop when tree matches last persist (base).
+  # Adoption can leave HEAD already at the desired tree; keep the advance marker
+  # commit (empty) so the adopted content is pushed without reapplying it.
   if git diff --cached --quiet "$base_ref"; then
     log "persist: tree unchanged vs ${base_ref}; skipping no-op persist for PR #${pr}" >&2
     return 1
@@ -324,7 +332,11 @@ _persist_pr_changes_untraced() {
       --run-id "$GITHUB_RUN_ID" --check-write --mode pr --number "$pr" \
       --worker "$WORKER" --work-branch "$branch" || return 1
   fi
-  git commit -m "factory: advance PR #${pr} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}"
+  if git diff --cached --quiet HEAD; then
+    git commit --allow-empty -m "factory: advance PR #${pr} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}"
+  else
+    git commit -m "factory: advance PR #${pr} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}"
+  fi
   local pushed_head remote_head push_credential
   pushed_head="$(git rev-parse HEAD)"
   if [[ -n "$FACTORY_PUSH_REPOSITORY" ]]; then
