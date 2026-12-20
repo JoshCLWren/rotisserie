@@ -1,6 +1,7 @@
 """Reconcile uncertain dispatcher claim writes, never replay a stale label snapshot."""
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -125,16 +126,27 @@ def readback(
     return "unknown"
 
 
+def project_owner_stage(current: list[str], owner: str, stage: str | None) -> list[str]:
+    """Replace only factory owner, stage and availability from the live label set.
+
+    Every other label is carried through verbatim. In particular an author's
+    ``via:`` provenance is never removed, rewritten or normalized by a
+    transition, and an actor's ``via:`` coexists beside it.
+    """
+    # Availability is only ever re-derived by the label doctor.
+    labels = [name for name in current if not OWNER_RE.fullmatch(name) and name not in STAGE_LABELS
+              and name not in ("factory", "factory:available")]
+    labels.extend(["factory", owner])
+    if stage:
+        labels.append(stage)
+    return sorted(set(labels))
+
+
 def replacement(current: list[str], owner: str, stage: str | None) -> list[str]:
     """Derive the full label set from the live target using the existing normalization policy."""
     normalized_owner, normalized_stage = normalize_target_state(set(current), owner)
     final_stage = stage if stage is not None else normalized_stage
-    # Availability is only ever re-derived by the label doctor.
-    labels = [name for name in current if not OWNER_RE.fullmatch(name) and name not in STAGE_LABELS
-              and name not in ("factory", "factory:available")]
-    labels.extend(["factory", normalized_owner])
-    if final_stage:
-        labels.append(final_stage)
+    labels = project_owner_stage(current, normalized_owner, final_stage)
     if "ralph-status:in-progress" in current and normalized_owner == "factory:unowned":
         labels.remove("ralph-status:in-progress")
         labels.append("ralph-status:pending")
@@ -334,3 +346,24 @@ def run(args: list[str], input_json: object, check: bool, timeout: int) -> str:
             raise spent
         raise factory_crash.GitHubCallError(f"{' '.join(command)} failed ({proc.returncode}): {proc.stderr.strip()}")
     return proc.stdout
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Project one owner/stage transition from a live label set for a workflow."""
+    parser = argparse.ArgumentParser(description=project_owner_stage.__doc__)
+    parser.add_argument("--labels-json", required=True, help="live label names as a JSON array")
+    parser.add_argument("--owner", required=True, help="factory owner label to set")
+    parser.add_argument("--stage", help="factory stage label to set")
+    args = parser.parse_args(argv)
+    try:
+        current = json.loads(args.labels_json)
+    except json.JSONDecodeError as exc:
+        parser.error(f"--labels-json is not JSON: {exc}")
+    if not isinstance(current, list) or not all(isinstance(name, str) for name in current):
+        parser.error("--labels-json must be a JSON array of label names")
+    print(json.dumps({"labels": project_owner_stage(current, args.owner, args.stage)}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
