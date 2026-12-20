@@ -16,7 +16,7 @@ ANON_A = "a" * 64
 ANON_B = "b" * 64
 CACHE = "rotisserie-test-cache-1000"
 
-FAKE_DOCKER = '''\
+FAKE_DOCKER = """\
 #!/usr/bin/env python3
 import json
 import os
@@ -77,11 +77,11 @@ if args[:1] == ["ps"]:
                 print(ref)
     sys.exit(0)
 sys.exit(0)
-'''
+"""
 
 
 def _stamp(epoch: int) -> str:
-    return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).isoformat()
+    return datetime.datetime.fromtimestamp(epoch, datetime.UTC).isoformat()
 
 
 def _install_fake_docker(tmp_path: Path) -> Path:
@@ -94,7 +94,7 @@ def _install_fake_docker(tmp_path: Path) -> Path:
 
 
 def _run(
-    tmp_path: Path, args: list[str], state: dict
+    tmp_path: Path, args: list[str], state: dict[str, object]
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     bin_dir = _install_fake_docker(tmp_path)
     state_path = tmp_path / "state.json"
@@ -118,7 +118,7 @@ def _run(
 
 
 def _run_runner(
-    tmp_path: Path, state: dict, args: tuple[str, ...] = ("root", "true")
+    tmp_path: Path, state: dict[str, object], args: tuple[str, ...] = ("root", "true")
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     bin_dir = _install_fake_docker(tmp_path)
     state_path = tmp_path / "state.json"
