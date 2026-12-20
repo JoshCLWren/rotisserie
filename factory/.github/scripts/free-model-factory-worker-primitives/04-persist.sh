@@ -11,23 +11,24 @@ worker_via_label() {
 }
 
 mark_worker_via() {
-  # Required "current model" label: provider and model now working on the
-  # target. The numeric owner label stays the lease key.
-  local number="$1" name current old attempt
-  local -a args
+  # Readable model provenance. The first via: label on a target belongs to the
+  # author and is never rewritten: a later actor only adds its own beside it.
+  # A different route for the same model is a no-op, so local/... and
+  # opencode-free/... spellings never normalize each other.
+  local number="$1" name current old model attempt
   [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 0
   name="$(LC_ALL=C worker_via_label)"
+  model="${name#*/}"
   for attempt in 1 2 3; do
     if current="$(gh issue view "$number" --json labels \
         --jq '.labels[].name | select(startswith("via:"))' 2>/dev/null)"; then
-      [[ "$current" == "$name" ]] && return 0
+      while IFS= read -r old; do
+        [[ -n "$old" ]] || continue
+        [[ "$old" == "$name" || "${old#*/}" == "$model" ]] && return 0
+      done <<< "$current"
       if gh label create "$name" --color c5def5 \
           --description 'Factory provider and model currently working on this' --force >/dev/null 2>&1; then
-        args=(--add-label "$name")
-        while IFS= read -r old; do
-          [[ -n "$old" && "$old" != "$name" ]] && args+=(--remove-label "$old")
-        done <<< "$current"
-        gh issue edit "$number" "${args[@]}" >/dev/null 2>&1 && return 0
+        gh issue edit "$number" --add-label "$name" >/dev/null 2>&1 && return 0
       fi
     fi
     sleep $(( attempt * 2 ))

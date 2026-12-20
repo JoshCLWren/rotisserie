@@ -39,11 +39,43 @@ def test_label_names_provider_and_short_model_within_github_limit(tmp_path: Path
     assert len(long) == 50 and long.startswith("via:cloudflare-workers-ai/")
 
 
-def test_replaces_the_previous_via_label_and_skips_when_current(tmp_path: Path) -> None:
-    _, calls = _run(tmp_path, "groq-free", "llama-3.3", "via:nvidia/old\nvia:z-ai/older")
+def test_author_via_survives_a_changes_requested_transition(tmp_path: Path) -> None:
+    _, calls = _run(tmp_path, "opencode-free", "beam-contributor", "via:chatgpt/gpt-6.2-astra")
     edit = next(call for call in calls if call.startswith("issue edit 42"))
-    assert "--add-label via:groq-free/llama-3.3" in edit
-    assert "--remove-label via:nvidia/old" in edit and "--remove-label via:z-ai/older" in edit
+    assert "--add-label via:opencode-free/beam-contributor" in edit
+    assert "--remove-label" not in edit
+
+
+def test_author_via_survives_review_and_ready_transitions(tmp_path: Path) -> None:
+    author = "via:chatgpt/gpt-6.2-astra"
+    for source, model in (("blockrun", "laguna-xs-2.1"), ("bazaarlink", "nemotron-3.5-lightning-free")):
+        _, calls = _run(tmp_path, source, model, author)
+        edit = next(call for call in calls if call.startswith("issue edit 42"))
+        assert f"--add-label via:{source}/{model}" in edit
+        assert "--remove-label" not in edit
+
+
+def test_actor_via_coexists_with_the_author_via(tmp_path: Path) -> None:
+    current = "via:chatgpt/gpt-6.2-astra\nvia:opencode-free/beam-contributor"
+    _, calls = _run(tmp_path, "blockrun", "laguna-xs-2.1", current)
+    edit = next(call for call in calls if call.startswith("issue edit 42"))
+    assert "--add-label via:blockrun/laguna-xs-2.1" in edit
+    assert "--remove-label" not in edit
+
+
+def test_normalization_is_a_no_op_for_the_same_model_on_another_route(tmp_path: Path) -> None:
+    _, calls = _run(tmp_path, "opencode-free", "subq-savant-1.4-free", "via:local/subq-savant-1.4-free")
+    assert not any(call.startswith(("label create", "issue edit")) for call in calls)
+
+
+def test_repair_takeover_adds_the_new_via_and_keeps_the_old(tmp_path: Path) -> None:
+    _, calls = _run(tmp_path, "ai21", "gpt-6.2-sol", "via:local/subq-savant-1.4-free")
+    edit = next(call for call in calls if call.startswith("issue edit 42"))
+    assert "--add-label via:ai21/gpt-6.2-sol" in edit
+    assert "--remove-label" not in edit
+
+
+def test_skips_when_the_actor_via_is_already_current(tmp_path: Path) -> None:
     _, calls = _run(tmp_path, "groq-free", "llama-3.3", "via:groq-free/llama-3.3")
     assert not any(call.startswith(("label create", "issue edit")) for call in calls)
 

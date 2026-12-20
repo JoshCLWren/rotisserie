@@ -495,7 +495,7 @@ def _via_calls(harness: dict) -> list[tuple[str, str]]:
             and (call[1] == "DELETE" or "via:" in json.dumps(call[2]))]
 
 
-def test_published_work_shows_the_model_that_saved_it(harness: dict) -> None:
+def test_published_work_adds_its_via_beside_the_author_via(harness: dict) -> None:
     harness["saved"].update({"source": "openrouter-free", "model": "meta-llama/llama-4-scout:free"})
     harness["issue"]["labels"] = labels("factory", "factory:46", "factory:building", "via:nvidia/old")
     handoff.publish(REPO, RUN)
@@ -503,7 +503,7 @@ def test_published_work_shows_the_model_that_saved_it(harness: dict) -> None:
     assert (f"repos/{REPO}/labels", "POST") in calls
     assert (f"repos/{REPO}/issues/5152/labels", "POST") in calls
     assert (f"repos/{REPO}/issues/4853/labels", "POST") in calls
-    assert (f"repos/{REPO}/issues/4853/labels/via%3Anvidia%2Fold", "DELETE") in calls
+    assert not any(method == "DELETE" for _, method in calls)
     assert handoff.via_label("openrouter-free", "meta-llama/llama-4-scout:free") == "via:openrouter-free/llama-4-scout"
 
 
