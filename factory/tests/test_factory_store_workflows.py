@@ -31,7 +31,8 @@ def test_selftest_masks_its_secrets_and_cleans_its_namespace() -> None:
 def test_export_reads_with_the_read_only_token_for_one_day() -> None:
     text, workflow = _load("factory-state-export.yml")
     assert workflow["permissions"] == {"contents": "read"}
-    secrets = workflow[True]["workflow_call"]["secrets"]
+    workflow_call = ((workflow.get(True) or {}).get("workflow_call") or {})
+    secrets = workflow_call.get("secrets") or {}
     # Read-token-only callers still work: read token is declared and preferred.
     assert secrets["FACTORY_TURSO_READ_TOKEN"]["required"] is False
     # Token-only callers now work: write-capable token is an accepted fallback.

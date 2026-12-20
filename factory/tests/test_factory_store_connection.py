@@ -42,7 +42,8 @@ def test_every_store_job_removes_the_token_and_uses_the_right_token() -> None:
             # Read-oriented workflows prefer the read token but accept the
             # write-capable token as a fallback for repos that only provision it.
             assert "token: ${{ secrets.FACTORY_TURSO_READ_TOKEN || secrets.FACTORY_TURSO_TOKEN }}" in text, path.name
-            secrets = doc[True]["workflow_call"]["secrets"]
+            workflow_call = ((doc.get(True) or {}).get("workflow_call") or {})
+            secrets = workflow_call.get("secrets") or {}
             assert secrets["FACTORY_TURSO_READ_TOKEN"]["required"] is False, path.name
             assert secrets["FACTORY_TURSO_TOKEN"]["required"] is False, path.name
         else:
@@ -56,6 +57,14 @@ def test_every_store_job_removes_the_token_and_uses_the_right_token() -> None:
                 last = steps[-1]
                 assert last["if"] == "always()", (path.name, name)
                 assert last["run"] == 'rm -f "$RUNNER_TEMP/factory-store-token"', (path.name, name)
+
+
+def test_empty_workflow_call_secret_declaration_normalizes_to_no_secrets() -> None:
+    # A valid empty `workflow_call:` YAML mapping parses as None, not {}.
+    doc = yaml.safe_load("name: x\non:\n  workflow_call:\n")
+    workflow_call = ((doc.get(True) or {}).get("workflow_call") or {})
+    declared = set((workflow_call.get("secrets") or {}))
+    assert declared == set()
 
 
 def test_callers_pass_store_secrets_and_neon_only_to_the_migration() -> None:
@@ -76,7 +85,9 @@ def test_callers_pass_store_secrets_and_neon_only_to_the_migration() -> None:
                 assert "FACTORY_TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_TOKEN }}" in text, name
         # No caller may pass a secret the reusable workflow does not declare.
         if (WORKFLOWS / name).exists():
-            declared = set((yaml.safe_load((WORKFLOWS / name).read_text()) or {}).get(True, {}).get("workflow_call", {}).get("secrets", {}))
+            wf = yaml.safe_load((WORKFLOWS / name).read_text()) or {}
+            workflow_call = (wf.get(True) or {}).get("workflow_call") or {}
+            declared = set((workflow_call.get("secrets") or {}))
             passed = set(re.findall(r"^\s+([A-Z0-9_]+):\s+\$\{\{\s*secrets\.", text, re.MULTILINE))
             assert passed <= declared, (name, passed - declared)
 
