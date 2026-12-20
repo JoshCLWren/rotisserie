@@ -242,13 +242,55 @@ claim_issue() {
   gh issue comment "$number" --body "$marker" >/dev/null 2>&1 || true
 }
 
+pr_head_has_formal_approval_no_findings() {
+  # 7448: reuse factory_approval.formal_head_approval (no parallel approval parser).
+  local number="$1" head="$2"
+  python3 - "$number" "$head" <<'PY'
+import json, os, subprocess, sys
+sys.path.insert(0, '.github/scripts')
+import factory_approval
+repo = os.environ['GITHUB_REPOSITORY']
+pr, head = int(sys.argv[1]), sys.argv[2]
+def fetch(path):
+    p = subprocess.run(['gh', 'api', f'repos/{repo}/{path.lstrip("/")}'],
+                       text=True, capture_output=True, check=False)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip())
+    return json.loads(p.stdout) if p.stdout.strip() else {}
+if not factory_approval.formal_head_approval(repo, pr, head, fetch):
+    raise SystemExit(1)
+p = subprocess.run(['gh', 'api', '--paginate', '--slurp',
+                    f'repos/{repo}/pulls/{pr}/reviews?per_page=100'],
+                   text=True, capture_output=True, check=False)
+if p.returncode:
+    raise SystemExit(2)
+pages = json.loads(p.stdout) if p.stdout.strip() else []
+rows = []
+for page in pages:
+    rows.extend(page if isinstance(page, list) else [page])
+for review in rows:
+    author = ((review.get('user') or {}).get('login') or '')
+    if author in {'coderabbitai', 'coderabbitai[bot]'}:
+        continue
+    if review.get('state') == 'CHANGES_REQUESTED' and review.get('commit_id') == head:
+        raise SystemExit(1)
+raise SystemExit(0)
+PY
+}
+
 claim_unowned_pr() {
-  local number="$1" labels owner_count
+  local number="$1" labels owner_count head
   labels="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/labels?per_page=100" --jq '[.[].name]')"
   jq -e 'index("factory:unowned") != null' >/dev/null <<< "$labels" || return 1
   owner_count="$(jq -r --arg owner_re "$OWNER_RE" \
     '[.[] | select(test($owner_re) and . != "factory:unowned")] | length' <<< "$labels")"
   [[ "$owner_count" == "0" ]] || return 1
+  # 7448: never displace a formal APPROVE with no blocking findings.
+  head="$(gh pr view "$number" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+  if [[ -n "$head" ]] && pr_head_has_formal_approval_no_findings "$number" "$head"; then
+    log "skip claim: PR #${number} has formal APPROVE with no findings at ${head:0:12}"
+    return 1
+  fi
 
   replace_labels "$number" "$OWNER" 'factory:review'
   labels="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/labels?per_page=100" --jq '[.[].name]')"

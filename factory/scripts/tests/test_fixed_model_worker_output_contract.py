@@ -147,7 +147,22 @@ def test_reject_out_of_scope_diff_uses_trusted_guard_and_git_state() -> None:
         assert marker in _function_body('unclean_git_state_json')
 
 
-def test_persist_uses_expected_head_not_current_head() -> None:
+def test_persist_pr_changes_stops_on_unchanged_tree() -> None:
+    body = _function_body('_persist_pr_changes_untraced')
+    # 7448: unchanged tree-vs-last-persist must stop before commit/push.
+    assert 'git diff --cached --quiet "$base_ref"' in body
+    assert 'skipping no-op persist' in body
+    assert 'git commit --allow-empty' not in body
+
+
+def test_persist_issue_pr_stops_on_unchanged_tree() -> None:
+    body = _function_body('_persist_issue_pr_untraced')
+    assert 'git diff --cached --quiet "$base_ref"' in body
+    assert 'skipping no-op persist' in body
+    assert 'git commit --allow-empty' not in body
+
+
+def test_persist_uses_expected_head_not_current_head() -> None: -> None:
     """Persistence must diff against and reset to the checked-out target head.
 
     Using `git rev-parse HEAD` would let a model-committed merge be treated as

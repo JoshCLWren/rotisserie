@@ -560,22 +560,17 @@ def assign_candidate(
             if not target_still_unowned(number):
                 release_verified_claims(claimed)
                 return False
+            if candidate.kind == 'pr' and number == candidate.number:
+                try: ah = str((live_pr_state(number).get('head') or {}).get('sha') or '')
+                except (RuntimeError, KeyError, TypeError): ah = ''
+                if ah and __import__('factory_approval_guards').head_has_formal_approval_no_findings(REPO, number, ah, gh_json): print(f'[factory-controller] skipping PR #{number}: formal APPROVE with no findings at {ah[:12]}', file=sys.stderr); release_verified_claims(claimed); return False  # 7448
             if expected_head is not None and number == candidate.number:
                 try:
                     live = live_pr_state(number)
                     live_head = str((live.get('head') or {}).get('sha') or '')
-                    live_labels = {
-                        label['name']
-                        for label in live.get('labels', [])
-                        if isinstance(label, dict) and label.get('name')
-                    }
-                    live_conflicted = (
-                        live.get('mergeable') is False
-                        or str(live.get('mergeable_state') or '').upper() == 'DIRTY'
-                    )
-                    live_action = completion_action_for(
-                        stage_of(live_labels), live_conflicted
-                    )
+                    live_labels = {label['name'] for label in live.get('labels', []) if isinstance(label, dict) and label.get('name')}
+                    live_conflicted = (live.get('mergeable') is False or str(live.get('mergeable_state') or '').upper() == 'DIRTY')
+                    live_action = completion_action_for(stage_of(live_labels), live_conflicted)
                 except (RuntimeError, KeyError, TypeError):
                     release_verified_claims(claimed)
                     return False

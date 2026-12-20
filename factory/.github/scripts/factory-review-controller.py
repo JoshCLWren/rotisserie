@@ -2041,16 +2041,10 @@ def handle_review(
         implementation = implementation_delivery_gate(
             pr_number, reviewed_head, body
         )
+        if implementation["decision"] == "deny" and __import__("factory_approval_guards").approve_deny_should_preserve(pr_number, reviewed_head, formal_head_approval, current_head_review_gate):  # 7448
+            return {"status": "approved-delivery-deny-preserved", "head": reviewed_head, "producer": producer, "reason": str(implementation["reason"])}
         if implementation["decision"] != "pass":
-            return return_to_review(
-                pr_number=pr_number, branch=branch, worker=worker,
-                reviewer=worker, verdict="not-ready", excerpt=excerpt,
-                note="Approval rejected: " + str(implementation["reason"]),
-                status="implementation-evidence-required",
-                stage=("factory:changes-requested"
-                       if implementation["decision"] == "deny" else "factory:review"),
-                head=reviewed_head, producer=producer,
-            )
+            return return_to_review(pr_number=pr_number, branch=branch, worker=worker, reviewer=worker, verdict="not-ready", excerpt=excerpt, note="Approval rejected: " + str(implementation["reason"]), status="implementation-evidence-required", stage=("factory:changes-requested" if implementation["decision"] == "deny" else "factory:review"), head=reviewed_head, producer=producer)
         changed = run_gh(
             ["pr", "diff", str(pr_number), "--repo", REPO, "--name-only"]
         ).stdout.splitlines()
