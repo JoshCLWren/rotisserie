@@ -45,23 +45,29 @@ def test_worker_claim_unowned_pr_skips_formal_approved_head_no_findings() -> Non
 def test_simulated_double_claim_dispatch_guard_behavior() -> None:
     """7448: approved head + dispatch attempt => skipped; unapproved => dispatch proceeds."""
     guards = _load_guards()
+    import factory_approval  # real module imported locally by factory_approval_guards
+
     head = 'a' * 40
     other = 'b' * 40
 
     def fake_formal(repo, pr, h, fetch):
         return h == head
 
-    guards.factory_approval.formal_head_approval = fake_formal
+    original = factory_approval.formal_head_approval
+    factory_approval.formal_head_approval = fake_formal
+    try:
 
-    def gh_json_no_blocks(args):
-        return [[{'user': {'login': 'reviewer'}, 'state': 'APPROVED', 'commit_id': head}]]
+        def gh_json_no_blocks(args):
+            return [[{'user': {'login': 'reviewer'}, 'state': 'APPROVED', 'commit_id': head}]]
 
-    def gh_json_blocked(args):
-        return [[{'user': {'login': 'reviewer'}, 'state': 'CHANGES_REQUESTED', 'commit_id': head}]]
+        def gh_json_blocked(args):
+            return [[{'user': {'login': 'reviewer'}, 'state': 'CHANGES_REQUESTED', 'commit_id': head}]]
 
-    # Approved head: dispatch/claim must skip (owner preserved).
-    assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, head, gh_json_no_blocks) is True
-    # Unapproved head: dispatch/claim may proceed.
-    assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, other, gh_json_no_blocks) is False
-    # Approved but blocking current-head CHANGES_REQUESTED => do not skip.
-    assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, head, gh_json_blocked) is False
+        # Approved head: dispatch/claim must skip (owner preserved).
+        assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, head, gh_json_no_blocks) is True
+        # Unapproved head: dispatch/claim may proceed.
+        assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, other, gh_json_no_blocks) is False
+        # Approved but blocking current-head CHANGES_REQUESTED => do not skip.
+        assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, head, gh_json_blocked) is False
+    finally:
+        factory_approval.formal_head_approval = original

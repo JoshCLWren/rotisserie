@@ -150,16 +150,47 @@ def test_reject_out_of_scope_diff_uses_trusted_guard_and_git_state() -> None:
 def test_persist_pr_changes_stops_on_unchanged_tree() -> None:
     body = _function_body('_persist_pr_changes_untraced')
     # 7448: unchanged tree-vs-last-persist must stop before commit/push.
+    # Skip ONLY when tree unchanged vs base AND head unchanged vs last persisted head.
     assert 'git diff --cached --quiet "$base_ref"' in body
+    assert 'last_persisted_head="$EXPECTED_HEAD"' in body
+    assert '[[ "$(git rev-parse HEAD)" == "$last_persisted_head" ]]' in body
     assert 'skipping no-op persist' in body
-    assert 'git commit --allow-empty' not in body
+    # Loop-chase skip branch boundaries: 7448 guard if ... return 1 ... fi.
+    # The skip branch must not commit (including --allow-empty) — scoped to this branch,
+    # not the whole function (adoption HEAD==index keeps a legitimate --allow-empty advance).
+    skip_match = re.search(
+        r'(?ms)# 7448: skip no-op persist ONLY when.*?'
+        r'if git diff --cached --quiet "\$base_ref".*?\n  fi\n',
+        body,
+    )
+    assert skip_match is not None, 'loop-chase skip guard branch not found'
+    skip_branch = skip_match.group(0)
+    assert 'return 1' in skip_branch
+    assert 'git commit --allow-empty' not in skip_branch
+    assert 'git commit ' not in skip_branch
 
 
 def test_persist_issue_pr_stops_on_unchanged_tree() -> None:
     body = _function_body('_persist_issue_pr_untraced')
+    # 7448: unchanged tree-vs-last-persist must stop before commit/push.
+    # Skip ONLY when tree unchanged vs base AND head unchanged vs last persisted head.
     assert 'git diff --cached --quiet "$base_ref"' in body
+    assert 'last_persisted_head="$EXPECTED_HEAD"' in body
+    assert '[[ "$(git rev-parse HEAD)" == "$last_persisted_head" ]]' in body
     assert 'skipping no-op persist' in body
-    assert 'git commit --allow-empty' not in body
+    # Loop-chase skip branch boundaries: 7448 guard if ... return 1 ... fi.
+    # The skip branch must not commit (including --allow-empty) — scoped to this branch,
+    # not the whole function (adoption HEAD==index keeps a legitimate --allow-empty advance).
+    skip_match = re.search(
+        r'(?ms)# 7448: skip no-op persist ONLY when.*?'
+        r'if git diff --cached --quiet "\$base_ref".*?\n  fi\n',
+        body,
+    )
+    assert skip_match is not None, 'loop-chase skip guard branch not found'
+    skip_branch = skip_match.group(0)
+    assert 'return 1' in skip_branch
+    assert 'git commit --allow-empty' not in skip_branch
+    assert 'git commit ' not in skip_branch
 
 
 def test_persist_uses_expected_head_not_current_head() -> None:
