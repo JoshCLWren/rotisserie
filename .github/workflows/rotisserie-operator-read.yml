@@ -22,6 +22,14 @@ on:
       NEON_API_KEY:
         required: false
 
+  # Let operators read Rotisserie itself directly, without an adopter caller.
+  workflow_dispatch:
+    inputs:
+      request:
+        description: 'One JSON Rotisserie read request (not a shell command)'
+        required: true
+        type: string
+
 env:
   # The store is required wherever the adopter configured one; missing
   # credentials then fail the job instead of running without coordination.
