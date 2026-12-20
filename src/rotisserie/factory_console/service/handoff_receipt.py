@@ -31,9 +31,7 @@ PUBLISHED = "published"
 VERIFIED = "verified"
 _RANK = {REJECTED: 0, ACCEPTED: 1, WAITING: 2, PUBLISHED: 3, VERIFIED: 4}
 
-CLAIM_ID = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z"
-)
+CLAIM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 AGENT_LABEL = re.compile(r"agent:(?P<worker>[a-z0-9][a-z0-9._-]{0,38})\Z")
 VIA_LABEL = re.compile(r"via:(?P<route>[^/]+)/(?P<model>.+)\Z")
 STAGE_LABELS = frozenset(
@@ -124,7 +122,7 @@ def transition(previous: Receipt | None, wanted: Receipt) -> tuple[Receipt, bool
 def _parse_time(value: str) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (AttributeError, ValueError):
+    except AttributeError, ValueError:
         return None
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
@@ -402,9 +400,7 @@ def validate_publication(
         else:
             lane_model = match.group("model")
             if author_lane and vias[0] != author_lane:
-                blockers.append(
-                    f"via: label {vias[0]} does not name the author lane {author_lane}"
-                )
+                blockers.append(f"via: label {vias[0]} does not name the author lane {author_lane}")
     elif author_lane:
         blockers.append(f"missing via: provenance label for the author lane {author_lane}")
 

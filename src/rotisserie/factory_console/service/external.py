@@ -267,9 +267,7 @@ def reserve_next(
         requested_claim_id=claim_id,
     )
     if accept.blockers:
-        if not _rollback(
-            store, github, actor, client, claim_id, "accept-receipt-rejected"
-        ):
+        if not _rollback(store, github, actor, client, claim_id, "accept-receipt-rejected"):
             return {
                 "status": "held",
                 "reason": "accept receipt rejected and the claim could not be undone: "
