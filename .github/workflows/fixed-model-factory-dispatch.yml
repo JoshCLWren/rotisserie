@@ -803,6 +803,8 @@ jobs:
           # Merges happen only in the serialized Factory Ready Merge Drain,
           # which admits one merge onto a verified green main. This tick only
           # starts verification of an unverified main (no product CI run yet).
+          # A red main gets the drain's bounded flake protocol: at most one
+          # failed-job rerun, and only its green verdict reopens merges.
           result="$(python3 .github/scripts/factory_main_health.py ensure-verification --repo "$GITHUB_REPOSITORY")"
           jq -r '.main.explanation' <<< "$result"
           dispatched="$(jq -r '.dispatched | join(", ")' <<< "$result")"

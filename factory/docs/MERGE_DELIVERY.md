@@ -30,6 +30,24 @@ only a green preview is landed. When opening or updating a PR intended to
 repair red main, add `main-breakage` so it gets the direct fast lane and
 priority instead of preview validation.
 
+### Bounded flake classification
+
+Before a red `main` stops the lanes, the serialized drain classifies the newest
+completed product-CI run on the exact `main` SHA. Never reason ad hoc that a red
+tip is "probably pre-existing" or "baseline-only": the classification decides.
+
+| Evidence on the newest failed run | Verdict | Lane action |
+|---|---|---|
+| First attempt, exactly one completed failed job | flake-suspect | request exactly ONE failed-job rerun, then wait |
+| Several failed jobs | real break | stop, keep the repair lane |
+| Second or later attempt still red | real break | stop, keep the repair lane |
+| Unreadable job list, no failing job, or any uncertainty | real break | stop, keep the repair lane |
+
+A rerun is pending, never green: merges stay closed until a later read sees the
+rerun pass. A green rerun restores the normal lane; a red rerun is a real break
+and is never rerun a second time. Report a stop with the run id, workflow and
+failed job names quoted.
+
 ## Repository settings
 
 For a squash-only repository using Rotisserie, set:

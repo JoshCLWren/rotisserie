@@ -4,6 +4,10 @@
 deterministic classification and decision rules so they can be tested and
 staged without network effects. Durable evidence is the CI runs on the exact
 ``main`` SHA itself: no run means *unverified*, never green.
+
+A red ``main`` also gets one conservative flake classification: only a single
+failed job on the run's first attempt is rerun, once; every other outcome is a
+real break. A rerun is never health evidence -- the lane waits for its verdict.
 """
 
 from __future__ import annotations
@@ -20,6 +24,10 @@ FAILING_CONCLUSIONS = {
     "startup_failure",
     "timed_out",
 }
+PASS_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+# Conclusions a failed-job rerun can actually retry. Anything else (a held
+# action_required, an unknown or absent conclusion) is uncertain, not a flake.
+RERUNNABLE_CONCLUSIONS = frozenset({"cancelled", "failure", "startup_failure", "timed_out"})
 # Events that run product CI on a ``main`` commit. Pull-request runs test a
 # merge preview, not the commit on ``main``.
 MAIN_EVENTS = frozenset({"push", "workflow_dispatch"})
@@ -29,6 +37,8 @@ CLAIM_PREFIX = "factory-merge-claim/"
 # A claim outlives one merge plus its bookkeeping; an older one belongs to a
 # crashed actor and is reclaimable.
 CLAIM_TTL_SECONDS = 900
+# One failed-job rerun per red main run. A second red attempt is a real break.
+RERUN_ATTEMPT_LIMIT = 1
 
 State = Literal["green", "pending", "red", "unverified"]
 
@@ -56,6 +66,18 @@ class Decision(TypedDict):
     allow: bool
     lane: Literal["normal", "main-repair", "none"]
     reason: str
+
+
+class JobSummary(TypedDict):
+    id: int
+    name: str
+    conclusion: str
+
+
+class Recovery(TypedDict):
+    action: Literal["rerun", "stop"]
+    reason: str
+    failed_jobs: list[str]
 
 
 def workflow_runs(payload: object) -> Iterable[Mapping[str, object]]:
@@ -141,7 +163,7 @@ def classify(
             pending.append(f"{label} ({status or 'queued'})")
         elif conclusion in FAILING_CONCLUSIONS:
             failing.append(f"{label} ({conclusion})")
-        elif conclusion not in ("success", "neutral", "skipped"):
+        elif conclusion not in PASS_CONCLUSIONS:
             failing.append(f"{label} ({conclusion or 'no conclusion'})")
     missing = [name for name in workflows if name not in latest]
 
@@ -212,6 +234,97 @@ def merge_decision(health: Health, labels: Iterable[str], *, preview: bool = Fal
                         reason=f"main {short} product CI is still running; merges wait for it")
     return Decision(allow=False, lane="none",
                     reason=f"main {short} is unverified (no product CI run); merges wait for it")
+
+
+def failed_run_jobs(payload: object) -> list[JobSummary]:
+    """Completed failing jobs from one workflow run's jobs page.
+
+    Args:
+        payload: The REST ``.../actions/runs/{id}/jobs`` response.
+
+    Returns:
+        One summary per completed job whose conclusion is not a pass.
+
+    Raises:
+        ValueError: The response does not have the expected GitHub shape.
+    """
+    if not isinstance(payload, Mapping):
+        raise ValueError("workflow-jobs response must be an object")
+    jobs = payload.get("jobs")
+    if not isinstance(jobs, list):
+        raise ValueError("workflow-jobs response is missing jobs")
+    result: list[JobSummary] = []
+    for job in jobs:
+        if not isinstance(job, Mapping):
+            raise ValueError("workflow job must be an object")
+        job_id = job.get("id")
+        if not isinstance(job_id, int):
+            raise ValueError("workflow job is missing its numeric id")
+        if job.get("status") != "completed":
+            continue
+        conclusion = str(job.get("conclusion") or "").lower()
+        if conclusion in PASS_CONCLUSIONS:
+            continue
+        result.append(
+            JobSummary(
+                id=job_id,
+                name=str(job.get("name") or f"job {job_id}"),
+                conclusion=conclusion or "no conclusion",
+            )
+        )
+    return result
+
+
+def flake_recovery(jobs: object, *, run_attempt: int) -> Recovery:
+    """Whether one bounded failed-job rerun is safe for a red ``main`` run.
+
+    Conservative by construction: a rerun is requested only when every known
+    signal agrees on a single-job flake -- the jobs page is readable, exactly
+    one completed job failed, and the run is on its first attempt so the one
+    rerun has not been spent. Several failed jobs, a spent rerun, an unreadable
+    job list or any other uncertainty classify as a real break: the lane stops
+    and reports the quoted job identities instead of merging.
+
+    Args:
+        jobs: The failed run's jobs-page payload.
+        run_attempt: GitHub's attempt number for that run (1 is the first).
+
+    Returns:
+        A ``rerun`` or ``stop`` decision that quotes the failed job names.
+    """
+    if run_attempt < 1:
+        return Recovery(action="stop", failed_jobs=[],
+                        reason="run attempt is unknown; classification is uncertain")
+    if run_attempt > RERUN_ATTEMPT_LIMIT:
+        return Recovery(action="stop", failed_jobs=[],
+                        reason=f"run attempt {run_attempt}: the one bounded rerun is spent")
+    try:
+        failed = failed_run_jobs(jobs)
+    except ValueError as exc:
+        return Recovery(action="stop", failed_jobs=[],
+                        reason=f"cannot classify failed jobs: {exc}")
+    names = [job["name"] for job in failed]
+    if len(names) != 1:
+        detail = ", ".join(names) or "none"
+        return Recovery(
+            action="stop",
+            failed_jobs=names,
+            reason=f"expected exactly one failed job, found {len(names)} ({detail})",
+        )
+    if failed[0]["conclusion"] not in RERUNNABLE_CONCLUSIONS:
+        return Recovery(
+            action="stop",
+            failed_jobs=names,
+            reason=(
+                f"job {names[0]!r} concluded {failed[0]['conclusion']!r}; "
+                "not a rerunnable flake"
+            ),
+        )
+    return Recovery(
+        action="rerun",
+        failed_jobs=names,
+        reason=f"single failed job {names[0]!r} on attempt {run_attempt}; one rerun is safe",
+    )
 
 
 def claim_is_stale(created: str, now: float, ttl: int = CLAIM_TTL_SECONDS) -> bool:
