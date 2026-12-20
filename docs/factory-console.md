@@ -669,7 +669,7 @@ cannot read is `unknown`, never zero.
 | Oldest open PR | now | age and factory stage label of the oldest open factory PR from one oldest-first GraphQL read (REST fallback) |
 | Oldest open issue | now | age and factory stage label of the oldest open issue from one oldest-first GraphQL read (REST fallback) |
 | Re-merge rounds per PR (median / worst) | `--since` | merge commits (two or more parents, message starts `Merge `) on each sampled final head; a factory branch only merges its base; the newest 12 merged PRs are sampled and the worst row names its PR |
-| Approvals invalidated by a no-op sync | `--since` | trusted markers approving the current commit whose approved head is an ancestor and every later commit is a main-sync merge; a proxy, because a sync can still carry a fix from main |
+| Approvals invalidated by a no-op sync | `--since` | trusted approval markers for a prior ancestor head (not the current commit), counted when every commit after that approved head is a main-sync merge; a proxy, because a sync can still carry a fix from main |
 | Collision repairs per merged change | `--since` | entries onto `factory:merge-conflict` in each sampled PR's label timeline, per PR and in total; a proxy for routing into conflict repair, not proof it succeeded |
 | Dispatcher crashes (fingerprints / occurrences) | `--since` | the existing crash groups recounted over the window and grouped by fingerprint; dispatcher groups lead, other factory scripts stay in the total |
 | Quota exhaustion events | not instrumented | `unknown` until the rate-limit lane lands an explicit quota-exhaustion state; throttles are not counted as exhaustions |

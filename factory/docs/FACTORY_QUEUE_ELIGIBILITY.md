@@ -171,7 +171,7 @@ current head is an infrastructure failure and counts like any other transient
 failure. Substantive no-change repairs are separate: they feed no-progress
 retirement, not this automatic pause, and never become a penalty point for a bad review. The hold is
 reported in the assignment trace and on the dispatcher's stderr as
-`review retries cooling for the current commit`, with the failure count and last reason.
+`exact-head review retries cooling: …`, with the failure count and last reason.
 Other PRs and other stages keep their own budgets, so one unhealthy PR never
 throttles the repository.
 
