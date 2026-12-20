@@ -19,4 +19,5 @@ jobs:
       request: ${{ inputs.request }}
     secrets:
       FACTORY_TURSO_READ_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}
+      FACTORY_TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_TOKEN }}
       FACTORY_TURSO_URL: ${{ secrets.FACTORY_TURSO_URL }}

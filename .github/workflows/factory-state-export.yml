@@ -11,6 +11,10 @@ on:
         required: false
       FACTORY_TURSO_READ_TOKEN:
         required: false
+      # Write-capable token accepted as a fallback for repos that only
+      # provision FACTORY_TURSO_TOKEN; the read token remains preferred.
+      FACTORY_TURSO_TOKEN:
+        required: false
       FACTORY_EXPORT_KEY:
         required: false
 
@@ -43,12 +47,12 @@ jobs:
         working-directory: .rotisserie/runtime/factory
         env:
           TURSO_URL: ${{ secrets.FACTORY_TURSO_URL }}
-          TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}
+          TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN || secrets.FACTORY_TURSO_TOKEN }}
           FACTORY_EXPORT_KEY: ${{ secrets.FACTORY_EXPORT_KEY }}
         run: |
           set -Eeuo pipefail
           if [[ -z "$TURSO_URL" || -z "$TURSO_TOKEN" || -z "$FACTORY_EXPORT_KEY" ]]; then
-            echo "::error::The FACTORY_TURSO_URL, FACTORY_TURSO_READ_TOKEN and FACTORY_EXPORT_KEY secrets are required"
+            echo "::error::The FACTORY_TURSO_URL, a FACTORY_TURSO_READ_TOKEN (or FACTORY_TURSO_TOKEN), and FACTORY_EXPORT_KEY secrets are required"
             exit 1
           fi
           echo "::add-mask::$TURSO_URL"
