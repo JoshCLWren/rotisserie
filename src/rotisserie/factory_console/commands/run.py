@@ -6,11 +6,14 @@ import os
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import (
     ACTION_WORDS,
+    ACTIONS,
     FORCE_EXPLANATION,
     TAKE_OVER_ATTEMPTS,
     TARGET,
+    Command,
     Outcome,
     Request,
+    _common,
     _split_target,
     discover_models,
 )
@@ -360,3 +363,61 @@ def _resolve_busy(context: Context, request: Request, item: Item) -> str | None:
         return None
     request.target = ""
     return _pick_work(context, request)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    run = commands.add_parser(
+        "run",
+        help="start a worker on the next task or a chosen issue/PR",
+        description=(
+            "Start a factory worker. With no arguments, menus ask for the provider, "
+            "model and work. With PROVIDER and MODEL given, it starts immediately."
+        ),
+    )
+    run.add_argument("provider", nargs="?", help="provider, e.g. opencode-go, or provider/model")
+    run.add_argument("model", nargs="?", help="bare model under PROVIDER, provider/model, or auto")
+    run.add_argument(
+        "--force",
+        "--force-slot",
+        dest="force",
+        action="store_true",
+        help="override every factory limit; see 'Override' below",
+    )
+    run.add_argument(
+        "--slot", type=int, help="use worker number N for this provider (implies --force)"
+    )
+    run.add_argument("--target", help="work on issue:N or pr:N instead of the next task")
+    run.add_argument(
+        "--exact",
+        action="store_true",
+        help="fail if MODEL is unavailable instead of using another model from the provider",
+    )
+    run.add_argument(
+        "--action",
+        choices=ACTIONS,
+        default="advance",
+        help="what to do on a chosen PR (with --force and --target)",
+    )
+    run.add_argument(
+        "--take-over",
+        action="store_true",
+        help="if another worker holds the target, stop it and take over (implies --force)",
+    )
+    wait = run.add_mutually_exclusive_group()
+    wait.add_argument(
+        "--no-wait",
+        "--detach",
+        dest="no_wait",
+        action="store_true",
+        help="submit and return immediately",
+    )
+    wait.add_argument(
+        "--follow",
+        action="store_true",
+        help="keep watching until the worker finishes and the PR is checked",
+    )
+    run.add_argument("--yes", "-y", action="store_true", help="skip the confirmation question")
+    _common(run)
+
+
+COMMANDS = (Command("run", cmd_run),)

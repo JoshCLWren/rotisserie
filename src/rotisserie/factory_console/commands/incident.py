@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome, _split_target
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _split_target
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import incident
 from rotisserie.factory_console.tracker import Result
@@ -101,3 +101,6 @@ def cmd_incident(context: Context, arguments: argparse.Namespace) -> Outcome:
             closed = ", ".join(f"#{pr}" for pr in change.closed_prs)
             console.note(f"Closed as superseded: {closed}")
     return Outcome(Result.COMPLETED, EXIT_OK, change.to_dict())
+
+
+COMMANDS = (Command("incident", cmd_incident),)

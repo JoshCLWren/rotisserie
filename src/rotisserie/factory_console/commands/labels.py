@@ -3,9 +3,8 @@ from __future__ import annotations
 import argparse
 import re
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _via
 from rotisserie.factory_console.commands.claims import cmd_label_doctor
-from rotisserie.factory_console.commands.parser_insight import _common, _via
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import label_explain, label_glossary
 from rotisserie.factory_console.tracker import Result
@@ -49,10 +48,6 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     tags.add_argument("--run", type=int, help="show the report of an earlier doctor run")
     _via(tags)
     _common(tags)
-    # Plain-language helpers sit with labels; parser.py is at its file-size cap.
-    from rotisserie.factory_console.commands import glossary
-
-    glossary.add_parser(commands)
 
 
 def _doctor(arguments: argparse.Namespace) -> bool:
@@ -116,3 +111,6 @@ def _show_item(context: Context, data: dict[str, object]) -> None:
         if not target.startswith("issue:"):
             hint = f"baste follow {target} --once"
         console.line(f"Next: not clear from the labels; run {hint}")
+
+
+COMMANDS = (Command("labels", cmd_labels),)

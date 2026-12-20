@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from rotisserie.factory_console.commands import prs
+from rotisserie.factory_console.commands import leases
 from rotisserie.factory_console.service import sync
 from rotisserie.factory_console.ui import Console
 
@@ -41,7 +41,7 @@ def test_lease_report_names_the_owning_run_and_its_state(
     owners_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     claim = "0a0cd34f-0000-4000-8000-000000000000"
-    leases = [
+    stored_leases = [
         {"key": f"factory-lease-v1:{REPO}:worker:1244980533700", "worker": "1244980533700",
          "claim_id": claim, "active": True, "expires_at": "2026-11-24T23:07:08+00:00",
          "acquired_at": "2026-11-24T19:30:20+00:00", "run_id": "45470929112"},
@@ -49,7 +49,7 @@ def test_lease_report_names_the_owning_run_and_its_state(
          "claim_id": claim, "active": True, "expires_at": "2026-11-24T23:07:08+00:00"},
     ]  # fmt: skip
     ledger = types.SimpleNamespace(
-        list_leases=lambda repo: leases, claim_owners=owners_module.claim_owners
+        list_leases=lambda repo: stored_leases, claim_owners=owners_module.claim_owners
     )
     monkeypatch.setattr(sync, "load_ledger", lambda env=None: (ledger, ""))
     hub = Hub({"45470929112": {"id": 45470929112, "status": "completed"}})
@@ -58,7 +58,7 @@ def test_lease_report_names_the_owning_run_and_its_state(
     report = found.to_dict()
     assert hub.paths == ["actions/runs/45470929112"]
     stream = io.StringIO()
-    prs._show_leases(Console(stream), report)
+    leases._show_leases(Console(stream), report)
     assert "Owning run" in stream.getvalue() and "45470929112" in stream.getvalue()
 
 
