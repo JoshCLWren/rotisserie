@@ -241,8 +241,8 @@ def run_cli(
 
     def github_run(self: GitHub, args: Sequence[str], **_: object) -> str:
         calls.append(list(args))
-        key = args[1] if args[0] == "api" else args[0]
-        return answers[key]
+        key = str(args[-1]) if args[0] == "api" else args[0]
+        return answers.get(key, "[]")
 
     monkeypatch.setattr(GitHub, "_run", github_run)
     parser = argparse.ArgumentParser()
@@ -317,6 +317,7 @@ PR_VIEW = json.dumps(
     {
         "title": "Fix the queue",
         "state": "OPEN",
+        "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "reviewDecision": "REVIEW_REQUIRED",
         "labels": [
             {"name": n} for n in ("factory", "factory:unowned", "factory:ready", "factory:approved")
@@ -327,13 +328,84 @@ PR_VIEW = json.dumps(
 
 def test_disposition_pr_fetch_warns_on_approved_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
     code, out, calls = run_cli(
-        monkeypatch, ["disposition", "--pr", "5963", "--json"], {"pr": PR_VIEW}
+        monkeypatch,
+        ["disposition", "--pr", "5963", "--json"],
+        {"pr": PR_VIEW, "repos/acme/widgets/pulls/5963/reviews": "[]"},
     )
     assert code == 0 and calls and calls[0][:2] == ["pr", "view"]
     data = json.loads(out)
     assert data["target"] == "pr:5963"
-    assert data["review_decision"] == "REVIEW_REQUIRED"
+    assert data["head"] == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    assert data["review_decision"] == ""
     assert "Warning: this item has the label factory:approved." in data["sentence"]
+    assert "The label alone does not authorize a merge." in data["sentence"]
+
+
+def test_disposition_pr_fetch_approval_on_current_head_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    pr = json.dumps(
+        {
+            "title": "Fix the queue",
+            "state": "OPEN",
+            "headRefOid": head,
+            "reviewDecision": "APPROVED",
+            "labels": [
+                {"name": n}
+                for n in ("factory", "factory:unowned", "factory:ready", "factory:approved")
+            ],
+        }
+    )
+    reviews = json.dumps(
+        [[{"state": "APPROVED", "commit_id": head, "user": {"login": "reviewer-a"}}]]
+    )
+    code, out, calls = run_cli(
+        monkeypatch,
+        ["disposition", "--pr", "77", "--json"],
+        {"pr": pr, "repos/acme/widgets/pulls/77/reviews": reviews},
+    )
+    assert code == 0
+    assert any(c[0] == "api" and str(c[-1]).endswith("/pulls/77/reviews") for c in calls)
+    data = json.loads(out)
+    assert data["head"] == head
+    assert data["review_decision"] == "APPROVED"
+    assert "matches a formal APPROVED review on the current commit" in data["sentence"]
+    assert "Warning:" not in data["sentence"]
+
+
+def test_disposition_pr_fetch_stale_approval_does_not_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    head = "cccccccccccccccccccccccccccccccccccccccc"
+    old = "dddddddddddddddddddddddddddddddddddddddd"
+    pr = json.dumps(
+        {
+            "title": "Fix the queue",
+            "state": "OPEN",
+            "headRefOid": head,
+            "reviewDecision": "APPROVED",
+            "labels": [
+                {"name": n}
+                for n in ("factory", "factory:unowned", "factory:ready", "factory:approved")
+            ],
+        }
+    )
+    # Approval exists, but on a superseded head — must NOT suppress the warning.
+    reviews = json.dumps(
+        [[{"state": "APPROVED", "commit_id": old, "user": {"login": "reviewer-a"}}]]
+    )
+    code, out, _ = run_cli(
+        monkeypatch,
+        ["disposition", "--pr", "88", "--json"],
+        {"pr": pr, "repos/acme/widgets/pulls/88/reviews": reviews},
+    )
+    assert code == 0
+    data = json.loads(out)
+    assert data["head"] == head
+    assert data["review_decision"] == ""
+    assert "Warning: this item has the label factory:approved." in data["sentence"]
+    assert "No formal review approval exists for the current commit." in data["sentence"]
     assert "The label alone does not authorize a merge." in data["sentence"]
 
 

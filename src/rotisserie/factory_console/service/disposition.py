@@ -181,6 +181,46 @@ def _approved(names: set[str], review_decision: str | None) -> list[str]:
     ]
 
 
+def _approval_decision(github: GitHub, number: int, head: str) -> str:
+    """'APPROVED' only when a formal APPROVED review matches *head*; else ''.
+
+    A PR-wide review decision is not enough. The review's commit_id must equal
+    the current head SHA, so a stale approval on a superseded head does not
+    suppress the warning.
+    """
+    if not head:
+        return ""
+    raw_pages = json.loads(
+        github.gh(
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{github.repo}/pulls/{number}/reviews",
+        )
+    )
+    rows: list[Mapping[str, object]] = []
+    if isinstance(raw_pages, list):
+        for page in raw_pages:
+            if isinstance(page, list):
+                rows.extend(row for row in page if isinstance(row, Mapping))
+            elif isinstance(page, Mapping):
+                rows.append(page)
+    # Latest decisive review per author; only an APPROVED review on the
+    # current head counts. A stale approval (different commit) does not.
+    latest: dict[str, Mapping[str, object]] = {}
+    for row in rows:
+        state = string(row, "state")
+        if state not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            continue
+        user = row.get("user")
+        author = string(obj(user), "login") if isinstance(user, Mapping) else ""
+        latest[author or f"?{len(latest)}"] = row
+    for row in latest.values():
+        if string(row, "state") == "APPROVED" and string(row, "commit_id") == head:
+            return "APPROVED"
+    return ""
+
+
 def sentence(
     labels: Iterable[str],
     *,
@@ -221,12 +261,14 @@ def _names(item: Mapping[str, object]) -> list[str]:
 
 
 def read_sentence(github: GitHub, kind: str, number: int) -> dict[str, object]:
-    """Fetch one PR's or issue's labels (and a PR's review decision) and sentence them.
+    """Fetch one PR's or issue's labels and sentence them.
 
     Labels on GitHub are the factory database's projection, so the ``gh`` read
-    is the label source; a PR also carries its formal review decision, which
-    is what makes the approved-label mismatch check possible.
+    is the label source. For a PR this also checks for a formal APPROVED
+    review on the current head SHA (review commit_id == head). A stale
+    approval on a superseded head does not count.
     """
+    head = ""
     if kind == "pr":
         raw = github.gh(
             "pr",
@@ -235,14 +277,15 @@ def read_sentence(github: GitHub, kind: str, number: int) -> dict[str, object]:
             "--repo",
             github.repo,
             "--json",
-            "labels,reviewDecision,state,title",
+            "headRefOid,labels,reviewDecision,state,title",
         )
         try:
             view = obj(json.loads(raw))
         except ValueError:
             raise ValueError(f"GitHub returned something unreadable for PR #{number}") from None
         labels = _names(view)
-        decision = string(view, "reviewDecision")
+        head = string(view, "headRefOid")
+        decision = _approval_decision(github, int(number), head)
         state = string(view, "state").upper()
         closed = state in ("CLOSED", "MERGED")
         merged = state == "MERGED"
@@ -257,6 +300,7 @@ def read_sentence(github: GitHub, kind: str, number: int) -> dict[str, object]:
     return {
         "target": f"{kind}:{number}",
         "labels": labels,
+        "head": head,
         "review_decision": decision,
         "closed": closed,
         "sentence": sentence(
