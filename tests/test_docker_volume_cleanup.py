@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,7 +95,7 @@ def _install_fake_docker(tmp_path: Path) -> Path:
 
 
 def _run(
-    tmp_path: Path, args: list[str], state: dict[str, object]
+    tmp_path: Path, args: list[str], state: Mapping[str, object]
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     bin_dir = _install_fake_docker(tmp_path)
     state_path = tmp_path / "state.json"
@@ -118,7 +119,7 @@ def _run(
 
 
 def _run_runner(
-    tmp_path: Path, state: dict[str, object], args: tuple[str, ...] = ("root", "true")
+    tmp_path: Path, state: Mapping[str, object], args: tuple[str, ...] = ("root", "true")
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     bin_dir = _install_fake_docker(tmp_path)
     state_path = tmp_path / "state.json"
