@@ -236,6 +236,38 @@ def merge_decision(health: Health, labels: Iterable[str], *, preview: bool = Fal
                     reason=f"main {short} is unverified (no product CI run); merges wait for it")
 
 
+def complete_jobs_page(payload: object) -> list[object]:
+    """The jobs of one complete page; a truncated page is unreadable, never a flake.
+
+    GitHub serves at most ``per_page`` jobs per page. When its ``total_count``
+    disagrees with the rows returned, or exceeds one page, a second failed job
+    may be hidden: the page cannot prove a single-job flake.
+
+    Args:
+        payload: The REST ``.../actions/runs/{id}/jobs`` response.
+
+    Returns:
+        The page's job rows.
+
+    Raises:
+        ValueError: The response is malformed, or GitHub reports more jobs than
+            this page holds.
+
+    """
+    if not isinstance(payload, Mapping):
+        raise ValueError("workflow-jobs response must be an object")
+    jobs = payload.get("jobs")
+    if not isinstance(jobs, list):
+        raise ValueError("workflow-jobs response is missing jobs")
+    total = payload.get("total_count")
+    if type(total) is not int or total != len(jobs) or total > 100:
+        raise ValueError(
+            "workflow-jobs page is incomplete "
+            f"(total_count={total!r}, jobs on page={len(jobs)}); refusing to classify"
+        )
+    return jobs
+
+
 def failed_run_jobs(payload: object) -> list[JobSummary]:
     """Completed failing jobs from one workflow run's jobs page.
 
@@ -246,13 +278,11 @@ def failed_run_jobs(payload: object) -> list[JobSummary]:
         One summary per completed job whose conclusion is not a pass.
 
     Raises:
-        ValueError: The response does not have the expected GitHub shape.
+        ValueError: The response does not have the expected GitHub shape, or
+            its page is truncated.
+
     """
-    if not isinstance(payload, Mapping):
-        raise ValueError("workflow-jobs response must be an object")
-    jobs = payload.get("jobs")
-    if not isinstance(jobs, list):
-        raise ValueError("workflow-jobs response is missing jobs")
+    jobs = complete_jobs_page(payload)
     result: list[JobSummary] = []
     for job in jobs:
         if not isinstance(job, Mapping):

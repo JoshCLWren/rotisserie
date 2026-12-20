@@ -6,10 +6,11 @@ tests use an in-memory fake, never live ``gh``.
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import json
+import subprocess
+import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
@@ -19,17 +20,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / ".github" / "scripts"
 SHA = "a" * 40
 
-
-def load(name: str, path: Path) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-HEALTH = load("factory_main_health_flake", SCRIPTS / "factory_main_health.py")
-POLICY = load("factory_main_health_policy_flake", SCRIPTS / "factory_main_health_policy.py")
+# Import the one real module instance through the normal import machinery. A
+# spec-loaded copy would be a second module: factory_main_repair_owner imports
+# ``factory_main_health`` by name, so it would keep the live ``_gh`` and its own
+# GitHubError class would escape main()'s ``except GitHubError``.
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+HEALTH = importlib.import_module("factory_main_health")
 
 
 def job(
@@ -43,7 +40,7 @@ def job(
 
 
 def jobs(*rows: dict[str, object]) -> dict[str, object]:
-    return {"jobs": list(rows)}
+    return {"jobs": list(rows), "total_count": len(rows)}
 
 
 # --- the pure classification table -------------------------------------------
@@ -80,6 +77,16 @@ def test_malformed_jobs_page_is_uncertain_and_stops() -> None:
     decision = HEALTH.flake_recovery({"jobs": "nope"}, run_attempt=1)
     assert decision["action"] == "stop"
     assert "cannot classify" in decision["reason"]
+
+
+def test_truncated_jobs_page_is_uncertain() -> None:
+    """One page cannot prove a single-job flake when GitHub reports more jobs."""
+    decision = HEALTH.flake_recovery(
+        {"jobs": [job("race test")], "total_count": 101}, run_attempt=1
+    )
+    assert decision["action"] == "stop"
+    assert decision["failed_jobs"] == []
+    assert "incomplete" in decision["reason"]
 
 
 def test_single_job_decision_quotes_the_job() -> None:
@@ -119,6 +126,8 @@ class FakeMain:
     def __init__(self) -> None:
         self.attempt = 1
         self.failed: tuple[str, ...] = ("race test",)
+        self.extra_passing = 0
+        self.total_count: int | None = None
         self.conclusion = "failure"
         self.reruns: list[int] = []
         self.jobs_reads = 0
@@ -148,19 +157,36 @@ class FakeMain:
         if path.startswith("actions/runs/7/jobs"):
             self.jobs_reads += 1
             rows = [job(name, job_id=index + 1) for index, name in enumerate(self.failed)]
-            return json.dumps({"jobs": rows})
+            rows += [
+                job(f"passing {index}", conclusion="success", job_id=100 + index)
+                for index in range(self.extra_passing)
+            ]
+            total = len(rows) if self.total_count is None else self.total_count
+            return json.dumps({"jobs": rows, "total_count": total})
         if path == "actions/runs/7/rerun-failed-jobs" and method == "POST":
             self.reruns.append(7)
             return ""
         raise AssertionError(f"unexpected gh call {args}")
 
 
+def _forbid_live_gh(*args: object, **kwargs: object) -> None:
+    raise AssertionError("flake-protocol tests must never run live gh")
+
+
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeMain:
     github = FakeMain()
     monkeypatch.setattr(HEALTH, "_gh", github.gh)
+    # Guard: even a code path that bypassed the stub fails the test here
+    # instead of opening a live gh subprocess.
+    monkeypatch.setattr(subprocess, "run", _forbid_live_gh)
     monkeypatch.delenv("FACTORY_MAIN_CI_WORKFLOWS", raising=False)
     return github
+
+
+def test_repair_owner_imports_the_module_the_tests_stub() -> None:
+    owner = importlib.import_module("factory_main_repair_owner")
+    assert owner.health is HEALTH
 
 
 def test_red_main_spends_one_rerun_then_stops(fake: FakeMain) -> None:
@@ -175,6 +201,22 @@ def test_red_main_spends_one_rerun_then_stops(fake: FakeMain) -> None:
     assert stopped["action"] == "stop"
     assert fake.reruns == [7]
     assert fake.jobs_reads == 1
+
+
+def test_truncated_jobs_page_stops_without_a_rerun(
+    fake: FakeMain, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """100 rows with total_count=101: a hidden second failure must not be rerun."""
+    fake.extra_passing = 99
+    fake.total_count = 101
+    assert HEALTH.main(["ensure-verification", "--repo", "o/r"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["main"]["state"] == "red"
+    assert out["recovery"]["action"] == "stop"
+    assert "run 7" in out["recovery"]["reason"]
+    assert "incomplete" in out["recovery"]["reason"]
+    assert fake.jobs_reads == 1
+    assert fake.reruns == []
 
 
 def test_ensure_verification_reports_pending_after_rerun(

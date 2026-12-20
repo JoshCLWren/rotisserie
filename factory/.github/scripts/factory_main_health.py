@@ -58,6 +58,7 @@ from factory_main_health_policy import (  # noqa: E402
     Health,
     claim_is_stale,
     classify,
+    complete_jobs_page,
     configured_workflows,
     flake_recovery,
     merge_decision,
@@ -154,7 +155,12 @@ def run_details(repo: str, run_id: int) -> Mapping[str, object]:
 
 def failed_jobs_page(repo: str, run_id: int) -> object:
     """The latest-attempt jobs page for one run; the pure policy classifies it."""
-    return _api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    page = _api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    try:
+        complete_jobs_page(page)
+    except ValueError as exc:
+        raise GitHubError(f"run {run_id}: {exc}") from exc
+    return page
 
 
 def rerun_failed_jobs(repo: str, run_id: int) -> None:
