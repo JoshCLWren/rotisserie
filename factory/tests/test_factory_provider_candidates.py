@@ -118,6 +118,15 @@ def test_gemini_free_admits_helium_and_rejects_paid_only_models() -> None:
     assert [item.model for item in result.candidates] == ["models/gemini-helium"]
 
 
+def test_gemini_free_rejects_unrecognized_models_without_affirmative_evidence() -> None:
+    catalog = json.dumps({"data": [
+        {"id": "models/gemini-9-uranium", "pricing": {"prompt": "5", "completion": "15"}},
+        {"id": "models/gemini-9-uranium-lite", "pricing": {"prompt": "0", "completion": "0"}},
+    ]})
+    result = CANDIDATES.discover("gemini-free", catalog)
+    assert result.candidates == ()
+
+
 def test_openrouter_free_admits_intellect_4_free_route() -> None:
     catalog = json.dumps({"data": [
         {"id": "prime-intellect/intellect-4"},
@@ -259,29 +268,29 @@ def test_blockrun_free_adapter_requires_published_free_billing() -> None:
     assert {item.model for item in result.candidates} == {"free/model", "zero/model"}
 
 
-def test_kilo_gateway_free_adapter_requires_is_free_or_zero_price() -> None:
+def test_kilo_gateway_free_adapter_requires_affirmative_is_free() -> None:
     catalog = json.dumps({"data": [
         {"id": "paid/model", "isFree": False, "pricing": {"prompt": "1", "completion": "2"}},
         {"id": "free/model", "isFree": True, "pricing": {"prompt": "0", "completion": "0"}},
-        {"id": "zero/model", "isFree": False, "pricing": {"prompt": "0", "completion": "0"}},
+        # Flipped record: zero prices linger but isFree is no longer
+        # affirmative free evidence, so it must not be admitted.
+        {"id": "flipped/model", "isFree": False, "pricing": {"prompt": "0", "completion": "0"}},
     ]})
     result = CANDIDATES.discover("kilo-gateway", catalog)
-    assert {item.model for item in result.candidates} == {"free/model", "zero/model"}
+    assert {item.model for item in result.candidates} == {"free/model"}
 
 
 def test_kilo_gateway_solar_mini_free_route() -> None:
     # Kilo published Solar Mini 4.5 free through 2026-12-21; the isFree
-    # flag is the availability window, and the paid sibling stays ineligible
-    # after Kilo flips it. Intellect-4's :free route is likewise isFree here.
+    # flag is the availability window. The same free-route id, after Kilo
+    # flips it to paid, stays excluded even when prices remain zero.
     catalog = json.dumps({"data": [
-        {"id": "upstage/solar-mini-4-5", "isFree": False},
-        {"id": "upstage/solar-mini-4-5-free", "isFree": True},
-        {"id": "prime-intellect/intellect-4", "isFree": False},
+        {"id": "upstage/solar-mini-4-5-free", "isFree": False,
+         "pricing": {"prompt": "0", "completion": "0"}},
         {"id": "prime-intellect/intellect-4:free", "isFree": True},
     ]})
     result = CANDIDATES.discover("kilo-gateway", catalog)
     assert {item.model for item in result.candidates} == {
-        "upstage/solar-mini-4-5-free",
         "prime-intellect/intellect-4:free",
     }
 
