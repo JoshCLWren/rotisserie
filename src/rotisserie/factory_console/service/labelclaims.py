@@ -235,7 +235,10 @@ def _evidence(github: GitHub, claim: Mapping[str, object]) -> str:
     if action == "review":
         return f"https://github.com/{github.repo}/pull/{number_text}"
     head = string(obj(pr.get("head")), "sha")
-    if head and head != claim.get("head"):
+    # Only a head proven newer than the claimed head is hand-off evidence. A
+    # claim with no recorded head cannot prove one, so finishing releases it
+    # instead of looping hand-off -> refused -> label restored.
+    if head and claim.get("head") and head != claim.get("head"):
         return f"https://github.com/{github.repo}/pull/{number_text}"
     return ""
 
