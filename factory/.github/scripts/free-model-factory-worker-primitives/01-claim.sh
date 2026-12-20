@@ -242,13 +242,39 @@ claim_issue() {
   gh issue comment "$number" --body "$marker" >/dev/null 2>&1 || true
 }
 
+pr_head_has_formal_approval_no_findings() {
+  # 7448: single shared helper (no parallel approval/review scan).
+  local number="$1" head="$2"
+  python3 - "$number" "$head" <<'PY'
+import json, os, subprocess, sys
+sys.path.insert(0, '.github/scripts')
+from factory_approval_guards import head_has_formal_approval_no_findings
+repo = os.environ['GITHUB_REPOSITORY']
+pr, head = int(sys.argv[1]), sys.argv[2]
+
+def gh_json(args):
+    p = subprocess.run(['gh', *args], text=True, capture_output=True, check=False)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip())
+    return json.loads(p.stdout) if p.stdout.strip() else {}
+
+raise SystemExit(0 if head_has_formal_approval_no_findings(repo, pr, head, gh_json) else 1)
+PY
+}
+
 claim_unowned_pr() {
-  local number="$1" labels owner_count
+  local number="$1" labels owner_count head
   labels="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/labels?per_page=100" --jq '[.[].name]')"
   jq -e 'index("factory:unowned") != null' >/dev/null <<< "$labels" || return 1
   owner_count="$(jq -r --arg owner_re "$OWNER_RE" \
     '[.[] | select(test($owner_re) and . != "factory:unowned")] | length' <<< "$labels")"
   [[ "$owner_count" == "0" ]] || return 1
+  # 7448: never displace a formal APPROVE with no blocking findings.
+  head="$(gh pr view "$number" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+  if [[ -n "$head" ]] && pr_head_has_formal_approval_no_findings "$number" "$head"; then
+    log "skip claim: PR #${number} has formal APPROVE with no findings at ${head:0:12}"
+    return 1
+  fi
 
   replace_labels "$number" "$OWNER" 'factory:review'
   labels="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/labels?per_page=100" --jq '[.[].name]')"
