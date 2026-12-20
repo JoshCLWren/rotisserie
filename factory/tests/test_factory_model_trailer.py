@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import primitives_text
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 ROOT = Path(__file__).resolve().parents[2]
@@ -197,7 +198,7 @@ def test_exclusion_missing_trailer_is_unattributable_and_counts_any_approval() -
 
 
 def test_writers_emit_a_model_trailer_on_every_advance_commit() -> None:
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text()
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     assert primitives.count('-m "Model: ${RUNTIME_MODEL}"') == 2
     for name in ("nvidia-factory-worker.sh", "omniroute-factory-worker.sh"):
         assert (SCRIPTS / name).read_text().count('-m "Model: ${MODEL}"') == 2, name

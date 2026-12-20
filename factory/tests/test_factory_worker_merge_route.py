@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -27,7 +28,6 @@ CONTROLLER_BODY = """#!/usr/bin/env python3
 import json
 import os
 import sys
-
 with open(os.environ["CALL_LOG"], "a", encoding="utf-8") as handle:
     handle.write("gate " + os.path.abspath(__file__) + " " + " ".join(sys.argv[1:]) + "\\n")
 if os.environ.get("FAKE_GATE_EXIT"):
@@ -87,7 +87,6 @@ if [[ "${1:-} ${2:-}" == "pr merge" ]]; then exit "${FAKE_MERGE_EXIT:-0}"; fi
 def _write_exe(path: Path, body: str) -> None:
     path.write_text(body, encoding="utf-8")
     path.chmod(0o755)
-
 
 def _write_fake_controller(trusted: Path) -> None:
     (trusted / "factory-review-controller.py").write_text(CONTROLLER_BODY, encoding="utf-8")
@@ -415,7 +414,7 @@ def test_merge_command_failure_does_not_run_closure(tmp_path: Path) -> None:
 
 
 def _worker_merge_call_site() -> str:
-    source = PRIMITIVES.read_text(encoding="utf-8")
+    source = primitives_text(PRIMITIVES)
     start = source.index('  current="$(git rev-parse HEAD)"')
     end = source.index("  if (( transient_failure == 1 )); then", start)
     return source[start:end]

@@ -11,9 +11,7 @@ import textwrap
 import time
 import unittest
 
-
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
-
 
 class ModelToolTests(unittest.TestCase):
     """Exercise manifest selection, heartbeat rotation, and scout supervision."""
@@ -34,6 +32,9 @@ class ModelToolTests(unittest.TestCase):
             target = self.scripts / name
             shutil.copy2(source, target)
             target.chmod(0o755)
+        # The heartbeat entry sources its split modules from the dir beside it.
+        shutil.copytree(SOURCE_ROOT / "scripts" / "opencode-factory-heartbeat",
+                        self.scripts / "opencode-factory-heartbeat")
 
     def tearDown(self) -> None:
         """Remove the isolated test directory."""
@@ -472,8 +473,9 @@ class ModelToolTests(unittest.TestCase):
             textwrap.dedent(
                 """\
                 #!/usr/bin/env bash
-                [[ "${1:-}" == "models" ]] || exit 2
-                printf 'some/model\\n'
+                if [[ "${1:-}" == "models" ]]; then printf 'some/model\\n'; exit 0; fi
+                if [[ "${1:-}" == "run" ]]; then printf 'FACTORY_RESULT: idle\\n'; exit 0; fi
+                exit 2
                 """
             )
         )
@@ -489,24 +491,9 @@ class ModelToolTests(unittest.TestCase):
         )
         gh.chmod(0o755)
 
-        # Keep the real heartbeat bootstrap (including the worktree refresh) but
-        # stub out the agent execution after the prompt is built. The marker is
-        # consumed by the split, so re-add it and close the here-doc.
+        # Run the real heartbeat (entry plus its module directory, copied in
+        # setUp) and stub only the agent execution through the fake opencode.
         heartbeat = self.scripts / "opencode-factory-heartbeat.sh"
-        real = heartbeat.read_text()
-        marker = 'FACTORY_PROMPT="$(cat <<'
-        head, _tail = real.split(marker, 1)
-        heartbeat.write_text(
-            head
-            + marker
-            + "'PROMPT'\n"
-            + "PROMPT\n"
-            + ')"\n'
-            + '\n'
-            + 'printf \'REFRESHED:%s\\n\' "$(git -C "$WORKTREE" rev-parse --short HEAD)" >>"$STATE_DIR/log"\n'
-            + 'printf \'FACTORY_RESULT: idle\\n\'\n'
-            + 'exit 0\n'
-        )
 
         result = self.run_command(
             str(heartbeat),
@@ -528,7 +515,6 @@ class ModelToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Refreshing factory worktree to latest origin/main", result.stdout)
         self.assertEqual((worktree / "code.txt").read_text(), "v2\n")
-        self.assertIn("REFRESHED:", (state / "log").read_text())
 
     def test_heartbeat_rejects_nonnumeric_heartbeat_timeout(self) -> None:
         """Reject a nonnumeric FACTORY_HEARTBEAT_TIMEOUT before starting any heartbeat."""
@@ -544,7 +530,6 @@ class ModelToolTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FACTORY_HEARTBEAT_TIMEOUT", result.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

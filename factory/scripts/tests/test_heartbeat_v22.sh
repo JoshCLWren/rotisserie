@@ -81,7 +81,6 @@ setup_test_env() {
   git -C "$TEST_TMPDIR/work" add . && git -C "$TEST_TMPDIR/work" commit -m "init" 2>/dev/null
   git -C "$TEST_TMPDIR/work" push -u origin main 2>/dev/null
 }
-
 # Create a second worktree by cloning the bare repo.
 setup_worktree() {
   local worktree="$TEST_TMPDIR/worktree-1"
@@ -89,16 +88,17 @@ setup_worktree() {
   git -C "$worktree" checkout --quiet main 2>/dev/null
   echo "$worktree"
 }
-
 # ---------------------------------------------------------------------------
 # Source function definitions from the heartbeat script.
 # Uses grep to extract only function definitions (lines matching pattern).
 # ---------------------------------------------------------------------------
 extract_functions() {
   # Extract function definitions using awk — find function declarations
-  # and collect everything until the matching closing brace
-  local funcs
-  funcs="$(awk '
+  # and collect everything until the matching closing brace, over the entry
+  # and its sourced module directory beside it.
+  local funcs="" heartbeat_file
+  for heartbeat_file in "$HEARTBEAT" "$SCRIPT_DIR"/../opencode-factory-heartbeat/*.sh; do
+  funcs+="$(awk '
     /^[a-zA-Z_][a-zA-Z0-9_]*\(\) \{/ {
       in_func = 1
       depth = 1
@@ -118,8 +118,8 @@ extract_functions() {
         printf "\n"
       }
     }
-  ' "$HEARTBEAT")"
-
+  ' "$heartbeat_file")"
+  done
   export MAX_SAME_ISSUE_ATTEMPTS="${MAX_SAME_ISSUE_ATTEMPTS:-2}"
   eval "$funcs"
 }

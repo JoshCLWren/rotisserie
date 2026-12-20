@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "tokenharbor-free": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "Free plan: rotating free-model allowance over a rolling 7-day period; 60 requests/minute and 1800/hour on a free account"
+    }
+  }
+}

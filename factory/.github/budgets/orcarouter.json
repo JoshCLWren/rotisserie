@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "orcarouter": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "50 requests/day, 10 requests/minute per account; unpublished per-request prompt-size cap on free tier"
+    }
+  }
+}

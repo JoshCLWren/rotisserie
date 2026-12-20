@@ -14,6 +14,7 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import TypedDict
+from tests.shell_split_support import script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
@@ -24,7 +25,6 @@ WRAPPERS = (
     "nvidia-factory-worker.sh",
     "free-model-factory-worker-primitives.sh",
 )
-
 
 class PageInfo(TypedDict):
     hasNextPage: bool
@@ -151,7 +151,7 @@ def test_count_treats_missing_resolution_state_as_unresolved(tmp_path: Path) -> 
 
 
 def blockers_script(wrapper: str) -> str:
-    text = (SCRIPTS / wrapper).read_text()
+    text = script_text(SCRIPTS / wrapper)
     match = re.search(r"(?ms)^current_head_review_blockers\(\) \{\n.*?^\}$", text)
     assert match is not None, wrapper
     return match.group(0)

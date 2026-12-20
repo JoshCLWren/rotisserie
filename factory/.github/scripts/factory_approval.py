@@ -16,11 +16,17 @@ actors share one GitHub account, so a GitHub ``--approve`` review is often
 impossible); the semantic path recognizes exactly those comments and fails
 closed on anything ambiguous. Only trusted commenters count (workflow bot
 or owner/member/collaborator, never an untrusted App) on every path.
+
+Merge authorization uses only the formal path below: a GitHub ``APPROVED``
+review by the designated formal reviewer (``FACTORY_FORMAL_REVIEWER``, default
+``RotisserieOven``) whose ``commit_id`` is the exact current head. Labels
+never count as approval evidence.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from collections.abc import Sequence
@@ -147,6 +153,142 @@ def _semantic_approved_at_head(repo: str, pr: int, head: str, gh=_gh) -> bool:
             continue
         approved = True
     return approved
+
+
+FORMAL_REVIEWER_DEFAULT = "RotisserieOven"
+
+
+def formal_reviewer() -> str:
+    """The only login whose formal APPROVED review authorizes a merge."""
+    return os.environ.get("FACTORY_FORMAL_REVIEWER") or FORMAL_REVIEWER_DEFAULT
+
+
+def formal_approval(
+    reviews: object,
+    *,
+    head: str,
+    reviewer: str | None = None,
+    author_login: str | None = None,
+) -> dict[str, object] | None:
+    """The formal reviewer's APPROVED review on ``head``, or None.
+
+    Pure: ``reviews`` is the REST reviews list. The newest review by the
+    formal reviewer on this exact commit must be APPROVED (a later
+    CHANGES_REQUESTED on the same head supersedes an earlier approval), and
+    the reviewer must not be the PR author (head-author != reviewer).
+    """
+    expected = (reviewer or formal_reviewer()).lower()
+    best: tuple[str, dict[str, object]] | None = None
+    for row in reviews if isinstance(reviews, list) else []:
+        if not isinstance(row, dict):
+            continue
+        login = str((row.get("user") or {}).get("login") or "").lower()
+        if login != expected or str(row.get("commit_id") or "") != head:
+            continue
+        if author_login and login == str(author_login).lower():
+            continue
+        stamp = str(row.get("submitted_at") or "")
+        if best is None or stamp >= best[0]:
+            best = (stamp, row)
+    if best is None:
+        return None
+    review = best[1]
+    if str(review.get("state") or "").upper() != "APPROVED":
+        return None
+    return review
+
+
+def formal_approved_at_head(
+    repo: str, pr: int, head: str, *, reviewer: str | None = None, gh=_gh
+) -> bool:
+    """True when the formal reviewer APPROVED this exact head on GitHub."""
+    try:
+        out = gh(
+            [
+                "api",
+                "--paginate",
+                f"repos/{repo}/pulls/{pr}/reviews?per_page=100",
+                "--jq",
+                ".[] | {login: .user.login, state, commit_id, submitted_at}",
+            ]
+        )
+        reviews = [
+            {
+                "user": {"login": row.get("login")},
+                "state": row.get("state"),
+                "commit_id": row.get("commit_id"),
+                "submitted_at": row.get("submitted_at"),
+            }
+            for line in out.splitlines()
+            if line.strip()
+            for row in [json.loads(line)]
+            if isinstance(row, dict)
+        ]
+        author = gh(
+            ["api", f"repos/{repo}/pulls/{pr}", "--jq", ".user.login"]
+        ).strip()
+    except _READ_ERRORS:
+        return False
+    return (
+        formal_approval(
+            reviews, head=head, reviewer=reviewer, author_login=author or None
+        )
+        is not None
+    )
+
+
+def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:
+    """Formal approval via a REST ``fetch(path)`` reader; fails closed."""
+    try:
+        rows: list[object] = []
+        for page in range(1, 31):
+            batch = fetch(f"pulls/{pr}/reviews?per_page=100&page={page}")
+            batch = batch if isinstance(batch, list) else []
+            rows.extend(batch)
+            if len(batch) < 100:
+                break
+        pull = fetch(f"pulls/{pr}")
+        author = str(((pull or {}).get("user") or {}).get("login") or "")
+    except Exception:  # noqa: BLE001 - unreadable reviews never approve
+        return False
+    return formal_approval(rows, head=head, author_login=author or None) is not None
+
+
+def strip_stale_approved(repo: str, rows: list[dict], gh=_gh) -> dict[str, object]:
+    """Remove ``factory:approved`` where no formal approval backs it.
+
+    ``rows`` are open-PR dicts (number/head_sha/labels/head_ref). The label
+    is legacy visibility only; when the formal reviewer's APPROVED review is
+    not on the exact current head it is stripped so the false signal dies.
+    """
+    stripped: list[dict[str, object]] = []
+    kept: list[dict[str, object]] = []
+    errors: list[dict[str, object]] = []
+    for row in rows:
+        labels = [str(x) for x in row.get("labels") or []]
+        if "factory:approved" not in labels:
+            continue
+        is_factory = (
+            "factory" in labels
+            or any(name.startswith("factory:") for name in labels)
+            or str(row.get("head_ref") or "").startswith("factory/")
+        )
+        if not is_factory:
+            continue
+        number, head = int(str(row.get("number"))), str(row.get("head_sha") or "")
+        if not head:
+            errors.append({"pr": number, "error": "pull request has no head SHA"})
+            continue
+        if formal_approved_at_head(repo, number, head, gh=gh):
+            kept.append({"pr": number, "head": head})
+            continue
+        try:
+            gh(["api", "--method", "DELETE",
+                f"repos/{repo}/issues/{number}/labels/factory:approved", "--silent"])
+            stripped.append({"pr": number, "head": head})
+        except RuntimeError as exc:
+            errors.append({"pr": number, "error": str(exc)})
+    return {"stripped": stripped, "kept": kept, "errors": errors}
 
 
 def exact_head_approved(repo: str, pr: int, head: str, gh=_gh) -> bool:

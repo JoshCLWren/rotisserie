@@ -16,18 +16,18 @@ import subprocess
 import uuid
 from pathlib import Path
 from typing import NotRequired, TypedDict
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
 HELPER = SCRIPTS / "factory-review-findings.sh"
 WORKER_SCRIPT = SCRIPTS / "free-model-factory-worker.sh"
-HEAD_PLACEHOLDER = "HEAD"
 
+HEAD_PLACEHOLDER = "HEAD"
 
 class Author(TypedDict):
     login: str
     __typename: NotRequired[str]
-
 
 class Comment(TypedDict):
     author: Author
@@ -319,7 +319,7 @@ def run_gate(
     before = Path(f"{findings}.open-before.json")
     if snapshot is not None:
         before.write_text(json.dumps([{"id": i} for i in snapshot]))
-    gate = extract(WORKER_SCRIPT.read_text(), "greptile_outcome_gate")
+    gate = extract(entry_plus_modules(WORKER_SCRIPT, "free-model-factory-worker"), "greptile_outcome_gate")
     try:
         result = bash(
             f"""{gate}
@@ -478,7 +478,7 @@ def test_outcome_file_is_git_excluded(tmp_path: Path) -> None:
 
 
 def test_worker_wires_the_gate_into_every_ready_or_review_handoff() -> None:
-    source = WORKER_SCRIPT.read_text()
+    source = entry_plus_modules(WORKER_SCRIPT, "free-model-factory-worker")
     main = source[source.index('log "executing control-plane assignment') :]
     # Pushed repairs with open findings are re-dispatched for repair.
     pushed = main[

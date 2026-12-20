@@ -10,10 +10,13 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
 WORKER = SCRIPTS / "free-model-factory-worker.sh"
+
+
 OUTCOME = SCRIPTS / "factory-worker-outcome.sh"
 sys.path.insert(0, str(SCRIPTS))
 
@@ -87,7 +90,7 @@ def test_out_of_credits_is_quota_and_other_classes_stay_distinct(
 
 
 def test_zero_exit_out_of_credits_is_an_account_refusal() -> None:
-    text = WORKER.read_text(encoding="utf-8")
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     assert "ACCOUNT_REFUSAL_RE='out of credits|" in text
 
 
@@ -151,7 +154,7 @@ def test_worker_keeps_unproven_refusals_on_the_exact_pair(
 
 
 def test_worker_wires_the_pool_before_the_next_inference_call() -> None:
-    text = WORKER.read_text(encoding="utf-8")
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     selector = text.split("select_next_eligible_model() {", 1)[1].split("\n}\n", 1)[0]
     assert (
         'for provider in "${exhausted_pools[@]}"; do '

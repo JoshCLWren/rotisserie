@@ -14,6 +14,7 @@ from factory_opencode_go import choose as go_choose  # noqa: E402
 from factory_published_model_catalog import choose_model  # noqa: E402
 from factory_runtime_model_select import select as runtime_select  # noqa: E402
 from factory_kilo_catalog import choose as kilo_choose  # noqa: E402
+from tests.shell_split_support import entry_plus_modules
 
 
 def catalog(*models: str) -> dict:
@@ -82,9 +83,10 @@ def test_go_does_not_pin_one_favorite_automatically_but_exact_pin_remains() -> N
 
 def test_workflow_passes_run_identity_to_all_initial_and_failover_selectors() -> None:
     workflow = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     step = workflow.split("- name: Select execution candidate at dispatch time", 1)[1]
     step = step.split("- name: Configure selected OmniRoute capacity", 1)[0]
+    step += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     for selector in (
         "factory_model_failover.py", "factory_opencode_go.py",
         "factory_kilo_catalog.py", "factory_published_model_catalog.py",
@@ -97,7 +99,7 @@ def test_workflow_passes_run_identity_to_all_initial_and_failover_selectors() ->
 
 
 def test_jitter_is_before_attempt_marker_and_skips_pin_and_retry() -> None:
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     fn = re.search(r"(?ms)^factory_inference_jitter\(\) \{\n.*?^\}", worker)
     assert fn is not None
     assert "record_terminal_outcome" not in fn.group()

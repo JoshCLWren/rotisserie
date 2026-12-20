@@ -1,9 +1,15 @@
 const assert = require('node:assert/strict');
-const { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs');
+const { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
+function readScript(file) {
+  const dir = `.github/scripts/${file.slice(0, -3)}`;
+  let text = readFileSync(`.github/scripts/${file}`, 'utf8');
+  try { for (const m of readdirSync(dir).sort()) text += readFileSync(`${dir}/${m}`, 'utf8'); } catch {}
+  return text;
+}
 
 const runner = resolve('.github/scripts/kilo-auto-factory-run.sh');
 const semantic = resolve('.github/scripts/factory-semantic-verdict.sh');
@@ -85,7 +91,7 @@ test('a text-only run still fails the real-session telemetry gate', () => {
 });
 
 test('PR takeover retains the adapter staged from trusted main', () => {
-  const worker = readFileSync('.github/scripts/free-model-factory-worker.sh', 'utf8');
+  const worker = readScript('free-model-factory-worker.sh');
   const helper = readFileSync('.github/scripts/factory-kilo-stage.sh', 'utf8');
   const stage = helper.match(/^stage_trusted_kilo_helper\(\) \{\n.*?^\}/ms)[0];
   assert.match(worker, /source \.github\/scripts\/factory-kilo-stage\.sh/);
@@ -137,7 +143,6 @@ test('a fenced approval example does not conflict with a real repair verdict', (
   });
 });
 
-
 test('served models reach summary and advance commit display without prose injection', () => {
   const second = { type: 'step_finish', part: { ...step.part,
     model: { providerID: 'kilo', modelID: 'vendor/free-model' } } };
@@ -150,7 +155,7 @@ test('served models reach summary and advance commit display without prose injec
       assert.match(summary, /reflection\/beam/);
       assert.match(summary, /vendor\/free-model/);
       assert.doesNotMatch(summary, /invented|forged|evil/);
-      const primitives = readFileSync('.github/scripts/free-model-factory-worker-primitives.sh', 'utf8');
+      const primitives = readScript('free-model-factory-worker-primitives.sh');
       const display = primitives.match(/^factory_advance_display\(\) \{\n.*?^\}/ms)[0];
       const dir = mkdtempSync(join(tmpdir(), 'kilo-commit-display-'));
       try {

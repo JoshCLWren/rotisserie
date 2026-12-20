@@ -1,6 +1,7 @@
 """Regression coverage for dispatch-time factory executor selection."""
 
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,9 +10,13 @@ WORKFLOW = ROOT.parent / ".github" / "workflows" / "free-model-factory-run.yml"
 
 def _dispatch_selector(workflow: str) -> str:
     """Return the dispatch-time candidate selection step body."""
-    return workflow.split("- name: Select execution candidate at dispatch time", maxsplit=1)[
-        1
-    ].split("- name: Report selected executor heartbeat", maxsplit=1)[0]
+    script = (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
+    return (
+        workflow.split("- name: Select execution candidate at dispatch time", maxsplit=1)[
+            1
+        ].split("- name: Report selected executor heartbeat", maxsplit=1)[0]
+        + script
+    )
 
 
 def _lane_resolution(workflow: str) -> str:
@@ -99,6 +104,7 @@ def test_model_requests_are_reserved_for_the_real_work_session() -> None:
     """No redundant model inference is spent on probes or tool-canary prompts."""
     workflow = WORKFLOW.read_text(encoding="utf-8")
     prework = workflow.split("- name: Run continuous fixed-model factory session", 1)[0]
+    prework += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert "real work verifies callability" in prework
     assert "opencode run" not in prework
     assert "KILO_AUTO_FREE_OK" not in prework
@@ -143,9 +149,7 @@ def test_discovery_failures_publish_normalized_outcomes() -> None:
 
 def test_worker_refuses_omniroute_source_during_incident() -> None:
     """The session wrapper refuses omniroute-free while OmniRoute is dark."""
-    worker = (ROOT / ".github" / "scripts" / "free-model-factory-worker.sh").read_text(
-        encoding="utf-8"
-    )
+    worker = entry_plus_modules(ROOT / ".github" / "scripts" / "free-model-factory-worker.sh", "free-model-factory-worker")
 
     assert "OmniRoute Entry is disabled for this incident" in worker
     assert "omniroute-free" in worker

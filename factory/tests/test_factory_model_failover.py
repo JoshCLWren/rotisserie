@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 
 from factory_model_failover import ExhaustedCandidatesError, select_next  # noqa: E402
+from tests.shell_split_support import entry_plus_modules
 
 
 def _catalog(*models: str) -> dict:
@@ -244,6 +245,7 @@ def test_dispatch_selection_falls_back_across_fleet_in_workflow() -> None:
     workflow = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
     step = workflow.split("- name: Select execution candidate at dispatch time", 1)[1]
     step = step.split("- name:", 1)[0]
+    step += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert "fleet_fallback()" in step
     assert '--blocked-provider "$SOURCE"' in step
     assert "FACTORY_FLEET_TRANSITION: source=$selected_source" in step
@@ -260,7 +262,7 @@ def test_worker_fails_over_on_fast_unclassified_failure_without_releasing() -> N
     errors no narrower class matched; the worker then released the lease
     instead of trying the next eligible pair.
     """
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     loop = worker.split('log "FACTORY_EXECUTION_CANDIDATE:', 1)[1]
     fast = loop.index('[[ "$failure_class" == unknown_failure ]]')
     failover = loop.index("provider_quota|provider_throttle|provider_failure|")
@@ -377,7 +379,7 @@ def test_opencode_v2_fleet_discovery_and_selection(tmp_path, monkeypatch):
 
 
 def test_worker_never_blocks_provider_for_model_credit_error():
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     clause = worker.split('attempted_pairs+=("$(jq -nc --arg source "$SOURCE"', 1)[1]
     clause = clause.split("record_model_failover_failure", 1)[0]
     assert 'trip_exhausted_capacity "$SOURCE" "$MODEL" "$failure_class"' in clause
@@ -481,9 +483,10 @@ def test_other_provider_failure_never_lands_on_meta_unpinned() -> None:
 def test_meta_pin_guards_dispatch_and_worker_failover() -> None:
     """The workflow executor and the in-lease worker refuse cross-pin picks."""
     workflow = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
+    workflow += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert "Meta lane is pinned to muse-ember-1.1; no eligible Meta model" in workflow
     assert "refusing reserved pair" in workflow
     assert '"$SOURCE" != meta' in workflow
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(ROOT / ".github/scripts/free-model-factory-worker.sh", "free-model-factory-worker")
     assert "refusing cross-pin failover" in worker
     assert '"$next_source" == meta && "$next_model" != muse-ember-1.1' in worker

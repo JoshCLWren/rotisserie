@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVES = ROOT / ".github/scripts/free-model-factory-worker-primitives.sh"
@@ -20,7 +21,7 @@ def _run(tmp_path: Path, source: str, model: str, current: str) -> tuple[str, li
     )
     gh.chmod(0o755)
     script = (
-        f'eval "$(sed -n "/^worker_via_label() {{/,/^}}/p;/^mark_worker_via() {{/,/^}}/p" "{PRIMITIVES}")"\n'
+        f'eval "$(sed -n "/^worker_via_label() {{/,/^}}/p;/^mark_worker_via() {{/,/^}}/p" "{PRIMITIVES}" "{PRIMITIVES.parent}/free-model-factory-worker-primitives"/*.sh)"\n'
         f'SOURCE="{source}" MODEL="{model}"\n'
         'worker_via_label; echo; mark_worker_via 42\n'
     )
@@ -51,7 +52,7 @@ WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 
 
 def test_every_model_attempt_labels_its_task_before_running() -> None:
-    text = WORKER.read_text()
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     normal = text.split('if [[ "$FACTORY_REDLINE_ATTEMPT" != 1 ]]; then', 1)[1]
     assert normal.index("FACTORY_EXECUTION_CANDIDATE") < normal.index("mark_worker_via_task")
     assert normal.index("mark_worker_via_task") < normal.index('run_agent "$MODE" "$NUMBER"')
@@ -72,7 +73,7 @@ def _task(tmp_path: Path, mode: str, fail: bool = False) -> tuple[str, list[str]
     )
     gh.chmod(0o755)
     script = (
-        f'eval "$(sed -n "/^worker_via_label() {{/,/^}}/p;/^mark_worker_via() {{/,/^}}/p;/^mark_worker_via_task() {{/,/^}}/p" "{PRIMITIVES}")"\n'
+        f'eval "$(sed -n "/^worker_via_label() {{/,/^}}/p;/^mark_worker_via() {{/,/^}}/p;/^mark_worker_via_task() {{/,/^}}/p" "{PRIMITIVES}" "{PRIMITIVES.parent}/free-model-factory-worker-primitives"/*.sh)"\n'
         'linked_issue_from_pr() { echo 4853; }\nsleep() { :; }\n'
         f'SOURCE=nvidia MODEL=meta/muse-glimmer-30b MODE={mode} NUMBER=5152\n'
         'mark_worker_via_task\n'

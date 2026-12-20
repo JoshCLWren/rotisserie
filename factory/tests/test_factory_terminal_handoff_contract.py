@@ -1,15 +1,18 @@
 """Regression contracts for trusted fixed-model terminal handoffs."""
 
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 
 WORKER = Path('.github/scripts/free-model-factory-worker.sh')
+
+
 OUTCOME = Path('.github/scripts/factory-worker-outcome.sh')
 
 
 def _worker_text() -> str:
     """Return the trusted fixed-model worker source and its sourced outcome module."""
-    return WORKER.read_text(encoding='utf-8') + OUTCOME.read_text(encoding='utf-8')
+    return entry_plus_modules(WORKER, "free-model-factory-worker") + OUTCOME.read_text(encoding='utf-8')
 
 
 def _function_body(name: str) -> str:
@@ -80,9 +83,7 @@ def test_legacy_run_agent_reports_the_model_status_not_tee() -> None:
     (EPIPE or a full /tmp), ``set -e`` aborted first and the caller classified
     the run as ``no_work`` even though the model had finished.
     """
-    text = Path('.github/scripts/free-model-factory-worker-primitives.sh').read_text(
-        encoding='utf-8'
-    )
+    text = primitives_text(Path('.github/scripts/free-model-factory-worker-primitives.sh'))
     start = text.index('run_agent() {')
     body = text[start:text.index('\n}\n', start)]
     lines = [line.strip() for line in body.splitlines()]
@@ -107,9 +108,7 @@ def test_throttle_and_model_missing_remain_distinct() -> None:
 def test_model_cooldown_ends_retry_loop_after_recording_throttle() -> None:
     """Explicit OmniRoute cooldowns must not consume another agent retry."""
     # Cooldown/route adaptation remains in shared primitives for the OmniRoute path.
-    text = Path('.github/scripts/free-model-factory-worker-primitives.sh').read_text(
-        encoding='utf-8'
-    )
+    text = primitives_text(Path('.github/scripts/free-model-factory-worker-primitives.sh'))
 
     assert "cooling down|model_cooldown" in text
     assert (

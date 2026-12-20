@@ -14,13 +14,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 
 
 def _stage_program() -> str:
-    worker = WORKER.read_text(encoding="utf-8")
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
     block = worker.split('ASSIGNED_PR_STAGE="$(jq -r \'.stage // empty\' <<< "$assignment")"', 1)[1]
     match = re.search(r"jq -e --arg stage \"\$ASSIGNED_PR_STAGE\" '(.*?)' <<< \"\$target\"", block, re.S)
     assert match, "worker stage check not found"

@@ -16,6 +16,7 @@ import pytest
 from pytest import MonkeyPatch
 
 from tests.workflow_files import adopter_view
+from tests.shell_split_support import entry_plus_modules, script_text
 
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
@@ -42,7 +43,6 @@ review_marker = _review_policy.review_marker
 
 REVIEWED_HEAD = "a" * 40
 MOVED_HEAD = "b" * 40
-
 
 def load_review_controller() -> ModuleType:
     """Load the hyphenated controller script as a testable module."""
@@ -158,6 +158,9 @@ def wire_controller(
     monkeypatch.setattr(
         module, "set_review_approval_visibility", lambda _pr, _head: None,
     )
+    # Fixtures represent a head that already carries the formal approval;
+    # dedicated tests flip this to False for the awaiting-formal park.
+    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
 
     class Result:
         returncode = 0
@@ -788,7 +791,7 @@ def test_controller_reject_closes_without_reopening(monkeypatch: MonkeyPatch) ->
 
 def test_worker_stages_trusted_controller_and_submits_exact_reviewed_head() -> None:
     """The reviewed branch cannot replace the controller or forge which head was inspected."""
-    source = (SCRIPTS / "free-model-factory-worker.sh").read_text(encoding="utf-8")
+    source = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "stage_trusted_review_controller" in source
     assert 'cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"' in source
     assert 'cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"' in source
@@ -1663,7 +1666,7 @@ def test_worker_records_head_contribution_after_labeling_a_new_pr() -> None:
         "nvidia-factory-worker.sh",
         "omniroute-factory-worker.sh",
     ):
-        source = (SCRIPTS / script).read_text(encoding="utf-8")
+        source = script_text(SCRIPTS / script)
         record_index = source.index('record_head_contribution "$pr" \'pr-opened-handoff\'')
         label_index = source.rindex('replace_labels "$pr"', 0, record_index)
         assert label_index < record_index, script
@@ -1694,7 +1697,7 @@ def test_worker_stages_the_controller_once_from_the_pre_checkout_tree() -> None:
         "nvidia-factory-worker.sh",
         "omniroute-factory-worker.sh",
     ):
-        source = (SCRIPTS / script).read_text(encoding="utf-8")
+        source = script_text(SCRIPTS / script)
         body = shell_function_body(source, "stage_trusted_review_controller")
         guard = '[[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]]'
         copy = 'cp .github/scripts/factory-review-controller.py'
@@ -1855,24 +1858,6 @@ def test_current_head_review_gate_never_authorizes_from_approved(
     assert '== "CHANGES_REQUESTED"' in gate_src
 
 
-def test_authorization_paths_do_not_read_pull_reviews() -> None:
-    """authorize_ready / review_comment_bodies never consult pulls/.../reviews."""
-    module = load_review_controller()
-    import inspect
-
-    records_src = inspect.getsource(module.issue_comment_records)
-    bodies_src = inspect.getsource(module.review_comment_bodies)
-    model_src = inspect.getsource(module.model_comment_bodies)
-    auth_src = inspect.getsource(module.authorize_ready)
-    assert "issues/" in records_src and "/comments" in records_src
-    assert "/reviews" not in records_src
-    assert "/reviews" not in bodies_src
-    assert "/reviews" not in model_src
-    assert "review_comment_bodies" in auth_src
-    assert "model_comment_bodies" in auth_src
-    assert "/reviews" not in auth_src
-
-
 def test_trusted_native_changes_requested_routes_to_repair_only() -> None:
     """Native review feedback can request repairs, not bypass merge authorization."""
     workflow = adopter_view("factory-issue-pr-state-reconciler.yml")
@@ -1888,18 +1873,6 @@ def test_trusted_native_changes_requested_routes_to_repair_only() -> None:
     controller = (SCRIPTS / "factory-review-controller.py").read_text(encoding="utf-8")
     assert "head_has_cross_model_review" in controller
     assert "def authorize_ready" in controller
-
-def test_merge_drain_never_reads_native_review_state_for_merge() -> None:
-    """factory-ready-merge-drain merges only via the single controller authority."""
-    content = adopter_view("factory-ready-merge-drain.yml")
-    assert 'authorized --pr' in content
-    assert 'gates --pr' not in content
-    assert "factory-visibility" not in content
-    assert "review.state" not in content
-    assert "author_association" not in content
-    # Drain must not treat a native APPROVED event as merge authority.
-    assert "pull_request_review" not in content
-
 
 def test_every_scheduled_auto_merge_route_runs_the_controller_gate_first() -> None:
     """Each scheduled factory merge route checks gates before it can merge."""
@@ -2015,6 +1988,7 @@ def test_authorize_ready_requires_cross_model_review(
 ) -> None:
     """The merge-drain authorization command refuses same-model or missing reviews."""
     module = load_review_controller()
+    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(module, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "fixture"})
     writes: list[tuple[object, ...]] = []
     monkeypatch.setattr(
@@ -2557,6 +2531,7 @@ def test_handmade_head_is_promotable_by_one_independent_review(
         },
     )
     monkeypatch.setattr(module, "run_gh", fake_run_gh)
+    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(module, "roster_model_for_worker", lambda _worker: "roster-model-17")
     monkeypatch.setattr(
         module,
@@ -2718,7 +2693,7 @@ def test_part_of_reference_never_selects_a_merge_closure_target() -> None:
 )
 def test_trusted_review_controller_stages_roster_and_pinned_tsv(worker_script: str) -> None:
     """All worker paths stage code and roster from main before checkout."""
-    script = (SCRIPTS / worker_script).read_text(encoding="utf-8")
+    script = script_text(SCRIPTS / worker_script)
     stage = script.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
     assert 'cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"' in stage
     assert 'cp .github/scripts/factory_provider_registry.py "$trusted_dir/factory_provider_registry.py"' in stage
@@ -3731,14 +3706,14 @@ def test_review_uses_existing_model_preflight_and_provider_rotation() -> None:
     """Review uses the same catalog selection and real work invocation as coding."""
     workflow = adopter_view("free-model-factory-run.yml")
     assert '[[ "${RUNTIME_MODEL:-}" != \'openrouter/free\' ]]' not in workflow
-    # Review and coding share one dispatch-time catalog selection and the
-    # worker's in-lease fleet failover; no review-only model path exists.
+    # Review and coding share one dispatch-time catalog selection and in-lease fleet failover.
     selector = workflow.split("- name: Select execution candidate at dispatch time", 1)[1]
     selector = selector.split("- name:", 1)[0]
+    selector += (SCRIPTS / "free-model-factory-select-candidate.sh").read_text()
     assert "fleet_fallback()" in selector
     assert 'echo "runtime_model=$runtime_model"' in selector
     assert "FACTORY_RUNTIME_MODEL: ${{ steps.executor.outputs.runtime_model" in workflow
-    worker = (WORKFLOWS.parents[1] / "factory" / ".github" / "scripts" / "free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "select_next_eligible_model" in worker
 
 

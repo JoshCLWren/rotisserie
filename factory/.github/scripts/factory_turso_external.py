@@ -81,6 +81,7 @@ def reserve_external(
     from factory_split_identity import guard as split_guard
 
     split_sql, split_params = split_guard(int(target[6:]) if target.startswith("issue:") else None)
+    slot_sql, slot_params = core.free_slot_targets_guard(numbers)
     guard = (
         f"NOT EXISTS (SELECT 1 FROM factory_lease WHERE lease_key IN ({marks})"
         " AND (expires_at > unixepoch() OR external = 1))"
@@ -88,9 +89,10 @@ def reserve_external(
         " + (SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external' AND wip = 1)"
         " + (SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'worker'"
         " AND expires_at > unixepoch() AND acquired_at > :offer - 300) < :limit)"
-        f" AND {urgent_sql} AND {split_sql}",
+        f" AND {urgent_sql} AND {split_sql} AND {slot_sql}",
         {
             **key_params,
+            **slot_params,
             **split_params,
             **urgent_params,
             "capacity": int(capacity),
@@ -156,6 +158,12 @@ def reserve_external(
                 "status": "conflict",
                 "reason": "existing_or_unreconciled_lease",
                 "targets": sorted(str(r["lease_key"]) for r in held),
+                "retry": "refresh_frontier",
+            }
+        if db.read(f"SELECT 1 AS held WHERE NOT ({slot_sql})", {"repo": repo, **slot_params}):
+            return {
+                "status": "conflict",
+                "reason": "active_slot_lease",
                 "retry": "refresh_frontier",
             }
         if split_params and db.read(

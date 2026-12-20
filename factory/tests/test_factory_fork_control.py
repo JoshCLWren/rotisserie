@@ -14,6 +14,7 @@ import zipfile
 
 import pytest
 import yaml
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github/scripts"
 if str(SCRIPTS) not in sys.path:
@@ -58,7 +59,6 @@ def test_static_review_has_no_repository_credentials_or_tools(tmp_path: Path) ->
     }
     assert "plugins" not in config
     assert "agents" not in config and "model" not in config
-
 
 
 def test_fork_redline_pins_helpers_without_widening_access(
@@ -322,7 +322,7 @@ def test_completed_failure_run_is_skipped_on_resweep(monkeypatch: pytest.MonkeyP
 
 def test_fork_review_never_runs_the_tool_enabled_recovery_pass() -> None:
     """Recovery starts a tool-enabled agent, so forks must never reach it."""
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text(encoding="utf-8")
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     recovery_condition = worker.split('if [[ -z "$verdict" ]]', 1)[1].split("; then", 1)[0]
     assert "FACTORY_FORK_STATIC_REVIEW" in recovery_condition
 
@@ -347,7 +347,7 @@ def _payload(raw: bytes) -> dict[str, object]:
 
 def test_static_fork_review_gate_targets_the_exact_head() -> None:
     """The Greptile gate must use the reviewed fork head, not the trusted main HEAD."""
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text(encoding="utf-8")
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     gate = worker.split("greptile_outcome_gate() {", 1)[1].split("\n}\n", 1)[0]
     assert "FACTORY_FORK_STATIC_REVIEW" in gate
     assert 'head="$EXPECTED_HEAD"' in gate
@@ -358,5 +358,5 @@ def test_credentialed_routing_never_checks_out_a_fork() -> None:
     routing = (SCRIPTS / "factory-fork-worker.sh").read_text(encoding="utf-8")
     assert "dispatch --pr" in routing
     assert "FACTORY_FORK_STATIC_REVIEW=1" in routing
-    primitives = (SCRIPTS / "free-model-factory-worker-primitives.sh").read_text(encoding="utf-8")
+    primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     assert "refusing fork checkout in a credentialed worker" in primitives

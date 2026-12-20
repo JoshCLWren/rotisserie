@@ -12,6 +12,7 @@ RUNTIME_STEPS = frozenset(
     {
         "Set up factory Python",
         "Check out Rotisserie factory runtime",
+        "Bootstrap factory runtime",
         "Overlay Rotisserie factory runtime",
     }
 )

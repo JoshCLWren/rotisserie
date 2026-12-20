@@ -2,6 +2,7 @@
 .agents/skills/local-factory-next-task/
 .agents/skills/local-factory-session/
 .agents/skills/model-recommendation/
+.github/actions/factory-runtime-bootstrap/
 .github/actions/factory-store/
 .github/actions/factory-syntax/
 .github/factory-state.sqlite.sql
@@ -22,6 +23,7 @@ scripts/factory_eligibility.py
 scripts/local-factory-acp-review.mjs
 scripts/next_task.py
 scripts/opencode-factory-heartbeat.sh
+scripts/opencode-factory-heartbeat/
 scripts/opencode-factory-overnight.sh
 scripts/opencode-factory.sh
 scripts/opencode-model-catalog.sh

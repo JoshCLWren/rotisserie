@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from tests.workflow_files import adopter_view, own_steps
+from tests.shell_split_support import entry_plus_modules
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github/scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -99,7 +100,6 @@ def test_idle_is_not_a_successful_delivery_or_failed_worker(monkeypatch):
     assert records[0]["delivery_outcome"] == "none"
 
 
-
 def test_timed_out_agent_with_verified_delivery_is_completed(monkeypatch):
     """Worker 82: a real code handoff is not erased by its agent timeout."""
     records = capture_events(monkeypatch)
@@ -137,7 +137,7 @@ def test_full_session_budget_without_agent_fifty_minute_cap():
         "nvidia-factory-worker.sh",
     ):
         assert "agent_timeout > 3000" not in (root / ".github/scripts" / name).read_text()
-    main = (root / ".github/scripts/free-model-factory-worker.sh").read_text()
+    main = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "available - 240 - FAST_CHECK_RESERVE_SECONDS" in main
 
 
@@ -272,7 +272,6 @@ def test_completion_persistence_is_not_queued_behind_dispatch() -> None:
     assert set(signal_job["needs"]) == {"run", "persist_outcome"}
 
 
-
 @pytest.mark.parametrize("worker,model", [
     ("20", "openai/gpt-oss-20b"),
     ("21", "google/gemma-4-31b-it"),
@@ -318,7 +317,6 @@ def test_entry_passes_completed_job_log_into_trusted_ledger():
     entry = adopter_view("free-model-factory-entry.yml")
     assert '--log "$RUNNER_TEMP/factory-entry.log"' in entry
     assert entry.index("factory_dynamic_outcome.py") < entry.index("factory_state_ledger.py runtime-outcome")
-
 
 
 def test_worker_46_explicit_agent_timeout_is_not_unknown_failure():

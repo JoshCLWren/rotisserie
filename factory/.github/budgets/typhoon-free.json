@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "typhoon-free": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "Free light-usage API; per-model 200 requests/minute, no published durable daily guarantee"
+    }
+  }
+}

@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
 
 
 def _blocked_gate(stage: str) -> str:
-    text = WORKER.read_text()
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     gate = re.search(
         r'^if \[\[ -n "\$FACTORY_PUSH_BLOCKED_REASON".*?^fi$', text, re.S | re.M
     )
@@ -44,5 +45,5 @@ def test_repair_stage_still_ends_as_a_validation_failure() -> None:
 
 
 def test_review_downgrade_for_blocked_push_still_exists() -> None:
-    text = WORKER.read_text()
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     assert "if [[ \"$verdict\" == 'approve' && -n \"$FACTORY_PUSH_BLOCKED_REASON\" ]]; then" in text

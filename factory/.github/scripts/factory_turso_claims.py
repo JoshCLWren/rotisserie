@@ -89,12 +89,12 @@ def claim_statements(
     if slot is None:
         held = _keys(repo, worker, targets)
         extra_keys: list[tuple[str, int]] = [(_target_key(repo, n), n) for n in targets]
-        slot_sql, slot_params = "1", {}
+        slot_sql, slot_params = core.free_slot_targets_guard(targets)
     else:
         from factory_state_ledger_slots import slot_key
 
         name, number, distinct = slot
-        held = [worker_key, slot_key(repo, number, name)]
+        held = [worker_key, _target_key(repo, number), slot_key(repo, number, name)]
         extra_keys = [(slot_key(repo, number, name), number)]
         slot_sql = (
             "(:distinct = 0 OR NOT EXISTS (SELECT 1 FROM factory_lease WHERE repo = :repo"

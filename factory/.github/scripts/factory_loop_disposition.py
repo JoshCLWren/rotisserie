@@ -20,7 +20,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from factory_jev_shadow import MODEL, call_jev
+from factory_jev_shadow import (
+    MODEL,
+    call_jev,
+    response_cost_cents,
+    selective_budget_cents,
+)
 
 MIN_CONFIDENCE = 0.55
 BATCH = 8
@@ -135,16 +140,19 @@ def ask(
     api_key: str,
     *,
     client: Callable[[dict[str, Any], str], dict[str, Any]] = call_jev,
+    budget_cents: int | None = None,
 ) -> dict[int, Disposition]:
     """One bounded Jev request for up to ``BATCH`` looping items.
 
-    Returns a disposition only for answers that are valid and confident. Any
-    failure leaves that item to ``_fallback``; a missing key skips the request.
+    Returns a disposition only for answers that are valid, confident and within
+    the authorized budget. Any failure leaves that item to ``_fallback``; a
+    missing key or unauthorized budget skips the request entirely.
     """
     if not evidences:
         return {}
     ordered = list(evidences.items())[:BATCH]
-    if not api_key:
+    budget = selective_budget_cents() if budget_cents is None else budget_cents
+    if not api_key or budget <= 0:
         return {}
     state: dict[str, Any] = {"items": {}}
     questions: dict[str, Any] = {}
@@ -166,6 +174,8 @@ def ask(
         }
     try:
         response = client({"model": MODEL, "state": state, "questions": questions}, api_key)
+        if response_cost_cents(response, budget) is None:
+            return {}
         model = response.get("model")
         if not isinstance(model, str) or (
             model != MODEL and not model.startswith(MODEL + "-")
@@ -194,10 +204,16 @@ def choose(
     *,
     api_key: str | None = None,
     client: Callable[[dict[str, Any], str], dict[str, Any]] = call_jev,
+    budget_cents: int | None = None,
 ) -> dict[int, Disposition]:
-    """Jev's choice for each item, with the evidence fallback for the rest."""
+    """Jev's choice for each item, with the evidence fallback for the rest.
+
+    A missing key or unauthorized selective budget makes zero requests and
+    returns the deterministic evidence disposition for every item.
+    """
     key = api_key if api_key is not None else os.environ.get("OPENROUTER_JEV_API_KEY", "")
-    chosen = ask(evidences, key, client=client)
+    budget = selective_budget_cents() if budget_cents is None else budget_cents
+    chosen = ask(evidences, key, client=client, budget_cents=budget)
     return {
         pr: chosen.get(pr) or _fallback(evidence)
         for pr, evidence in evidences.items()

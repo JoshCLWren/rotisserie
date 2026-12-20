@@ -12,13 +12,13 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import NotRequired, TypedDict
+from tests.shell_split_support import script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / ".github/scripts/factory-review-findings.sh"
 SCRIPTS = ROOT / ".github/scripts"
 HEAD = "a" * 40
 OLD_HEAD = "b" * 40
-
 
 def run_bash(script: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -395,7 +395,7 @@ def test_every_worker_pr_mission_injects_review_findings() -> None:
         "free-model-factory-worker.sh",
         "nvidia-factory-worker.sh",
     ):
-        source = (SCRIPTS / name).read_text()
+        source = script_text(SCRIPTS / name)
         missions = source.count('mission="Resume this PR.')
         assert missions >= 1, name
         assert source.count('findings="$(factory_review_findings_mission "$number"') == missions, (
@@ -408,7 +408,7 @@ def test_every_worker_pr_mission_injects_review_findings() -> None:
         "free-model-factory-worker-primitives.sh",
         "nvidia-factory-worker.sh",
     ):
-        source = (SCRIPTS / name).read_text()
+        source = script_text(SCRIPTS / name)
         assert "source .github/scripts/factory-review-findings.sh" in source, name
         # The helper is loaded at startup, before any PR branch checkout.
         assert source.index("factory-review-findings.sh") < source.index("checkout_target() {"), (

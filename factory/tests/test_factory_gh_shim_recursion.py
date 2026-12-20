@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
@@ -42,7 +43,7 @@ def _stack(tmp_path: Path) -> tuple[dict[str, str], Path]:
 
 
 def _worker_install_function() -> str:
-    worker = (SCRIPTS / "free-model-factory-worker.sh").read_text()
+    worker = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     start = worker.index("install_factory_rest_gh() {")
     end = worker.index("\n}\n", start) + 3
     return worker[start:end]

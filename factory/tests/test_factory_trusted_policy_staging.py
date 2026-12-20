@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from rotisserie.factory_console.runtime_manifest import derive_sources
+from tests.shell_split_support import script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -54,7 +55,7 @@ def _sibling_paths(
 
 
 def _staging_block(script: str) -> str:
-    content = (SCRIPTS / script).read_text()
+    content = script_text(SCRIPTS / script)
     return content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
 
 
@@ -62,7 +63,7 @@ def _staging_workers(entry_point: str | None = None) -> tuple[str, ...]:
     """Worker scripts that stage the trusted controller, optionally one entry."""
     workers = []
     for path in sorted(SCRIPTS.glob("*.sh")):
-        content = path.read_text()
+        content = script_text(path)
         if "stage_trusted_review_controller() {" not in content:
             continue
         staging = content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
@@ -78,14 +79,14 @@ def _unstaged_siblings(staging: str, siblings: tuple[str, ...]) -> tuple[str, ..
 
 def test_staged_worker_policy_imports_only_pinned_eligibility(tmp_path: Path) -> None:
     """The worker must not depend on /scripts or an untrusted PR worktree."""
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = script_text(ROOT / ".github/scripts/free-model-factory-worker.sh")
     assert 'cp scripts/factory_eligibility.py "$trusted_dir/factory_eligibility.py"' in worker
 
     staged = tmp_path / "trusted"
     staged.mkdir()
     expected = _sibling_paths("factory_work_policy")
     for script in _staging_workers("factory_work_policy.py"):
-        text = (SCRIPTS / script).read_text()
+        text = script_text(SCRIPTS / script)
         for relative in expected:
             assert relative in text, (script, relative)
     for relative in _closure_paths("factory_work_policy"):
@@ -116,7 +117,7 @@ assert factory_work_policy.eligibility.is_manual_only('<!-- factory-execution:ma
 
 
 def test_stage_does_not_copy_policy_from_pr_checkout() -> None:
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = script_text(ROOT / ".github/scripts/free-model-factory-worker.sh")
     staging = worker.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
     assert staging.index('cp scripts/factory_eligibility.py') < staging.index('TRUSTED_REVIEW_CONTROLLER=')
     assert '[[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]] || return 0' in staging
@@ -125,7 +126,7 @@ def test_stage_does_not_copy_policy_from_pr_checkout() -> None:
 def test_dependency_merge_gate_modules_are_staged_from_trusted_main() -> None:
     """Both worker stages pin the dependency parser and closure module."""
     for name in ("free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh"):
-        content = (ROOT / ".github/scripts" / name).read_text()
+        content = script_text(ROOT / ".github/scripts" / name)
         staging = content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
         for dep in (
             ".github/scripts/factory_post_merge_closure.py",
@@ -220,7 +221,7 @@ def test_checkpoint_handoff_stages_every_imported_module(tmp_path: Path) -> None
     died with ``ModuleNotFoundError: factory_issue_pr_guard`` and the model's
     unpushed work was never saved for the next attempt.
     """
-    worker = (ROOT / ".github/scripts/free-model-factory-worker.sh").read_text()
+    worker = script_text(ROOT / ".github/scripts/free-model-factory-worker.sh")
     staging = worker.split("stage_trusted_checkpoint_helper() {", 1)[1].split("\n}", 1)[0]
     bundle = (
         "factory_checkpoint_handoff.py",
@@ -323,7 +324,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
 
 
 def _issue_mission_line(name: str) -> str:
-    for line in (ROOT / ".github/scripts" / name).read_text().splitlines():
+    for line in script_text(ROOT / ".github/scripts" / name).splitlines():
         if "factory_issue_intake_guard.py" in line and "issue-mission" in line:
             return line.strip()
     raise AssertionError(f"{name} has no issue-mission line")
@@ -388,11 +389,11 @@ def test_stale_reconciliation_releases_instead_of_failing_over(tmp_path: Path) -
 
 
 def test_intake_guard_is_staged_and_never_invoked_from_the_branch() -> None:
-    primitives = (ROOT / ".github/scripts/free-model-factory-worker-primitives.sh").read_text()
+    primitives = script_text(ROOT / ".github/scripts/free-model-factory-worker-primitives.sh")
     staging = primitives.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
     assert ".github/scripts/factory_issue_intake_guard.py " in staging
     for name in ("free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh"):
-        content = (ROOT / ".github/scripts" / name).read_text()
+        content = script_text(ROOT / ".github/scripts" / name)
         assert ".github/scripts/factory_issue_intake_guard.py issue-mission" not in content, name
 
 

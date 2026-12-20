@@ -12,6 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / '.github/scripts'))
 import factory_manual_model as exact
+from tests.shell_split_support import entry_plus_modules
 
 
 def test_model_first_chooses_canonical_provider_worker_and_real_pr(monkeypatch):
@@ -95,7 +96,8 @@ def test_fast_runner_contract_and_no_model_or_provider_fallback():
     dispatch = (ROOT.parent / '.github/workflows/fixed-model-factory-dispatch.yml').read_text()
     entry = (ROOT.parent / '.github/workflows/free-model-factory-entry.yml').read_text()
     runner = (ROOT.parent / '.github/workflows/free-model-factory-run.yml').read_text()
-    worker = (ROOT / '.github/scripts/free-model-factory-worker.sh').read_text()
+    runner += (ROOT / '.github/scripts/free-model-factory-select-candidate.sh').read_text()
+    worker = entry_plus_modules(ROOT / '.github/scripts/free-model-factory-worker.sh', "free-model-factory-worker")
     assert 'dispatch-next' in dispatch
     assert '--provider "$REQUESTED_PROVIDER" --model "$REQUESTED_MODEL"' in dispatch
     assert 'provider: ${{ inputs.provider }}' in entry

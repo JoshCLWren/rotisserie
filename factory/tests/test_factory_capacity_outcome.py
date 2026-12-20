@@ -151,6 +151,9 @@ def _reviewer_guard_block() -> str:
     workflow = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text(
         encoding="utf-8"
     )
+    workflow += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text(
+        encoding="utf-8"
+    )
     block = workflow.split("picked=$((", 1)[1].split('echo "::error::$reason"', 1)[0]
     return "picked=$((" + block + 'echo "::error::$reason"\n'
 

@@ -43,10 +43,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .rotisserie/runtime
           persist-credentials: false
-      - name: Install Python
-        uses: actions/setup-python@v7
+      - name: Bootstrap factory runtime
+        uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
         with:
-          python-version: '3.14'
+          overlay: 'false'
       - name: Give this job the Neon and store connections
         shell: bash
         env:

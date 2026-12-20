@@ -1,0 +1,8 @@
+{
+  "sources": {
+    "experiential-free": {
+      "max_dispatches_per_utc_day": 1,
+      "account_limits": "Free plan: 10 requests/minute, 250000 tokens/minute and 1M tokens/day shared across GPT-6 Luna, DeepSeek V4.1 Flash and Clef; refundable $1 card verification"
+    }
+  }
+}

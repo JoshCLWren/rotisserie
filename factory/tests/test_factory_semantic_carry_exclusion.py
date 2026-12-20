@@ -63,6 +63,7 @@ def _run(
     monkeypatch.setattr(controller, "review_comment_bodies", lambda _pr: [approval_marker])
     monkeypatch.setattr(controller, "model_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(controller, "head_has_cross_model_review", lambda *_a, **_kw: True)
+    monkeypatch.setattr(controller, "formal_head_approval", lambda *_a: True)
     monkeypatch.setattr(
         controller,
         "mechanical_merge_gate",

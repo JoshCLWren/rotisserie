@@ -21,10 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
 OUTCOME = SCRIPTS / "factory-worker-outcome.sh"
 WORKER = SCRIPTS / "free-model-factory-worker.sh"
+
+
 sys.path.insert(0, str(SCRIPTS))
 
 import factory_quota_reset as reset  # noqa: E402
 from factory_model_failover import ExhaustedCandidatesError, select_next_fleet  # noqa: E402
+from tests.shell_split_support import entry_plus_modules
 
 DAILY_REFUSAL = (
     "\x1b[93m\x1b[1m! \x1b[0mretrying (attempt 11): Rate limit exceeded: "
@@ -253,7 +256,7 @@ def test_model_scoped_refusal_still_fails_over_to_a_sibling() -> None:
 
 
 def test_worker_passes_exhausted_accounts_to_the_selector() -> None:
-    text = WORKER.read_text(encoding="utf-8")
+    text = entry_plus_modules(WORKER, "free-model-factory-worker")
     selector = text.split("select_next_eligible_model() {", 1)[1].split("\n}\n", 1)[0]
     assert (
         'for provider in "${exhausted_accounts[@]}"; do '

@@ -26,9 +26,15 @@ from rotisserie.factory_console.github import (
     string,
     timestamp,
 )
-from rotisserie.factory_console.service import efficiency, live_health, reliability
+from rotisserie.factory_console.service import (
+    efficiency,
+    live_health,
+    public_dashboard,
+    reliability,
+)
 from rotisserie.factory_console.service import report as shared
 from rotisserie.factory_console.service.failures import runs_since
+from rotisserie.factory_console.service.public_dashboard import Dashboard
 from rotisserie.factory_console.tracker import (
     DISPATCH_WORKFLOW,
     EXIT_CODES,
@@ -138,7 +144,28 @@ def cmd_report(context: Context, arguments: argparse.Namespace) -> Outcome:
         bad = [row for row in rows if row[2] == "0" and int(row[1]) >= 3]
         for row in bad:
             console.warn(f"{row[0]}: {row[1]} runs in 24h, none delivered")
+    # Explorer freshness is a daily text report read only. Overview and web
+    # loads run report as a --json panel sharing reads across panels, so a
+    # --json report must never fetch the Pages snapshot.
+    if not console.json_mode:
+        dashboard = public_dashboard.load(github, context.repo, now)
+        _show_dashboard(console, dashboard)
+        data["public_dashboard"] = dashboard.to_dict()
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def _show_dashboard(console: Console, dashboard: Dashboard) -> None:
+    """Link the public explorer and state how old its published data is."""
+    console.line()
+    console.line(console.bold("Public dashboard"))
+    if dashboard.status == "unavailable":
+        console.warn(f"{dashboard.url} - published data unavailable")
+        return
+    age = duration(dashboard.age_seconds or 0)
+    if dashboard.status == "stale":
+        console.warn(f"{dashboard.url} - data is stale: last published {age} ago")
+    else:
+        console.ok(f"{dashboard.url} - data published {age} ago")
 
 
 def _conclusion_word(name: str) -> str:

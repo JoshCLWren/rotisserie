@@ -698,7 +698,7 @@ def test_stale_jev_preserves_incomplete_work_even_when_model_suggests_closure() 
         assert api_key == "test-jev-key"
         calls.append(payload)
         return {
-            "model": module.JEV_MODEL,
+            "model": module.JEV_MODEL, "usage": {"cost": 0.0001},
             "answers": {
                 "closure_4727": {
                     "type": "choice", "choice": "preserve",
@@ -713,7 +713,7 @@ def test_stale_jev_preserves_incomplete_work_even_when_model_suggests_closure() 
             },
         }
 
-    decisions = module.consult_jev_on_aged_prs(prs, "test-jev-key", client=jev)
+    decisions = module.consult_jev_on_aged_prs(prs, "test-jev-key", client=jev, budget_cents=100)
     assert len(calls) == 1
     assert calls[0]["model"] == module.JEV_MODEL
     assert decisions[4727]["status"] == "preserve"
@@ -731,11 +731,11 @@ def test_stale_jev_unavailable_abstains_without_destructive_fallback() -> None:
     def unavailable(_payload: dict[str, Any], _key: str) -> dict[str, Any]:
         raise OSError("provider unreachable")
 
-    result = module.consult_jev_on_aged_prs(prs, "test-jev-key", client=unavailable)
+    result = module.consult_jev_on_aged_prs(prs, "test-jev-key", client=unavailable, budget_cents=100)
     assert result[4727]["status"] == "unavailable"
 
     invalid = module.consult_jev_on_aged_prs(
-        prs, "test-jev-key",
+        prs, "test-jev-key", budget_cents=100,
         client=lambda _payload, _key: {
             "model": module.JEV_MODEL,
             "answers": {
@@ -754,9 +754,9 @@ def test_stale_jev_weak_closure_decision_is_preservation() -> None:
     """Low-confidence choice does not promote a PR into closure investigation."""
     prs = [make_pr(4727, state="OPEN")]
     result = module.consult_jev_on_aged_prs(
-        prs, "test-jev-key",
+        prs, "test-jev-key", budget_cents=100,
         client=lambda _payload, _key: {
-            "model": module.JEV_MODEL,
+            "model": module.JEV_MODEL, "usage": {"cost": 0.0001},
             "answers": {
                 "closure_4727": {
                     "type": "choice", "choice": "closure_review",

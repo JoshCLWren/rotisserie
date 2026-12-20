@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.workflow_files import adopter_view
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 WAIT_SCRIPT = ROOT / ".github/scripts/wait-opencode-model.sh"
@@ -70,7 +71,7 @@ WORKER = WORKFLOW.parents[2] / "factory" / ".github" / "scripts" / "free-model-f
 
 
 def _failover_selector() -> str:
-    worker = WORKER.read_text(encoding="utf-8")
+    worker = entry_plus_modules(WORKER, "free-model-factory-worker")
     return worker.split("select_next_eligible_model() {", 1)[1].split("\n}\n", 1)[0]
 
 

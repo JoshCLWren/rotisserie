@@ -1,10 +1,17 @@
 const assert = require('node:assert/strict');
-const { readFileSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
-const source = readFileSync('.github/scripts/free-model-factory-worker-primitives.sh', 'utf8');
+function readScript(file) {
+  const dir = `.github/scripts/${file.slice(0, -3)}`;
+  let text = readFileSync(`.github/scripts/${file}`, 'utf8');
+  try { for (const m of readdirSync(dir).sort()) text += readFileSync(`${dir}/${m}`, 'utf8'); } catch {}
+  return text;
+}
+
+const source = readScript('free-model-factory-worker-primitives.sh');
 const definition = name => source.match(new RegExp(`^${name}\\(\\) \\{\\n.*?^\\}`, 'ms'))[0];
 function select({ files = [[{ filename: 'shared.tsx' }]], issue = '4719', fail = false } = {}) {
   const result = spawnSync('bash', ['-c', `set -Eeuo pipefail
@@ -86,7 +93,7 @@ test('a live PR owner prevents checkout and duplicate creation', () => {
   assert.doesNotMatch(result.stdout, /forbidden/);
 });
 test('redirection runs before lifecycle handoff and persistence checks again before commit', () => {
-  const wrapper = readFileSync('.github/scripts/free-model-factory-worker.sh', 'utf8');
+  const wrapper = readScript('free-model-factory-worker.sh');
   assert.ok(wrapper.indexOf('redirect_issue_to_overlapping_pr "$NUMBER"') < wrapper.indexOf('pr_lifecycle='));
   const persistence = definition('_persist_issue_pr_untraced');
   assert.ok(persistence.indexOf('find_overlapping_factory_pr') < persistence.indexOf('git commit'));

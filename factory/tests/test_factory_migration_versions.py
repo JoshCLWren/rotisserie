@@ -197,7 +197,15 @@ def test_the_mechanical_gate_routes_a_collision_to_repair(
 )
 def test_the_check_runs_from_each_trusted_review_stage_alone(tmp_path: Path, worker: str) -> None:
     """#349 shipped an import the review stage did not copy, and every verdict crashed."""
-    script = (SCRIPTS / worker).read_text(encoding="utf-8")
+    script_path = SCRIPTS / worker
+    script = script_path.read_text(encoding="utf-8")
+    # Split entries keep their function areas in a module directory beside
+    # them; the staged block lives in one of those modules.
+    module_dir = script_path.parent / script_path.stem
+    if module_dir.is_dir():
+        script += "".join(
+            path.read_text(encoding="utf-8") for path in sorted(module_dir.glob("*.sh"))
+        )
     block = script.split("stage_trusted_review_controller() {", 1)[1].split("\n}\n", 1)[0]
     for name in sorted(set(re.findall(r"\.github/scripts/([\w.-]+\.py)", block))):
         shutil.copy(SCRIPTS / name, tmp_path / name)

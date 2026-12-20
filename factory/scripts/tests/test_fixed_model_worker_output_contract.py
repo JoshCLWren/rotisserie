@@ -7,7 +7,39 @@ from pathlib import Path
 
 
 WORKER = Path('.github/scripts/free-model-factory-worker.sh')
+
+
+def _split_worker_text() -> str:
+    """Entry script plus its split module directory, in sourced order."""
+    _entry_path = WORKER
+    _module_dir = _entry_path.parent / "free-model-factory-worker"
+    _modules = "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(_module_dir.glob("*.sh"))
+    )
+    _entry = _entry_path.read_text(encoding="utf-8")
+    return _entry + _modules
+
+
 PRIMITIVES = Path('.github/scripts/free-model-factory-worker-primitives.sh')
+
+
+def _split_primitives_text() -> str:
+    """Entry script plus its split module directory, in sourced order."""
+    _entry_path = PRIMITIVES
+    _module_dir = _entry_path.parent / "free-model-factory-worker-primitives"
+    _modules = "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(_module_dir.glob("*.sh"))
+    )
+    _entry = _entry_path.read_text(encoding="utf-8")
+    _sentinel = "\nensure_owner_label\n"
+    if _sentinel in _entry:
+        _at = _entry.index(_sentinel) + 1
+        return _entry[:_at] + _modules + _entry[_at:]
+    return _entry + _modules
+
+
 
 
 def _function_body(name: str) -> str:
@@ -19,7 +51,7 @@ def _function_body(name: str) -> str:
     Returns:
         The function body text as a string.
     """
-    text = PRIMITIVES.read_text(encoding='utf-8') + '\n' + WORKER.read_text(encoding='utf-8')
+    text = _split_primitives_text() + '\n' + _split_worker_text()
     match = re.search(rf'(?ms)^{re.escape(name)}\(\) \{{\n(.*?)^\}}$', text)
     assert match is not None, f'{name} function not found'
     return match.group(1)
@@ -52,7 +84,7 @@ def test_worker_config_environment_vars_remain_fail_fast() -> None:
     prohibited. The bash regression suite supplies its own test environment
     and must never require weakening this fail-fast property.
     """
-    text = WORKER.read_text(encoding='utf-8')
+    text = _split_worker_text()
 
     for var in ('FACTORY_WORKER', 'FACTORY_SOURCE', 'FACTORY_MODEL', 'FACTORY_RUNTIME_MODEL'):
         assert f': "${{{var}:?{var} is required}}"' in text
@@ -76,7 +108,7 @@ def test_trusted_guard_is_staged_before_checkout() -> None:
     assert 'cp .github/scripts/fixed-model-guard.py "$TRUSTED_GUARD"' in body
     assert 'python3 "$TRUSTED_GUARD" --self-test' in body
 
-    script = WORKER.read_text(encoding='utf-8')
+    script = _split_worker_text()
     guard_index = script.index('\nstage_trusted_guard\n')
     checkout_index = script.index('\n  checkout_target "$MODE"')
     assert guard_index < checkout_index

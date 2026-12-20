@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import factory_turso_core as core
-from factory_state_ledger_core import _keys
+from factory_state_ledger_core import _keys, _target_key
 from factory_state_ledger_slots import _validate, slot_prefix
 from factory_turso_leases import claim_statements, daily_cap
 from factory_work_policy import FIXED_LEASE_TTL_SECONDS
@@ -25,12 +25,14 @@ def _plan(
 ) -> dict[str, Any]:
     from factory_turso_operations import eligible_source, roster_source
 
-    worker_rows, slot_rows = db.reads(
+    target_sql, target_params = core.free_keys_guard([_target_key(repo, number)])
+    worker_rows, target_rows, slot_rows = db.reads(
         [
             (
                 "SELECT 1 AS x FROM factory_lease WHERE lease_key = :k AND expires_at > unixepoch()",
                 {"k": _keys(repo, worker, [])[0]},
             ),
+            (f"SELECT 1 AS held WHERE NOT ({target_sql})", target_params),
             (
                 "SELECT slot, source FROM factory_lease WHERE repo = :repo AND kind = 'slot'"
                 " AND number = :n AND expires_at > unixepoch()",
@@ -40,6 +42,8 @@ def _plan(
     )
     if worker_rows:
         return {"status": "conflict", "reason": "worker_busy"}
+    if target_rows:
+        return {"status": "conflict", "reason": "target_owned"}
     source = roster_source(worker)
     if distinct == "provider" and source in {str(r["source"] or "") for r in slot_rows}:
         return {"status": "conflict", "reason": "provider_already_racing"}
