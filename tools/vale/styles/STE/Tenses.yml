@@ -1,0 +1,46 @@
+# Rules 3.2 and 3.4: the tenses are the simple ones. "Has removed" and
+# "is turning" build a tense from a helping verb, and each has a simple
+# form that says the same thing.
+extends: script
+message: "'%s' is a %s tense. Use the simple present, past or future."
+link: https://www.asd-ste100.org
+level: error
+scope: sentence
+script: |
+  text := import("text")
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  have := {has: true, have: true, had: true, having: true}
+  matches := []
+  toks := vale.tagged(scope)
+  for i := 0; i + 1 < len(toks); i++ {
+    w := text.to_lower(toks[i].text)
+    j := i + 1
+    for j < len(toks) && toks[j].tag == "RB" { j++ }
+    if j >= len(toks) { continue }
+    kind := ""
+    if !is_undefined(have[w]) && toks[j].tag == "VBN" {
+      kind = "perfect"
+    } else if ste.is_be(w) && toks[j].tag == "VBG" && j + 1 < len(toks) && !ste.is_noun(toks[j+1].tag) {
+      kind = "progressive"
+    } else if ste.is_be(w) && toks[j].tag == "VBG" && j + 1 >= len(toks) {
+      kind = "progressive"
+    }
+    if kind != "" {
+      b := toks[i].begin
+      e := toks[j].end
+      matches = append(matches, {begin: b, end: e, args: [scope[b:e], kind]})
+    }
+  }
+
+tests:
+  - name: fires
+    input: |
+      The operator has removed the cover. The pump is turning slowly.
+    want: |
+      1:14:STE.Tenses:'has removed' is a perfect tense. Use the simple present, past or future.
+      1:46:STE.Tenses:'is turning' is a progressive tense. Use the simple present, past or future.
+  - name: clean
+    input: |
+      The operator removed the cover. The pump turns slowly. The unit has a cover. The pump will stop.
+    want: ""

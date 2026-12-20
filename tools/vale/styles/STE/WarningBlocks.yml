@@ -1,0 +1,32 @@
+# Rules 7.1 to 7.3 for a warning that the markup names: AsciiDoc's
+# "WARNING:" and "[WARNING]", and reStructuredText's ".. warning::".
+extends: script
+message: "%s"
+link: https://www.asd-ste100.org
+level: error
+scope: 'doc(.admonitionblock.warning, .admonition.warning)'
+script: |
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  matches := ste.safety(vale, "warning", scope, 0, [0, 1])
+
+tests:
+  - name: AsciiDoc
+    format: adoc
+    input: |
+      WARNING: The fluid is hot. Do not touch it.
+    want: |
+      1:10:STE.WarningBlocks:Start a warning with a command or a condition, not with 'The'.
+  - name: reStructuredText
+    format: rst
+    input: |
+      .. warning::
+
+         Do not use a metal tool. A metal tool can cause damage to the seal.
+    want: |
+      3:4:STE.WarningBlocks:This warning gives a risk to equipment only. Make it a caution.
+  - name: clean
+    format: adoc
+    input: |
+      WARNING: Do not touch the fluid. The fluid can burn your skin.
+    want: ""

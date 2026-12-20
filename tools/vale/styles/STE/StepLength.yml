@@ -1,0 +1,32 @@
+# Rule 5.1: a sentence in a procedure has 20 words at most, counted as
+# rules 8.4 to 8.7 say.
+extends: script
+message: "This sentence has %s words. A step has a limit of %s."
+link: https://www.asd-ste100.org
+level: error
+scope: 'sentence & doc(ol > li)'
+params:
+  max: 20
+script: |
+  ste := import("STE/lib/ste")
+  matches := []
+  n := ste.count(scope)
+  if n > max {
+    matches = append(matches, {begin: 0, end: len(scope), args: [string(n), string(max)]})
+  }
+
+tests:
+  - name: fires
+    input: |
+      1. Disconnect the power cable from the rear panel of the unit before you remove the four screws that hold the top cover.
+    want: |
+      1:4:STE.StepLength:This sentence has 22 words. A step has a limit of 20.
+  - name: prose is left to SentenceLength
+    input: |
+      Disconnect the power cable from the rear panel of the unit before you remove the four screws that hold the top cover.
+    want: ""
+  - name: clean
+    input: |
+      1. Disconnect the power cable (the black cable on the rear panel of the unit).
+      2. Remove the four screws from the top cover.
+    want: ""

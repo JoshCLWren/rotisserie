@@ -1,0 +1,32 @@
+# Rule 6.3: a sentence of descriptive text has 25 words at most. The count
+# follows rules 8.4 to 8.7: text in parentheses is one word, and so is a
+# number or a hyphenated word. Steps have their own limit in StepLength.
+extends: script
+message: "This sentence has %s words. Descriptive text has a limit of %s."
+link: https://www.asd-ste100.org
+level: error
+scope: 'sentence & ~doc(ol > li)'
+params:
+  max: 25
+script: |
+  ste := import("STE/lib/ste")
+  matches := []
+  n := ste.count(scope)
+  if n > max {
+    matches = append(matches, {begin: 0, end: len(scope), args: [string(n), string(max)]})
+  }
+
+tests:
+  - name: fires
+    input: |
+      The hydraulic pump supplies fluid to the brake system and to the steering system when the engine operates and the pressure in the reservoir is more than the minimum value.
+    want: |
+      1:1:STE.SentenceLength:This sentence has 30 words. Descriptive text has a limit of 25.
+  - name: parentheses, numbers and hyphens count once
+    input: |
+      The pump (which the engine turns through a gearbox on the left side) supplies fluid at 3,000 psi to the left-hand brake system and to the nose-wheel steering system.
+    want: ""
+  - name: steps are left to StepLength
+    input: |
+      1. Disconnect the power cable from the rear panel of the unit before you remove the four screws that hold the top cover and the two side covers.
+    want: ""

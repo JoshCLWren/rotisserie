@@ -1,0 +1,21 @@
+# Rule 6.6: a paragraph has six sentences at most.
+extends: metric
+message: "This paragraph has %s sentences. The limit is six."
+link: https://www.asd-ste100.org
+level: error
+scope: paragraph
+formula: sentences
+condition: "> 6"
+
+tests:
+  - name: fires
+    input: |
+      The pump moves oil. The valve controls flow. The gauge shows pressure. The filter traps dirt. The tank holds oil. The line returns oil. The seal stops leaks.
+    want: |
+      1:1:STE.ParagraphLength:This paragraph has 7.00 sentences. The limit is six.
+  - name: clean
+    input: |
+      The pump moves oil. The valve controls flow. The gauge shows pressure.
+
+      The filter traps dirt. The tank holds oil. The seal stops leaks.
+    want: ""

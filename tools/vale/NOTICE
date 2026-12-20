@@ -1,0 +1,49 @@
+Vendored style: vale-cli/STE (https://github.com/vale-cli/STE)
+Upstream commit: ed03e17363406fac6eac72509ad73a978966eb4e
+License: MIT (see LICENSE in this directory)
+
+Scope of the vendoring: only the `STE` style directory
+(styles/STE/*.yml and styles/STE/lib/ste.tengo) is vendored.
+The upstream `STEDictionary` style is NOT vendored and NOT enabled:
+it needs a word list made from a personal copy of ASD-STE100, and
+dictionary content derived from the specification PDF must not enter
+this repository. Vocabulary gating here uses our own project reject
+list (styles/config/vocabularies/factory/reject.txt) only.
+
+Local modifications to the vendored rules (recorded for audit):
+1. Every rule's `level:` is set to `error`. Upstream ships several
+   rules at `warning`, and Vale exits 0 on warnings alone. The gate
+   treats every finding on in-scope text as an error.
+2. STE/Modals.yml drops `may` from the banned helping-verb list.
+   "May" expresses permission in our text ("a worker may claim");
+   `might`, `should`, `could`, `would`, `shall`, and `ought` stay
+   banned.
+
+Engine pin: Vale 3.32.0 binary. Linux amd64 tarball sha256
+2ef171fe912ba94b3d0c41460920140484704c78d5fcb21207b7279938124252;
+Linux arm64 tarball sha256
+5c51964e2cdac552a960603a66f08a9bc117843761dbafc579aa701390bfe7f3.
+Install sites: scripts/test.Dockerfile (VALE_VERSION /
+VALE_SHA256_AMD64 / VALE_SHA256_ARM64 args) and the "Install pinned
+Vale for STE text checks" step in .github/workflows/ci.yml.
+tests/test_docker_test_image.py asserts both pins agree.
+
+This package is not affiliated with, approved by, or endorsed by ASD
+(Aerospace, Security and Defence Industries Association of Europe).
+It contains no part of ASD-STE100 and none of its dictionary.
+
+Tier split (owner decision, 2026-12-19):
+Tier 1 text carries a hard gate. Findings fail the test build.
+Tier 1 = procedures and runbooks, CLI help and error/output text,
+agent instruction files (AGENTS.md, skills, coordinator policy), and
+glossary/disposition text. PR #697 gates its glossary definitions,
+disposition output, and the glossary/disposition help text now.
+Tier 2 text carries guidance only. The checker may report on it; it
+never fails the build. Tier 2 = design rationale, architecture and
+history prose, and issue discussion. Reason: design trade-off
+causality needs complex sentences. The checker proves sentence
+shape, not meaning.
+Rollout issues track the remaining Tier 1 surfaces per repository.
+Surfacing a file into the checked set is a test-only change: add it
+to the corpus in tests/test_factory_console_glossary.py (or a
+successor gate test) once its text passes.

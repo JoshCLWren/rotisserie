@@ -1,0 +1,36 @@
+# Rule 5.5: a note gives information and no instruction. A reader can
+# skip a note, so a command in one is a step that is not done. This reads
+# a block that opens with "Note:" or "[!NOTE]"; NoteBlocks reads the notes
+# of AsciiDoc and reStructuredText.
+extends: script
+message: "A note gives information only. Move the instruction '%s ...' to a step."
+link: https://www.asd-ste100.org
+level: error
+scope:
+  - paragraph
+  - blockquote
+script: |
+  vale := import("vale")
+  ste := import("STE/lib/ste")
+  matches := []
+  l := ste.label(scope)
+  if l.kind == "note" {
+    matches = ste.note(vale, scope[l.at:], l.at)
+  }
+
+tests:
+  - name: fires
+    input: |
+      **Note:** The cover is heavy. Remove it with a hoist.
+
+      > [!NOTE]
+      > You must clean the tool after each use.
+    want: |
+      1:31:STE.Notes:A note gives information only. Move the instruction 'Remove ...' to a step.
+      4:3:STE.Notes:A note gives information only. Move the instruction 'You must ...' to a step.
+  - name: clean
+    input: |
+      Note: The cover is heavy. Refer to the table for its weight.
+
+      Note the position of the switch.
+    want: ""

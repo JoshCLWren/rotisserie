@@ -1,0 +1,18 @@
+# A word written twice in a row: "the the valve".
+extends: repetition
+message: "'%s' is repeated."
+level: error
+alpha: true
+tokens:
+  - '[^\s]+'
+
+tests:
+  - name: fires
+    input: |
+      Remove the the cover.
+    want: |
+      1:8:STE.Repetition:'the' is repeated.
+  - name: clean
+    input: |
+      Remove the cover.
+    want: ""
