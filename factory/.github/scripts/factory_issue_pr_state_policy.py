@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -23,7 +24,15 @@ from factory_work_policy import (
 LEASE_ACTION_RECONCILE = "reconcile"
 LEASE_ACTION_HOLD_LOCAL = "hold-local-lease"
 LEASE_ACTION_HOLD_NUMBERED = "hold-numbered-lease"
+LEASE_ACTION_HOLD_EXTERNAL = "hold-external-lease"
 LEASE_ACTION_HOLD_AMBIGUOUS = "hold-ambiguous-lease"
+
+# An outside agent claims with factory:claimed and records its route in a
+# via:<source>/<model> label. The source is a provider route, not a worker
+# number, so the history sweep cannot verify it against a run identity.
+CLAIMED_OWNER_LABEL = "factory:claimed"
+VIA_LABEL_RE = re.compile(r"^via:(?P<source>[^/]+)/")
+LOCAL_VIA_SOURCE = "local"
 
 
 def stage_from_trusted_prs(records: Iterable[Mapping[str, Any]]) -> str:
@@ -70,15 +79,43 @@ def _label_names(decoded: object) -> list[str]:
     return [item for item in decoded if isinstance(item, str)]
 
 
+def external_claim_owner(labels: Iterable[str]) -> str | None:
+    """Return ``factory:claimed`` when a non-local ``via:`` marks an outside claim.
+
+    ``factory:claimed`` is a request, not ownership: the trusted claim handler
+    answers it and the store holds the real lease. The history sweep cannot read
+    that store. A ``via:`` label naming a non-local provider route is the only
+    visible evidence that an outside agent, not the local lane, is working the
+    item, so it holds like a numbered owner instead of being rewritten.
+    ``via:local`` stays with the local lane's ``factory:local`` lease path.
+    """
+    names = set(labels)
+    if CLAIMED_OWNER_LABEL not in names:
+        return None
+    for label in names:
+        match = VIA_LABEL_RE.match(label)
+        if match and match.group("source") != LOCAL_VIA_SOURCE:
+            return CLAIMED_OWNER_LABEL
+    return None
+
+
 def active_owner_labels(labels: Iterable[str]) -> list[str]:
     """Return canonical active factory owners, excluding ``factory:unowned``.
 
     ``factory:unowned`` is a released owner, not a lease, so it never blocks a
-    history-derived rewrite. Multiple active owners are reported, not guessed.
+    history-derived rewrite. An outside label claim (``factory:claimed`` plus a
+    non-local ``via:``) is also an owner here: the sweep has no store access to
+    verify it and must not erase a live claim. Multiple active owners are
+    reported, not guessed.
     """
-    return sorted(
-        {label for label in labels if OWNER_RE.fullmatch(label) and label != "factory:unowned"}
-    )
+    names = set(labels)
+    owners = {
+        label for label in names if OWNER_RE.fullmatch(label) and label != "factory:unowned"
+    }
+    external = external_claim_owner(names)
+    if external is not None:
+        owners.add(external)
+    return sorted(owners)
 
 
 def _issue_label_names(issue: Mapping[str, Any]) -> list[str]:
@@ -121,6 +158,12 @@ def lease_reconciliation_action(
     through to history reconciliation. A numbered owner is preserved unless the
     caller supplies authoritative active-worker/run evidence, because this
     sweep has no such evidence and must not steal another worker's lease.
+
+    An outside label claim (``factory:claimed`` plus a non-local ``via:``) has
+    no run identity either, so it follows the same crash-only TTL as a local
+    lease: fresh or unknown activity holds, and only a provably stale claim
+    falls through so the rewrite can remove ``factory:claimed`` before
+    restoring ``factory:unowned``.
     """
     owners = active_owner_labels(labels)
     if not owners:
@@ -128,6 +171,14 @@ def lease_reconciliation_action(
     if len(owners) > 1:
         return LEASE_ACTION_HOLD_AMBIGUOUS
     owner = owners[0]
+    if owner == CLAIMED_OWNER_LABEL:
+        stale = lease_is_stale(
+            owner,
+            active_fixed_workers=set(),
+            latest_activity_epoch=latest_activity_epoch,
+            now_epoch=now_epoch,
+        )
+        return LEASE_ACTION_RECONCILE if stale else LEASE_ACTION_HOLD_EXTERNAL
     if owner == "factory:local":
         stale = lease_is_stale(
             owner,

@@ -291,8 +291,11 @@ jobs:
             fi
             labels="$(jq -c '[.labels[] | if type == "object" then .name else . end]' "$issue_file")"
             rm -f "$issue_file"
+            # Remove every owner label, including factory:claimed. Releasing an
+            # outside claim must be an atomic owner transition: the target keeps
+            # exactly one owner (factory:unowned here), never claimed AND unowned.
             target="$(jq -c --arg stage "$stage" '
-              map(select((test("^factory:(?:unowned|local|[1-9][0-9]*)$")|not)
+              map(select((test("^factory:(?:unowned|local|claimed|[1-9][0-9]*)$")|not)
                          and (test("^factory:(?:building|review|changes-requested|ci|ready|blocked)$")|not)
                          and . != "factory"))
               + ["factory", "factory:unowned"]

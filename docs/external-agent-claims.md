@@ -372,6 +372,13 @@ Limits:
   back.
 - Events from bots, from forks and from reruns are ignored.
 
+The issue-state reconciler also reads `factory:claimed` beside a non-local
+`via:` label as a live outside owner. It holds while the claim is fresh or its
+activity is unknown, with the same crash-only ceiling as a local lease (24
+hours by default).
+Once the claim is provably stale it removes `factory:claimed` before restoring
+`factory:unowned`, so a released item never keeps both owner labels.
+
 ### Label doctor
 
 `baste labels --audit` audits every open factory issue and PR and prints

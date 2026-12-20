@@ -33,6 +33,9 @@ eligibility = importlib.import_module("factory_eligibility")
 NON_EXECUTABLE_ISSUES = set(reserved_issues())
 MANUAL_ONLY_MARKER = '<!-- factory-execution:manual-only -->'
 
+# factory:claimed is a claim request, not a global owner. The issue-state
+# reconciler alone treats an outside claim (claimed plus a non-local via:) as a
+# held lease, so it can preserve it without widening every owner check here.
 OWNER_RE = re.compile(r'^factory:(?:unowned|local|[1-9][0-9]*)$')
 
 FIXED_OWNER_RE = re.compile(r'^factory:(?P<worker>[6-9]|[1-9][0-9]+)$')
@@ -371,6 +374,11 @@ def pr_head_sha(pr: Mapping[str, Any]) -> str:
 
 def lease_is_stale(owner: str, *, active_fixed_workers: set[int], has_unresolved_active_runs: bool | None = None, latest_activity_epoch: int | None, now_epoch: int, local_ttl_seconds: int=LOCAL_LEASE_TTL_SECONDS, fixed_ttl_seconds: int=FIXED_LEASE_TTL_SECONDS) -> bool:
     """Return whether a factory lease can be proven stale."""
+    if owner == 'factory:claimed':
+        # An outside label claim has no fixed-worker run identity for the sweep
+        # to consult. It shares the local lease's crash-only ceiling: activity
+        # (pushes, comments) refreshes updated_at, and total silence releases it.
+        return latest_activity_epoch is not None and now_epoch - latest_activity_epoch > local_ttl_seconds
     if owner == 'factory:local':
         return latest_activity_epoch is not None and now_epoch - latest_activity_epoch > local_ttl_seconds
     match = FIXED_OWNER_RE.fullmatch(owner)
