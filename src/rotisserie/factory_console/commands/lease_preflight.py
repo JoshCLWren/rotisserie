@@ -163,9 +163,7 @@ def command(context: Context, arguments: argparse.Namespace) -> Outcome:
             return Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], found)
         console.finish()
     else:
-        report = branch_sync.lease_report(
-            context.github, numbers=numbers, owners=True
-        ).to_dict()
+        report = branch_sync.lease_report(context.github, numbers=numbers, owners=True).to_dict()
     found = verdict(report, targets)
     _show(console, found)
     if found["kind"] == UNAVAILABLE:

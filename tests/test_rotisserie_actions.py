@@ -104,7 +104,7 @@ def test_label_claim_failure_still_publishes_an_unavailable_report() -> None:
     source = (WORKFLOWS / "rotisserie-label-claim.yml").read_text(encoding="utf-8")
     assert "- name: Record an unavailable report after a failure" in source
     assert "if: always() && failure()" in source
-    assert "status: \"unavailable\"" in source
+    assert 'status: "unavailable"' in source
     assert "run_url: $url" in source
     assert "step_outcome: $outcome" in source
 

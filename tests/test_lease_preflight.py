@@ -134,9 +134,7 @@ def test_leases_verdict_refuses_to_call_empty_labels_clear(
 
 def test_leases_verdict_reads_a_store_clear(monkeypatch: pytest.MonkeyPatch) -> None:
     ctx, stream = context()
-    monkeypatch.setattr(
-        branch_sync, "lease_report", lambda *a, **k: LeaseReport("neon", ())
-    )
+    monkeypatch.setattr(branch_sync, "lease_report", lambda *a, **k: LeaseReport("neon", ()))
     outcome = cmd_leases(ctx, lease_arguments())
     assert outcome.result == Result.COMPLETED
     assert "LEASE_VERDICT=clear" in stream.getvalue()
@@ -199,8 +197,6 @@ def test_every_dispatch_brief_starts_with_the_lease_preflight(
 
 
 def test_leases_verdict_flag_is_registered() -> None:
-    arguments = cli.parser().parse_args(
-        ["factory", "--repo", REPO, "leases", "pr:7", "--verdict"]
-    )
+    arguments = cli.parser().parse_args(["factory", "--repo", REPO, "leases", "pr:7", "--verdict"])
     assert arguments.verdict is True
     assert arguments.what == ["pr:7"]
