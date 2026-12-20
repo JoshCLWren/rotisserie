@@ -16,7 +16,7 @@ import pytest
 
 from rotisserie import cli
 from rotisserie.factory_console.commands import lease_preflight
-from rotisserie.factory_console.commands.prs import cmd_leases
+from rotisserie.factory_console.commands.leases import cmd_leases
 from rotisserie.factory_console.context import Context
 from rotisserie.factory_console.github import JSON, GitHub
 from rotisserie.factory_console.service import assign_task, bridge, claimops

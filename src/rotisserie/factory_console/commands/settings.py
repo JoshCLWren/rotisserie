@@ -7,7 +7,9 @@ from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import (
     EXIT_OK,
     PRIORITY_LABELS,
+    Command,
     Outcome,
+    _common,
     _split_target,
 )
 from rotisserie.factory_console.context import Context, UsageError
@@ -146,3 +148,28 @@ def cmd_prioritize(context: Context, arguments: argparse.Namespace) -> Outcome:
         "Category order (main breakage, user bugs, …) is the FACTORY_PRIORITY_ORDER setting."
     )
     return Outcome(Result.COMPLETED, EXIT_OK, {"ref": arguments.what, "level": arguments.level})
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    settings = commands.add_parser("settings", help="view or change factory limits and priorities")
+    settings.add_argument(
+        "change",
+        nargs="*",
+        metavar="NAME [VALUE]",
+        help="NAME VALUE to set, or NAME --reset to restore the default",
+    )
+    settings.add_argument("--reset", action="store_true", help="restore the default for NAME")
+    _common(settings)
+
+    prioritize = commands.add_parser("prioritize", help="move an issue or PR up the queue")
+    prioritize.add_argument("what", help="issue:N or pr:N")
+    prioritize.add_argument(
+        "--level", choices=("critical", "high", "medium", "low", "none"), default="critical"
+    )
+    _common(prioritize)
+
+
+COMMANDS = (
+    Command("settings", cmd_settings),
+    Command("prioritize", cmd_prioritize),
+)

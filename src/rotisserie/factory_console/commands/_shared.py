@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import argparse
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from rotisserie.factory_console.context import UsageError
+from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import catalog, dispatch
 from rotisserie.factory_console.service.report import OUTCOME_WORDS as OUTCOME_WORDS
 from rotisserie.factory_console.tracker import Result
@@ -60,6 +61,14 @@ class Outcome:
     result: Result
     exit_code: int
     data: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Command:
+    """One parsable and dispatchable command name."""
+
+    name: str
+    handler: Callable[[Context, argparse.Namespace], Outcome]
 
 
 Request = dispatch.Request
@@ -186,3 +195,96 @@ def add_model_arguments(parser: argparse.ArgumentParser) -> None:
         help="availability: local key file or the trusted workflow",
     )
     add_model_boost_arguments(parser)
+
+
+def _via(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--via",
+        choices=("direct", "github"),
+        default="direct",
+        help=VIA_HELP,
+    )
+
+
+def _common(parser: argparse.ArgumentParser) -> None:
+    # Accept global flags after the subcommand too (e.g. 'run ... --json').
+    parser.add_argument("--repo", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+
+
+def help_text() -> str:
+    return "\n".join(
+        [
+            "Factory operator console",
+            "",
+            "  baste run [PROVIDER [MODEL]] [--force] [--target issue:N]",
+            "  baste status        who is working on what",
+            "  baste turning       is work moving: Turning, Slowing or Burning (--follow alerts)",
+            "  baste recap         morning summary: the answer first, plain words",
+            "  baste report        what merged, failed and is stuck",
+            "  baste scorecard     collisions and stalls as leading indicators (--since 24h|7d)",
+            "  baste burndown      time to close the open issues at the current pace (--since 7d)",
+            "  baste failures      failed worker runs by job and step",
+            "  baste stats         reliable providers and models",
+            "  baste settings      limits, worker counts, priorities",
+            "  baste why [issue:N] why work is or is not being picked up",
+            "  baste ready         claimable work in the order the dispatcher takes it",
+            "  baste refill        keep local lanes hot: claims, claimable queue, next dispatch",
+            "  baste drain         arm every approved PR for auto-merge (dry run by default)",
+            "  baste ci-watchdog  reviewed PRs with missing/cancelled/failed/stalled CI Summary",
+            "  baste next         ranked read-only work offers for agents",
+            "  baste wait-for-work [--can ACTION]  wait until an agent can take work",
+            "  baste reserve-next --client AGENT [--can ACTION] [--target pr:N]",
+            "  baste renew UUID --client AGENT",
+            "  baste release UUID --client AGENT",
+            "  baste handoff UUID --client AGENT --evidence GITHUB_URL",
+            "  baste revoke UUID --reason TEXT  remove an external agent's claim",
+            "    (next, wait-for-work, reserve-next, renew, release, handoff: --via github runs",
+            "     the repository's installed workflow when this machine has no claim store)",
+            "  baste unstick       start the workers that clear the bottleneck",
+            "  baste heal          what the factory cleared by itself",
+            "  baste alerts        factory health alerts (--follow N re-checks every N minutes)",
+            "  baste attempts      PRs closed as failed attempts, and what each issue did next",
+            "  baste splits        issues held for a split: runs, rejected plans, result",
+            "  baste parks         PRs the factory parked: each head and the reason",
+            "  baste reopen pr:N --yes  reopen a factory-closed PR, release its park, re-age it",
+            "  baste outcomes      did the requested work actually happen",
+            "  baste outcome RUN   what one worker run did (--follow waits)",
+            "  baste checks pr:N   why its checks fail",
+            "  baste runs          workflow runs since --since (24h); --status/--limit filter",
+            "  baste conflicts pr:N  what main changed under it",
+            "  baste sync pr:N     merge main in (never while a worker holds it)",
+            "  baste leases        who holds which item",
+            "  baste backoffs      what keeps each provider waiting, and until when",
+            "  baste health reset MODEL --via github  clear one model's health and backoffs",
+            "  baste db-usage      Turso rows, storage and quota this month",
+            "  baste migrations    numbered-migration versions claimed on main and by open PRs",
+            "  baste cache-trim    trim shared cargo target caches by age (--apply deletes)",
+            "  baste labels [N]    what each factory label means; --audit runs the label doctor",
+            "  baste glossary [TERM]  what factory words and labels mean, in plain English",
+            "  baste disposition --labels a,b / --pr N / --issue N  one plain sentence from labels",
+            "  baste store selftest  test the factory store; store export backs it up",
+            "  baste schema        store tables, indexes and the last schema upgrade",
+            "  baste doctor        is the factory itself healthy",
+            "  baste claim pr:N    request work by label; finish pr:N ends it",
+            "  baste assign pr:N --agent NAME  hand it to an outside agent; assigned lists them",
+            "  baste pause --reason TEXT  drain: turn off dispatch and claims; resume undoes it",
+            "  baste follow pr:N   each lifecycle change until done; runs pr:N",
+            "  baste limits        GitHub API quota, reset time and the factory App budget",
+            "  baste estimate issue:N  attempts, time and unattended chance",
+            "  baste close pr:N --reason TEXT   close work that should not be done",
+            "  baste cancel issue:N",
+            "  baste watch RUN",
+            "  baste providers | models PROVIDER | prioritize issue:N",
+            "  baste providers disable|enable NAME [--reason TEXT]",
+            "  baste models disable|enable PROVIDER MODEL [--reason TEXT]",
+            "  baste incident [start issue:N [--attempts K] | stop issue:N]",
+            "",
+            "Run 'baste COMMAND --help' for details.",
+        ]
+    )

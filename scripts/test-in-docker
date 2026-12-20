@@ -12,6 +12,28 @@ image="rotisserie-test"
 uid="$(id -u)"
 [ "$uid" -ne 0 ] || uid=1001
 
+# Anonymous volumes left by docker build/run are not reusable. Remember the
+# volumes that existed before this run so the exit hook can remove only the
+# ones this run created; the named cache volumes below are never touched.
+volumes_before="$(mktemp "${TMPDIR:-/tmp}/rotisserie-test-volumes.XXXXXX")"
+# A failed snapshot is ambiguous, so drop the file: the exit hook then keeps
+# every volume instead of treating all of them as new.
+docker volume ls -q >"$volumes_before" 2>/dev/null || rm -f "$volumes_before"
+
+cleanup() {
+  status=$?
+  trap - 0 1 2 15
+  "$root/scripts/prune-test-volumes" --owned-since "$volumes_before" --age-hours 0 --apply \
+    >/dev/null 2>&1 || true
+  rm -f "$volumes_before"
+  exit "$status"
+}
+# Every exit route, including failure and interrupt, gets the best-effort prune.
+trap cleanup 0
+trap 'exit 129' 1
+trap 'exit 130' 2
+trap 'exit 143' 15
+
 docker build --quiet --tag "$image" --build-arg "RUNNER_UID=$uid" - < "$root/scripts/test.Dockerfile" >/dev/null
 
 if ! docker run --rm --volume "$root:/work" "$image" test -f /work/scripts/ci-in-container.sh; then
@@ -31,7 +53,7 @@ esac
 tty=""
 [ -t 1 ] && tty="--tty"
 
-exec docker run --rm ${tty:+"$tty"} \
+docker run --rm ${tty:+"$tty"} \
   --volume "$root:/work" \
   ${git_dir:+--volume "$git_dir:$git_dir"} \
   --volume rotisserie-test-cache-$uid:/home/runner/.cache \

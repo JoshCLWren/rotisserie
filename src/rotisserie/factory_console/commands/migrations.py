@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import migrations
 from rotisserie.factory_console.tracker import Result
@@ -140,3 +140,6 @@ def cmd_migrations(context: Context, arguments: argparse.Namespace) -> Outcome:
         raise UsageError(str(exc)) from None
     _show(context, data)
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+COMMANDS = (Command("migrations", cmd_migrations),)

@@ -4,7 +4,14 @@ import argparse
 import re
 from datetime import datetime, timedelta
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, TARGET, Outcome, _split_target
+from rotisserie.factory_console.commands._shared import (
+    EXIT_OK,
+    TARGET,
+    Command,
+    Outcome,
+    _common,
+    _split_target,
+)
 from rotisserie.factory_console.commands.pause import show_pause
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import obj, string
@@ -151,3 +158,22 @@ def parse_since(value: str, now: datetime) -> datetime:
     except ValueError:
         raise UsageError("--since takes 12h, 2d, 90m or a date like 2026-11-21T22:00") from None
     return parsed if parsed.tzinfo else parsed.astimezone()
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    status = commands.add_parser("status", aliases=["who"], help="who is working on what right now")
+    _common(status)
+
+    cancel = commands.add_parser("cancel", help="stop the worker on an issue/PR and release it")
+    cancel.add_argument("what", help="issue:N, pr:N, or a worker run ID")
+    cancel.add_argument(
+        "--no-wait", action="store_true", help="do not wait for the claim to be released"
+    )
+    _common(cancel)
+
+
+COMMANDS = (
+    Command("status", cmd_status),
+    Command("who", cmd_status),
+    Command("cancel", cmd_cancel),
+)

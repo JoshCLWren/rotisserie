@@ -33,33 +33,6 @@ HELD = "held"
 UNAVAILABLE = "unavailable"
 
 
-def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``baste leases``; kept here so the CLI parser stays within its cap."""
-    from rotisserie.factory_console.commands.parser_insight import _common, _via
-
-    holds = commands.add_parser(
-        "leases",
-        help="who holds which factory item (store leases, or owner labels without the store)",
-    )
-    holds.add_argument("what", nargs="*", help="pr:N or issue:N (default: every lease)")
-    holds.add_argument(
-        "--release-expired",
-        action="store_true",
-        help="delete lease rows that expired over an hour ago (never an active claim)",
-    )
-    holds.add_argument(
-        "--verdict",
-        action="store_true",
-        help=(
-            "print one explicit LEASE_VERDICT line (clear, held-by-<holder>, or "
-            "unavailable-with-evidence-<reason>) instead of the lease table; "
-            "empty owner labels are never proof of no lease"
-        ),
-    )
-    _via(holds)
-    _common(holds)
-
-
 def _slug(value: object, limit: int = 80) -> str:
     text = re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()).strip("-")
     return (text or "unknown")[:limit].strip("-") or "unknown"

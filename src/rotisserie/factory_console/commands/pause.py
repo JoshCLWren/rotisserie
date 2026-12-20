@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import timestamp
 from rotisserie.factory_console.service import pause
@@ -98,3 +98,38 @@ def cmd_resume(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.fail(f"Could not turn on {file}", error)
     good = data["status"] == "resumed"
     return Outcome(Result.COMPLETED if good else Result.FAILED, EXIT_OK if good else 4, data)
+
+
+PAUSE_HELP = (
+    "Turn off the workflows that start or record factory work: "
+    + ", ".join(pause.WORKFLOWS.values())
+    + f". The reason goes in the {pause.VARIABLE} repository variable and shows in "
+    "status, turning and recap. Running work is not cancelled. Needs your own gh login "
+    "with the workflow scope."
+)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    pause_parser = commands.add_parser(
+        "pause",
+        help="maintenance drain: turn off factory dispatch and claims",
+        description=PAUSE_HELP,
+    )
+    pause_parser.add_argument(
+        "--reason", default="", help="why; shown in status, turning and recap"
+    )
+    pause_parser.add_argument("--yes", "-y", action="store_true", help="pause without asking")
+    _common(pause_parser)
+
+    wake = commands.add_parser(
+        "resume",
+        help="turn back on the factory workflows that 'pause' turned off, and list them",
+    )
+    wake.add_argument("--yes", "-y", action="store_true", help="resume without asking")
+    _common(wake)
+
+
+COMMANDS = (
+    Command("pause", cmd_pause),
+    Command("resume", cmd_resume),
+)

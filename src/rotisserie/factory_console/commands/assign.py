@@ -3,13 +3,22 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from rotisserie.factory_console.commands._shared import EXIT_OK, Outcome
+from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.pause import paused_refusal
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.service import assign, assign_task, claimops
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 
 MAX_TASK = 20000
+
+ASSIGN_HELP = (
+    "Claim the item as you (factory:claimed, so factory workers stay off it), add the "
+    "agent:NAME label and post one task comment for the agent. Without --task the task "
+    "follows the item's stage (review, merge-conflict, ci-repair, review-findings or "
+    "implement) with conflicting files, failing checks and the linked issue's criteria. "
+    "A merge-conflict task reads a few files per changed path. The agent ends it with "
+    "'baste finish', which also removes agent:NAME."
+)
 
 
 def _task(arguments: argparse.Namespace) -> str:
@@ -88,3 +97,34 @@ def cmd_assigned(context: Context, arguments: argparse.Namespace) -> Outcome:
         "assigned": [{**row.to_dict(), "held_for": assign.held_for(row.since, now)} for row in rows]
     }
     return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    hand = commands.add_parser(
+        "assign",
+        help="hand an issue or PR to an outside agent: claim, agent:NAME label, task comment",
+        description=ASSIGN_HELP,
+    )
+    hand.add_argument("what", help="issue:N or pr:N")
+    hand.add_argument("--agent", required=True, help="agent name, e.g. claude (label agent:NAME)")
+    hand.add_argument("--task", default="", help="the task text instead of the stage default")
+    hand.add_argument("--task-file", default="", help="read the task text from this file")
+    hand.add_argument(
+        "--kind",
+        choices=assign_task.KINDS,
+        help="use this stage's default task instead of the item's current stage",
+    )
+    hand.add_argument("--no-wait", action="store_true", help="do not wait for the claim answer")
+    hand.add_argument("--timeout", type=int, default=600, help="seconds to wait (600)")
+    _common(hand)
+
+    held = commands.add_parser(
+        "assigned", help="items held by outside agents: who has each one and for how long"
+    )
+    _common(held)
+
+
+COMMANDS = (
+    Command("assign", cmd_assign),
+    Command("assigned", cmd_assigned),
+)
