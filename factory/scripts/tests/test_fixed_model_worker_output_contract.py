@@ -62,7 +62,9 @@ def test_persist_issue_pr_stdout_is_reserved_for_pr_number() -> None:
     assert '_persist_issue_pr_untraced "$@"' in _function_body('persist_issue_pr')
     body = _function_body('_persist_issue_pr_untraced')
 
-    assert 'git commit --allow-empty -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2' in body
+    # 7448 dedupe: single commit emission with conditional --allow-empty (adoption
+    # HEAD==index advances as empty marker; staged changes commit normally).
+    assert 'git commit ${allow_empty[@]+"${allow_empty[@]}"} -m "factory: advance #${number} with $(factory_advance_display)" -m "Model: ${RUNTIME_MODEL}" >&2' in body
     assert '--set-upstream origin "HEAD:$branch" >&2' in body
     assert re.search(r'(?m)^  echo "\$pr"$', body)
 
