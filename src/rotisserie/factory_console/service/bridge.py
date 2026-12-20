@@ -105,9 +105,7 @@ def _artifact(github: GitHub, run_id: int, name: str, url: str) -> dict[str, obj
                 folder,
             )
         except GitHubError as exc:
-            raise BridgeError(
-                f"the run finished but its result could not be downloaded: {exc}", url=url
-            ) from exc
+            raise BridgeError(f"its result could not be downloaded: {exc}", url=url) from exc
         found = sorted(Path(folder).rglob("*.json"))
         if len(found) != 1:
             raise BridgeError("the run's result artifact holds no single JSON file", url=url)
@@ -162,7 +160,12 @@ def run(
             )
         clock.sleep(POLL_SECONDS)
     conclusion = string(status, "conclusion") or "unknown"
-    data = _artifact(github, run_id, artifact.format(run_id=run_id), url)
+    try:
+        data = _artifact(github, run_id, artifact.format(run_id=run_id), url)
+    except BridgeError as exc:
+        # A failed or cancelled run is evidence, not silence: name the
+        # conclusion so a caller can emit unavailable-with-evidence.
+        raise BridgeError(f"the run finished {conclusion}: {exc}", url=url) from exc
     return BridgeRun(workflow, run_id, url, conclusion, data)
 
 

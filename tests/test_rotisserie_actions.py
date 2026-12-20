@@ -99,6 +99,16 @@ def test_label_claim_self_hosting_answers_the_caller_events() -> None:
     assert "      cancel-in-progress: false\n" in source
 
 
+def test_label_claim_failure_still_publishes_an_unavailable_report() -> None:
+    """A startup failure is evidence, not silence (#709: #704/#685 had no report)."""
+    source = (WORKFLOWS / "rotisserie-label-claim.yml").read_text(encoding="utf-8")
+    assert "- name: Record an unavailable report after a failure" in source
+    assert "if: always() && failure()" in source
+    assert 'status: "unavailable"' in source
+    assert "run_url: $url" in source
+    assert "step_outcome: $outcome" in source
+
+
 def test_the_read_dispatch_surface_cannot_write() -> None:
     """A direct dispatch of the label claim workflow only reports factory state."""
     source = (WORKFLOWS / "rotisserie-label-claim.yml").read_text(encoding="utf-8")

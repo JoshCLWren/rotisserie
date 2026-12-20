@@ -11,6 +11,13 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste leases ... --verdict` prints one explicit preflight verdict for a
+  review or merge lane: `clear` only when the factory store answered for the
+  exact target and holds no active lease, `held-by-<holder>` when another lane
+  owns it, and `unavailable-with-evidence-<reason>` when the store could not be
+  read. Empty owner labels are never treated as proof of no lease, and every
+  in-repo review/merge dispatch brief now requires the verdict before acting
+  (#709).
 - `baste burndown` answers how long it takes to close every open issue at the
   current pace. It counts only closures whose `via:` lane is active now
   (provider set up and not switched off; model not switched off, excluded,
@@ -34,6 +41,13 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- A label claim controller that fails at startup now always publishes one JSON
+  report with the run URL, step outcome and conclusion as evidence, and the
+  bridge/verdict path names the run conclusion instead of returning silence.
+  A lease read that cannot complete becomes
+  `unavailable-with-evidence-<reason>` (never an implied `clear`), so a merge
+  routes through the canonical ready-merge drain instead of starting blind
+  (#709).
 - A red `main` no longer deadlocks the merge drain when an authorized fix PR is
   ready but not labelled `main-breakage`. With no labelled repair present, the
   drain now validates each ready candidate by merging it into the red `main` in

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 
+from rotisserie.factory_console.commands import lease_preflight
 from rotisserie.factory_console.commands._shared import (
     EXIT_OK,
     Command,
@@ -20,6 +21,8 @@ from rotisserie.factory_console.ui import Console
 
 
 def cmd_leases(context: Context, arguments: argparse.Namespace) -> Outcome:
+    if getattr(arguments, "verdict", False):
+        return lease_preflight.command(context, arguments)
     console = context.console
     numbers = [_split_target(value)[1] for value in arguments.what]
     if arguments.release_expired:
@@ -78,6 +81,15 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--release-expired",
         action="store_true",
         help="delete lease rows that expired over an hour ago (never an active claim)",
+    )
+    holds.add_argument(
+        "--verdict",
+        action="store_true",
+        help=(
+            "print one explicit LEASE_VERDICT line (clear, held-by-<holder>, or "
+            "unavailable-with-evidence-<reason>) instead of the lease table; "
+            "empty owner labels are never proof of no lease"
+        ),
     )
     _via(holds)
     _common(holds)
