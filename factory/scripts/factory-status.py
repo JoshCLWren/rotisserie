@@ -12,9 +12,21 @@ import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from factory_bridge_status import (  # noqa: E402
+    TICK_STALE_SECONDS,
+    load_bridge_status,
+    overall_status,
+    render_bridge_report,
+    summarize_bridges,
+)
 
 ACTIVE = frozenset({"in_progress", "queued", "pending", "waiting", "requested"})
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -227,7 +239,12 @@ def collect(
     }
 
 
-def render(data: dict[str, Any]) -> str:
+def render(
+    data: dict[str, Any],
+    *,
+    bridge_summaries: list[dict[str, Any]] | None = None,
+    bridge_missing_snapshot: bool = False,
+) -> str:
     """Render a console-readable status report with evidence links."""
     def workflow_link(row: dict[str, Any] | None) -> str:
         return str((row or {}).get("html_url") or "not available")
@@ -238,10 +255,16 @@ def render(data: dict[str, Any]) -> str:
     ended = data["ended_entries"]
     successes = sum(r.get("conclusion") == "success" for r in ended)
     failures = sum(r.get("conclusion") in ("failure", "timed_out", "cancelled") for r in ended)
+    verdict = data["verdict"]
+    bridge_state = None
+    if bridge_summaries is not None or bridge_missing_snapshot:
+        bridge_state = overall_status(bridge_summaries or [], missing_snapshot=bridge_missing_snapshot)
+        if bridge_state == "BRIDGE ALERT":
+            verdict = f"BRIDGE ALERT | {verdict}"
     lines = [
         f"Factory | last {data['minutes']}m | "
         f"{datetime.fromisoformat(data['now']).astimezone():%Y-%m-%d %H:%M %Z}",
-        f"VERDICT: {data['verdict']}",
+        f"VERDICT: {verdict}",
         "",
         f"Workers: {len(data['active_entries'])} running, {len(data['queued_entries'])} queued; "
         f"{successes} successful / {failures} failed recent entry runs",
@@ -265,6 +288,12 @@ def render(data: dict[str, Any]) -> str:
         lines.append("NOTE: Dispatcher list capped at 40; actual dispatch count may be higher.")
     if data["snapshot_error"]:
         lines.append("NOTE: Dashboard snapshot unavailable; live GitHub data remains available.")
+    if bridge_summaries is not None or bridge_missing_snapshot:
+        lines.extend(["", render_bridge_report(
+            bridge_summaries or [],
+            missing_snapshot=bridge_missing_snapshot,
+            stale_after_seconds=TICK_STALE_SECONDS,
+        )])
     lines.extend(["", "Evidence:"])
     for run in data["active_entries"][:4]:
         started = instant(run.get("run_started_at") or run.get("created_at"))
@@ -292,6 +321,24 @@ def render(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _bridge_status_from_args(
+    args: argparse.Namespace, snapshot: dict[str, Any] | None, now: datetime
+) -> tuple[list[dict[str, Any]] | None, bool]:
+    """Load bridge telemetry from an explicit snapshot file or dashboard snapshot."""
+    source = getattr(args, "bridge_status", None)
+    deployed = getattr(args, "deployed_source", None)
+    if source:
+        try:
+            bridge_snapshot = load_bridge_status(source)
+        except OSError:
+            return None, True
+        return summarize_bridges(bridge_snapshot, now=now, deployed_source=deployed), False
+    rows = summarize_bridges(snapshot or {}, now=now, deployed_source=deployed)
+    if rows:
+        return rows, False
+    return None, False
+
+
 def main() -> int:
     """Run a bounded, read-only status probe or interval watch."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -299,6 +346,8 @@ def main() -> int:
     parser.add_argument("--minutes", type=int, default=60)
     parser.add_argument("--watch", type=int, metavar="SECONDS", help="Refresh periodically (120s minimum)")
     parser.add_argument("--no-dashboard", action="store_true", help="Skip public dashboard freshness probe")
+    parser.add_argument("--bridge-status", help="Path to bridge status snapshot JSON")
+    parser.add_argument("--deployed-source", help="Path to deployed bridge source on disk")
     args = parser.parse_args()
     if not args.repo or not REPO_RE.fullmatch(args.repo) or not 1 <= args.minutes <= 1440:
         parser.error("valid owner/repository and a window of 1-1440 minutes required")
@@ -307,16 +356,18 @@ def main() -> int:
     while True:
         try:
             snapshot, error = (None, "disabled") if args.no_dashboard else public_snapshot(args.repo)
+            now = datetime.now(UTC)
             report = collect(
-                gh_json, args.repo, datetime.now(UTC),
+                gh_json, args.repo, now,
                 minutes=args.minutes, snapshot=snapshot, snapshot_error=error,
             )
+            bridge_summaries, bridge_missing = _bridge_status_from_args(args, snapshot, now)
         except RuntimeError as exc:
             print(f"UNKNOWN: {exc}\nDo not infer factory health from a failed status check.", file=sys.stderr)
             return 2
         if args.watch:
             print("\033[2J\033[H", end="")
-        print(render(report), flush=True)
+        print(render(report, bridge_summaries=bridge_summaries, bridge_missing_snapshot=bridge_missing), flush=True)
         if args.watch is None:
             return 0
         try:

@@ -36,6 +36,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from factory_bridge_status import (  # noqa: E402
+    TICK_STALE_SECONDS,
+    load_bridge_status,
+    render_bridge_report,
+    summarize_bridges,
+)
+
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROMPT = FACTORY_ROOT / "docs" / "factory-local-lane.md"
 DISPATCH_WORKFLOW = "fixed-model-factory-dispatch.yml"
@@ -299,8 +309,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workdir", type=Path, default=Path.cwd())
     parser.add_argument("--prompt", type=Path, default=DEFAULT_PROMPT)
     parser.add_argument("--lock-file", type=Path, default=default_lock_file())
+    parser.add_argument("--bridge-status", help="Path to bridge status snapshot JSON")
+    parser.add_argument("--deployed-source", help="Path to deployed bridge source on disk")
     parser.add_argument("--dry-run", action="store_true")
     return parser
+
+
+def _print_bridge_status(args: argparse.Namespace) -> None:
+    """Print passive bridge telemetry every watchdog round."""
+    source = getattr(args, "bridge_status", None)
+    if not source:
+        return
+    deployed = getattr(args, "deployed_source", None)
+    try:
+        snapshot = load_bridge_status(source)
+    except OSError:
+        print(render_bridge_report([], missing_snapshot=True, stale_after_seconds=TICK_STALE_SECONDS))
+        print()
+        return
+    summaries = summarize_bridges(
+        snapshot, now=datetime.now(UTC), deployed_source=deployed, stale_after_seconds=TICK_STALE_SECONDS
+    )
+    print(render_bridge_report(summaries, stale_after_seconds=TICK_STALE_SECONDS))
+    print()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -315,6 +346,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("watchdog already running; skipping")
         return 0
     try:
+        _print_bridge_status(args)
         try:
             runs = fetch_runs(repo)
         except DispatchError as exc:
