@@ -96,8 +96,14 @@ def test_one_overview_load_reads_each_github_resource_once(
     # joins to show the actual provider/model pair. The batched status read's
     # GraphQL attempt is one more on this fake (unanswered here, so it falls
     # back to the REST pages and snapshot; against GitHub that one GraphQL
-    # call replaces both).
+    # call replaces both). The public explorer's sanitized
+    # factory-health/data.json is read only by the daily text report, never by
+    # an overview load: every panel here runs as a --json read.
     assert len(before) >= 85
+    snapshot_reads = [
+        call for call in (*before, *cold, *warm) if "factory-health/data.json" in " ".join(call)
+    ]
+    assert snapshot_reads == [], snapshot_reads
     assert len(cold) <= 42 and len(cold) <= len(unique) + 6
     assert len(warm) <= 3
     assert all(call[:2] == ["secret", "list"] or "workflow" in call for call in warm), warm
