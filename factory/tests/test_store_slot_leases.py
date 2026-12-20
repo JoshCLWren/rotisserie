@@ -276,4 +276,4 @@ def test_concurrent_dispatches_on_disjoint_targets_claim_without_double_claim(en
         )
         assert len(rows) == 1
         assert rows[0]["worker"] == worker
-        assert rows[0]["lease_key"] == "attempt-1"
+        assert rows[0]["lease_key"] == ledger.slot_key(repo, number, "attempt-1")

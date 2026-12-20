@@ -153,12 +153,14 @@ def test_roster_dispatches_queue_per_target_not_globally() -> None:
     """
     first = _dispatch_group({"run_id": "111"}, mode="roster", target="issue:5")
     second = _dispatch_group({"run_id": "222"}, mode="roster", target="issue:5")
-    assert first == second == "fixed-model-factory-dispatch-target-issue:5-advance"
+    assert first == second == "fixed-model-factory-dispatch-target-issue:5"
     # Plain targeted dispatches use the same per-target lane (must not weaken).
     assert _dispatch_group(target="issue:5") == first
     assert _dispatch_group(target="issue:5") != _dispatch_group(target="issue:6")
     assert _dispatch_group({"run_id": "111"}, mode="roster", target="issue:6") != first
-    assert _dispatch_group({"run_id": "111"}, mode="roster", target="issue:5", action="review") != first
+    # The adopter caller keys its ingress lane by action; this reusable job
+    # group does not, so another action on the same target shares the lane.
+    assert _dispatch_group({"run_id": "111"}, mode="roster", target="issue:5", action="review") == first
     # Plain roster/smoke passes with no target still get a run-unique lane
     # (no target to key on) so their read phases overlap; only store claims
     # serialize them.

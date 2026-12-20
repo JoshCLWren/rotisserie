@@ -49,8 +49,12 @@ def run_step(tmp_path: Path):
     return run
 
 
-def test_empty_tick_only_continues_an_active_bounded_session(run_step) -> None:
-    assert not run_step(DISPATCH, "dispatch", "chain", ROSTER_TICKS_REMAINING="start")
+def test_empty_tick_starts_or_continues_a_bounded_session(run_step) -> None:
+    # Issue #519: zero work no longer kills the fast chain. A fresh tick starts
+    # a bounded session; each later empty tick spends one and keeps going.
+    fresh = run_step(DISPATCH, "dispatch", "chain", ROSTER_TICKS_REMAINING="start")
+    assert fresh.count("workflow run") == 1
+    assert "-f roster_ticks_remaining=12" in fresh
     started = run_step(
         DISPATCH, "dispatch", "chain", ROSTER_TICKS_REMAINING="start", DISPATCHED_COUNT="1"
     )
@@ -62,6 +66,9 @@ def test_empty_tick_only_continues_an_active_bounded_session(run_step) -> None:
     assert not run_step(
         DISPATCH, "dispatch", "chain", ROSTER_TICKS_REMAINING="0", DISPATCHED_COUNT="1"
     )
+    # A legacy caller passes no budget: keep its prior empty-tick behavior
+    # rather than starting an unbounded chain.
+    assert not run_step(DISPATCH, "dispatch", "chain")
 
 
 def test_successor_and_rescue_forward_the_same_budget(run_step) -> None:
