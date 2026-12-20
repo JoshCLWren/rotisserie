@@ -36,15 +36,42 @@ SHA-256 of the deployed bridge source file on disk.
 
 ## Publishing (in-repo builder)
 
-The running bridge tab/status writer is outside this repo. In-repo producers
-should build rows with `build_bridge_snapshot_row(...)` and the snapshot
-document with `build_bridge_snapshot(...)` from
-`factory/scripts/factory_bridge_status.py`. The builder derives `loadedHash` and
-`loadedVersion` from the loaded source text actually running (or accepts a
-precomputed loaded hash) so the passive reader can compare it to the deployed
-source without probing a tab. The resulting snapshot is the same JSON shape
-consumed by `factory-status.py --bridge-status` and
+`build_bridge_snapshot_row(...)` and `build_bridge_snapshot(...)` in
+`factory/scripts/factory_bridge_status.py` provide the in-repo builder API. The
+builder derives `loadedHash` and `loadedVersion` from the loaded source text
+actually running (or accepts a precomputed loaded hash) so a passive reader can
+compare it to the deployed source without probing a tab. The resulting snapshot
+is the same JSON shape consumed by `factory-status.py --bridge-status` and
 `factory_watchdog.py --bridge-status`.
+
+## Producer integration (open)
+
+The real bridge status snapshot writer/producer lives outside this repo (the
+running bridge tab/status writer that emits the bridge status snapshot JSON).
+Repo search evidence (this PR): only the readers
+`factory/scripts/factory-status.py` (`--bridge-status`) and
+`factory/scripts/factory_watchdog.py` (`--bridge-status`) and the builder
+symbols in `factory/scripts/factory_bridge_status.py` reference bridge status
+snapshots; no in-repo producer/writer callsite emits `bridge_tabs` snapshot
+files. Therefore passive end-to-end telemetry is **not** working today from
+in-repo code alone; the builder API is ready in-repo, but the external writer
+must integrate it before #706 can close.
+
+Acceptance items already met in-repo (passive reader/builder side):
+
+- Loaded identity derivation from running bridge source text (SHA-256 + short
+  version) and deployed-source hash comparison (`factory_bridge_status.py`).
+- Tick age derived from snapshot `lastTickAt` / measured `tickAgeSeconds` with
+  no extra probe; unknown tick age alerts.
+- Visible `ALERT` thresholds/surfaces in `factory-status.py` and
+  `factory_watchdog.py`, including configured-but-unreadable deployed source.
+- Focused tests for builder/reader/rendering behavior.
+
+Still required before #706 closes (external/follow-up): wire the external bridge
+tab/status writer to emit rows/snapshots using the builder (or equivalent
+loadedHash/loadedVersion fields) so real runtime snapshots carry loaded-vs-
+deployed identity passively. No new GitHub issue created here (coordinator/owner
+handles filing).
 
 ## Alert thresholds
 
