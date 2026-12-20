@@ -126,6 +126,18 @@ REQUESTY_FREE_MODELS = frozenset({
     "nvidia/muse-glimmer-30b",
 })
 
+# Google's catalog carries no free flag. Only models with affirmative
+# free-tier evidence are admitted; the unavailable list is defense in depth.
+# Helium is published free of charge on the free tier (Dec 19 2026 audit).
+GEMINI_FREE_TIER_AVAILABLE_MODELS = frozenset({
+    "gemini-helium",
+})
+GEMINI_FREE_TIER_UNAVAILABLE_MODELS = frozenset({
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+})
+
 
 def _zero_priced(item: dict[str, Any]) -> bool:
     pricing = item.get("pricing")
@@ -153,8 +165,10 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
         # BlockRun publishes paid and $0 models in one catalog.
         return item.get("billing_mode") == "free" or _zero_priced(item)
     if provider == "kilo-gateway":
-        # The Kilo gateway catalog mixes isFree flags with paid siblings.
-        return item.get("isFree") is True or _zero_priced(item)
+        # The Kilo gateway catalog mixes isFree flags with paid siblings;
+        # only the affirmative isFree flag is free evidence (zero price can
+        # linger after the availability window flips).
+        return item.get("isFree") is True
     if provider in ("anyapi", "bazaarlink"):
         # Both catalogs publish paid siblings beside :free zero-price routes.
         return model.endswith(":free") or _zero_priced(item)
@@ -180,6 +194,12 @@ def _published_free_route(provider: str, model: str, item: dict[str, Any]) -> bo
     if provider == "cheapllm-free":
         # The free beta publishes exactly one model id.
         return model == "deepseek-v4.1-flash-1017"
+    if provider == "gemini-free":
+        model_id = model.removeprefix("models/")
+        return (
+            model_id in GEMINI_FREE_TIER_AVAILABLE_MODELS
+            and model_id not in GEMINI_FREE_TIER_UNAVAILABLE_MODELS
+        )
     if provider == "meta":
         # The Meta lane is pinned to exactly one model by owner rule;
         # catalog siblings are never auto-discovered into the roster.

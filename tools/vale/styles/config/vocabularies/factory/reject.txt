@@ -1,0 +1,45 @@
+exact-head
+exact head
+conductor
+conductors
+drain
+drains
+drained
+draining
+watchdog
+watchdogs
+slot
+slots
+adopter
+adopters
+frontier
+fence
+fenced
+fencing
+sweep
+sweeps
+sweeping
+swept
+churn
+andon
+enrollment
+enrollments
+enrolled
+enrolling
+enrolment
+backpressure
+backoff
+backoffs
+cooling
+cooldown
+hand-back
+handed back
+handing back
+resume packet
+semantic strike
+receipt
+receipts
+gate
+gates
+gated
+gating

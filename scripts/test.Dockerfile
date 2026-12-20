@@ -7,6 +7,25 @@ RUN apt-get update \
     bash build-essential ca-certificates coreutils curl gh git jq nodejs procps python3 ripgrep shellcheck tzdata util-linux \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /usr/local/bin/
+# Pinned Vale for the STE text gate (tools/vale; tests run it offline).
+# Keep VALE_VERSION and the checksums in step with .github/workflows/ci.yml;
+# tests/test_docker_test_image.py enforces the match.
+ARG VALE_VERSION=3.32.0
+ARG VALE_SHA256_AMD64=2ef171fe912ba94b3d0c41460920140484704c78d5fcb21207b7279938124252
+ARG VALE_SHA256_ARM64=5c51964e2cdac552a960603a66f08a9bc117843761dbafc579aa701390bfe7f3
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) suffix="64-bit"; sha="$VALE_SHA256_AMD64" ;; \
+      arm64) suffix="arm64"; sha="$VALE_SHA256_ARM64" ;; \
+      *) echo "no pinned Vale build for $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/vale.tar.gz \
+      "https://github.com/vale-cli/vale/releases/download/v${VALE_VERSION}/vale_${VALE_VERSION}_Linux_${suffix}.tar.gz"; \
+    printf '%s  %s\n' "$sha" /tmp/vale.tar.gz | sha256sum -c -; \
+    tar -xzf /tmp/vale.tar.gz -C /usr/local/bin vale; \
+    rm -f /tmp/vale.tar.gz; \
+    vale --version
 # scripts/test-in-docker passes the invoking user's uid so the container can
 # write the mounted checkout (ruff and pytest caches) on Linux hosts. The base
 # image's own "ubuntu" user holds uid 1000, so remove it first.

@@ -35,6 +35,7 @@ from rotisserie.factory_console.commands.drain import cmd_drain
 from rotisserie.factory_console.commands.estimate import cmd_estimate, cmd_estimate_history
 from rotisserie.factory_console.commands.failures import cmd_failures
 from rotisserie.factory_console.commands.fleet import cmd_models, cmd_providers
+from rotisserie.factory_console.commands.glossary import cmd_disposition, cmd_glossary
 from rotisserie.factory_console.commands.heal import cmd_heal
 from rotisserie.factory_console.commands.health import (
     _show_rate_limits,
@@ -229,6 +230,8 @@ def _help_text() -> str:
             "  baste migrations    numbered-migration versions claimed on main and by open PRs",
             "  baste cache-trim    trim shared cargo target caches by age (--apply deletes)",
             "  baste labels [N]    what each factory label means; --audit runs the label doctor",
+            "  baste glossary [TERM]  what factory words and labels mean, in plain English",
+            "  baste disposition --labels a,b / --pr N / --issue N  one plain sentence from labels",
             "  baste store selftest  test the factory store; store export backs it up",
             "  baste schema        store tables, indexes and the last schema upgrade",
             "  baste doctor        is the factory itself healthy",
@@ -307,6 +310,8 @@ HANDLERS = {
     "doctor": cmd_doctor,
     "limits": cmd_limits,
     "labels": cmd_labels,
+    "glossary": cmd_glossary,
+    "disposition": cmd_disposition,
     "claim": cmd_claim,
     "finish": cmd_finish,
     "runs": cmd_runs,

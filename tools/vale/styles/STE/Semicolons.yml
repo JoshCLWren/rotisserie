@@ -1,0 +1,20 @@
+# Rule 8.1: no semicolons. Each half is a sentence of its own.
+extends: existence
+message: "Do not use a semicolon. Write two sentences."
+link: https://www.asd-ste100.org
+level: error
+scope: text
+nonword: true
+tokens:
+  - ';'
+
+tests:
+  - name: fires
+    input: |
+      The pump stops; the pressure decreases.
+    want: |
+      1:15:STE.Semicolons:Do not use a semicolon. Write two sentences.
+  - name: clean
+    input: |
+      The pump stops. The pressure decreases. Type `a; b` to continue.
+    want: ""

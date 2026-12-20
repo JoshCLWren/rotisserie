@@ -1259,6 +1259,27 @@ doctor flag is refused. Both control rooms serve the glossary (the Label
 glossary button under Diagnostics) and the item form (the Labels button on an
 item). The hosted control room runs both as live reads after sign-in.
 
+### Plain-English glossary and disposition
+
+`baste glossary` is the plain-English companion to the label glossary above:
+it prints what factory words mean (lease, receipt, store, lane, …) grouped as
+labels & disposition, claims & ownership, reviews & merges, and system parts,
+and `baste glossary TERM` prints one entry. Label meanings are read at run
+time from the same `label_glossary.py` above, so this page does not mirror
+them by hand; factory-word definitions live in
+`src/rotisserie/factory_console/service/glossary.py`. An unknown term exits
+non-zero with the closest matches.
+
+`baste disposition` turns one label combination into one plain sentence —
+who holds the item, what step the labels say it is on, any blocker the labels
+signal, and the next step. Claims are phrased as what the labels say;
+conflicts and red checks cannot be known from labels and are never invented.
+Use `--labels a,b,c` for a pure, fetch-free sentence, or `--pr N`/`--issue N`
+to read the item's labels (in `--repo` or the saved default). For a PR it
+also reads the formal review decision: when the `factory:approved` label is
+present but no formal APPROVED review exists on the current commit, the
+sentence warns that the label alone never merges it.
+
 ### Duplicate PRs
 
 Two or more open PRs that deliver the same issue (the `factory:duplicate`
@@ -1869,6 +1890,11 @@ worker runs per provider and model (delivered, finished, idle, failed, and
 failure reasons) from the trusted outcome ledger. `stats` and `models` show
 those counts. `report` combines them with what merged, the most common recent
 failure reasons, whether the scheduler is still running, and main's checks.
+It also links the public explorer (`https://OWNER.github.io/`) and states the
+age of its published `factory-health/data.json`. Data older than one hour, or
+without an observation time, is reported as stale; missing or unreadable data
+is reported as unavailable. Only the text daily report reads that snapshot;
+`--json` loads, including web overview panels, never do.
 
 ## Settings
 

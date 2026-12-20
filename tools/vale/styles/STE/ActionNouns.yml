@@ -1,0 +1,36 @@
+# Rule 3.7: give an action with a verb, not with a noun. "Make an
+# adjustment to the valve" hides the verb "adjust" in a noun and adds a
+# verb that says nothing.
+extends: substitution
+message: "Use the verb '%s' instead of '%s'."
+link: https://www.asd-ste100.org
+level: error
+ignorecase: true
+swap:
+  (?:make|makes|made) an adjustment (?:to|of): adjust
+  (?:make|makes|made) a calculation of: calculate
+  (?:make|makes|made) a connection (?:to|between): connect
+  (?:make|makes|made) a decision (?:on|about): decide
+  (?:make|makes|made) a measurement of: measure
+  (?:make|makes|made) a selection of: select
+  (?:give|gives|gave) an indication of: show
+  (?:give|gives|gave) a description of: describe
+  (?:give|gives|gave) an explanation of: explain
+  (?:do|does|did|perform|performs|performed|carry out|carries out|carried out) the removal of: remove
+  (?:do|does|did|perform|performs|performed|carry out|carries out|carried out) the installation of: install
+  (?:do|does|did|perform|performs|performed|carry out|carries out|carried out) the replacement of: replace
+  (?:do|does|did|perform|performs|performed|carry out|carries out|carried out) the lubrication of: lubricate
+  (?:do|does|did|perform|performs|performed|carry out|carries out|carried out) the cleaning of: clean
+  (?:do|does|did|perform|performs|performed|carry out|carries out|carried out) the adjustment of: adjust
+
+tests:
+  - name: fires
+    input: |
+      Make an adjustment to the valve. The ohmmeter gives an indication of 450 ohms.
+    want: |
+      1:1:STE.ActionNouns:Use the verb 'adjust' instead of 'Make an adjustment to'.
+      1:47:STE.ActionNouns:Use the verb 'show' instead of 'gives an indication of'.
+  - name: clean
+    input: |
+      Adjust the valve. The ohmmeter shows 450 ohms. Do a test of the system.
+    want: ""

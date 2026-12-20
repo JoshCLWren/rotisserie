@@ -1,0 +1,40 @@
+# Rule 4.5: put an article or a demonstrative before a noun where one
+# belongs. "Remove cover" drops the word that tells a reader "cover" is a
+# noun. Nouns that take no article, such as "power" and "oil", are left
+# alone, and a project can add its own.
+extends: script
+message: "'%s' has no article. Add 'the', 'a' or 'this'."
+link: https://www.asd-ste100.org
+level: error
+scope: 'sentence & doc(ol > li)'
+params:
+  mass: [access, air, attention, care, caution, content, damage, data, electricity, equipment, fluid, force, fuel, grease, hardware, heat, help, information, input, maintenance, oil, output, power, pressure, sealant, software, storage, support, text, time, water]
+script: |
+  text := import("text")
+  vale := import("vale")
+  matches := []
+  toks := vale.tagged(scope)
+  if len(toks) > 2 {
+    v := toks[0]
+    n := toks[1]
+    verb := v.tag == "VB" || v.tag == "JJ" || v.tag == "VBP"
+    bare := n.tag == "NN" && text.re_match(`^[a-z]+$`, n.text) && toks[2].tag != "CD"
+    for m in mass { if m == n.text { bare = false } }
+    if verb && bare {
+      matches = append(matches, {begin: n.begin, end: n.end})
+    }
+  }
+
+tests:
+  - name: fires
+    input: |
+      1. Remove cover.
+      2. Close valve on the panel.
+    want: |
+      1:11:STE.Articles:'cover' has no article. Add 'the', 'a' or 'this'.
+      2:10:STE.Articles:'valve' has no article. Add 'the', 'a' or 'this'.
+  - name: clean
+    input: |
+      1. Remove the cover.
+      2. Apply power. Repeat step 3.
+    want: ""

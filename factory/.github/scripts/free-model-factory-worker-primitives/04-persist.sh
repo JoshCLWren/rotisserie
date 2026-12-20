@@ -267,7 +267,7 @@ _persist_pr_changes_untraced() {
   fi
   base_ref="$EXPECTED_HEAD"
   [[ -n "$(git status --porcelain)" ]] || ! git diff --quiet "$base_ref" HEAD || return 1
-  if ! reject_out_of_scope_diff 'pr' "$pr" "$base_ref"; then
+  if ! reject_out_of_scope_diff 'pr' "$pr" "$base_ref" || ! reject_placeholder_ci_repair_diff "$base_ref"; then
     return 1
   fi
   local fast_check_log="/tmp/factory-fast-checks-${WORKER}.log"
@@ -290,7 +290,7 @@ _persist_pr_changes_untraced() {
           # The correction can add files or rewrite the diff. Recheck BOTH
           # independent guards; a model's own success message proves nothing.
           if reject_out_of_scope_diff 'pr' "$pr" "$base_ref" \
-            && factory_run_fast_checks "$base_ref" "$fast_check_log" >&2; then
+            && reject_placeholder_ci_repair_diff "$base_ref" && factory_run_fast_checks "$base_ref" "$fast_check_log" >&2; then
             retry_passed=1
           fi
         fi

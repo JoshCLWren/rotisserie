@@ -1,0 +1,33 @@
+# Rule 5.3: a step is a command. "You must", "you should" and "please"
+# turn it into advice or a request.
+extends: existence
+message: "Write the step as a command: '%s' becomes '%s'."
+link: https://www.asd-ste100.org
+level: error
+scope: 'list & doc(ol > li)'
+nonword: true
+action:
+  name: edit
+  params:
+    - [regex, '^(?:You (?:should|must|need to|have to|can|will)|Please)\s+', '']
+    - [capitalize]
+tokens:
+  - '(?<=^|[.!?:]\s+)(?:You (?:should|must|need to|have to|can)|Please)\s+[a-z]+\b'
+
+tests:
+  - name: fires
+    input: |
+      1. You must remove the cover.
+      2. Please close the valve.
+    want: |
+      1:4:STE.Imperative:Write the step as a command: 'You must remove' becomes 'Remove'.
+      2:4:STE.Imperative:Write the step as a command: 'Please close' becomes 'Close'.
+  - name: prose is left alone
+    input: |
+      You can remove the cover later.
+    want: ""
+  - name: clean
+    input: |
+      1. Remove the cover.
+      2. Close the valve.
+    want: ""
