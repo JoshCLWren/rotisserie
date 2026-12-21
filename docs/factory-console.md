@@ -369,6 +369,22 @@ waits on itself. The dispatcher does not take any of them, and `why`,
 `ready` and the status page show the loop. Remove one link to clear it. The
 factory refuses to write a link that would close a loop.
 
+## The factory board
+
+`baste board` is a derived view of `baste ready` plus live pull request, ownership,
+review, check and deploy facts. A row is executable only when `baste ready` offers
+it, the factory store was read and its ownership is not contradictory; every other
+row says why not and what would move it forward. It claims and schedules nothing.
+
+`baste board` and `baste board --print` write nothing. `baste board --refresh`
+publishes the Markdown to the discussion named by `--discussion N` or the
+`FACTORY_BOARD_DISCUSSION` repository variable. It publishes only when the store
+was read (use `--via github` otherwise) and never over a newer board. The snapshot time is when
+the work list was read. A board over GitHub's size limit drops held and
+non-executable detail, says so, and never drops an executable row. The control
+rooms show the board and do not publish it: the operator workflow token has no
+discussion write permission.
+
 ## What will it take next?
 
 `baste ready` lists the work the factory can take now, in the order the

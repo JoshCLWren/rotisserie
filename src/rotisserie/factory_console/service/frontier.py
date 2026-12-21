@@ -323,6 +323,7 @@ def from_snapshot(
             reasons.insert(0, pooled)
         holds.append(
             {
+                **({"lease": leases[number]} if number in leases else {}),
                 "target": f"issue:{number}",
                 "url": f"https://github.com/{repository}/issues/{number}",
                 "status": verdict.status if verdict and not pooled else "held",
@@ -332,12 +333,16 @@ def from_snapshot(
     for row in prs:
         number = _number(row)
         if f"pr:{number}" not in represented:
+            pooled = (pool_held or {}).get(f"pr:{number}")
             holds.append(
                 {
+                    **({"lease": leases[number]} if number in leases else {}),
                     "target": f"pr:{number}",
                     "url": f"https://github.com/{repository}/pull/{number}",
                     "status": "waiting",
-                    "reasons": ["No executable action selected for this PR at this stage"],
+                    "reasons": [
+                        pooled or "No executable action selected for this PR at this stage"
+                    ],
                 }
             )
     instant = now.astimezone(UTC)
