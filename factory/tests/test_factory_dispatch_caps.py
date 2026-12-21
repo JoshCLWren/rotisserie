@@ -126,6 +126,35 @@ def test_entry_cap_help_reads_as_ceiling_not_target() -> None:
     assert "not a target" in entry.description
 
 
+@pytest.mark.parametrize(
+    ("raw", "detail"),
+    [
+        ("", "empty input"),
+        ("StoreUnavailable: libSQL request lost (TimeoutError)", "Expecting value"),
+        ('{"workers": ["101"]}', "got dict"),
+    ],
+)
+def test_bad_stdin_is_a_typed_error_not_a_json_crash(
+    raw: str,
+    detail: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An upstream stage that died without printing an array fails one cycle cleanly."""
+    import io
+
+    with pytest.raises(CAPS.DispatchInputError, match=detail):
+        CAPS.parse_workers(raw)
+        CAPS.parse_workers(raw)
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+    assert CAPS.main(["filter"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "expected a JSON worker array" in captured.err
+    assert "Traceback" not in captured.err
+
+
 @pytest.fixture(params=support.kinds())
 def store_env(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     with support.bound(request.param, tmp_path / "state.sqlite", monkeypatch) as (db, repo):

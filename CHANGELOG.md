@@ -41,6 +41,15 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- The dispatcher's per-source cap stage no longer crashes with an uncaught
+  `JSONDecodeError` when an upstream stage dies without printing its worker
+  array (for example a store timeout in `factory_state_operations.py rank`).
+  `factory_dispatch_caps.py` now parses stdin through `parse_workers()`, which
+  raises one typed `DispatchInputError` naming the observed input (empty, a
+  decoder position, or a non-array JSON type) and the likely upstream failure;
+  the CLI prints it as a single `::error::` annotation and exits 1, so the
+  cycle fails cleanly and the real store error stays the reported cause
+  instead of a secondary crash.
 - A label claim controller that fails at startup now always publishes one JSON
   report with the run URL, step outcome and conclusion as evidence, and the
   bridge/verdict path names the run conclusion instead of returning silence.
