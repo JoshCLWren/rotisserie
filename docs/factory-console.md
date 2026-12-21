@@ -1273,6 +1273,26 @@ doctor flag is refused. Both control rooms serve the glossary (the Label
 glossary button under Diagnostics) and the item form (the Labels button on an
 item). The hosted control room runs both as live reads after sign-in.
 
+### Label projection from the store
+
+`baste labels --projection MODE` compares each open item's owner and stage
+labels with the store (issue #742). `MODE` is `off`, `shadow` or `enforce`;
+without it, `FACTORY_LABEL_PROJECTION`, else `off`.
+
+* `shadow` reports drift and writes no label. The control room's **Label
+  drift** button runs it.
+* `enforce` replaces each drifted item's whole label set in one request. Do not
+  run it until every stage writer records stage in the store.
+* An unreadable store stops the run before any label write.
+
+Only owner labels (`factory:unowned`, `factory:claimed`, `factory:<n>`) and
+stage labels change, plus the `factory` marker and `factory:available` beside a
+new owner. Priority, bug, epic, area, `via:` and blocked-reason labels are
+never touched. `factory:local`, `agent:*` and manual-only items are preserved.
+
+`baste labels --backfill-stage` copies current stage labels into the store as
+`inferred`. An inferred stage never changes a stage label.
+
 ### Plain-English glossary and disposition
 
 `baste glossary` is the plain-English companion to the label glossary above:

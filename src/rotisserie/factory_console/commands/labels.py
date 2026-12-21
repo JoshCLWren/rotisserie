@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
+from typing import cast
 
 from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _via
 from rotisserie.factory_console.commands.claims import cmd_label_doctor
 from rotisserie.factory_console.context import Context, UsageError
-from rotisserie.factory_console.service import label_explain, label_glossary
+from rotisserie.factory_console.service import label_explain, label_glossary, label_projection
 from rotisserie.factory_console.tracker import Result
 
 HELP = """\
@@ -38,6 +40,20 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     tags.add_argument("--repair", action="store_true", help="apply the planned label changes")
     tags.add_argument(
+        "--projection",
+        nargs="?",
+        const="",
+        choices=("", "off", "shadow", "enforce"),
+        metavar="MODE",
+        help="compare owner and stage labels with the store: off, shadow (report only) or "
+        "enforce (write); without MODE, FACTORY_LABEL_PROJECTION, else off",
+    )
+    tags.add_argument(
+        "--backfill-stage",
+        action="store_true",
+        help="copy the stage labels of open items into the store, marked inferred",
+    )
+    tags.add_argument(
         "--delete-legacy",
         action="store_true",
         help="with --repair, also delete the obsolete label definitions it lists",
@@ -56,6 +72,10 @@ def _doctor(arguments: argparse.Namespace) -> bool:
 
 
 def cmd_labels(context: Context, arguments: argparse.Namespace) -> Outcome:
+    if arguments.projection is not None or arguments.backfill_stage:
+        if arguments.item or _doctor(arguments):
+            raise UsageError("Use --projection and --backfill-stage on their own, locally")
+        return _cmd_projection(context, arguments)
     if _doctor(arguments):
         if arguments.item:
             raise UsageError("Give an item number or a label doctor flag, not both")
@@ -69,6 +89,35 @@ def cmd_labels(context: Context, arguments: argparse.Namespace) -> Outcome:
         raise UsageError(f"Not an issue or PR number: {arguments.item}")
     data = label_explain.explain(context.github, int(found.group(1)))
     _show_item(context, data)
+    return Outcome(Result.COMPLETED, EXIT_OK, data)
+
+
+def _cmd_projection(context: Context, arguments: argparse.Namespace) -> Outcome:
+    console = context.console
+    try:
+        mode = label_projection.mode_from(arguments.projection, os.environ)
+        data: dict[str, object] = {}
+        if arguments.backfill_stage:
+            data["backfilled"] = label_projection.backfill(context.github)
+            console.ok(
+                f"Stage copied from labels for {len(cast(list[int], data['backfilled']))} items"
+            )
+            if arguments.projection is None:
+                return Outcome(Result.COMPLETED, EXIT_OK, data)
+        data |= label_projection.reconcile(context.github, mode)
+    except (label_projection.StoreRefused, ValueError) as exc:
+        console.fail(f"Label projection stopped: {exc}")
+        return Outcome(Result.FAILED, 4, {"status": "unavailable", "reason": str(exc)})
+    console.heading(f"Label projection ({mode})")
+    if mode == "off":
+        console.line("Off: nothing was read or written. Try --projection shadow.")
+        return Outcome(Result.COMPLETED, EXIT_OK, data)
+    for row in cast(list[dict[str, object]], data["drift"]):
+        console.line(f"  {row['target']}: +{row['add']} -{row['remove']}")
+    for row in cast(list[dict[str, object]], data["skipped"]):
+        console.warn(f"  skipped {row['target']}: {row['reason']}")
+    drifted, applied = cast(list[object], data["drift"]), cast(list[object], data["applied"])
+    console.ok(f"{len(drifted)} items differ from the store; {len(applied)} rewritten")
     return Outcome(Result.COMPLETED, EXIT_OK, data)
 
 
