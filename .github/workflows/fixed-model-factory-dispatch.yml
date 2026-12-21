@@ -136,6 +136,8 @@ on:
         required: false
       DAHL_API_KEY:
         required: false
+      HOWTOFIX_API_KEY:
+        required: false
       DASHSCOPE_API_KEY:
         required: false
       DEEPSEEK_API_KEY:
@@ -659,6 +661,7 @@ jobs:
           FACTORY_HAS_BYTEZ_API_KEY: ${{ secrets.BYTEZ_API_KEY != '' }}
           FACTORY_HAS_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY != '' }}
           FACTORY_HAS_DAHL_API_KEY: ${{ secrets.DAHL_API_KEY != '' }}
+          FACTORY_HAS_HOWTOFIX_API_KEY: ${{ secrets.HOWTOFIX_API_KEY != '' }}
           FACTORY_HAS_DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY != '' }}
           FACTORY_HAS_DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY != '' }}
           FACTORY_HAS_FIREWORKS_AI_API_KEY: ${{ secrets.FIREWORKS_AI_API_KEY != '' }}
@@ -961,6 +964,7 @@ jobs:
           FACTORY_HAS_BYTEZ_API_KEY: ${{ secrets.BYTEZ_API_KEY != '' }}
           FACTORY_HAS_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY != '' }}
           FACTORY_HAS_DAHL_API_KEY: ${{ secrets.DAHL_API_KEY != '' }}
+          FACTORY_HAS_HOWTOFIX_API_KEY: ${{ secrets.HOWTOFIX_API_KEY != '' }}
           FACTORY_HAS_DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY != '' }}
           FACTORY_HAS_DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY != '' }}
           FACTORY_HAS_FIREWORKS_AI_API_KEY: ${{ secrets.FIREWORKS_AI_API_KEY != '' }}
