@@ -8,7 +8,9 @@ comments lock is left alone; editing a discussion body does not need it.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta
+from typing import cast
 
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError, Obj, items, obj, string
 from rotisserie.factory_console.service import providers
@@ -18,16 +20,34 @@ DISCUSSION_VARIABLE = "FACTORY_BOARD_DISCUSSION"
 # Readers and the adopter's fallback publisher both treat an older board as stale.
 STALE_AFTER = timedelta(minutes=30)
 MACHINE_HEADING = "\n## Machine-readable queue\n"
+# GitHub rejects a discussion body longer than this many characters.
+DISCUSSION_BODY_LIMIT = 65_536
+# Where free text would become a mention, an item reference or a link. GitHub
+# decodes entities before it looks for these, so the token itself is split.
+REFERENCE = re.compile(
+    r"(?<=@)|(?<=#)(?=\d)|(?<=\bGH-)(?=\d)|(?<=:)(?=//)|(?<=/)(?=\d)|(?<=\bwww)(?=\.)",
+    re.IGNORECASE,
+)
+# A zero-width space. An HTML comment does not stop a mention inside a table.
+BREAK = "&#8203;"
+
+
+def _encode(text: str) -> str:
+    return "".join(c if c.isalnum() or c in " .,:;/-" else f"&#{ord(c)};" for c in text)
 
 
 def _text(value: object) -> str:
-    """Display text only: never Markdown syntax, a table break or a mention."""
+    """Display text only: never Markdown syntax, a table break, a mention or a reference."""
     flat = " ".join(str(value).split())
-    return "".join(c if c.isalnum() or c in " .,:;/-" else f"&#{ord(c)};" for c in flat)
+    return BREAK.join(_encode(piece) for piece in REFERENCE.split(flat))
 
 
 def _strings(value: JSON) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _numbers(value: JSON) -> list[int]:
+    return [n for n in value if isinstance(n, int)] if isinstance(value, list) else []
 
 
 def _row(row: Obj) -> str:
@@ -56,7 +76,8 @@ def _row(row: Obj) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
-def render_markdown(data: Obj) -> str:
+def _document(data: Obj, omitted: list[str]) -> str:
+    """One rendering of ``data``; ``omitted`` says what was trimmed to fit."""
     metrics = obj(data["metrics"])
     baste = obj(data["baste"])
     store = "read" if baste["ok"] else f"NOT read ({_text(baste['note'])}); nothing is executable"
@@ -70,6 +91,14 @@ def render_markdown(data: Obj) -> str:
         f"**Factory store:** {store}",
         f"> Treat a snapshot older than {int(STALE_AFTER.total_seconds() // 60)} minutes, or a row "
         "whose head differs from live, as stale.",
+    ]
+    if omitted:
+        lines += [
+            "",
+            f"**Trimmed to fit GitHub's size limit.** Left out: {'; '.join(omitted)}. "
+            "`baste board` shows everything.",
+        ]
+    lines += [
         "",
         "## Metrics",
         "",
@@ -84,23 +113,31 @@ def render_markdown(data: Obj) -> str:
         "| # | Item | Head | Executable | Owner | State | Why not | Next action |",
         "|---:|---|---|---|---|---|---|---|",
         *(_row(row) for row in items(data["queue"])),
-        "",
-        "## Ownership conflicts",
-        "",
-        *(
-            f"- {_text(entry['target'])}: {_text('; '.join(_strings(entry['conflicts'])))}"
-            for entry in items(data["ownership_conflicts"])
-        ),
-        *([] if data["ownership_conflicts"] else ["None."]),
-        "",
-        "## Held issues",
-        "",
-        *(
-            f"- {', '.join(f'#{n}' for n in _strings(group['numbers']))}: "
-            f"{_text('; '.join(_strings(group['reasons'])))}"
-            for group in items(data["held_issues"])
-        ),
-        *([] if data["held_issues"] else ["None."]),
+    ]
+    if "ownership_conflicts" in data:
+        lines += [
+            "",
+            "## Ownership conflicts",
+            "",
+            *(
+                f"- {_text(entry['target'])}: {_text('; '.join(_strings(entry['conflicts'])))}"
+                for entry in items(data["ownership_conflicts"])
+            ),
+            *([] if data["ownership_conflicts"] else ["None."]),
+        ]
+    if "held_issues" in data:
+        lines += [
+            "",
+            "## Held issues",
+            "",
+            *(
+                f"- {', '.join(f'#{n}' for n in _numbers(group['numbers']))}: "
+                f"{_text('; '.join(_strings(group['reasons'])))}"
+                for group in items(data["held_issues"])
+            ),
+            *([] if data["held_issues"] else ["None."]),
+        ]
+    lines += [
         "",
         "## Claim rules",
         "",
@@ -110,8 +147,45 @@ def render_markdown(data: Obj) -> str:
         "3. Never review your own change. Put the exact head SHA and `Model:` on evidence.",
         "4. Release only your own claim, with a handoff comment.",
     ]
-    machine = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    shown = {**data, "omitted": list(omitted)} if omitted else data
+    machine = json.dumps(shown, sort_keys=True, separators=(",", ":"))
     return "\n".join(lines) + f"\n{MACHINE_HEADING}\n```json\n{machine}\n```\n"
+
+
+def render_markdown(data: Obj) -> str:
+    """The whole board, trimmed only as far as the discussion limit requires.
+
+    Held issues go first, then the conflict list, then non-executable rows from
+    the bottom. Executable rows are never dropped.
+    """
+    omitted: list[str] = []
+    body = _document(data, omitted)
+    if len(body) <= DISCUSSION_BODY_LIMIT:
+        return body
+    trimmed = dict(data)
+    for key, words in (
+        ("held_issues", "the held issues list"),
+        ("ownership_conflicts", "the ownership conflicts list"),
+    ):
+        del trimmed[key]
+        omitted.append(words)
+        body = _document(trimmed, omitted)
+        if len(body) <= DISCUSSION_BODY_LIMIT:
+            return body
+    rows = items(data["queue"])
+    spare = [index for index, row in enumerate(rows) if not row["executable"]]
+    base = list(omitted)
+    for count in range(1, len(spare) + 1):
+        gone = set(spare[-count:])
+        trimmed["queue"] = cast(JSON, [row for i, row in enumerate(rows) if i not in gone])
+        omitted = [*base, f"{count} of {len(spare)} non-executable rows"]
+        body = _document(trimmed, omitted)
+        if len(body) <= DISCUSSION_BODY_LIMIT:
+            return body
+    raise ValueError(
+        f"The board cannot fit GitHub's {DISCUSSION_BODY_LIMIT}-character discussion limit "
+        "without dropping executable rows, so it was not sent."
+    )
 
 
 def published_snapshot(body: str) -> datetime | None:

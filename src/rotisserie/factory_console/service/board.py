@@ -77,6 +77,11 @@ def _strings(value: JSON) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
 
 
+def _entries(value: object) -> list[Obj]:
+    """Frontier rows: lists from the workflow artifact, tuples from a direct read."""
+    return items(list(value)) if isinstance(value, (list, tuple)) else []
+
+
 def _labels(row: Obj) -> set[str]:
     return label_names(obj({"labels": obj(row.get("labels")).get("nodes")}))
 
@@ -152,6 +157,20 @@ def _checks_text(pull: pr_ready.ReadyPull | None, head: str) -> tuple[str, str]:
     return state, detail
 
 
+def _snapshot_at(snapshot: Mapping[str, object]) -> str:
+    """When the work list was read, not when the board finished being built.
+
+    A slow build must not look newer than a board whose claims were read later.
+    """
+    try:
+        taken = datetime.fromisoformat(str(snapshot.get("generated_at")))
+    except ValueError:
+        raise GitHubError("The work list carries no usable generation time") from None
+    if taken.tzinfo is None:
+        raise GitHubError("The work list's generation time has no time zone")
+    return taken.astimezone(UTC).strftime(SNAPSHOT_FORMAT)
+
+
 def _next_action(row: Mapping[str, object], instruction: str) -> str:
     """The one step that would convert this row toward done."""
     if row["ownership_conflicts"]:
@@ -187,18 +206,16 @@ def build(
     issues: Sequence[Obj],
     readiness: pr_ready.ReadyReport,
     deploy: str,
-    now: datetime,
 ) -> Obj:
     """Pure, deterministic projection of one frontier and one set of GitHub facts."""
-    frontier = cast(Obj, dict(snapshot))
-    offers = items(frontier.get("offers"))
+    offers = _entries(snapshot.get("offers"))
     projected = cast(Obj, ready_service.project(snapshot, limit=len(offers), repository=repository))
     ready = {str(row["target"]): row for row in items(projected["ready"])}
     held = {string(row, "target"): _strings(row.get("reasons")) for row in items(projected["held"])}
     by_target = {string(offer, "target"): offer for offer in offers}
     leases = {
         string(entry, "target"): obj(entry.get("lease"))
-        for entry in [*offers, *items(frontier.get("holds"))]
+        for entry in [*offers, *_entries(snapshot.get("holds"))]
         if entry.get("lease")
     }
     store_ok = (
@@ -299,7 +316,7 @@ def build(
         if found and target not in listed:
             conflicts[target] = found
     board: dict[str, object] = {
-        "snapshot_at": now.astimezone(UTC).strftime(SNAPSHOT_FORMAT),
+        "snapshot_at": _snapshot_at(snapshot),
         "repository": repository,
         "baste": {"ok": store_ok, "note": "" if store_ok else str(snapshot.get("authority_note"))},
         "deploy": deploy,
@@ -322,7 +339,7 @@ def build(
     return cast(Obj, board)
 
 
-def read(github: GitHub, snapshot: Mapping[str, object], *, now: datetime) -> Obj:
+def read(github: GitHub, snapshot: Mapping[str, object]) -> Obj:
     """Gather the live pull request facts and build the board around ``snapshot``."""
     return build(
         repository=github.repo,
@@ -331,5 +348,4 @@ def read(github: GitHub, snapshot: Mapping[str, object], *, now: datetime) -> Ob
         issues=_open_nodes(github, "issues", _ISSUE_FIELDS),
         readiness=pr_ready.read(github),
         deploy=deploy_state(github),
-        now=now,
     )

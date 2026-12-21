@@ -379,7 +379,9 @@ row says why not and what would move it forward. It claims and schedules nothing
 `baste board` and `baste board --print` write nothing. `baste board --refresh`
 publishes the Markdown to the discussion named by `--discussion N` or the
 `FACTORY_BOARD_DISCUSSION` repository variable. It publishes only when the store
-was read (use `--via github` otherwise) and never over a newer board. The control
+was read (use `--via github` otherwise) and never over a newer board. The snapshot time is when
+the work list was read. A board over GitHub's size limit drops held and
+non-executable detail, says so, and never drops an executable row. The control
 rooms show the board and do not publish it: the operator workflow token has no
 discussion write permission.
 

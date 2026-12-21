@@ -58,11 +58,15 @@ def cmd_board(context: Context, arguments: argparse.Namespace) -> Outcome:
         snapshot = _snapshot(context, arguments.via)
     except bridge.BridgeError as exc:
         return _bridge_failed(context, exc, "The board could not be read")
-    data = board_service.read(context.github, snapshot, now=context.clock.now())
+    data = board_service.read(context.github, snapshot)
     payload = cast(dict[str, object], data)
     console = context.console
     if arguments.markdown:
-        console.line(board_publish.render_markdown(data))
+        try:
+            console.line(board_publish.render_markdown(data))
+        except ValueError as exc:
+            console.fail(str(exc))
+            return Outcome(Result.FAILED, EXIT_CODES[Result.FAILED], payload)
     else:
         _show(context, data)
     _show_bridge(console, snapshot)
