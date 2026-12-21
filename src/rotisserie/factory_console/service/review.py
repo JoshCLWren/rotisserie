@@ -329,7 +329,7 @@ def blocked_candidates(github: GitHub, *, pulls: Sequence[Obj] | None = None) ->
 
 def _is_owner(label: str) -> bool:
     rest = label.removeprefix("factory:")
-    return rest.isdigit() or rest in ("local", "unowned")
+    return rest.isdigit() or rest in ("local", "unowned", "claimed")
 
 
 def _row(raw: Obj) -> dict[str, object]:

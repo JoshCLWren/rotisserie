@@ -15,9 +15,9 @@ import factory_crash
 import factory_gh_budget
 import factory_recovery_fence as recovery_fence
 from factory_adopter import MARKER_PREFIX
-from factory_work_policy import (BLOCKED_LABELS, FIXED_OWNER_RE, OWNER_RE, STAGE_LABELS,
-                                 agent_hold, is_manual_only, item_is_unowned, labels_of,
-                                 normalize_target_state, owner_of, stage_of)
+from factory_work_policy import (BLOCKED_LABELS, FIXED_OWNER_RE, OWNER_LABEL_RE, OWNER_RE,
+                                 STAGE_LABELS, agent_hold, is_manual_only, item_is_unowned,
+                                 labels_of, normalize_target_state, owner_of, stage_of)
 
 
 # Scope single-shot transport to the leased dispatcher assignment only; stale-label
@@ -133,9 +133,11 @@ def project_owner_stage(current: list[str], owner: str, stage: str | None) -> li
     ``via:`` provenance is never removed, rewritten or normalized by a
     transition, and an actor's ``via:`` coexists beside it.
     """
-    # Availability is only ever re-derived by the label doctor.
-    labels = [name for name in current if not OWNER_RE.fullmatch(name) and name not in STAGE_LABELS
-              and name not in ("factory", "factory:available")]
+    # Availability is only ever re-derived by the label doctor. Every owner is
+    # replaced atomically, including factory:claimed: leaving it beside the new
+    # owner would make one item look both held and takeable.
+    labels = [name for name in current if not OWNER_LABEL_RE.fullmatch(name)
+              and name not in STAGE_LABELS and name not in ("factory", "factory:available")]
     labels.extend(["factory", owner])
     if stage:
         labels.append(stage)

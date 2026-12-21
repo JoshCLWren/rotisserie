@@ -23,7 +23,7 @@ from factory_capacity_policy import (
     omniroute_enabled,
     remaining_entry_slots,
 )
-from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RETRY_LIMIT, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, FACTORY_PR_WIP_LIMIT, FACTORY_REVIEW_BACKLOG_LIMIT, FIXED_LEASE_TTL_SECONDS, LOCAL_LEASE_TTL_SECONDS, FIXED_OWNER_RE, NoDiffAttempt, NON_EXECUTABLE_ISSUES, OWNER_RE, REQUIRED_CHECK_FAILURE_STATES, STAGE_LABELS, STAGE_PRECEDENCE, Candidate, build_candidates, comment_is_trusted, completion_action_for, eligibility, explain_issue_report, provenance_lane, env_positive_int, factory_pr_wip_count, factory_review_backlog_count, is_manual_only, item_is_unowned, issue_bypasses_wip_limit, issue_explicitly_closed_by_pr, labels_of, lease_is_stale, linked_issue_from_branch, linked_issue_from_pr, order_candidates_for_worker, owner_of, parse_no_diff_attempts_from_comments, plan_distinct_assignments, pr_suppresses_issue_candidate, stage_of)
+from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RETRY_LIMIT, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, FACTORY_PR_WIP_LIMIT, FACTORY_REVIEW_BACKLOG_LIMIT, FIXED_LEASE_TTL_SECONDS, LOCAL_LEASE_TTL_SECONDS, FIXED_OWNER_RE, NoDiffAttempt, NON_EXECUTABLE_ISSUES, OWNER_RE, REQUIRED_CHECK_FAILURE_STATES, STAGE_LABELS, STAGE_PRECEDENCE, Candidate, build_candidates, comment_is_trusted, completion_action_for, eligibility, explain_issue_report, external_claim_owner, provenance_lane, env_positive_int, factory_pr_wip_count, factory_review_backlog_count, is_manual_only, item_is_unowned, issue_bypasses_wip_limit, issue_explicitly_closed_by_pr, labels_of, lease_is_stale, linked_issue_from_branch, linked_issue_from_pr, order_candidates_for_worker, owner_of, parse_no_diff_attempts_from_comments, plan_distinct_assignments, pr_suppresses_issue_candidate, stage_of)
 from factory_jev_shadow import apply_completion_ranking, apply_jev_ranking
 from factory_explain_report import render_explain_report
 from stale_pr_decay import StalePRGuard, list_factory_prs
@@ -833,12 +833,10 @@ def reconcile_contradictory_labels(
         if is_manual_only(item.get("body")) or agent_hold(labels_of(item)):
             continue
         current_labels = labels_of(item)
-        owner = owner_of(current_labels)
+        owner = external_claim_owner(current_labels) or owner_of(current_labels)
         # Operator holds such as ralph-status:blocked with no live factory:NN
         # lease must not be rewritten to factory:unowned + factory:blocked.
-        if current_labels & BLOCKED_LABELS and (
-            owner is None or owner == 'factory:unowned'
-        ):
+        if current_labels & BLOCKED_LABELS and (owner is None or owner == 'factory:unowned'):
             continue
 
         norm_owner, norm_stage = normalize_target_state(current_labels, owner)
@@ -866,7 +864,8 @@ def reconcile_contradictory_labels(
         # guessing which owner is legitimate would silently drop a real lease.
         active_owners = {
             label for label in current_labels
-            if OWNER_RE.fullmatch(label) and label != 'factory:unowned'
+            if (OWNER_RE.fullmatch(label) or owner == label == 'factory:claimed')
+            and label != 'factory:unowned'
         }
         if len(active_owners) == 1 and 'factory:unowned' in current_labels:
             is_contradictory = True

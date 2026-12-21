@@ -233,7 +233,7 @@ def armed_labels(labels: Iterable[str]) -> tuple[str, ...]:
     kept = {
         label
         for label in labels
-        if not policy.OWNER_RE.fullmatch(label) and label not in policy.STAGE_LABELS
+        if not policy.OWNER_LABEL_RE.fullmatch(label) and label not in policy.STAGE_LABELS
     }
     kept -= {"factory:available", "factory:approved"}
     return tuple(sorted(kept | {"factory", "factory:ready", "factory:unowned"}))

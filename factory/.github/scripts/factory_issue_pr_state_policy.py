@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -14,7 +13,9 @@ from typing import Any
 
 from factory_work_policy import (
     BLOCKED_LABELS,
+    CLAIMED_OWNER_LABEL,
     OWNER_RE,
+    external_claim_owner,
     is_manual_only,
     lease_is_stale,
 )
@@ -26,14 +27,6 @@ LEASE_ACTION_HOLD_LOCAL = "hold-local-lease"
 LEASE_ACTION_HOLD_NUMBERED = "hold-numbered-lease"
 LEASE_ACTION_HOLD_EXTERNAL = "hold-external-lease"
 LEASE_ACTION_HOLD_AMBIGUOUS = "hold-ambiguous-lease"
-
-# An outside agent claims with factory:claimed and records its route in a
-# via:<source>/<model> label. The source is a provider route, not a worker
-# number, so the history sweep cannot verify it against a run identity.
-CLAIMED_OWNER_LABEL = "factory:claimed"
-VIA_LABEL_RE = re.compile(r"^via:(?P<source>[^/]+)/")
-LOCAL_VIA_SOURCE = "local"
-
 
 def stage_from_trusted_prs(records: Iterable[Mapping[str, Any]]) -> str:
     """Derive issue lifecycle from trusted canonical PR history.
@@ -77,26 +70,6 @@ def _label_names(decoded: object) -> list[str]:
     if not isinstance(decoded, list):
         raise TypeError("labels JSON must decode to a list")
     return [item for item in decoded if isinstance(item, str)]
-
-
-def external_claim_owner(labels: Iterable[str]) -> str | None:
-    """Return ``factory:claimed`` when a non-local ``via:`` marks an outside claim.
-
-    ``factory:claimed`` is a request, not ownership: the trusted claim handler
-    answers it and the store holds the real lease. The history sweep cannot read
-    that store. A ``via:`` label naming a non-local provider route is the only
-    visible evidence that an outside agent, not the local lane, is working the
-    item, so it holds like a numbered owner instead of being rewritten.
-    ``via:local`` stays with the local lane's ``factory:local`` lease path.
-    """
-    names = set(labels)
-    if CLAIMED_OWNER_LABEL not in names:
-        return None
-    for label in names:
-        match = VIA_LABEL_RE.match(label)
-        if match and match.group("source") != LOCAL_VIA_SOURCE:
-            return CLAIMED_OWNER_LABEL
-    return None
 
 
 def active_owner_labels(labels: Iterable[str]) -> list[str]:
