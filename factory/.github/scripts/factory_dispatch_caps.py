@@ -115,6 +115,36 @@ def cap_workers(
     return kept, messages
 
 
+class DispatchInputError(ValueError):
+    """The previous stage did not hand over a JSON worker array."""
+
+
+def parse_workers(raw: str) -> list[str]:
+    """Parse the worker array from the previous stage, or raise ``DispatchInputError``.
+
+    Empty or non-JSON input means an upstream stage failed before printing its
+    array (for example a store timeout in ``factory_state_operations.py rank``),
+    so say that instead of surfacing a raw ``JSONDecodeError``.
+    """
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as error:
+        detail = (
+            "empty input"
+            if not raw.strip()
+            else f"{error.msg} at line {error.lineno} column {error.colno}"
+        )
+        raise DispatchInputError(
+            f"expected a JSON worker array on stdin but got {detail}; "
+            "an upstream dispatch stage likely failed (see its error above)"
+        ) from None
+    if not isinstance(payload, list):
+        raise DispatchInputError(
+            f"expected a JSON worker array on stdin, got {type(payload).__name__}"
+        )
+    return [str(item) for item in payload]
+
+
 def _store_shares(file_caps: Mapping[str, int]) -> dict[str, int]:
     """Derive shares from the store when readable, else checked-in budgets only."""
     usage: dict[str, Mapping[str, object]] | None = None
@@ -145,7 +175,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("filter",))
     parser.parse_args(argv)
-    workers = [str(item) for item in json.load(sys.stdin)]
+    try:
+        workers = parse_workers(sys.stdin.read())
+    except DispatchInputError as error:
+        print(f"::error::factory_dispatch_caps: {error}", file=sys.stderr)
+        return 1
     from factory_source_budget import load_budgets
     from factory_worker_slots import all_identities
 
