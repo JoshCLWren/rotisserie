@@ -101,6 +101,7 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     "bytez": ProviderSpec("bytez", "BYTEZ_API_KEY", "https://api.bytez.com/models/v2/openai/v1", "Bytez"),
     "cerebras": ProviderSpec("cerebras", "CEREBRAS_API_KEY", "https://api.cerebras.ai/v1", "Cerebras Inference"),
     "dahl-inference": ProviderSpec("dahl-inference", "DAHL_API_KEY", "https://inference.dahl.global/v1", "Dahl Inference"),
+    "howtofix": ProviderSpec("howtofix", "HOWTOFIX_API_KEY", "https://api.howtofix.si/v1", "HowToFix"),
     "fireworks-ai": ProviderSpec("fireworks-ai", "FIREWORKS_AI_API_KEY", "https://api.fireworks.ai/inference/v1", "Fireworks AI"),
     "freeinference": ProviderSpec("freeinference", "FREEINFERENCE_API_KEY", "https://freeinference.org/v1", "FreeInference"),
     "gonka-broker": ProviderSpec("gonka-broker", "GONKA_BROKER_API_KEY", "https://proxy.gonkabroker.com/v1", "Gonka Broker"),
