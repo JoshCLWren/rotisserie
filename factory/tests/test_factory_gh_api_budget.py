@@ -312,7 +312,8 @@ def _dispatch_batch(tmp_path: Path, assignments: list[str]) -> tuple[int, str]:
         (bindir / tool).chmod(0o755)
     output = tmp_path / "out"
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
-           "DISPATCH_MODE": "roster", "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path)}
+           "DISPATCH_MODE": "roster", "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path),
+           "GITHUB_ENV": str(tmp_path / "env")}
     env.pop("OPENROUTER_JEV_API_KEY", None)
     result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
