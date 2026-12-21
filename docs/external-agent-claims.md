@@ -258,6 +258,34 @@ refused and the claim stays held; hand off the new head.
 
 The GitHub account alone is never treated as a model identity.
 
+### Accept and publication receipts (#735)
+
+A claim answer is an **accept** receipt: it records the target, the worker
+identity, the claim mode and the head observed at accept. Controller claims
+carry a claim UUID, the requesting client and an expiry; a missing, expired or
+mismatched one is rejected with the exact reason and no accept record. The
+manual advisory path (`agent:NAME`, `baste assign`) records the worker's unique
+`agent:NAME` label and rereads the item's labels and open pull request head
+before work. Several workers may share one GitHub login only if each has its
+own `agent:` label. If the factory store cannot be read, the receipt says
+`Store: unknown`; ownership is never inferred free, and the hold stays.
+
+At publication the handoff rereads GitHub and returns a receipt:
+
+- the current head must equal the head observed at accept (a moved head names
+  both SHAs and blocks);
+- issue linkage must be standalone: `Closes #N` for full closure, `Part of #N`
+  for partial scope. Linkage embedded in prose does not count;
+- the factory stage and any `via:` provenance label must be present and
+  truthful, and each delivered commit's `Model:` trailer is compared with the
+  declared model identity when one is known;
+- pending CI leaves the pull request `published` / waiting for evidence. It is
+  never marked `verified`; only complete evidence and every required gate can
+  do that.
+
+The receipt names the exact blocker and next owner. It is not a merge decision:
+the factory drain keeps its exact-head approval and main-health authority.
+
 Do not put factory database credentials into a model session, its prompt, tool output,
 artifact, commit, or issue comment. The local direct CLI is only available to
 an appropriately trusted controller environment. An ordinary agent without

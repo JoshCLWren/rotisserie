@@ -89,6 +89,8 @@ class GitHubDouble:
             return json.dumps({"full_name": self.full_name})
         if args[:2] == ("pr", "list"):
             return json.dumps(self.open_prs)
+        if args[:2] == ("pr", "checks"):
+            return json.dumps([{"state": "SUCCESS"}])
         if args[:3] == ("api", "--paginate", "--slurp") and "/commits" in args[3]:
             return json.dumps(
                 [[{"sha": sha, "commit": {"message": msg}} for sha, msg in self._commits()]]
@@ -171,7 +173,7 @@ class LedgerDouble:
             return {
                 "status": "reserved",
                 "claim_id": "11111111-1111-4111-8111-111111111111",
-                "expires_at": "2026-11-22T23:00:00Z",
+                "expires_at": "2999-01-01T00:00:00Z",
             }
 
     def external_lease_action(
@@ -230,6 +232,16 @@ def make_frontier(*offers: frontier.Offer) -> frontier.Frontier:
         authority_note="",
         offers=offers,
         holds=(),
+    )
+
+
+def _pr_offer() -> frontier.Offer:
+    return replace(
+        make_offer(),
+        target="pr:44",
+        url=f"https://github.com/{REPO}/pull/44",
+        action="review-findings",
+        head_sha="a" * 40,
     )
 
 
@@ -388,13 +400,7 @@ def test_unknown_neon_liveness_holds_all_work(
 def test_changed_pr_head_rejected_before_neon_claim(
     setup: LedgerDouble, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    offer = replace(
-        make_offer(),
-        target="pr:44",
-        url=f"https://github.com/{REPO}/pull/44",
-        action="review-findings",
-        head_sha="a" * 40,
-    )
+    offer = _pr_offer()
     monkeypatch.setattr(frontier, "capture", lambda *a, **k: make_frontier(offer))
     result = external.reserve_next(
         cast(GitHub, GitHubDouble(head="b" * 40)),
@@ -806,7 +812,7 @@ def test_handoff_packet_carries_lease_identity_and_both_bridges(setup: LedgerDou
     )
     handoff = result["handoff"]
     assert isinstance(handoff, dict)
-    assert handoff["expires_at"] == "2026-11-22T23:00:00Z"
+    assert handoff["expires_at"] == "2999-01-01T00:00:00Z"
     assert handoff["claim_id"] == TOKEN
     assert "gh workflow run rotisserie-external-claim.yml" in str(handoff["renew_github"])
     assert "-f operation=handoff" in str(handoff["handoff_github"])
@@ -1126,16 +1132,6 @@ def test_pr_link_edited_after_reservation_releases_our_claim(
     assert result["status"] == "conflict"
     assert "linked issue changed" in str(result["reason"])
     assert setup.holder is None
-
-
-def _pr_offer() -> frontier.Offer:
-    return replace(
-        make_offer(),
-        target="pr:44",
-        url=f"https://github.com/{REPO}/pull/44",
-        action="review-findings",
-        head_sha="a" * 40,
-    )
 
 
 def test_repair_of_a_pr_whose_issue_closed_reserves_just_the_pr(

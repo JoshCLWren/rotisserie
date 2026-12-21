@@ -28,7 +28,7 @@ class Store:
         return {
             "status": "reserved",
             "claim_id": "11111111-2222-3333-4444-555555555555",
-            "expires_at": "2026-11-24T05:00:00+00:00",
+            "expires_at": "2999-01-01T00:00:00+00:00",
         }
 
     def list_leases(self, repo: str) -> list[dict[str, Any]]:

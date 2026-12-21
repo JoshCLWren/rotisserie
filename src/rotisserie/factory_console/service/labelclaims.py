@@ -69,8 +69,8 @@ def _remove(github: GitHub, number: int, *names: str) -> None:
             pass  # already gone: the change we wanted
 
 
-def status_comment(github: GitHub, number: int, lines: list[str]) -> None:
-    """Create or edit the one bot status comment on the item."""
+def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
+    """Create or edit the one bot status comment; an identical edit writes nothing."""
     body = "\n".join([STATUS_MARKER, "**Rotisserie claim status**", "", *lines])
     pages = json.loads(
         github.gh(
@@ -101,15 +101,18 @@ def status_comment(github: GitHub, number: int, lines: list[str]) -> None:
             "-f",
             f"body={body}",
         )
-    else:
-        github.gh(
-            "api",
-            f"repos/{github.repo}/issues/comments/{existing['id']}",
-            "--method",
-            "PATCH",
-            "-f",
-            f"body={body}",
-        )
+        return True
+    if string(existing, "body") == body:
+        return False  # the repeated handoff of one transition: zero duplicate writes
+    github.gh(
+        "api",
+        f"repos/{github.repo}/issues/comments/{existing['id']}",
+        "--method",
+        "PATCH",
+        "-f",
+        f"body={body}",
+    )
+    return True
 
 
 def _holder(github: GitHub, number: int) -> dict[str, object] | None:
@@ -168,10 +171,31 @@ def request(
             ],
         )
         return {"event": "claim", "target": target, **outcome}
+    unknown = ""
     try:
         current = _holder(github, number)
-    except Exception:  # noqa: BLE001 - unknown store: answer the request as rejected
+    except Exception as exc:  # noqa: BLE001 - unknown store is held, never inferred free
         current = None
+        unknown = type(exc).__name__
+    if unknown:
+        status_comment(
+            github,
+            number,
+            [
+                f"Claim state unknown for @{actor}: the factory store could not be read "
+                f"({unknown}).",
+                "`factory:claimed` is left in place; ownership is not inferred free.",
+                f"Next: @{actor} or the operator retries when the store is readable.",
+            ],
+        )
+        return {
+            "event": "claim",
+            "target": target,
+            "status": "held",
+            "reason": "claim store unknown",
+            "store": "unknown",
+            "next_owner": actor,
+        }
     if current and current.get("actor") == actor and current.get("client") == lp.LABEL_CLIENT:
         return {"event": "claim", "target": target, "status": "already-held", **current}
     lines = [
@@ -251,8 +275,24 @@ def finish(
     actor = environment.get("GITHUB_ACTOR", "")
     try:
         claim = _holder(github, number)
-    except Exception as exc:  # noqa: BLE001
-        return {"event": "finish", "status": "held", "reason": type(exc).__name__}
+    except Exception as exc:  # noqa: BLE001 - unknown state holds, it never releases
+        status_comment(
+            github,
+            number,
+            [
+                f"Claim state unknown for @{actor}: the factory store could not be read "
+                f"({type(exc).__name__}).",
+                "Nothing was released; ownership is not inferred free.",
+                f"Next: @{actor} or the operator retries when the store is readable.",
+            ],
+        )
+        return {
+            "event": "finish",
+            "status": "held",
+            "reason": "claim store unknown",
+            "store": "unknown",
+            "next_owner": "operator/claimant",
+        }
     if not claim or claim.get("client") != lp.LABEL_CLIENT:
         return {"event": "finish", "status": "no-label-claim"}
     if claim.get("actor") != actor:
@@ -304,6 +344,16 @@ def finish(
     else:
         lines.append("No evidence was found, so the claim was released unchanged.")
         _wake(github, kind, number)
+    receipt = result.get("receipt")
+    if isinstance(receipt, dict):
+        lines.append(
+            f"Publication: {receipt.get('state', 'unknown')} "
+            f"(not a merge approval; verified={receipt.get('verified') is True})."
+        )
+        for blocker in receipt.get("blockers") or []:
+            lines.append(f"Blocker: {blocker}")
+        if receipt.get("next_owner"):
+            lines.append(f"Next owner: {receipt['next_owner']}")
     status_comment(github, number, lines)
     return {"event": "finish", "operation": operation, "evidence": evidence, **result}
 

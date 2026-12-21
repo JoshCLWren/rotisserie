@@ -13,7 +13,7 @@ from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, obj, string
-from rotisserie.factory_console.service import frontier
+from rotisserie.factory_console.service import frontier, handoff_receipt
 from rotisserie.factory_console.service.external_checks import (
     _linked_open_issue,
     _required_checks_outcome,
@@ -134,6 +134,31 @@ def reserve_target(
                 "next": f"baste leases {target} --via github",
             }
         return _refused(str(exc), "Claim it again.")
+    accept = handoff_receipt.accept_controller(
+        target=target,
+        actor=actor,
+        client=client,
+        claim_id=claim_id,
+        expires_at=str(outcome.get("expires_at") or ""),
+        head=head or "",
+        requested_client=client,
+        requested_claim_id=claim_id,
+    )
+    if accept.blockers:
+        if not _rollback(store, github, actor, client, claim_id, "accept-receipt-rejected"):
+            return {
+                "status": "held",
+                "reason": "accept receipt rejected and the claim could not be undone: "
+                + "; ".join(accept.blockers),
+                "claim_id": claim_id,
+                "receipt": accept.as_dict(),
+                "next": f"baste leases {target} --via github",
+            }
+        return {
+            **_refused("; ".join(accept.blockers), "Reserve the target again."),
+            "receipt": accept.as_dict(),
+        }
+    outcome["accept"] = accept.as_dict()
     issue_body = string(item, "body")
     if link is not None:
         issue_body = string(obj(github.repo_api(f"issues/{link}")), "body")

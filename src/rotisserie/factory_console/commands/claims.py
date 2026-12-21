@@ -63,12 +63,17 @@ def cmd_finish(context: Context, arguments: argparse.Namespace) -> Outcome:
         timeout=float(arguments.timeout),
     )
     context.console.finish()
-    try:
-        removed = assign.remove_agent_labels(context.github, number)
-    except GitHubError as exc:
-        removed = []
-        data["agent_labels_error"] = str(exc)
-        context.console.warn(f"Could not remove the agent:* labels: {exc}")
+    if data.get("store") == "unknown" or data.get("status") == "held":
+        # Unknown ownership holds: never drop the agent:* projection on a guess.
+        removed: list[str] = []
+        context.console.warn("Claim state is unknown; the agent:* hold was left in place.")
+    else:
+        try:
+            removed = assign.remove_agent_labels(context.github, number)
+        except GitHubError as exc:
+            removed = []
+            data["agent_labels_error"] = str(exc)
+            context.console.warn(f"Could not remove the agent:* labels: {exc}")
     data["agent_labels_removed"] = removed
     for name in removed:
         context.console.line(f"  Removed {name}")
