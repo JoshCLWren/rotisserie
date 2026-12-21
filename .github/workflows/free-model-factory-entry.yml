@@ -108,6 +108,7 @@ on:
       CEREBRAS_API_KEY:
         required: false
       DAHL_API_KEY:
+        required: false
       HOWTOFIX_API_KEY:
         required: false
       DASHSCOPE_API_KEY:

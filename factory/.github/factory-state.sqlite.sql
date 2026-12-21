@@ -319,6 +319,21 @@ CREATE TABLE IF NOT EXISTS factory_memory (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_factory_memory_closed ON factory_memory (repo, closed_at);
 
+-- Schema v11: the workflow stage of each item (factory_turso_stage.py), the
+-- source that stage labels are projected from. recorded rows are written under
+-- a live claim; inferred rows are copies of existing labels and never drive a
+-- label change. A NULL stage records that the item has none.
+CREATE TABLE IF NOT EXISTS factory_item_stage (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    stage TEXT CHECK (stage IN ('factory:ready', 'factory:review',
+        'factory:changes-requested', 'factory:ci', 'factory:building')),
+    provenance TEXT NOT NULL CHECK (provenance IN ('recorded', 'inferred')),
+    claim_id TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+) STRICT;
+
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (1, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (2, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (3, unixepoch());
@@ -329,3 +344,4 @@ INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (7, unixepoch
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (8, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (9, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (10, unixepoch());
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (11, unixepoch());

@@ -97,7 +97,7 @@ def test_a_version_2_store_gains_the_cursor_table_beside_the_upgrade_record(
     )
     report = schema.status(store)
     assert report["stored_version"] == 2 and report["missing"] == ["factory_cursor"]
-    assert libsql.SCHEMA_VERSION == 10
+    assert libsql.SCHEMA_VERSION == 11
     assert libsql.ensure_schema(store) is True
     after = schema.status(store)
     assert after["status"] == "ok" and after["stored_version"] == libsql.SCHEMA_VERSION
@@ -190,7 +190,7 @@ def test_a_version_9_store_gains_the_operator_origin_and_keeps_its_links(tmp_pat
     assert schema.status(store)["stored_version"] == 9
     assert libsql.ensure_schema(store) is True
     after = schema.status(store)
-    assert after["status"] == "ok" and after["stored_version"] == 10
+    assert after["status"] == "ok" and after["stored_version"] == libsql.SCHEMA_VERSION
     rows = store.read(
         "SELECT src, dst, kind, origin FROM factory_dep WHERE repo = 'o/r' ORDER BY src", {})
     assert [(r["src"], r["dst"], r["kind"], r["origin"]) for r in rows] == [
