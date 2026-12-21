@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste board` shows the factory board as a derived view of `baste ready` plus
+  live pull request, ownership, review, check and deploy facts. A row is
+  executable only when `baste ready` offers it, the factory store was read and
+  its ownership is not contradictory. `--refresh` publishes it to the discussion
+  named by `--discussion` or `FACTORY_BOARD_DISCUSSION` (#745).
 - `baste leases ... --verdict` prints one explicit preflight verdict for a
   review or merge lane: `clear` only when the factory store answered for the
   exact target and holds no active lease, `held-by-<holder>` when another lane
