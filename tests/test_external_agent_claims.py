@@ -235,6 +235,16 @@ def make_frontier(*offers: frontier.Offer) -> frontier.Frontier:
     )
 
 
+def _pr_offer() -> frontier.Offer:
+    return replace(
+        make_offer(),
+        target="pr:44",
+        url=f"https://github.com/{REPO}/pull/44",
+        action="review-findings",
+        head_sha="a" * 40,
+    )
+
+
 @pytest.fixture
 def setup(monkeypatch: pytest.MonkeyPatch) -> LedgerDouble:
     store = LedgerDouble()
@@ -390,13 +400,7 @@ def test_unknown_neon_liveness_holds_all_work(
 def test_changed_pr_head_rejected_before_neon_claim(
     setup: LedgerDouble, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    offer = replace(
-        make_offer(),
-        target="pr:44",
-        url=f"https://github.com/{REPO}/pull/44",
-        action="review-findings",
-        head_sha="a" * 40,
-    )
+    offer = _pr_offer()
     monkeypatch.setattr(frontier, "capture", lambda *a, **k: make_frontier(offer))
     result = external.reserve_next(
         cast(GitHub, GitHubDouble(head="b" * 40)),
@@ -1128,16 +1132,6 @@ def test_pr_link_edited_after_reservation_releases_our_claim(
     assert result["status"] == "conflict"
     assert "linked issue changed" in str(result["reason"])
     assert setup.holder is None
-
-
-def _pr_offer() -> frontier.Offer:
-    return replace(
-        make_offer(),
-        target="pr:44",
-        url=f"https://github.com/{REPO}/pull/44",
-        action="review-findings",
-        head_sha="a" * 40,
-    )
 
 
 def test_repair_of_a_pr_whose_issue_closed_reserves_just_the_pr(
