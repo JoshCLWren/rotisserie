@@ -29,6 +29,7 @@ BASELINE = frozenset(
         "assigned",
         "attempts",
         "backoffs",
+        "board",
         "burndown",
         "cache-trim",
         "cancel",

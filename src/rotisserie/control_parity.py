@@ -27,6 +27,7 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "prioritize": ("write:prioritize",),
     "why": ("read:why",),
     "ready": ("read:ready",),
+    "board": ("read:board",),
     "claim": ("write:claim",),
     "finish": ("write:finish",),
     "runs": ("read:runs",),
