@@ -322,7 +322,9 @@ Ctrl+C stops watching only. The request keeps running on GitHub. Resume with
 ## Why isn't it picking that up?
 
 `baste why issue:N` answers from the dispatcher's own rules, run
-over the same GitHub rows the controller reads:
+over the same GitHub rows the controller reads. It reads the same store claims and ranking
+as `baste ready`, and names the gate that holds an issue with its numbers. Only live outside
+claims count toward the open PR work limit; an expired claim holds just its own issue:
 
 ```
 #5612  Closing a dirty Add Series draft does not ask to discard

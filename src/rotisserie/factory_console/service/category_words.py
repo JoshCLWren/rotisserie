@@ -18,6 +18,12 @@ CATEGORY_WORDS = {
     "parked-limit": "wait for the owner to handle parked PRs (baste recap)",
     "dedicated-branch": "wait for their dedicated branch",
     "incident": "wait for an open incident to end",
+    "claimed": "are held by a store claim",
+    "implement-budget": "wait for the implementation limit",
+    "review-budget": "wait for the review limit",
+    "partial-pr": "have an open pull request for part of the work",
+    "needs-split": "need a split first",
+    "pool-hold": "are on a retry or dependency hold",
     "closed": "are closed",
     "other": "for other reasons",
 }

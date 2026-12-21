@@ -37,13 +37,15 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
     now = int(context.clock.now().timestamp())
     variables = _variables(context.github)
     if number is None:
-        summary = queue.summarize_queue(context.github, now=now, variables=variables)
+        summary = frontier.why_queue(context.github, now=context.clock.now(), variables=variables)
         _show_queue(context.console, summary)
         found = ready_service.dependencies(context.github.repo, summary.board.issues)
         _show_cycles(context.console, found)
         return Outcome(Result.COMPLETED, EXIT_OK, {**summary.to_dict(), "dependencies": found})
     board = queue.read_board(context.github, dict(variables), now)
-    answer = queue.answer_issue(context.github, number, now=now, variables=variables, board=board)
+    answer = frontier.why_issue(
+        context.github, number, now=context.clock.now(), variables=variables, board=board
+    )
     links = ready_service.dependencies(context.github.repo, board.issues, number)
     open_numbers = {
         candidate
@@ -52,6 +54,8 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
         and str(row.get("state") or "OPEN").upper() == "OPEN"
     }
     _show_answer(context, answer)
+    if board.claims.problem:
+        context.console.warn(f"Store claims were not checked: {board.claims.problem}")
     _show_links(context.console, number, links, open_numbers)
     data = answer.to_dict()
     data["ref"] = f"issue:{number}"
@@ -204,6 +208,13 @@ def _why_hints(found: queue.Verdict, number: int) -> list[str]:
             f"Take it over: baste run PROVIDER MODEL --target issue:{number} --take-over",
             f"Stop it:      baste cancel issue:{number}",
         ]
+    if found.category == "claimed":
+        return [
+            "See who holds it:            baste leases",
+            "Remove a stopped agent claim: baste revoke CLAIM_ID --reason WHY",
+        ]
+    if found.category in ("partial-pr", "needs-split", "pool-hold"):
+        return []
     if found.category == "has-pr":
         return ["The pull request moves on through review, checks and repair."]
     if found.category == "dedicated-branch":

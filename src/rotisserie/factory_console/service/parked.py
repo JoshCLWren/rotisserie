@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, Obj, string
-from rotisserie.factory_console.service import loops
 
 PARKED = "held: loop-parked"
 LOOPING = "held: looping"
@@ -25,6 +24,8 @@ def stamp(
     looping: frozenset[int] = frozenset(),
     incident_issues: frozenset[int] = frozenset(),
 ) -> list[Obj]:
+    from rotisserie.factory_console.service import loops  # loops imports the queue back
+
     policy = runtime.module("factory_work_policy")
     rows = [dict(row) for row in prs]
     if policy.factory_review_backlog_count(rows) < review_backlog_limit:

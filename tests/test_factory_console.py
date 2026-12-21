@@ -937,7 +937,7 @@ def why_routes(
 
     fake.routes["issue-list"] = list[JSON](issues)
     fake.routes["pr-list"] = list[JSON](prs or [])
-    fake.routes["commits/HEAD$"] = {"sha": HEAD_SHA}
+    fake.routes.update({"issues/comments": [[]], "commits/HEAD$": {"sha": HEAD_SHA}})
     if stage is not None:
         control = {
             "schema_version": 1,

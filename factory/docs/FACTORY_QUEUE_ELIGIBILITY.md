@@ -193,7 +193,7 @@ must not starve other delivery work. Derivation order in
    same ceiling and hard ceiling (`repair_worker_target`).
 
 The idle PR work-in-progress allowance is `FACTORY_PR_WIP_LIMIT` minus factory PRs already claimed and
-external WIP in that snapshot, so no extra factory database read is needed. An empty
+live (unexpired) external WIP in that snapshot, so no extra factory database read is needed. An empty
 red queue derives zero places; a deep red queue with idle review, findings
 and implementation demand derives up to the ceiling; when those lanes are
 at their caps, normal repairs derive zero. The dispatcher re-pools per

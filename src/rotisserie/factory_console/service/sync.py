@@ -18,6 +18,7 @@ update-branch when it is behind.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -178,6 +179,10 @@ def load_ledger(env: Mapping[str, str] | None = None) -> tuple[ModuleType | None
             "The factory store is not configured here (FACTORY_TURSO_URL is unset); leases are "
             "visible only to the trusted factory runtime"
         )
+    # Cache the console's own policy first: the ledger may come from an older
+    # adopter overlay, whose policy must never answer for this console.
+    with contextlib.suppress(runtime.RuntimeUnavailableError):
+        runtime.module("factory_work_policy")
     for directory in ledger_directories():
         sys.path.insert(0, str(directory))
         try:

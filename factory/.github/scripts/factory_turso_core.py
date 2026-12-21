@@ -171,6 +171,16 @@ def use_store(candidate: Store | None) -> None:
     _STORE = candidate
 
 
+# The one definition of a live lease, on the store's clock. An expired external
+# claim is not open work, though it still holds its target until reconciled
+# (free_keys_guard). The WIP count and both admission statements share it.
+LIVE = "expires_at > unixepoch()"
+LIVE_EXTERNAL_WIP = (
+    "(SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external'"
+    f" AND wip = 1 AND {LIVE})"
+)
+
+
 def free_keys_guard(keys: Sequence[str], prefix: str = "fk") -> tuple[str, dict[str, Any]]:
     """True when no key is held by an active claim or by any external claim."""
     marks, params = placeholders(prefix, keys)

@@ -188,3 +188,52 @@ def test_editable_install_without_a_checkout_is_unknown(monkeypatch: pytest.Monk
         raise AssertionError("an unknown checkout must not run git")
 
     assert version_check.installed_revision(forbidden) is None
+
+
+def cache_tip(tmp_path: Path, tip: str) -> None:
+    (tmp_path / version_check.CACHE_FILE).write_text(
+        json.dumps({"tip": tip, "checked_at": time.time()}), encoding="utf-8"
+    )
+
+
+def test_a_cache_older_than_the_install_is_refreshed_not_believed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cache_tip(tmp_path, MAIN)
+    code, _, err = run_entry(monkeypatch, tmp_path, revision=REVISION, tip=REVISION)
+    assert code == EXIT_OK
+    assert err == ""
+
+
+def test_a_failed_refresh_for_a_new_install_is_silent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cache_tip(tmp_path, MAIN)
+    _, _, err = run_entry(monkeypatch, tmp_path, revision=REVISION, tip=None)
+    assert err == ""
+
+
+def test_a_build_ahead_of_the_cached_tip_is_not_stale(tmp_path: Path) -> None:
+    """The source checkout shows the cached tip is already inside this build."""
+    env = {"ROTISSERIE_CACHE_DIR": str(tmp_path)}
+    cache_tip(tmp_path, MAIN)
+    asked: list[tuple[str, ...]] = []
+
+    def git(directory: Path, arguments: tuple[str, ...]) -> str | None:
+        asked.append(arguments)
+        return ""
+
+    def forbidden() -> str | None:
+        raise AssertionError("a tip the build already contains needs no fetch")
+
+    stream = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(provenance, "is_editable", lambda: False)
+        patch.setattr(
+            provenance,
+            "load",
+            lambda: provenance.Build(revision=REVISION, source=str(tmp_path)),
+        )
+        assert not version_check.warn_if_stale(stream, env=env, fetch=forbidden, git=git)
+    assert stream.getvalue() == ""
+    assert asked == [("merge-base", "--is-ancestor", MAIN, REVISION)]

@@ -4,8 +4,9 @@
 commands stay quiet, so a stale wheel can feed an operator old queue data
 without saying so. This check is deliberately cheap and advisory: it caches
 the remote ``main`` tip for an hour, or a failed lookup for the same hour,
-waits only seconds for a refresh, writes at most one warning line to stderr,
-and stays silent on any failure or when ``BASTE_NO_VERSION_CHECK`` is set.
+refreshes early for an install that tip was not fetched for, waits only
+seconds for a refresh, writes at most one warning line to stderr, and stays
+silent on any failure or when ``BASTE_NO_VERSION_CHECK`` is set.
 Provenance itself stays in ``provenance``; this module only adds the
 remote-tip comparison.
 """
@@ -13,6 +14,7 @@ remote-tip comparison.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import subprocess
@@ -68,7 +70,7 @@ def _cache_path(env: Mapping[str, str]) -> Path:
     return cache_root(env) / CACHE_FILE
 
 
-def _read_tip(path: Path) -> tuple[str | None, float] | None:
+def _read_tip(path: Path) -> tuple[str | None, float, list[str]] | None:
     try:
         data: object = json.loads(path.read_text(encoding="utf-8"))
     except OSError, ValueError:
@@ -80,16 +82,18 @@ def _read_tip(path: Path) -> tuple[str | None, float] | None:
         return None
     if not isinstance(checked_at, (int, float)):
         return None
-    return (tip if isinstance(tip, str) else None), float(checked_at)
+    seen = data.get("seen")
+    builds = [str(item) for item in seen] if isinstance(seen, list) else []
+    return (tip if isinstance(tip, str) else None), float(checked_at), builds
 
 
-def _store_tip(path: Path, tip: str | None, checked_at: float) -> None:
+def _store_tip(path: Path, tip: str | None, checked_at: float, seen: list[str]) -> None:
     temporary = ""
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump({"tip": tip, "checked_at": checked_at}, stream)
+            json.dump({"tip": tip, "checked_at": checked_at, "seen": seen}, stream)
         os.replace(temporary, path)
     except OSError:
         if temporary:
@@ -106,30 +110,46 @@ def remote_tip(
     *,
     now: float | None = None,
     fetch: Fetcher | None = None,
+    installed: str | None = None,
+    contains: Callable[[str], bool] | None = None,
 ) -> str | None:
     """The cached remote main tip, refreshing after an hour; None when unknown.
 
     A failed lookup is cached too, so an offline command does not pay the
-    fetch timeout on every invocation.
+    fetch timeout on every invocation. A cached tip that differs from the
+    ``installed`` build is believed only if it was compared with that build
+    before, or the build already ``contains`` it: a cache written before a
+    reinstall says nothing about the new build.
     """
     if opted_out(env):
         return None
     path = _cache_path(env)
     moment = time.time() if now is None else now
     cached = _read_tip(path)
+    seen = [installed] if installed else []
     if cached is not None:
-        tip, checked_at = cached
-        if 0 <= moment - checked_at <= CACHE_TTL:
+        tip, checked_at, builds = cached
+        if 0 <= moment - checked_at <= CACHE_TTL and (
+            tip is None
+            or installed is None
+            or tip == installed
+            or installed in builds
+            or (contains is not None and contains(tip))
+        ):
             return tip
+        seen += [build for build in builds if build != installed]
     try:
         fetched = (fetch or fetch_tip)()
     except Exception:  # noqa: BLE001 - a failed advisory fetch must stay silent
         fetched = None
     tip = fetched.strip().lower() if isinstance(fetched, str) else ""
     if not _is_revision(tip):
-        _store_tip(path, None, moment)
+        _store_tip(path, None, moment, [])
         return None
-    _store_tip(path, tip, moment)
+    # Other installs keep their comparison only while the tip has not moved.
+    if cached is None or cached[0] != tip:
+        seen = [installed] if installed else []
+    _store_tip(path, tip, moment, seen)
     return tip
 
 
@@ -146,6 +166,27 @@ def installed_revision(git: provenance.Git | None = None) -> str | None:
         revision = build.revision if build is not None else ""
     normalized = revision.strip().lower()
     return normalized if _is_revision(normalized) else None
+
+
+def _contains(installed: str, git: provenance.Git | None) -> Callable[[str], bool]:
+    """Whether the build already holds ``tip``, so it is as new or newer.
+
+    Only the source checkout can tell; without one the answer is no.
+    """
+
+    @functools.cache
+    def check(tip: str) -> bool:
+        if provenance.is_editable():
+            checkout = provenance.editable_checkout()
+        else:
+            build = provenance.load()
+            checkout = provenance.source_path(build) if build is not None else None
+        if checkout is None:
+            return False
+        query = git or provenance.run_git
+        return query(checkout, ("merge-base", "--is-ancestor", tip, installed)) is not None
+
+    return check
 
 
 def warning_text(installed: str, latest: str) -> str:
@@ -171,8 +212,9 @@ def warn_if_stale(
         installed = installed_revision(git)
         if installed is None:
             return False
-        latest = remote_tip(env, now=now, fetch=fetch)
-        if latest is None or latest == installed:
+        contains = _contains(installed, git)
+        latest = remote_tip(env, now=now, fetch=fetch, installed=installed, contains=contains)
+        if latest is None or latest == installed or contains(latest):
             return False
         stream.write(warning_text(installed, latest) + "\n")
         stream.flush()

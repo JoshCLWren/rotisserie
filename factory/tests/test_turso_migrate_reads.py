@@ -95,7 +95,7 @@ def test_an_expired_external_claim_still_holds_its_target(migrated: Any) -> None
         "codex",
     )
     assert holder["target"] == "issue:20" and holder["action"] == "implement"
-    assert external.external_wip_count(REPO) == 1
+    assert external.external_wip_count(REPO) == 0  # it holds #20 but is not open work
     assert leases.release_expired_leases(REPO) == 0
     kinds = db.read(
         "SELECT kind, external FROM factory_lease WHERE claim_id = :c ORDER BY kind",

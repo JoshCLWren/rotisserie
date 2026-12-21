@@ -357,7 +357,7 @@ def list_leases(repo: str) -> list[dict[str, Any]]:
     if not core.enabled():
         raise RuntimeError("factory store is not configured")
     rows = core.store().read(
-        "SELECT *, expires_at > unixepoch() AS active FROM factory_lease WHERE repo = :repo"
+        f"SELECT *, {core.LIVE} AS active FROM factory_lease WHERE repo = :repo"
         " ORDER BY lease_key",
         {"repo": repo},
     )

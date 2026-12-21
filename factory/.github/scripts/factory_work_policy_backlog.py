@@ -7,6 +7,7 @@ from typing import Any
 from factory_work_policy_base import (
     BLOCKED_LABELS,
     FACTORY_REVIEW_BACKLOG_LIMIT,
+    NoDiffAttempt,
     is_factory_managed_pr,
     item_is_unowned,
     linked_issue_from_pr,
@@ -21,6 +22,44 @@ from factory_issue_intake_guard import sliced_issue
 LOOP_HOLD_KEY = 'factoryLoopHold'
 LOOP_HOLDS = frozenset({'held: loop-parked', 'held: looping'})
 PARKED_LIMIT_ENV = 'FACTORY_PARKED_PR_LIMIT'
+
+
+def matching_pr_no_diff_attempts(
+    attempts: Iterable[NoDiffAttempt],
+    *,
+    pr_number: int,
+    head_sha: str,
+    stage: str | None,
+    conflicted: bool,
+) -> int:
+    """Count no-diff retries that still apply to this exact PR generation.
+
+    Only trusted markers pinned to the current head and conflict state count.
+    A repair that persisted no changes consumes the same budget across the
+    review/changes-requested handoff: a label flip is not new code. Other
+    failures remain stage-scoped. A new push or conflict starts a fresh budget.
+    Unscoped legacy PR markers do not suppress a known current generation.
+    """
+    current_sha = head_sha.strip().lower()
+    if not current_sha:
+        return 0
+    count = 0
+    for attempt in attempts:
+        if attempt.kind != 'pr' or attempt.number != pr_number:
+            continue
+        if not attempt.sha or attempt.sha != current_sha:
+            continue
+        if attempt.stage is None:
+            continue
+        if attempt.stage != stage and not (
+            attempt.reason == 'repair-no-persisted-change-handoff'
+            and {attempt.stage, stage} <= {'factory:review', 'factory:changes-requested'}
+        ):
+            continue
+        if attempt.conflicted is None or attempt.conflicted != conflicted:
+            continue
+        count += 1
+    return count
 
 
 def loop_held(pr: dict[str, Any]) -> bool:

@@ -9,7 +9,7 @@ from typing import Any, cast
 import pytest
 
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import frontier, queue
+from rotisserie.factory_console.service import frontier, queue, store_claims
 from rotisserie.factory_console.service.category_words import CATEGORY_WORDS
 
 REPO = "acme/widgets"
@@ -220,7 +220,7 @@ def test_ledger_rows_are_bound_to_their_keys_not_stale_payload_overlap() -> None
             "active": False,
         },
     ]
-    leases = frontier._target_leases(REPO, rows)
+    leases = store_claims.target_leases(REPO, rows)
     assert leases[10]["claim_id"] == "new-B"
     assert leases[10]["active"] is True
     assert leases[9]["claim_id"] == "expired-A"
@@ -273,9 +273,7 @@ def test_capture_passes_repository_capacity_to_shared_policy(
         summary = queue.QueueSummary(
             (queue.QueueEntry(7, "Issue 7", queue.Verdict("ready", ())),), board
         )
-        monkeypatch.setattr(
-            queue, "summarize_queue", lambda gh, *, now, variables, summary=summary: summary
-        )
+        monkeypatch.setattr(queue, "summarize_queue", lambda gh, summary=summary, **kwargs: summary)
         github = SimpleNamespace(repo=REPO)
         result = frontier.capture(cast(GitHub, github), now=NOW)
         assert len(result.offers) == 1
@@ -287,7 +285,7 @@ def test_capture_passes_repository_capacity_to_shared_policy(
     capped_summary = queue.QueueSummary(
         (queue.QueueEntry(7, "Issue 7", queue.Verdict("ready", ())),), capped
     )
-    monkeypatch.setattr(queue, "summarize_queue", lambda gh, *, now, variables: capped_summary)
+    monkeypatch.setattr(queue, "summarize_queue", lambda gh, **kwargs: capped_summary)
     held = frontier.capture(cast(GitHub, SimpleNamespace(repo=REPO)), now=NOW)
     assert not held.authoritative_claim_available
     assert held.offers[0].status == "held"
@@ -345,7 +343,7 @@ def test_unreadable_retry_history_holds_issue_intake_like_the_controller(
     summary = queue.QueueSummary(
         (queue.QueueEntry(7, "Issue 7", queue.Verdict("ready", ())),), board
     )
-    monkeypatch.setattr(queue, "summarize_queue", lambda gh, *, now, variables: summary)
+    monkeypatch.setattr(queue, "summarize_queue", lambda gh, **kwargs: summary)
 
     class NoHistory:
         repo = REPO

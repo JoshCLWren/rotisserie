@@ -18,7 +18,10 @@ See ``factory_capacity_policy.repair_worker_target`` and
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
+
+import factory_issue_intake_guard as intake_guard
 
 from factory_capacity_policy import guaranteed_lane_slots, repair_worker_target
 from factory_work_policy_backlog import (
@@ -53,6 +56,43 @@ DEFAULT_LIMITS = {
 # Only these two describe work the fleet can open new value with; a saturated
 # repair lane must never stop new issue intake.
 INTAKE_ACTIONS = ('implement', 'review')
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """One gate that dropped an otherwise eligible item, with that gate's numbers."""
+
+    gate: str
+    count: int = 0
+    limit: int = 0
+    prs: tuple[int, ...] = ()
+    detail: str = ""
+
+
+def hold_refusals(
+    issue: dict[str, Any], prs: list[dict[str, Any]], slices: set[int], limit: int
+) -> list[Refusal]:
+    """The intake holds on this issue: an open partial PR, or a needed split."""
+    if not intake_guard.held(issue, slices, limit=limit):
+        return []
+    number = int(issue['number'])
+    found = []
+    if number in slices:
+        partial = sorted(int(pr['number']) for pr in prs
+                         if str(pr.get('state') or 'OPEN').upper() == 'OPEN'
+                         and intake_guard.sliced_issue(pr) == number)
+        found.append(Refusal('partial-pr', prs=tuple(partial)))
+    if reason := intake_guard.split_reason(issue, limit):
+        found.append(Refusal('needs-split', detail=reason))
+    if branch := intake_guard.dedicated_branch(issue):
+        found.append(Refusal('dedicated-branch', detail=branch))
+    return found
+
+
+def budget_refusals(action: dict[str, dict[str, int | bool]], names: Iterable[str]) -> list[Refusal]:
+    """A refusal for each named action class that is at its budget."""
+    return [Refusal(f'{name}-budget', int(action[name]['count']), int(action[name]['limit']))
+            for name in names if action[name]['full']]
 
 
 def resolve(overrides: Mapping[str, int] | None = None) -> dict[str, int]:
@@ -219,11 +259,6 @@ def budgets(
         }
         for action in WIP_ACTIONS
     }
-
-
-def intake_saturated(action: dict[str, dict[str, int | bool]]) -> bool:
-    """Whether implementation or review capacity is full for new issue intake."""
-    return any(bool(action[name]['full']) for name in INTAKE_ACTIONS)
 
 
 def over_budget(

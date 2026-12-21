@@ -30,7 +30,9 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service import parked
+from rotisserie.factory_console.service import parked, store_claims
+from rotisserie.factory_console.service.queue_gates import Reason as Reason
+from rotisserie.factory_console.service.queue_gates import gate_lines
 
 # The exact fields the controller's own discovery reads (factory-work-controller.py).
 ISSUE_FIELDS = "number,title,body,labels,createdAt,updatedAt"
@@ -70,6 +72,12 @@ class Board:
     intake: dict[int, tuple[bool, tuple[str, ...]]] | None
     intake_problem: str = ""
     incidents: dict[int, int] = field(default_factory=dict)
+    claims: store_claims.Claims = field(default_factory=store_claims.Claims)
+    wip_limits: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def external_wip(self) -> int:
+        return store_claims.live_external_wip(self.claims.leases)
 
     def admitted(self) -> set[int] | None:
         if self.intake is None:
@@ -86,7 +94,11 @@ def _rows(raw: str) -> list[Obj]:
 
 
 def read_board(
-    github: GitHub, variables: dict[str, str], now: int, looping: frozenset[int] = frozenset()
+    github: GitHub,
+    variables: dict[str, str],
+    now: int,
+    looping: frozenset[int] = frozenset(),
+    claims: store_claims.Claims | None = None,
 ) -> Board:
     listing = ("list", "--repo", github.repo, "--state", "open", "--json")
     issues = _rows(github.gh("issue", *listing, ISSUE_FIELDS, "--limit", "1000"))
@@ -99,6 +111,11 @@ def read_board(
     prs = parked.stamp(github, prs, backlog_limit, now, looping, hot)
     board = Board(issues, prs, wip_limit, backlog_limit, intake={})
     board.incidents = declared
+    board.claims = claims or store_claims.Claims(*store_claims.active_leases(github.repo))
+    board.wip_limits = {
+        action: runtime.setting_integer(f"FACTORY_WIP_{action.upper()}", variables)
+        for action in ("implement", "review", "findings", "repair")
+    }
     if github.rest_only and any(rest_listing.merge_state_unavailable(row) for row in prs):
         board.intake_problem = (
             "GitHub REST could not verify merge state for every open pull request"
@@ -191,26 +208,12 @@ def explain(board: Board, row: Obj, *, blocker: bool | None) -> runtime.Explanat
         pr_wip_limit=board.pr_wip_limit,
         review_backlog_limit=board.review_backlog_limit,
         incidents=board.incidents,
+        external_wip=board.external_wip,
+        wip_limits=board.wip_limits,
     )
 
 
 # Verdicts in operator words ------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Reason:
-    """One thing standing between an issue and a worker.
-
-    ``code`` is stable (see ``CATEGORY_WORDS``) for front ends to switch on;
-    ``text`` is the default English sentence. ``issues``/``prs`` name the
-    items involved and ``setting`` the factory setting that governs it.
-    """
-
-    code: str
-    text: str
-    issues: tuple[int, ...] = ()
-    prs: tuple[int, ...] = ()
-    setting: str | None = None
 
 
 @dataclass(frozen=True)
@@ -237,11 +240,16 @@ def verdict(
         lines.extend(_reason_lines(reason, explanation, board, blocker_detail))
     if explanation.intake == "not-authorized":
         # Intake restates most static reasons; add only what it knows beyond them.
-        lines.extend(_intake_lines(explanation.issue, board, {item.code for item in lines}))
+        known = {item.code for item in lines}
+        known |= {str(gate.get("gate")) for gate in explanation.refused}
+        lines.extend(_intake_lines(explanation.issue, board, known))
+    lines.extend(gate_lines(explanation, pacing=False))
+    if explanation.issue in board.claims.leases and all(item.code != "held" for item in lines):
+        lines.append(Reason("claimed", store_claims.held_text([explanation.issue])))
     if lines and any(item.code != "backpressure" for item in lines):
         return Verdict("not-eligible", tuple(lines))
     # Only pacing stands in the way: name the limit and its numbers.
-    held = _limit_lines(explanation) or lines
+    held = gate_lines(explanation, pacing=True) or lines
     if held:
         return Verdict("waiting", tuple(held))
     return Verdict("ready", ())
@@ -326,6 +334,7 @@ INTAKE_RESTATES = {
     "parent_work": {"parent"},
     "blocked": {"blocked"},
     "terminal": {"finished"},
+    "adopter_policy": {"partial-pr", "needs-split"},
 }
 
 
@@ -343,44 +352,6 @@ def _intake_lines(number: int, board: Board, known: set[str]) -> list[Reason]:
     category = "backpressure" if fresh == ["backpressure"] else "intake"
     words = "; ".join(INTAKE_WORDS.get(code, code.replace("_", " ")) for code in fresh)
     return [Reason(category, f"Rotisserie intake is holding it: {words}.")]
-
-
-def _limit_lines(explanation: runtime.Explanation) -> list[Reason]:
-    """The controller's backpressure gates, applied to an otherwise eligible issue."""
-    held: list[Reason] = []
-    if explanation.incident_pause:
-        held.append(
-            Reason(
-                "incident",
-                "An incident is open (baste incident). New intake of other "
-                "issues pauses until the incident issue closes.",
-                setting="FACTORY_INCIDENTS",
-            )
-        )
-    if explanation.pr_wip >= explanation.pr_wip_limit and not explanation.bypasses_wip_limit:
-        held.append(
-            Reason(
-                "wip-limit",
-                f"{explanation.pr_wip} of {explanation.pr_wip_limit} factory pull requests "
-                "already have a worker (FACTORY_PR_WIP_LIMIT). Only urgent work (main breakage, "
-                "user-reported bugs, critical priority) starts now.",
-                setting="FACTORY_PR_WIP_LIMIT",
-            )
-        )
-    full = explanation.review_backlog >= explanation.review_backlog_limit
-    if full and not explanation.bypasses_saturated_review_backlog and parked.full(explanation):
-        held.append(Reason("parked-limit", parked.text(explanation)))
-    elif full and not explanation.bypasses_saturated_review_backlog:
-        held.append(
-            Reason(
-                "review-limit",
-                f"{explanation.review_backlog} pull requests are waiting on review or checks "
-                f"(limit {explanation.review_backlog_limit}, FACTORY_REVIEW_BACKLOG_LIMIT). "
-                "Only main-breakage issues start new work until that drains.",
-                setting="FACTORY_REVIEW_BACKLOG_LIMIT",
-            )
-        )
-    return held
 
 
 def sweep(github: GitHub, board: Board) -> list[tuple[Obj, Verdict]]:
@@ -487,8 +458,14 @@ def answer_issue(
     )
 
 
-def summarize_queue(github: GitHub, *, now: int, variables: Mapping[str, str]) -> QueueSummary:
-    board = read_board(github, dict(variables), now)
+def summarize_queue(
+    github: GitHub,
+    *,
+    now: int,
+    variables: Mapping[str, str],
+    claims: store_claims.Claims | None = None,
+) -> QueueSummary:
+    board = read_board(github, dict(variables), now, claims=claims)
     entries = tuple(
         QueueEntry(_number(row), string(row, "title"), item) for row, item in sweep(github, board)
     )
