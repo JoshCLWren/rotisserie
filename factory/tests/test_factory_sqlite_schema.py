@@ -30,6 +30,7 @@ TABLES = {
     "factory_crash",
     "factory_dep",
     "factory_memory",
+    "factory_item_stage",
 }
 
 

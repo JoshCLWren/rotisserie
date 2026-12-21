@@ -82,7 +82,7 @@ __all__ = [
 _READ_PARAMETERS = {
     "models": {"provider"},
     "why": {"target"},
-    "labels": {"target"},
+    "labels": {"target", "projection"},
     "checks": {"target"},
     "review": {"target"},
     "conflicts": {"target"},
@@ -131,7 +131,13 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
             args.append(_match(target, ISSUE, "target"))
     elif name == "labels":
         target = _string(query, "target")
-        if target:
+        projection = _string(query, "projection")
+        if projection:
+            # Only the report is a read; enforce writes labels.
+            if projection != "shadow" or target:
+                raise InvalidRequest("Only projection=shadow without a target can be read")
+            args.extend(("--projection", projection))
+        elif target:
             args.append(_match(target, TARGET, "target"))
     elif name == "checks":
         args.append(_match(_string(query, "target", required=True), CHECKS, "target"))

@@ -34,6 +34,7 @@ TABLES = {
     "factory_crash": ("id",),
     "factory_dep": ("repo", "src", "dst", "kind"),
     "factory_memory": ("repo", "issue"),
+    "factory_item_stage": ("repo", "number"),
 }
 
 

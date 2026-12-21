@@ -1,0 +1,221 @@
+"""Store-to-label projection, on a SQLite store file and an in-memory GitHub (#742)."""
+
+from __future__ import annotations
+
+import copy
+import importlib
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from test_factory_console import FakeGitHub as FakeCli  # type: ignore[import-not-found]
+from test_factory_console import GitHub, invoke
+
+from rotisserie.control_contract import InvalidRequest, read_command
+from rotisserie.domain import label_projection as domain
+from rotisserie.factory_console import runtime
+from rotisserie.factory_console.service import label_projection as service
+
+REPO = "owner/repo"
+
+
+class FakeGitHub:
+    repo = REPO
+
+    def __init__(self, items: dict[int, list[str]]) -> None:
+        self.items: dict[int, dict[str, Any]] = {
+            number: {
+                "number": number,
+                "state": "open",
+                "body": "",
+                "labels": [{"name": name} for name in names],
+            }
+            for number, names in items.items()
+        }
+        self.writes: list[int] = []
+
+    def listed(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(list(self.items.values()))
+
+    def labels(self, number: int) -> set[str]:
+        return {label["name"] for label in self.items[number]["labels"]}
+
+    def repo_api(self, path: str) -> dict[str, Any]:
+        return copy.deepcopy(self.items[int(path.rsplit("/", 1)[1])])
+
+    def replace_labels(self, number: int, labels: Sequence[str]) -> None:
+        self.writes.append(number)
+        self.items[number]["labels"] = [{"name": name} for name in labels]
+
+
+def turso_core() -> ModuleType:
+    """The store core the runtime modules import, found on the runtime's own path."""
+    runtime.module("factory_turso_stage")
+    return importlib.import_module("factory_turso_core")
+
+
+@pytest.fixture
+def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "store.db"))
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    core = turso_core()
+    core.use_store(None)
+    yield core.store()
+    core.use_store(None)
+
+
+def worker_claim(worker: str, *numbers: int) -> str:
+    """A live worker claim written by the store's own acquisition batch."""
+    core = turso_core()
+    claims = importlib.import_module("factory_turso_claims")
+    token = f"claim-{worker}"
+    core.store().batch(
+        claims.claim_statements(
+            REPO, worker, list(numbers), 600, token, "test", external_wip_seen=None, cap=None
+        )
+    )
+    return token
+
+
+def run(github: FakeGitHub, mode: str) -> dict[str, Any]:
+    return service.reconcile(github, mode, github.listed())  # type: ignore[arg-type]
+
+
+def test_labels_that_match_the_store_give_no_drift(store: Any) -> None:
+    token = worker_claim("7", 1)
+    runtime.module("factory_turso_stage").record_stage(REPO, 1, "factory:building", token)
+    github = FakeGitHub(
+        {1: ["factory", "factory:7", "factory:building"], 2: ["factory", "factory:unowned"]}
+    )
+    github.items[3] = {**github.items[2], "number": 3, "labels": [{"name": "bug"}]}
+    assert run(github, "enforce")["drift"] == []
+    assert github.writes == []
+
+
+def test_a_leased_pr_showing_unowned_gets_its_owner_and_keeps_human_labels(store: Any) -> None:
+    # comic-pile PRs #7672, #7721, #7735: unowned labels over live worker leases.
+    worker_claim("12", 7672)
+    human = ["ralph-priority:high", "bug", "epic:roll", "area:api", "via:local/x", "needs-human"]
+    github = FakeGitHub({7672: ["factory", "factory:unowned", "factory:review", *human]})
+    run(github, "enforce")
+    assert github.labels(7672) == {"factory", "factory:12", "factory:review", *human}
+
+
+@pytest.mark.parametrize("number", [7708, 7677])
+def test_claimed_and_unowned_together_drops_unowned(store: Any, number: int) -> None:
+    github = FakeGitHub({number: ["factory", "factory:claimed", "factory:unowned"]})
+    run(github, "enforce")
+    assert github.labels(number) == {"factory", "factory:claimed"}
+
+
+def test_a_stale_owner_and_recorded_stage_are_corrected_once(store: Any) -> None:
+    token = worker_claim("7", 1)
+    runtime.module("factory_turso_stage").record_stage(REPO, 1, "factory:review", token)
+    github = FakeGitHub({1: ["factory", "factory:9", "factory:building", "bug"]})
+    first = run(github, "enforce")
+    assert github.labels(1) == {"factory", "factory:7", "factory:review", "bug"}
+    assert [row["target"] for row in first["applied"]] == ["issue:1"]
+    second = run(github, "enforce")
+    assert second["drift"] == [] and github.writes == [1]
+
+
+def test_shadow_reports_drift_and_writes_nothing(store: Any) -> None:
+    github = FakeGitHub({1: ["factory", "factory:9"]})
+    report = run(github, "shadow")
+    assert report["drift"] == [
+        {"target": "issue:1", "add": ["factory:unowned"], "remove": ["factory:9"], "notes": []}
+    ]
+    assert github.writes == []
+
+
+def test_an_inferred_stage_never_changes_a_stage_label(store: Any) -> None:
+    github = FakeGitHub({1: ["factory", "factory:unowned", "factory:review"]})
+    assert service.backfill(github, github.listed()) == [1]  # type: ignore[arg-type]
+    github.items[1]["labels"][2] = {"name": "factory:ci"}
+    assert run(github, "enforce")["drift"] == []
+    assert github.writes == []
+
+
+def test_the_enforce_fence_is_released_after_the_write(store: Any) -> None:
+    github = FakeGitHub({1: ["factory", "factory:9"]})
+    run(github, "enforce")
+    assert importlib.import_module("factory_turso_leases").target_lease(REPO, 1) is None
+
+
+def test_the_write_is_planned_from_the_live_labels(store: Any) -> None:
+    github = FakeGitHub({1: ["factory", "factory:9"]})
+    listed = github.listed()
+    github.items[1]["labels"].append({"name": "added-by-a-person"})
+    service.reconcile(github, "enforce", listed)  # type: ignore[arg-type]
+    assert github.labels(1) == {"factory", "factory:unowned", "added-by-a-person"}
+
+
+@pytest.mark.parametrize("mode", ["shadow", "enforce"])
+def test_an_unreadable_store_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    turso_core().use_store(None)
+    github = FakeGitHub({1: ["factory", "factory:9"]})
+    with pytest.raises(service.StoreRefused):
+        run(github, mode)
+    assert github.writes == []
+
+
+def test_the_mode_defaults_to_off_which_reads_nothing() -> None:
+    assert service.mode_from(None, {}) == "off"
+    assert service.mode_from("", {service.MODE_ENV: "shadow"}) == "shadow"
+    with pytest.raises(ValueError, match="must be one of"):
+        service.mode_from(None, {service.MODE_ENV: "on"})
+    assert run(FakeGitHub({1: ["factory:9"]}), "off")["drift"] == []
+
+
+@pytest.mark.parametrize(
+    ("holder", "labels", "expected"),
+    [
+        ("label-claim", ["factory", "factory:unowned"], ["factory", "factory:claimed"]),
+        ("external", ["factory", "factory:unowned"], ["factory"]),
+        ("unsettled", ["factory", "factory:unowned"], ["factory", "factory:unowned"]),
+        ("none", ["factory", "factory:local"], ["factory", "factory:local"]),
+        ("none", ["factory", "factory:9", "agent:codex"], None),
+        ("none", ["factory", "factory:unowned", "factory:blocked", "factory:review"], None),
+        (
+            "none",
+            ["factory", "factory:unowned", "factory:building"],
+            ["factory", "factory:unowned"],
+        ),
+    ],
+)
+def test_holder_and_hold_rules(holder: Any, labels: list[str], expected: list[str] | None) -> None:
+    result = domain.project(domain.ItemFacts(frozenset(labels), domain.Holder(holder)))
+    assert result.expected == frozenset(labels if expected is None else expected)
+    again = domain.project(domain.ItemFacts(result.expected, domain.Holder(holder)))
+    assert not again.drift
+
+
+def test_the_projected_labels_match_the_factory_policy() -> None:
+    policy = runtime.module("factory_work_policy")
+    assert set(domain.STAGE_LABELS) | {"factory:blocked"} == policy.STAGE_LABELS
+    stages = runtime.module("factory_turso_stage").STAGES
+    assert stages == domain.STAGE_LABELS
+
+
+def test_the_command_is_off_by_default_and_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    gh = FakeCli()
+    monkeypatch.delenv(service.MODE_ENV, raising=False)
+    monkeypatch.setattr(GitHub, "_run", lambda _self, args, **_options: gh(_self, args))
+    code, out = invoke(["labels", "--projection"])
+    assert code == 0 and "Off: nothing was read or written" in out
+    assert gh.calls == []
+    code, out = invoke(["labels", "--projection", "shadow", "--via", "github"])
+    assert code != 0 and "on their own" in out
+
+
+def test_only_the_shadow_report_is_a_control_room_read() -> None:
+    assert read_command("labels", {"projection": "shadow"}) == ["labels", "--projection", "shadow"]
+    for query in ({"projection": "enforce"}, {"projection": "shadow", "target": "issue:1"}):
+        with pytest.raises(InvalidRequest):
+            read_command("labels", query)
