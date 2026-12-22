@@ -51,6 +51,23 @@ def test_backfill_marks_inferred_and_never_replaces_a_recorded_stage(bound: Any)
     assert records(repo) == {1: ("factory:ci", "recorded"), 2: ("factory:ready", "inferred")}
 
 
+def test_a_ready_item_moves_to_repair_without_a_claim(bound: Any) -> None:
+    _db, repo = bound
+    token = leases.acquire_operation_lease(repo, "test", 1)
+    stage.record_stage(repo, 1, "factory:ready", token)
+    leases.release_operation_lease(repo, 1, token, "done")
+    assert stage.demote_ready(repo, {1: "factory:ci", 2: "factory:changes-requested"}) == [1, 2]
+    assert records(repo) == {
+        1: ("factory:ci", "recorded"),
+        2: ("factory:changes-requested", "recorded"),
+    }
+    token = leases.acquire_operation_lease(repo, "test", 3)
+    stage.record_stage(repo, 3, "factory:building", token)
+    leases.release_operation_lease(repo, 3, token, "done")
+    assert stage.demote_ready(repo, {3: "factory:ci"}) == []
+    assert records(repo)[3] == ("factory:building", "recorded")
+
+
 def test_an_unknown_stage_is_refused(bound: Any) -> None:
     _db, repo = bound
     with pytest.raises(ValueError, match="invalid stage record"):

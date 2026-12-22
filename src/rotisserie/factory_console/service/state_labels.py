@@ -22,9 +22,12 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service import incident, loops, review
+from rotisserie.factory_console.service import external_checks, incident, loops, review
 
 SEARCH_LIMIT = 100
+READY = "factory:ready"
+CHANGES_REQUESTED = "factory:changes-requested"
+CI_REPAIR = "factory:ci"
 
 
 def parked(github: GitHub, *, now: datetime, pulls: Sequence[Obj]) -> dict[int, bool] | None:
@@ -67,6 +70,57 @@ def gate_rejected(github: GitHub, pr: Obj) -> bool | None:
     return bool(rule.gate_rejected_at(bodies, number, string(obj(pr.get("head")), "sha")))
 
 
+def _changes_requested(github: GitHub, pr: Obj, head: str) -> bool | None:
+    """Whether a reviewer has an open change request at the PR's head; None when unread."""
+    if string(pr, "reviewDecision") == "CHANGES_REQUESTED":
+        return True
+    number = integer(pr, "number") or 0
+    try:
+        rows = github.repo_api(f"pulls/{number}/reviews?per_page=100")
+    except GitHubRateLimitError:
+        raise
+    except Exception:  # noqa: BLE001 - an unread review leaves the label as it is
+        return None
+    latest: dict[str, tuple[str, str]] = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        state = string(row, "state")
+        if state not in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            continue
+        author = string(obj(row.get("user")), "login")
+        latest[author] = (state, string(row, "commit_id"))
+    return any(state == "CHANGES_REQUESTED" and commit == head for state, commit in latest.values())
+
+
+def _required_checks_failed(github: GitHub, number: int) -> bool:
+    """Whether the current head has a failed required check; errors leave the label alone."""
+    try:
+        return external_checks._required_checks_outcome(github, number) == "failed"
+    except GitHubRateLimitError:
+        raise
+    except Exception:  # noqa: BLE001 - an unread check state leaves the label as it is
+        return False
+
+
+def ready_demotions(github: GitHub, *, pulls: Sequence[Obj]) -> dict[int, str]:
+    """Ready PRs whose current head has an open change request or failed required check."""
+    found: dict[int, str] = {}
+    for pr in pulls:
+        labels = label_names(pr)
+        if READY not in labels:
+            continue
+        number = integer(pr, "number") or 0
+        head = string(obj(pr.get("head")), "sha")
+        if not number or not head:
+            continue
+        if _changes_requested(github, pr, head):
+            found[number] = CHANGES_REQUESTED
+        elif _required_checks_failed(github, number):
+            found[number] = CI_REPAIR
+    return found
+
+
 def desired(
     github: GitHub, *, now: datetime, items: Sequence[Obj] = ()
 ) -> Mapping[str, Mapping[str, bool]]:
@@ -92,6 +146,10 @@ def desired(
         found.setdefault(f"pr:{number}", {})[rule.PARKED] = wanted
     for number, newer in rule.duplicates(pulls, github.repo_api).items():
         found.setdefault(f"pr:{number}", {})[rule.DUPLICATE] = bool(newer)
+    for number, stage in ready_demotions(github, pulls=pulls).items():
+        entry = found.setdefault(f"pr:{number}", {})
+        entry[READY] = False
+        entry[stage] = True
     for pr in pulls:
         if rule.GATE_REJECTED in label_names(pr):
             rejected = gate_rejected(github, pr)

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Any, cast
 
+from test_label_claims import NOW, snapshot  # type: ignore[import-not-found]
 from test_label_doctor_parked import HEAD, Hub, repair  # type: ignore[import-not-found]
 
 from rotisserie.factory_console import runtime
+from rotisserie.factory_console.github import GitHub
+from rotisserie.factory_console.service import labels
 
 DUPLICATE = "factory:duplicate"
 NEEDS_SPLIT = "factory:needs-split"
@@ -95,3 +99,65 @@ def test_the_doctor_drops_incident_work_when_no_incident_runs() -> None:
     repair(github)
     assert ("remove", 41, "factory:incident-work") in github.writes
     assert ("remove", 40, "factory:incident-work") in github.writes
+
+
+class ReadyHub(Hub):  # type: ignore[misc]
+    def __init__(self, *, required: str = "", changed: bool = False) -> None:
+        super().__init__({9: {"factory", "factory:unowned", "factory:ready"}})
+        self.kinds[9] = "pr"
+        self.labels_9 = ["factory", "factory:unowned", "factory:ready"]
+        self.pulls = [
+            {
+                "number": 9,
+                "title": "Cards",
+                "head": {"sha": HEAD, "ref": "local/9"},
+                "labels": [{"name": name} for name in self.labels_9],
+            }
+        ]
+        self.reviews: list[dict[str, Any]] = (
+            [
+                {
+                    "user": {"login": "reviewer"},
+                    "commit_id": HEAD,
+                    "state": "CHANGES_REQUESTED",
+                }
+            ]
+            if changed
+            else []
+        )
+        self.required = [{"state": required}] if required else []
+
+    def repo_api(self, route: str) -> Any:
+        if route.startswith("pulls/9/reviews"):
+            return self.reviews
+        if route.startswith("compare/"):
+            return {"files": []}
+        return super().repo_api(route)
+
+    def gh(self, *args: str, **kwargs: Any) -> str:
+        if args[:2] == ("pr", "checks"):
+            return json.dumps(self.required)
+        found: str = super().gh(*args, **kwargs)
+        return found
+
+
+def test_the_doctor_reports_and_repairs_a_ready_pr_with_a_failed_required_check() -> None:
+    github = ReadyHub(required="FAILURE")
+    report, _plans = labels.audit(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    change = next(row for row in report.items if row["target"] == "pr:9")
+    assert "factory:ready" in cast(list[str], change["remove"])
+    assert "factory:ci" in cast(list[str], change["add"])
+    labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    assert ("remove", 9, "factory:ready") in github.writes
+    assert ("add", 9, "factory:ci") in github.writes
+
+
+def test_the_doctor_reports_and_repairs_a_ready_pr_with_changes_requested() -> None:
+    github = ReadyHub(changed=True)
+    report, _plans = labels.audit(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    change = next(row for row in report.items if row["target"] == "pr:9")
+    assert "factory:ready" in cast(list[str], change["remove"])
+    assert "factory:changes-requested" in cast(list[str], change["add"])
+    labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    assert ("remove", 9, "factory:ready") in github.writes
+    assert ("add", 9, "factory:changes-requested") in github.writes
