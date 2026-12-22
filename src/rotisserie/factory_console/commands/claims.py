@@ -73,6 +73,8 @@ def cmd_finish(context: Context, arguments: argparse.Namespace) -> Outcome:
             context.console.warn(f"Claim state is unknown, so {label} was put back. Try again.")
         except GitHubError as exc:
             context.console.warn(f"Claim state is unknown and {label} is off the item: {exc}")
+    elif data.get("status") == "restored":
+        removed = []  # the controller put the label back: someone else's claim still stands
     else:
         try:
             removed = assign.remove_agent_labels(context.github, number)

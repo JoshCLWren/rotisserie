@@ -131,10 +131,19 @@ def not_paused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pause, "record", lambda github: None)
 
 
-def test_assign_claims_labels_and_posts_the_stage_task() -> None:
+def _released(github: FakeGitHub, *_: object, label: str, **__: object) -> dict[str, str]:
+    github.labels.discard(label)
+    return {"status": "released"}
+
+
+def test_assign_claims_labels_and_posts_the_stage_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rotisserie.factory_console.service import claimops
+
+    monkeypatch.setattr(claimops, "_wait_answer", lambda *_: {"result": {"status": "reserved"}})
+    monkeypatch.setattr(claimops, "finish", _released)
     github = FakeGitHub(labels={"agent:freebuff"}, known=set())
     ctx, stream = context(github)
-    outcome = cmd_assign(ctx, arguments())
+    outcome = cmd_assign(ctx, arguments(no_wait=False))
     assert outcome.result == Result.COMPLETED
     assert "agent:claude" in github.labels and "factory:claimed" not in github.labels
     assert "agent:freebuff" not in github.labels

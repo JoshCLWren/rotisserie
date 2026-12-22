@@ -9,7 +9,14 @@ import pytest
 from test_factory_assign import (  # type: ignore[import-not-found]
     FakeGitHub as AssignGitHub,
 )
-from test_factory_assign import context
+from test_factory_assign import arguments, context, not_paused
+from test_factory_board import (  # type: ignore[import-not-found]
+    build,
+    labelled,
+    offer,
+    pull,
+    snapshot,
+)
 from test_label_claims import (  # type: ignore[import-not-found]
     ACTIONS_ENV,
     FakeGitHub,
@@ -18,11 +25,12 @@ from test_label_claims import (  # type: ignore[import-not-found]
     neon,
 )
 
+from rotisserie.factory_console.commands.assign import cmd_assign
 from rotisserie.factory_console.commands.claims import cmd_finish
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import assign, board, claimops, labelclaims
 
-__all__ = ["neon"]  # the shared claim store fixture
+__all__ = ["neon", "not_paused"]  # shared fixtures: the claim store, and no factory pause
 AGENT = "agent:chatgpt"
 
 
@@ -142,3 +150,63 @@ def test_an_unread_store_is_not_an_ownership_conflict() -> None:
     for labels in ({AGENT}, {"factory:claimed"}):
         assert board.ownership(labels, None)[1]
         assert board.ownership(labels, None, store_ok=False)[1] == []
+
+
+def test_no_wait_never_replaces_another_agent() -> None:
+    github = AssignGitHub(labels={"agent:freebuff"}, known={"agent:claude"})
+    clock = context(github)[0].clock
+    data = assign.assign(cast(GitHub, github), clock, "pr:7", "claude", wait=False)
+    assert data["status"] == "refused"
+    assert "agent:freebuff" in str(data["reason"])
+    assert github.labels == {"agent:freebuff"}
+    assert github.comments == []
+
+
+@pytest.mark.parametrize("wait", [False, True])
+def test_only_a_granted_claim_is_called_assigned(
+    monkeypatch: pytest.MonkeyPatch, wait: bool
+) -> None:
+    monkeypatch.setattr(claimops, "_wait_answer", lambda *_: {"result": {"status": "reserved"}})
+    github = AssignGitHub(labels=set(), known={"agent:claude"})
+    ctx, stream = context(github)
+    outcome = cmd_assign(ctx, arguments(no_wait=not wait))
+    body = github.comments[0]["body"]
+    assert outcome.data["status"] == ("assigned" if wait else "requested")
+    assert ("**Assigned to `agent:claude`.**" in body) is wait
+    assert ("not yours until the factory accepts it" in body) is not wait
+    assert ("agent waits for it" in stream.getvalue()) is not wait
+    assert ("accept" in outcome.data) is wait
+    # The agent's own accepted claim is the go signal, not a reason to stop.
+    assert "says `Accepted` for `agent:claude`" in body
+    assert "Your own claim then shows as `LEASE_VERDICT=held-by-<holder>`" in body
+
+
+def test_an_unanswered_claim_says_how_to_end_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    unanswered = {"result": {"result": "unknown", "reason": "no answer"}}
+    monkeypatch.setattr(claimops, "_wait_answer", lambda *_: unanswered)
+    github = AssignGitHub(labels=set(), known={"agent:claude"})
+    clock = context(github)[0].clock
+    data = assign.assign(cast(GitHub, github), clock, "pr:7", "claude")
+    assert data["status"] == "refused"
+    assert "baste finish pr:7" in str(data["reason"])
+    assert github.comments == []
+
+
+def test_finish_keeps_a_label_the_controller_restored(monkeypatch: pytest.MonkeyPatch) -> None:
+    github = AssignGitHub(labels={"agent:claude"})
+    monkeypatch.setattr(claimops, "finish", lambda *_, **__: {"status": "restored"})
+    cmd_finish(context(github)[0], argparse.Namespace(what="pr:7", no_wait=False, timeout=1))
+    assert github.labels == {"agent:claude"}
+
+
+@pytest.mark.parametrize("store", [True, False])
+def test_the_board_reports_unbacked_labels_only_when_it_read_the_store(store: bool) -> None:
+    offers = snapshot(offer("pr:9", "review"), store=store)
+    linked = pull(9, AGENT, body="Closes #5")
+    issues = [labelled(5, "factory", AGENT), labelled(6, "factory", AGENT)]
+    data = build(offers, pulls=[linked], issues=issues)
+    found = {row["target"]: row["conflicts"] for row in data["ownership_conflicts"]}
+    assert bool(found) is store
+    if store:
+        assert any("issue #5" in text for text in found["pr:9"])
+        assert "issue:6" in found

@@ -35,7 +35,7 @@ DESCRIPTION = "Held by an outside agent (baste assign); baste finish releases it
 MARKER = "<!-- rotisserie-agent-task:v1 agent={agent} task={digest} -->"
 HELD = frozenset({"reserved", "already-held", "requested"})
 # The only answers that prove an earlier agent's claim is over, or never existed.
-ENDED = frozenset({"released", "no-label-claim", "not-claimed", "requested"})
+ENDED = frozenset({"released", "no-label-claim", "not-claimed"})
 
 
 @dataclass(frozen=True)
@@ -140,11 +140,14 @@ def assign(
     agent = check_agent(agent)
     chosen = (kind or "custom") if task.strip() else (kind or assign_task.kind_for(github, target))
     label = PREFIX + agent
+    others = [name for name in agent_labels(github, number) if name != label]
+    if others and not wait:
+        # Without the answer nobody knows that the earlier claim ended.
+        reason = f"{', '.join(others)} is on it; assign without --no-wait to replace that agent"
+        return {"target": target, "agent": agent, "status": "refused", "reason": reason}
     created = _ensure_label(github, label)
     replaced = []
-    for old in agent_labels(github, number):
-        if old == label:
-            continue
+    for old in others:
         # The earlier agent's claim must end first: one item has one claim.
         ended = claimops.finish(github, clock, target, label=old, wait=wait, timeout=timeout)
         if ended.get("status") not in ENDED:
@@ -165,7 +168,11 @@ def assign(
         "status": status,
     }
     if status not in HELD:
-        return {**data, "status": "refused", "reason": answer.get("reason") or status}
+        reason = str(answer.get("reason") or status)
+        if label in _labels(github, number):
+            # A late answer can still grant it, so say how to end it.
+            reason += f"; {label} is still on it, so end it with 'baste finish {target}'"
+        return {**data, "status": "refused", "reason": reason}
     held = str(answer.get("target") or target)
     if held != target:
         # The agent's claim on the linked issue covers this pull request, and only
@@ -176,6 +183,34 @@ def assign(
         data["kind"] = chosen
     else:
         data["kind"], task = assign_task.build(github, target, chosen)
+    # Only the controller's answer grants the claim; a label alone is a request.
+    granted = status != "requested"
+    receipt: list[str] = []
+    if granted:
+        receipt = _accept(github, target, agent, data)
+        if data.get("status") == "refused":
+            return data
+    digest = hashlib.sha256(task.strip().encode()).hexdigest()[:12]
+    marker = MARKER.format(agent=agent, digest=digest)
+    existing = _posted(github, number, marker)
+    if existing:
+        data["comment_url"], data["comment"] = existing, "already posted"
+    else:
+        body = assign_task.comment(target, agent, task, marker, granted=granted)
+        if receipt:
+            body += "\n\n" + "\n".join(receipt)
+        posted = obj(
+            github.repo_api(f"issues/{number}/comments", method="POST", fields={"body": body})
+        )
+        data["comment_url"], data["comment"] = string(posted, "html_url"), "posted"
+    data["task"] = task
+    data["status"] = "assigned" if granted else "requested"
+    return data
+
+
+def _accept(github: GitHub, target: str, agent: str, data: dict[str, object]) -> list[str]:
+    """Record the accept in ``data`` and return its receipt lines; a rejection refuses."""
+    _, number = claimops.parse_target(target)
     # Reread the owner state before recording the manual accept: the labels and
     # the open pull request's head are what this receipt claims, not the request.
     fresh = obj(github.repo_api(f"issues/{number}"))
@@ -200,22 +235,8 @@ def assign(
     if accept.state == handoff_receipt.REJECTED:
         # The claim was granted, so say how to end it; no task goes out on a disputed item.
         reason = "; ".join(accept.blockers) + f"; end the claim with 'baste finish {target}'"
-        return {**data, "status": "refused", "reason": reason}
-    digest = hashlib.sha256(task.strip().encode()).hexdigest()[:12]
-    marker = MARKER.format(agent=agent, digest=digest)
-    existing = _posted(github, number, marker)
-    if existing:
-        data["comment_url"], data["comment"] = existing, "already posted"
-    else:
-        body = assign_task.comment(target, agent, task, marker)
-        body += "\n\n" + "\n".join(handoff_receipt.receipt_lines(accept))
-        posted = obj(
-            github.repo_api(f"issues/{number}/comments", method="POST", fields={"body": body})
-        )
-        data["comment_url"], data["comment"] = string(posted, "html_url"), "posted"
-    data["task"] = task
-    data["status"] = "assigned"
-    return data
+        data.update(status="refused", reason=reason)
+    return handoff_receipt.receipt_lines(accept)
 
 
 EVENTS = (

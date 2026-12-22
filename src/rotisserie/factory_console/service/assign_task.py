@@ -72,13 +72,16 @@ TITLES = {
 }
 
 
-def preflight(target: str) -> str:
+def preflight(target: str, agent: str) -> str:
     """The mandatory lease and ownership line every dispatch brief starts with."""
     return (
         f"Before any other action, run the read-only lease and ownership preflight: "
         f"`baste leases {target} --via github --verdict`. Keep its one `LEASE_VERDICT=` "
-        "line. `LEASE_VERDICT=clear` is the only verdict that starts this lane. "
-        "`LEASE_VERDICT=held-by-<holder>` means another lane owns it: stop. "
+        "line. Start only when the factory's claim comment on this item says `Accepted` for "
+        f"`agent:{agent}`, or says the item is held by `agent:{agent}`. Your own claim then "
+        "shows as `LEASE_VERDICT=held-by-<holder>`, which is correct. The same verdict "
+        "without that comment means another lane owns it: stop. `LEASE_VERDICT=clear` means "
+        "that no claim is granted yet: wait for the comment. "
         "`LEASE_VERDICT=unavailable-with-evidence-<reason>` means the store could not "
         "be read: do not review or merge; report the verdict and stop (a merge goes "
         "through the canonical ready-merge drain). Empty or missing owner labels are "
@@ -191,15 +194,21 @@ def build(github: GitHub, target: str, kind: str = "") -> tuple[str, str]:
     return kind, "\n".join(lines)
 
 
-def comment(target: str, agent: str, task: str, marker: str) -> str:
+def comment(target: str, agent: str, task: str, marker: str, *, granted: bool = True) -> str:
     """The posted task, consistent with the outside agent steps in external-agent-claims.md."""
+    head = (
+        f"**Assigned to `agent:{agent}`.** The factory accepted that claim, so factory "
+        "workers stay off this item until it ends."
+        if granted
+        else f"**Requested for `agent:{agent}`.** The label only asks for the claim. The item "
+        "is not yours until the factory accepts it in a comment here."
+    )
     return "\n".join(
         [
             marker,
-            f"**Assigned to `agent:{agent}`.** That label holds this item: factory workers "
-            "stay off it while it is there.",
+            head,
             "",
-            preflight(target),
+            preflight(target, agent),
             "",
             task.strip(),
             "",

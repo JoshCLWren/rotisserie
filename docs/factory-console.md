@@ -1811,6 +1811,10 @@ them) and the linked issue's acceptance criteria. Each task tells the agent
 to put a `Model:` line on its commits or review, and to end with
 `baste finish`. A PR at another stage (building, ready or blocked) has no
 default task, so `assign` refuses it unless you pass `--kind` or `--task`.
+With `--no-wait` (the web UI uses it) the label only asks for the claim: the task
+comment says so, and the agent starts after the factory's `Accepted` comment.
+`--no-wait` also refuses an item that has another `agent:*` label, because nobody
+waits to see that claim end.
 When the controller refuses the claim, it removes the label and `assign` posts no
 task. A `factory:claimed` claim also refuses it: run `baste finish` first.
 A repeated `assign` with the same task does not post it again. The web UI's

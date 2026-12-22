@@ -64,13 +64,16 @@ def cmd_assign(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.finish()
         raise UsageError(str(exc)) from None
     console.finish()
-    if data["status"] != "assigned":
+    if data["status"] not in ("assigned", "requested"):
         console.warn(f"{arguments.what}: not assigned; the claim was {data.get('reason')}")
         console.line("  No task was posted.")
         return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
     claim = data.get("claim")
     claim_status = claim.get("status") if isinstance(claim, dict) else "requested"
-    console.ok(f"{arguments.what} assigned to agent:{agent}", f"{data['kind']} task")
+    verb = "assigned to" if data["status"] == "assigned" else "requested for"
+    console.ok(f"{arguments.what} {verb} agent:{agent}", f"{data['kind']} task")
+    if data["status"] == "requested":
+        console.line("  The factory answers in a comment on the item; the agent waits for it.")
     console.line(f"  Claim: {claim_status}")
     replaced = data.get("replaced")
     for old in replaced if isinstance(replaced, list) else []:
