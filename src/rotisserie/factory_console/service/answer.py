@@ -16,17 +16,28 @@ def _number(row: Mapping[str, JSON]) -> int:
     return int(str(row["issue_url"]).rsplit("/", 1)[1])
 
 
+def _moot(github: GitHub, number: int, claimant: str, released: list[str]) -> bool:
+    """Whether late answers to these releases could not touch the claimant's claim."""
+    if not claimant or claimant in released or "" in released:
+        return False
+    try:
+        return labelclaims._holder(github, number) is None
+    except Exception:  # noqa: BLE001 - an unreadable store proves nothing
+        return False
+
+
 def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON]]:
     """Unanswered commands by ``login`` that this computer may answer, oldest first.
 
     Outside Actions a claim is recorded for the local login. A command by anyone
     else must therefore stay with the Actions job, which knows its real author.
     ``/release`` stays there too: only the job may hand work to the next stage. A
-    claim waits for the job when a release on its item is unanswered or newer.
+    claim waits for the job when a release on its item is unanswered or newer,
+    unless that release is moot: it names another agent and nobody holds the item.
     """
     since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     route = f"issues/comments?since={since}&sort=created&direction=desc&per_page=100"
-    commands: list[tuple[dict[str, JSON], str, bool]] = []
+    commands: list[tuple[dict[str, JSON], str, str, bool]] = []
     for row in reversed(items(github.repo_api(route))):
         found = commentclaims.parse(string(row, "body"))
         if (
@@ -37,20 +48,22 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
         ):
             continue
         done = bool(obj(row.get("reactions")).get("eyes")) and commentclaims.answered(github, row)
-        commands.append((dict(row), found[0], done))
+        commands.append((dict(row), *found, done))
     waiting = []
-    for index, (row, command, done) in enumerate(commands):
+    for index, (row, command, name, done) in enumerate(commands):
         if done or command == "release":
             continue
         releases = [
-            (place, answered)
-            for place, (other, name, answered) in enumerate(commands)
-            if name == "release" and _number(other) == _number(row)
+            (place, released, answered)
+            for place, (other, kind, released, answered) in enumerate(commands)
+            if kind == "release" and _number(other) == _number(row)
         ]
-        if command == "claim" and any(
-            place > index or not answered for place, answered in releases
-        ):
-            continue
+        if command == "claim":
+            unanswered = [released for _, released, answered in releases if not answered]
+            if any(place > index for place, _, _ in releases) or (
+                unanswered and not _moot(github, _number(row), name, unanswered)
+            ):
+                continue
         waiting.append(row)
     return waiting
 
