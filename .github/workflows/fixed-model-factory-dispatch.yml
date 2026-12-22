@@ -905,7 +905,26 @@ jobs:
           OPENROUTER_JEV_API_KEY: ${{ secrets.OPENROUTER_JEV_API_KEY }}
         run: |
           set -Eeuo pipefail
-          python3 .github/scripts/factory-work-controller.py stale
+          python3 .github/scripts/factory-work-controller.py stale \
+            | tee "$RUNNER_TEMP/stale-prs.json"
+
+      # A pull request past the adaptive age limit becomes one fresh commit on
+      # main in a new pull request; the old branch stays. Needs the PAT: checks
+      # do not start on a pull request that GITHUB_TOKEN opens.
+      - name: Re-age stale pull requests
+        if: steps.api_budget.outputs.allow == 'true' && github.event_name == 'schedule' && steps.main_health.outputs.state != 'red'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "PR_REBASE_TOKEN is not set; stale pull requests were not re-aged."
+            exit 0
+          fi
+          python3 .github/scripts/factory_re_age.py --report "$RUNNER_TEMP/stale-prs.json" \
+            --holder "scheduler-${GITHUB_RUN_ID}"
 
       - name: Resolve and dispatch fixed workers
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
