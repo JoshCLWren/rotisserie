@@ -5,10 +5,18 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
-from rotisserie.factory_console.github import GitHub, obj, string
+from rotisserie.factory_console.github import JSON, GitHub, obj, string
 
 STATUS_MARKER = "<!-- rotisserie-label-claim-status-v1 -->"
 BOT = "github-actions[bot]"
+
+
+def is_status(row: dict[str, JSON]) -> bool:
+    """The controller's comment: written by the Actions job, or by the owner's `baste answer`."""
+    trusted = (
+        string(obj(row.get("user")), "login") == BOT or string(row, "author_association") == "OWNER"
+    )
+    return trusted and string(row, "body").startswith(STATUS_MARKER)
 
 
 def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
@@ -28,9 +36,7 @@ def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
             for page in (pages if isinstance(pages, list) else [])
             if isinstance(page, list)
             for row in page
-            if isinstance(row, dict)
-            and string(obj(row.get("user")), "login") == BOT
-            and string(row, "body").startswith(STATUS_MARKER)
+            if isinstance(row, dict) and is_status(row)
         ),
         None,
     )

@@ -29,7 +29,11 @@ from rotisserie.factory_console.github import (
     string,
 )
 from rotisserie.factory_console.service import external, labels
-from rotisserie.factory_console.service.claim_status import accepted, status_comment
+from rotisserie.factory_console.service.claim_status import (
+    STATUS_MARKER,
+    accepted,
+    status_comment,
+)
 
 DISPATCH = "fixed-model-factory-dispatch.yml"
 
@@ -479,7 +483,10 @@ def handle(
 
         found = commentclaims.parse(string(obj(payload.get("comment")), "body"))
         if found:
-            return commentclaims.handle(github, kind, number, environment, *found)
+            comment = obj(payload.get("comment"))
+            return commentclaims.answer_once(github, kind, number, environment, comment, found)
+        if string(obj(payload.get("comment")), "body").startswith(STATUS_MARKER):
+            return {"status": "ignored", "reason": "status comment"}
         return renew(github, number, environment)
     return {"status": "ignored", "reason": f"{event}.{action} is not a claim event"}
 

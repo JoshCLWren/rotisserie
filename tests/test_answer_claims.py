@@ -1,0 +1,184 @@
+"""``baste answer``: claim commands answered without an Actions runner."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from test_comment_claims import CommentGitHub  # type: ignore[import-not-found]
+from test_label_claims import REPO, Neon, neon  # type: ignore[import-not-found]
+
+from rotisserie.factory_console.service import answer, labelclaims
+from rotisserie.factory_console.service.claim_status import STATUS_MARKER, status_comment
+
+__all__ = ["neon"]
+
+NOW = datetime(2026, 12, 22, 6, 0, tzinfo=UTC)
+MADE = "2026-12-22T05:50:00Z"
+
+
+def comment(number: int, body: str, login: str = "sam", **extra: object) -> dict[str, Any]:
+    return {
+        "id": number,
+        "body": body,
+        "user": {"login": login, "type": "User"},
+        "created_at": MADE,
+        "updated_at": MADE,
+        "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+        "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{number}",
+        "reactions": {"eyes": 0},
+        **extra,
+    }
+
+
+class LocalGitHub(CommentGitHub):  # type: ignore[misc]
+    """Serves the repository's recent comments and records who reacted with eyes."""
+
+    def __init__(self, *rows: dict[str, Any]) -> None:
+        super().__init__({7: {"factory:available"}})
+        self.rows = {row["id"]: row for row in rows}
+        self.eyes: dict[int, list[str]] = {}
+
+    def react(self, number: int, login: str) -> None:
+        self.eyes.setdefault(number, []).append(login)
+        self.rows[number]["reactions"] = {"eyes": len(self.eyes[number])}
+
+    def whoami(self) -> str:
+        return "sam"
+
+    def repo_api(self, route: str) -> Any:
+        if route.startswith("issues/comments?"):
+            return list(reversed(self.rows.values()))
+        if route.startswith("issues/comments/"):
+            number = int(route.split("/")[2])
+            return [{"user": {"login": login}} for login in self.eyes.get(number, [])]
+        return super().repo_api(route)
+
+    def gh(self, *args: str, **kwargs: Any) -> str:
+        if args[1].endswith("/reactions"):
+            self.react(int(args[1].split("/")[-2]), "sam")
+            return "{}"
+        return str(super().gh(*args, **kwargs))
+
+
+def job(github: LocalGitHub, number: int) -> dict[str, object]:
+    """The Actions job handles the same comment."""
+    payload = {
+        "action": "created",
+        "sender": {"login": "sam", "type": "User"},
+        "issue": {"number": 7},
+        "comment": github.rows[number],
+    }
+    return labelclaims.handle(github, "issue_comment", payload, {"GITHUB_ACTOR": "sam"})
+
+
+def waiting(github: LocalGitHub) -> list[object]:
+    return [row["id"] for row in answer.pending(github, login="sam", now=NOW)]
+
+
+def test_a_claim_is_granted_once_by_whoever_answers_first(neon: Neon) -> None:
+    github = LocalGitHub(comment(1, "/claim dot-abcd"))
+
+    first = answer.answer(github, now=NOW)
+
+    assert [row["status"] for row in first] == ["reserved"]
+    assert "Accepted" in github.comments[7][0]["body"]
+    assert answer.answer(github, now=NOW) == []
+    assert job(github, 1) == {"status": "ignored", "reason": "already answered"}
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        comment(1, "/claim dot-abcd", login="someone-else"),
+        comment(1, "/claim dot-abcd", updated_at="2026-12-22T05:55:00Z"),
+        comment(1, "/claim dot-abcd", created_at="2026-12-22T01:00:00Z"),
+        comment(1, "I will /claim this"),
+        comment(1, "/release dot-abcd"),
+    ],
+    ids=["another account", "edited", "old", "not a command", "release"],
+)
+def test_the_job_keeps_what_this_computer_must_not_answer(row: dict[str, Any]) -> None:
+    assert waiting(LocalGitHub(row)) == []
+
+
+@pytest.mark.parametrize("login", ["sam", "github-actions[bot]"])
+def test_a_mark_by_the_author_or_the_job_means_answered(login: str) -> None:
+    github = LocalGitHub(comment(1, "/claim dot-abcd"))
+    github.react(1, login)
+    assert waiting(github) == []
+
+
+def test_a_strangers_reaction_does_not_block_the_answer(neon: Neon) -> None:
+    github = LocalGitHub(comment(1, "/claim dot-abcd"))
+    github.react(1, "stranger")
+    assert waiting(github) == [1]
+    assert job(github, 1)["status"] == "reserved"
+
+
+def test_a_claim_never_overtakes_or_revives_after_a_release() -> None:
+    released = comment(2, "/release dot-abcd")
+    github = LocalGitHub(comment(1, "/claim dot-abcd"), released, comment(3, "/claim buffy-wxyz"))
+    assert waiting(github) == []  # the job has not released it yet
+
+    github.react(2, "github-actions[bot]")
+    assert waiting(github) == [3]  # the older claim ended with the release
+
+
+def test_a_failed_claim_stays_waiting_and_does_not_stop_the_next(
+    neon: Neon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = LocalGitHub(comment(1, "/claim dot-abcd"), comment(2, "/help"))
+
+    def broken(*_: object, **__: object) -> dict[str, object]:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(labelclaims, "request", broken)
+
+    results = answer.answer(github, now=NOW)
+
+    assert [row["status"] for row in results] == ["failed", "answered"]
+    assert waiting(github) == [1]
+
+
+def test_an_unreadable_store_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    github = LocalGitHub(comment(1, "/claim dot-abcd"))
+
+    def unreadable(*_: object) -> None:
+        raise RuntimeError("no store")
+
+    monkeypatch.setattr(labelclaims, "_holder", unreadable)
+
+    assert [row["status"] for row in answer.answer(github, now=NOW)] == ["failed"]
+    assert (github.comments, github.writes, github.eyes) == ({}, [], {})
+
+
+def test_the_job_does_not_mark_a_claim_the_store_could_not_decide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    github = LocalGitHub(comment(1, "/claim dot-abcd"))
+    monkeypatch.setattr(labelclaims, "request", lambda *_: {"status": "held", "store": "unknown"})
+    job(github, 1)
+    assert waiting(github) == [1]
+
+
+def test_the_status_comment_renews_no_claim(neon: Neon, monkeypatch: pytest.MonkeyPatch) -> None:
+    def renewed(*_: object) -> dict[str, object]:
+        raise AssertionError("a status comment is not a sign of life")
+
+    monkeypatch.setattr(labelclaims, "renew", renewed)
+    github = LocalGitHub(comment(1, STATUS_MARKER + "\nAccepted"))
+    assert job(github, 1) == {"status": "ignored", "reason": "status comment"}
+
+
+def test_the_owner_comment_is_the_one_status_comment() -> None:
+    github = LocalGitHub()
+    status_comment(github, 7, ["one"])
+    github.comments[7][0].update(user={"login": "sam"}, author_association="OWNER")
+    status_comment(github, 7, ["two"])
+    assert len(github.comments[7]) == 1
+
+    github.comments[7][0].update(author_association="NONE", body=STATUS_MARKER)
+    status_comment(github, 7, ["three"])
+    assert len(github.comments[7]) == 2
