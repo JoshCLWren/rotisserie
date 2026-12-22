@@ -11,6 +11,9 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- The hourly label doctor now ends an outside claim that has been expired for 24
+  hours and clears its `factory:claimed` label in the same pass. Before, an
+  expired claim held its item until a person revoked it.
 - `baste board` shows the factory board as a derived view of `baste ready` plus
   live pull request, ownership, review, check and deploy facts. A row is
   executable only when `baste ready` offers it, the factory store was read and

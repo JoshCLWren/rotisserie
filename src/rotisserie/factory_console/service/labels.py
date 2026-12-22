@@ -24,7 +24,13 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service import agent_holds, external, frontier, state_labels
+from rotisserie.factory_console.service import (
+    agent_holds,
+    expired_claims,
+    external,
+    frontier,
+    state_labels,
+)
 
 LIST_CAP = 3000
 
@@ -46,6 +52,7 @@ class Report:
     legacy_definitions: list[str] = field(default_factory=list)
     deleted_definitions: list[str] = field(default_factory=list)
     released_agents: list[dict[str, object]] = field(default_factory=list)
+    released_claims: list[dict[str, object]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -61,6 +68,7 @@ class Report:
             "legacy_definitions": self.legacy_definitions,
             "deleted_definitions": self.deleted_definitions,
             "released_agents": self.released_agents,
+            "released_claims": self.released_claims,
         }
 
 
@@ -352,9 +360,12 @@ def repair(
     state: Mapping[str, Mapping[str, bool]] | None = None,
 ) -> Report:
     """Apply each planned change that still matches the item's live labels."""
+    # Dead claims go first, so the audit below already sees their items as free.
+    released = [] if items is not None else expired_claims.release(github, now or datetime.now(UTC))
     rows = items if items is not None else open_items(github)
     report, plans = audit(github, now=now, snapshot=snapshot, items=rows, state=state)
     report.mode = "repair"
+    report.released_claims = released
     if items is None:
         report.released_agents = agent_holds.release(
             github, rows, now or datetime.fromisoformat(report.generated_at)

@@ -505,7 +505,8 @@ claim in the factory database holds closed.
 
 Live external claims count in normal factory WIP and completion automatic pause/throttle. An
 expired claim is not open work: it counts toward no limit, but it still holds its own target
-until it is reconciled. The count and both claim statements judge "expired" on the store's
+until it is reconciled. The hourly label doctor reconciles it: a claim that has been expired for
+24 hours is revoked, and the same pass removes `factory:claimed`. The count and both claim statements judge "expired" on the store's
 clock, inside the statement that acquires, so a claim that expires between the count and the
 acquire simply frees its room. External claims
 do not consume fictitious numeric provider worker numbers. Owner-promoted priorities and
