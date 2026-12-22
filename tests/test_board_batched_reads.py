@@ -132,7 +132,7 @@ def test_whole_direct_board_read_count_is_constant_within_a_listing_page(
                         "pageInfo": {"hasNextPage": False},
                     }
                     return json.dumps({"data": {"repository": {key: connection}}})
-            return gh(client, args, stdin=kwargs.get("stdin"))
+            return str(gh(client, args, stdin=kwargs.get("stdin")))
 
         monkeypatch.setattr(GitHub, "_run", read)
         code, out = invoke(["board", "--via", "direct", "--json"])
