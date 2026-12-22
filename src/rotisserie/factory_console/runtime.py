@@ -322,7 +322,7 @@ def setting_integer(name: str, variables: Mapping[str, str]) -> int:
 
 
 @contextmanager
-def _adopter_repository(repository: str) -> Iterator[None]:
+def adopter_repository(repository: str) -> Iterator[None]:
     """The adopter modules name their repository from GITHUB_REPOSITORY, as in a workflow."""
     previous = os.environ.get("GITHUB_REPOSITORY")
     os.environ["GITHUB_REPOSITORY"] = repository
@@ -333,12 +333,6 @@ def _adopter_repository(repository: str) -> Iterator[None]:
             os.environ.pop("GITHUB_REPOSITORY", None)
         else:
             os.environ["GITHUB_REPOSITORY"] = previous
-
-
-def stale_report(repository: str) -> dict[str, object]:
-    """The age check the dispatcher runs, read only: which open pull requests are too old."""
-    with _adopter_repository(repository):
-        return {"results": module("stale_pr_decay").process_stale_prs(dry_run=True)}
 
 
 # The failures the controller treats as "intake unavailable; hold fresh issues".
@@ -369,7 +363,7 @@ def intake_verdicts(
     ``INTAKE_ERRORS`` when undecidable; the controller then admits no fresh issue.
     """
     adopter = module("factory_rotisserie_adopter")
-    with _adopter_repository(repository):
+    with adopter_repository(repository):
         raw = adopter.intake_verdicts(
             control,
             [dict(row) for row in issues],

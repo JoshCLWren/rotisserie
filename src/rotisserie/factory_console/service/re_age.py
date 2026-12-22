@@ -19,7 +19,9 @@ def core() -> ModuleType:
 
 def stale(repository: str) -> list[int]:
     """The oldest pull requests past the adaptive age limit; the same check the dispatcher runs."""
-    return list(core().stale_numbers(runtime.stale_report(repository)))
+    with runtime.adopter_repository(repository):
+        results = runtime.module("stale_pr_decay").process_stale_prs(dry_run=True)
+    return list(core().stale_numbers({"results": results}))
 
 
 def run(
