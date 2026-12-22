@@ -26,14 +26,26 @@ def _moot(github: GitHub, number: int, claimant: str, released: list[str]) -> bo
         return False
 
 
+def _expired(github: GitHub, number: int, now: datetime) -> bool:
+    """Whether the item's lease has run out, or cannot be read."""
+    try:
+        expiry = (labelclaims._holder(github, number) or {}).get("expires_at")
+        return expiry is not None and datetime.fromisoformat(str(expiry)) <= now
+    except Exception:  # noqa: BLE001 - an unreadable store proves nothing
+        return True
+
+
 def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON]]:
     """Unanswered commands by ``login`` that this computer may answer, oldest first.
 
     Outside Actions a claim is recorded for the local login. A command by anyone
     else must therefore stay with the Actions job, which knows its real author.
     ``/release`` stays there too: only the job may hand work to the next stage. A
-    claim waits for the job when a release on its item is unanswered or newer,
-    unless that release is moot: it names another agent and nobody holds the item.
+    claim waits for the job when a release on its item is unanswered or newer, with
+    two exceptions. A release is moot when it names another agent and nobody holds the
+    item. An older release by the claimant itself is replaced by its new claim, unless
+    its lease has expired: only the job can end that one. The row lists the replaced
+    releases under ``superseded``, and they are marked once the claim stands.
     """
     since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     route = f"issues/comments?since={since}&sort=created&direction=desc&per_page=100"
@@ -54,16 +66,21 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
         if done or command == "release":
             continue
         releases = [
-            (place, released, answered)
+            (place, released, answered, other)
             for place, (other, kind, released, answered) in enumerate(commands)
             if kind == "release" and _number(other) == _number(row)
         ]
         if command == "claim":
-            unanswered = [released for _, released, answered in releases if not answered]
-            if any(place > index for place, _, _ in releases) or (
-                unanswered and not _moot(github, _number(row), name, unanswered)
+            open_releases = [(who, other) for _, who, done, other in releases if not done]
+            others = [who for who, _ in open_releases if not name or who != name]
+            if any(place > index for place, *_ in releases) or (
+                others and not _moot(github, _number(row), name, others)
             ):
                 continue
+            own: list[JSON] = [other for who, other in open_releases if name and who == name]
+            if own and _expired(github, _number(row), now):
+                continue
+            row["superseded"] = own
         waiting.append(row)
     return waiting
 

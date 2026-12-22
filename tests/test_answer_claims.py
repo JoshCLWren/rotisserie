@@ -133,7 +133,7 @@ def test_a_claim_never_overtakes_or_revives_after_a_release(
     ("name", "holder", "expected"),
     [
         ("buffy-wxyz", None, [3]),
-        ("dot-abcd", None, []),
+        ("dot-abcd", None, [3]),
         ("buffy-wxyz", {"claim_id": "dot"}, []),
     ],
     ids=["moot", "same agent", "still held"],
@@ -147,6 +147,80 @@ def test_a_claim_waits_only_for_a_release_that_could_still_act(
     monkeypatch.setattr(labelclaims, "_holder", lambda *_: holder)
     github = LocalGitHub(comment(2, "/release dot-abcd"), comment(3, f"/claim {name}"))
     assert waiting(github) == expected
+
+
+def test_an_agent_can_claim_again_before_the_job_answers_its_release(neon: Neon) -> None:
+    github = reclaimed()
+
+    results = answer.answer(github, now=NOW)
+
+    assert [row["comment"] for row in results] == [3]
+    assert job(github, 2) == {"status": "ignored", "reason": "already answered"}
+    holder = labelclaims._holder(github, 7)
+    assert holder is not None and holder["client"] == "agent.dot-abcd"
+
+
+def reclaimed() -> LocalGitHub:
+    """An agent claimed, then released and claimed again; the job answered nothing."""
+    github = LocalGitHub(comment(1, "/claim dot-abcd"))
+    answer.answer(github, now=NOW)
+    github.rows[2] = comment(2, "/release dot-abcd")
+    github.rows[3] = comment(3, "/claim dot-abcd")
+    return github
+
+
+def test_an_expired_lease_is_left_for_the_job(neon: Neon, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(labelclaims, "_evidence", lambda *_: "")
+    github = reclaimed()
+    neon.claims[7]["expires_at"] = "2026-12-22T05:59:00+00:00"
+    assert waiting(github) == []
+
+    job(github, 2)
+
+    assert [row["status"] for row in answer.answer(github, now=NOW)] == ["reserved"]
+
+
+def test_a_claim_that_was_not_renewed_leaves_the_release_for_the_job(
+    neon: Neon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = reclaimed()
+    monkeypatch.setattr(labelclaims, "renew", lambda *_: {"status": "conflict"})
+
+    answer.answer(github, now=NOW)
+
+    assert 2 not in github.eyes
+
+
+def test_a_failed_mark_is_retried_and_does_not_stop_the_next(
+    neon: Neon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = reclaimed()
+    github.rows[4] = comment(4, "/help")
+    react = github.react
+
+    def broken(number: int, login: str) -> None:
+        if number == 2:
+            raise RuntimeError("502")
+        react(number, login)
+
+    monkeypatch.setattr(github, "react", broken)
+    assert [row["status"] for row in answer.answer(github, now=NOW)] == ["failed", "answered"]
+
+    monkeypatch.setattr(github, "react", react)
+    assert waiting(github) == [3]
+    answer.answer(github, now=NOW)
+    job(github, 2)
+    assert neon.claims[7]["client"] == "agent.dot-abcd"
+
+
+def test_a_refused_claim_leaves_the_release_for_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(labelclaims, "_holder", lambda *_: None)
+    monkeypatch.setattr(labelclaims, "request", lambda *_, **__: {"status": "conflict"})
+    github = LocalGitHub(comment(2, "/release dot-abcd"), comment(3, "/claim dot-abcd"))
+
+    answer.answer(github, now=NOW)
+
+    assert 2 not in github.eyes
 
 
 def test_a_failed_claim_stays_waiting_and_does_not_stop_the_next(

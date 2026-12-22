@@ -73,6 +73,11 @@ def answer_once(
     if not decides:
         _mark(github, comment)
     result = handle(github, kind, number, environment, *found)
+    if result.get("status") == "reserved" or result.get("renewal") == "renewed":
+        # The agent's own older releases must not end the claim it just took. They are
+        # marked before the claim is: a crash in between repeats both.
+        for release in items(comment.get("superseded")):
+            _mark(github, release)
     if decides and result.get("store") != "unknown":
         _mark(github, comment)
     return result
