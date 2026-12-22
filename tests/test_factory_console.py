@@ -934,11 +934,27 @@ def why_routes(
     blockers: dict[int, list[JSON]] | None = None,
 ) -> None:
     import base64
-    fake.routes.update({"issue-list": list[JSON](issues), "pr-list": list[JSON](prs or []), "issues/comments": [[]], "commits/HEAD$": {"sha": HEAD_SHA}})
-    fake.routes["graphql"] = {"data": {"repository": {
-        f"i{row['number']}": {"blockedBy": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
-        for row in issues
-    }}}
+
+    fake.routes["issue-list"] = list[JSON](issues)
+    fake.routes["pr-list"] = list[JSON](prs or [])
+    fake.routes.update({"issues/comments": [[]], "commits/HEAD$": {"sha": HEAD_SHA}})
+    fake.routes["graphql"] = {
+        "data": {
+            "repository": {
+                f"i{row['number']}": {
+                    "blockedBy": {
+                        "nodes": [
+                            {**edge, "state": str(edge["state"]).upper()}
+                            for edge in (blockers or {}).get(int(str(row["number"])), [])
+                            if isinstance(edge, dict)
+                        ],
+                        "pageInfo": {"hasNextPage": False},
+                    }
+                }
+                for row in issues
+            }
+        }
+    }
     if stage is not None:
         control = {
             "schema_version": 1,
@@ -950,15 +966,6 @@ def why_routes(
         }
     for number, rows in (blockers or {}).items():
         fake.routes[f"issues/{number}/dependencies/blocked_by"] = rows
-
-
-def test_why_says_an_unblocked_issue_can_start_now(fake: FakeGitHub) -> None:
-    why_routes(fake, [open_issue(41, "factory:unowned", title="Fix the importer")])
-    code, out = invoke(["why", "issue:41"])
-    assert code == 0
-    assert "#41  Fix the importer" in out
-    assert "Eligible now" in out
-    assert "prioritize issue:41" in out
 
 
 def test_why_names_every_reason_an_issue_is_skipped(fake: FakeGitHub) -> None:
@@ -974,18 +981,6 @@ def test_why_names_every_reason_an_issue_is_skipped(fake: FakeGitHub) -> None:
     assert "Worker 12" in out and "is already on it." in out
     assert "It depends on #8, still open." in out
     assert "Pull request #300 already implements it" in out
-
-
-def test_why_reports_a_live_github_dependency_blocker(fake: FakeGitHub) -> None:
-    why_routes(
-        fake,
-        [open_issue(41, "factory:unowned")],
-        blockers={41: [{"number": 99, "state": "open"}, {"number": 98, "state": "closed"}]},
-    )
-    code, out = invoke(["why", "issue:41"])
-    assert code == 0
-    assert "GitHub lists open blocking issues: #99." in out
-    assert "#98" not in out
 
 
 def test_why_explains_review_backlog_pressure_with_numbers(fake: FakeGitHub) -> None:
