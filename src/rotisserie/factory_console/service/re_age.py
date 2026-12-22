@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from collections.abc import Sequence
 from types import ModuleType
 from typing import Any
@@ -22,17 +19,9 @@ def core() -> ModuleType:
 
 def stale(repository: str) -> list[int]:
     """The oldest pull requests past the adaptive age limit; the same check the dispatcher runs."""
-    controller = runtime.runtime_directory() / "factory-work-controller.py"
-    done = subprocess.run(
-        [sys.executable, str(controller), "stale", "--dry-run"],
-        env={**os.environ, "GITHUB_REPOSITORY": repository},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if done.returncode:
-        raise RuntimeError((done.stderr.strip() or "the age check failed").splitlines()[-1])
-    return list(core().stale_numbers(json.loads(done.stdout)))
+    with runtime.adopter_repository(repository):
+        results = runtime.module("stale_pr_decay").process_stale_prs(dry_run=True)
+    return list(core().stale_numbers({"results": results}))
 
 
 def run(

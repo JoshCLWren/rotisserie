@@ -322,7 +322,7 @@ def setting_integer(name: str, variables: Mapping[str, str]) -> int:
 
 
 @contextmanager
-def _adopter_repository(repository: str) -> Iterator[None]:
+def adopter_repository(repository: str) -> Iterator[None]:
     """The adopter modules name their repository from GITHUB_REPOSITORY, as in a workflow."""
     previous = os.environ.get("GITHUB_REPOSITORY")
     os.environ["GITHUB_REPOSITORY"] = repository
@@ -363,7 +363,7 @@ def intake_verdicts(
     ``INTAKE_ERRORS`` when undecidable; the controller then admits no fresh issue.
     """
     adopter = module("factory_rotisserie_adopter")
-    with _adopter_repository(repository):
+    with adopter_repository(repository):
         raw = adopter.intake_verdicts(
             control,
             [dict(row) for row in issues],
