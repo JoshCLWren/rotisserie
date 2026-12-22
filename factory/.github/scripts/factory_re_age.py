@@ -14,7 +14,7 @@ A re-age:
 - opens the replacement first, then closes the old PR; the old branch stays;
 - names its branch after the old PR and head, so a rerun finishes the same
   replacement instead of opening a second one;
-- never carries an approval over.
+- never carries an approval over, and never drops an open finding.
 
 The console (``baste re-age``) and the scheduled stale check share this module.
 """
@@ -32,9 +32,19 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from factory_branch_sync import QUEUE_LABEL, TICK_SYNC_BUDGET, GhHub, HubError, Leases, leases_for
+from factory_merge_guard import HOLD_LABELS
+from factory_re_age_text import (
+    build_body,
+    commit_message,
+    earlier_findings,
+    factory_verdict,
+    findings_text,
+    history,
+)
 from factory_work_policy import is_manual_only
 
 RE_AGED = "re-aged"
@@ -43,21 +53,19 @@ SKIPPED = "skipped"
 CONFLICTS = "conflicts"
 ERROR = "error"
 
-START = "<!-- rotisserie-re-age-start -->"
-END = "<!-- rotisserie-re-age-end -->"
-SECTION = re.compile(rf"\n*{START}.*?{END}\n*", re.DOTALL)
-MARKER = re.compile(r"<!-- rotisserie-re-age-v1:from-(\d+):opened-(\S+):count-(\d+) -->")
 CONFLICT_MARKER = "<!-- rotisserie-re-age-conflict-v1:{head} -->"
-TRAILER = re.compile(r"^(Co-Authored-By|Model): *(\S.*)$", re.IGNORECASE | re.MULTILINE)
-FACTORY_BRANCH = re.compile(r"^factory/\d+-(\d+)-")
+REPAIR_STAGE = "factory:changes-requested"
 OWNER = re.compile(r"^(?:factory:(?:unowned|local|claimed|[0-9]+)|agent:.*)$")
-BLOCKED = frozenset({"factory:blocked", "factory:parked"})
+# A change request is work to carry over; every other hold waits for a person.
+HOLDS = HOLD_LABELS - {REPAIR_STAGE}
 STAGES = frozenset(
     f"factory:{name}" for name in ("building", "review", "changes-requested", "ci", "ready")
 )
 APPROVED = frozenset({"factory:ci", "factory:ready"})
 BOTS = ("dependabot", "renovate")
 FRONT = "ralph-priority:critical"
+BRANCH = "factory/re-age-{}-"
+COMPARE_LIMIT = 300  # GitHub names no more changed files than this
 # GitHub rebuilds a trial merge after it is read; wait for that rebuild.
 REBUILD_WAITS = (2.0, 4.0, 8.0)
 
@@ -139,7 +147,7 @@ def skip_reason(pull: Mapping[str, Any], repo: str) -> str:
         return "a dependency bot maintains it"
     if is_manual_only(str(pull.get("body") or "")):
         return "it is marked manual-only"
-    held = sorted(labels & BLOCKED)
+    held = sorted(labels & HOLDS)
     if held:
         return f"it is on hold ({held[0]})"
     if labels & APPROVED:
@@ -177,82 +185,16 @@ def open_threads(api: Api, repo: str, number: int) -> list[dict[str, Any]]:
         after = threads["pageInfo"]["endCursor"]
 
 
-def _quote(text: str) -> str:
-    return "\n".join(f"> {line}".rstrip() for line in text.strip().splitlines())
-
-
-def findings_text(wanted: Sequence[Mapping[str, Any]], threads: Sequence[Mapping[str, Any]]) -> str:
-    parts = [
-        f"[Changes requested]({review.get('html_url')}):\n{_quote(str(review.get('body') or ''))}"
-        for review in wanted
-    ]
-    for thread in threads:
-        first = (thread["comments"]["nodes"] or [{}])[0]
-        place = f"{thread['path']}:{thread['line']}" if thread.get("line") else thread["path"]
-        parts.append(f"[`{place}`]({first.get('url')}):\n{_quote(str(first.get('body') or ''))}")
-    return "\n\n".join(parts)
-
-
-def history(pull: Mapping[str, Any]) -> tuple[str, int]:
-    """When the work was first opened, and how often it was re-aged already."""
-    found = MARKER.search(str(pull.get("body") or ""))
-    return (found[2], int(found[3])) if found else (str(pull["created_at"]), 0)
-
-
-def build_body(pull: Mapping[str, Any], findings: str) -> str:
-    opened, count = history(pull)
-    number = pull["number"]
-    body = SECTION.sub("\n\n", str(pull.get("body") or "")).strip()
-    linked = FACTORY_BRANCH.match(str(pull["head"]["ref"]))
-    lines = [
-        START,
-        MARKER.pattern.replace(r"(\d+)", str(number), 1)
-        .replace(r"(\S+)", opened)
-        .replace(r"(\d+)", str(count + 1)),
-        "## Re-aged",
-        "",
-        f"Same change as #{number}, as one commit on current main. First opened "
-        f"{opened[:10]}; re-aged {count + 1} time{'s' if count else ''}. "
-        "It needs a new review and new checks.",
-    ]
-    if linked and not re.search(rf"#{linked[1]}\b", body):
-        lines += ["", f"Part of #{linked[1]}."]
-    if findings:
-        lines += ["", "### Findings still open", "", findings]
-    return "\n".join([body, "", *lines, END]).strip() + "\n"
-
-
-def commit_message(pull: Mapping[str, Any], commits: Iterable[Mapping[str, Any]]) -> str:
-    """The title plus every co-author and model credit, in one trailer block."""
-    people: dict[str, None] = {}
-    models: dict[str, None] = {}
-    for entry in commits:
-        commit = entry["commit"]
-        if len(entry.get("parents") or []) > 1:
-            continue  # merges of main are not the pull request's own work
-        author = commit.get("author") or {}
-        if author.get("name") and author.get("email"):
-            people[f"Co-Authored-By: {author['name']} <{author['email']}>"] = None
-        for name, value in TRAILER.findall(str(commit.get("message") or "")):
-            if name.lower() == "model":
-                models[f"Model: {value.strip()}"] = None
-            else:
-                people[f"Co-Authored-By: {value.strip()}"] = None
-    credits = [*people, *models]
-    text = f"{pull['title']}\n\nRe-aged from #{pull['number']}."
-    return text + ("\n\n" + "\n".join(credits) if credits else "") + "\n"
-
-
 def new_labels(labels: Iterable[str], *, repair: bool) -> list[str]:
     kept = {
         label
         for label in labels
         if not OWNER.match(label)
         and label not in STAGES
-        and label != QUEUE_LABEL
+        and label not in (QUEUE_LABEL, "factory:approved")
         and not label.startswith("ralph-priority:")
     }
-    stage = "factory:changes-requested" if repair else "factory:review"
+    stage = REPAIR_STAGE if repair else "factory:review"
     return sorted(kept | {"factory", "factory:unowned", stage, FRONT})
 
 
@@ -286,17 +228,16 @@ class ReAger:
         def skipped(reason: str) -> Outcome:
             return Outcome(number, SKIPPED, f"PR #{number}: left alone, {reason}")
 
-        reason = skip_reason(pull, self.repo)
+        reason = self._protected(pull, head)
         if reason:
             return skipped(reason)
-        approved, wanted = review_state(_pages(self.api, f"{self.root}/pulls/{number}/reviews"), head)
-        if approved:
-            return skipped("it is approved; merge it instead")
         holder = self.leases.holder(number)
         if holder:
             return skipped(f"{holder} holds it")
-        branch = f"factory/re-age-{number}-{head[:12]}"
-        existing = self._replacement(branch)
+        branch = f"{BRANCH.format(number)}{head[:12]}"
+        existing = self._replacement(number, branch)
+        if existing and existing["head"]["ref"] != branch:
+            return skipped(f"#{existing['number']} already replaces an earlier commit; close one")
         if existing and existing["state"] != "open":
             return skipped(f"#{existing['number']} already replaced this commit")
         tree = base = ""
@@ -306,7 +247,8 @@ class ReAger:
                 return self._conflict(pull, dry_run)
             if tree == self._tree(base):
                 return skipped("main already contains its change")
-        count = history(pull)[1] + 1
+        opened, count = history(pull)
+        count += 1
         if dry_run:
             text = f"PR #{number}: would become one commit on current main (re-age {count})"
             return Outcome(number, WOULD, text, count=count)
@@ -314,26 +256,62 @@ class ReAger:
         if token is None:
             return skipped("a worker took it first")
         try:
+            # Anything may have changed before the claim: decide again from now on.
             now = self.api(f"{self.root}/pulls/{number}")
-            if now["state"] != "open" or now["head"]["sha"] != head:
-                return skipped("it changed while it was being re-aged")
-            fresh = existing or self._open(now, wanted, branch, base, tree)
-            self._finish(now, fresh, repair=bool(wanted))
+            reason = self._protected(now, head)
+            if reason:
+                return skipped(reason)
+            fresh = existing or self._open(now, branch, base, tree)
+            if not label_names(fresh) & STAGES:  # a worker may already be on it
+                self._label(fresh["number"], new_labels(label_names(now), repair=self._repair(now)))
+            reason = self._protected(self.api(f"{self.root}/pulls/{number}"), head)
+            if reason and existing:
+                return skipped(f"{reason}; #{existing['number']} is open too, so close one")
+            if reason:
+                self._withdraw(fresh["number"], number, reason)
+                return skipped(f"{reason}; closed its replacement #{fresh['number']}")
+            self._close(number, fresh["number"])
         finally:
             try:
                 self.leases.release(number, token)
             except (RuntimeError, OSError):
                 pass  # the short lease lifetime frees it
         text = f"PR #{number}: re-aged as #{fresh['number']} (re-age {count})"
+        if count > 1:
+            text += f"; it keeps going stale since {opened[:10]}"
         return Outcome(number, RE_AGED, text, int(fresh["number"]), count)
+
+    def _reviews(self, number: int) -> list[dict[str, Any]]:
+        return _pages(self.api, f"{self.root}/pulls/{number}/reviews")
+
+    def _protected(self, pull: Mapping[str, Any], head: str) -> str:
+        """Why ``pull`` must stay as it is right now, or ""."""
+        if pull["head"]["sha"] != head:
+            return "it changed while it was being re-aged"
+        reason = skip_reason(pull, self.repo)
+        if not reason and review_state(self._reviews(pull["number"]), head)[0]:
+            reason = "it is approved; merge it instead"
+        return reason
+
+    def _repair(self, pull: Mapping[str, Any]) -> bool:
+        """A change request stands: a formal one, or the factory's own stage label."""
+        wanted = review_state(self._reviews(pull["number"]), pull["head"]["sha"])[1]
+        return bool(wanted) or REPAIR_STAGE in label_names(pull)
 
     def _tree(self, commit: str) -> str:
         return str(self.api(f"{self.root}/git/commits/{commit}")["tree"]["sha"])
 
-    def _replacement(self, branch: str) -> dict[str, Any] | None:
+    def _replacement(self, number: int, branch: str) -> dict[str, Any] | None:
+        """The PR opened for this commit, else an open one for an earlier commit."""
         owner = self.repo.split("/", 1)[0]
-        rows = self.api(f"{self.root}/pulls?head={owner}:{branch}&state=all") or []
-        return next((r for r in rows if r["state"] == "open"), rows[0] if rows else None)
+        refs = self.api(f"{self.root}/git/matching-refs/heads/{BRANCH.format(number)}") or []
+        names = {str(ref["ref"]).removeprefix("refs/heads/") for ref in refs} | {branch}
+        rows: list[dict[str, Any]] = []
+        for name in sorted(names, key=lambda name: name != branch):
+            rows += self.api(f"{self.root}/pulls?head={owner}:{name}&state=all") or []
+        mine = [row for row in rows if row["head"]["ref"] == branch]
+        still_open = [row for row in rows if row["state"] == "open"]
+        return next(iter([*(r for r in still_open if r in mine), *still_open, *mine]), None)
 
     def _trial_merge(self, pull: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
         """``(pull, main, tree)``; an empty tree means the two conflict."""
@@ -364,16 +342,24 @@ class ReAger:
         moved = {row["filename"] for row in compare.get("files") or []}
         own = [row["filename"] for row in _pages(self.api, f"{self.root}/pulls/{number}/files")]
         files = tuple(sorted(moved & set(own)))
+        partial = len(moved) >= COMPARE_LIMIT
         names = ", ".join(files) or "GitHub does not name the files"
+        if partial:
+            names += "; there may be more, main changed too many files to list"
         text = f"PR #{number}: conflicts with main, so a worker must repair it first ({names})"
         if dry_run:
             return Outcome(number, CONFLICTS, text, files=files)
+        # Only the priority changes, so a worker's labels cannot be overwritten.
         labels = label_names(pull)
         if FRONT not in labels:
-            kept = {label for label in labels if not label.startswith("ralph-priority:")}
-            self._label(number, sorted(kept | {FRONT}))
+            self.api(f"{self.root}/issues/{number}/labels", "POST", {"labels": [FRONT]})
+        for old in sorted(labels - {FRONT}):
+            if old.startswith("ralph-priority:"):
+                self.api(f"{self.root}/issues/{number}/labels/{quote(old, safe='')}", "DELETE")
         marker = CONFLICT_MARKER.format(head=pull["head"]["sha"])
         listed = "\n".join(f"- `{name}`" for name in files) or "GitHub does not name them."
+        if partial:
+            listed += "\n\nMain changed too many files for GitHub to list, so there may be more."
         self._comment(
             number,
             marker,
@@ -391,12 +377,29 @@ class ReAger:
     def _label(self, number: int, labels: list[str]) -> None:
         self.api(f"{self.root}/issues/{number}/labels", "PUT", {"labels": labels})
 
+    def _findings(self, pull: Mapping[str, Any]) -> str:
+        """Every finding still open: formal, inline, the factory's own, and carried ones."""
+        number = pull["number"]
+        reviews = self._reviews(number)
+        wanted = list(review_state(reviews, pull["head"]["sha"])[1])
+        carried = ""
+        if REPAIR_STAGE in label_names(pull):
+            comments = _pages(self.api, f"{self.root}/issues/{number}/comments")
+            verdict = factory_verdict(number, reviews, comments)
+            wanted += [verdict] if verdict else []
+            carried = earlier_findings(str(pull.get("body") or ""))
+        text = findings_text(wanted, open_threads(self.api, self.repo, number))
+        found = "\n\n".join(part for part in (text, carried) if part)
+        if not found and REPAIR_STAGE in label_names(pull):
+            found = f"Changes were requested on #{number}. Read its comments."
+        return found
+
     def _open(
-        self, pull: Mapping[str, Any], wanted: Sequence[Any], branch: str, base: str, tree: str
+        self, pull: Mapping[str, Any], branch: str, base: str, tree: str
     ) -> dict[str, Any]:
         number = pull["number"]
         # Read everything the new body needs before the first write.
-        body = build_body(pull, findings_text(wanted, open_threads(self.api, self.repo, number)))
+        body = build_body(pull, self._findings(pull))
         refs = self.api(f"{self.root}/git/matching-refs/heads/{branch}") or []
         if not any(ref["ref"] == f"refs/heads/{branch}" for ref in refs):
             commits = _pages(self.api, f"{self.root}/pulls/{number}/commits")
@@ -416,13 +419,17 @@ class ReAger:
         opened: dict[str, Any] = self.api(f"{self.root}/pulls", "POST", fields)
         return opened
 
-    def _finish(self, old: Mapping[str, Any], fresh: Mapping[str, Any], *, repair: bool) -> None:
-        """Label the replacement, then close the old PR. Safe to repeat."""
-        number, new = old["number"], fresh["number"]
-        self._label(new, new_labels(label_names(old), repair=repair))
+    def _close(self, number: int, new: int) -> None:
+        """Point the old PR at its replacement and close it. Safe to repeat."""
         text = f"Re-aged as #{new}: the same change, as one commit on main. This branch stays."
         self._comment(number, f"<!-- rotisserie-re-age-v1:to-{new} -->", text)
         self.api(f"{self.root}/pulls/{number}", "PATCH", {"state": "closed"})
+
+    def _withdraw(self, new: int, number: int, reason: str) -> None:
+        """The old PR moved on, so its fresh copy is out of date: close the copy."""
+        text = f"Closed: #{number} stays open, because {reason}."
+        self._comment(new, "<!-- rotisserie-re-age-v1:withdrawn -->", text)
+        self.api(f"{self.root}/pulls/{new}", "PATCH", {"state": "closed"})
 
 
 def stale_numbers(report: Mapping[str, Any]) -> list[int]:
@@ -451,6 +458,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         done += outcome.status in (RE_AGED, WOULD)
         failed = failed or not outcome.ok
         print(json.dumps(outcome.to_dict()))
+        if outcome.status == RE_AGED and outcome.count > 1:
+            print(f"::warning title=Pull request went stale again::{outcome.text}", file=sys.stderr)
     return 1 if failed else 0
 
 

@@ -4,146 +4,16 @@ from __future__ import annotations
 
 import json
 import re
-import sys
-from pathlib import Path
 
+import factory_re_age as re_age
+import factory_re_age_text as re_age_text
 import pytest
 import yaml
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "factory/.github/scripts"))
-import factory_re_age as re_age
 from factory_branch_sync import HubError
-
-REPO = "acme/shop"
-MAIN, HEAD = "m" * 40, "a" * 40
-
-
-class Crash(RuntimeError):
-    pass
-
-
-class Hub:
-    """A small GitHub: enough state for a re-age to read back what it wrote."""
-
-    def __init__(self) -> None:
-        self.main = MAIN
-        self.pulls: dict[int, dict] = {}
-        self.commits = {MAIN: {"tree": {"sha": "tree-main"}, "parents": []}}
-        self.refs: dict[str, str] = {}
-        self.comments: dict[int, list[dict]] = {}
-        self.reviews: dict[int, list[dict]] = {}
-        self.threads: list[dict] = []
-        self.log = [
-            {
-                "parents": [{}],
-                "commit": {
-                    "message": "work\n\nModel: glm-5.3",
-                    "author": {"name": "Ada", "email": "ada@example.com"},
-                },
-            }
-        ]
-        self.moved = ["db.rs", "only-main.rs"]
-        self.files = ["db.rs", "only-pr.rs"]
-        self.writes: list[tuple[str, str]] = []
-        self.crash_on = ""
-
-    def add(self, number: int = 7, **changes) -> dict:
-        merge = f"merge-{number}"
-        pull = {
-            "number": number, "state": "open", "draft": False, "title": "Fix the shelf",
-            "body": "Closes #5.", "created_at": "2026-12-01T10:00:00Z",
-            "user": {"login": "ada"}, "mergeable": True, "merge_commit_sha": merge,
-            "head": {"sha": HEAD, "ref": "fix/shelf", "repo": {"full_name": REPO}},
-            "base": {"ref": "main"}, "labels": [{"name": "factory"}, {"name": "factory:review"}],
-        }  # fmt: skip
-        pull.update(changes)
-        self.pulls[number] = pull
-        parents = [{"sha": self.main}, {"sha": pull["head"]["sha"]}]
-        self.commits[merge] = {"tree": {"sha": "tree-both"}, "parents": parents}
-        return pull
-
-    def labels(self, number: int) -> set[str]:
-        return {label["name"] for label in self.pulls[number]["labels"]}
-
-    def __call__(self, path, method="GET", body=None):
-        path = path.removeprefix(f"repos/{REPO}/")
-        if path == "graphql":
-            page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": self.threads}
-            return {"data": {"repository": {"pullRequest": {"reviewThreads": page}}}}
-        if method != "GET":
-            self.writes.append((method, path))
-            if self.crash_on and re.search(self.crash_on, f"{method} {path}"):
-                self.crash_on = ""
-                raise Crash("connection lost")
-        base, _, query = path.partition("?")
-        parts = base.split("/")
-        if base == "pulls" and method == "GET":
-            branch = re.search(r"head=acme:([^&]+)", query)[1]
-            return [p for p in self.pulls.values() if p["head"]["ref"] == branch]
-        if base == "pulls":
-            number = max(self.pulls) + 1
-            pull = self.add(number, title=body["title"], body=body["body"], labels=[])
-            pull["head"] = {**pull["head"], "ref": body["head"], "sha": self.refs[body["head"]]}
-            self.commits[f"merge-{number}"]["parents"][1]["sha"] = pull["head"]["sha"]
-            return pull
-        if parts[0] == "pulls" and len(parts) == 2:
-            pull = self.pulls[int(parts[1])]
-            pull.update(body or {})
-            return json.loads(json.dumps(pull))
-        if parts[0] == "pulls":
-            rows = {
-                "reviews": self.reviews.get(int(parts[1]), []),
-                "commits": self.log,
-                "files": [{"filename": name} for name in self.files],
-            }[parts[2]]
-            return rows
-        if parts[0] == "compare":
-            return {"files": [{"filename": name} for name in self.moved]}
-        if parts[2:] == ["labels"]:
-            self.pulls[int(parts[1])]["labels"] = [{"name": name} for name in body["labels"]]
-            return None
-        if parts[2:] == ["comments"]:
-            rows = self.comments.setdefault(int(parts[1]), [])
-            if method == "POST":
-                rows.append(body)
-            return rows
-        if base.startswith("git/ref/heads/"):
-            return {"object": {"sha": self.main}}
-        if base.startswith("git/matching-refs/"):
-            return [{"ref": f"refs/heads/{name}"} for name in self.refs]
-        if base == "git/refs":
-            self.refs[body["ref"].removeprefix("refs/heads/")] = body["sha"]
-            return None
-        if base == "git/commits":
-            sha = f"fresh-{len(self.commits)}"
-            tree, parents = {"sha": body["tree"]}, [{"sha": p} for p in body["parents"]]
-            self.commits[sha] = {"tree": tree, "parents": parents, "message": body["message"]}
-            return {"sha": sha}
-        if base.startswith("git/commits/"):
-            return self.commits[parts[2]]
-        raise AssertionError(f"unexpected request: {method} {path}")
-
-
-class Leases:
-    consulted = True
-
-    def __init__(self, holder=None, token: str | None = "token") -> None:
-        self.held, self.token = holder, token
-        self.released: list[int] = []
-
-    def holder(self, number):
-        return self.held
-
-    def acquire(self, number):
-        return self.token
-
-    def release(self, number, token):
-        self.released.append(number)
-
-
-def ager(hub, leases=None, sleep=lambda _: None):
-    return re_age.ReAger(hub, leases or Leases(), REPO, sleep=sleep)
+from factory_merge_linkage import linkage
+from factory_migration_lane import MigrationPr, plan_lane
+from factory_review_policy import review_marker
+from tests.re_age_fakes import HEAD, MAIN, REPO, ROOT, Hub, Leases, ager
 
 
 @pytest.fixture
@@ -186,6 +56,11 @@ def test_the_change_becomes_one_commit_on_main_in_a_new_pull_request(hub) -> Non
         ({"body": "<!-- factory-execution:manual-only -->"}, "manual-only"),
         ({"labels": [{"name": "factory:blocked"}]}, "on hold"),
         ({"labels": [{"name": "factory:ready"}]}, "approved"),
+        ({"labels": [{"name": "factory:migration-wait"}]}, "on hold"),
+        ({"labels": [{"name": "needs-human"}]}, "on hold"),
+        ({"labels": [{"name": "do-not-merge"}]}, "on hold"),
+        ({"labels": [{"name": "security-review"}]}, "on hold"),
+        ({"labels": [{"name": "ralph-status:blocked"}]}, "on hold"),
     ],
 )
 def test_each_protected_pull_request_is_left_alone(hub, change, reason) -> None:
@@ -321,11 +196,160 @@ def test_a_dry_run_writes_nothing(hub, change) -> None:
     assert hub.writes == []
 
 
-def test_a_branch_link_becomes_a_written_link(hub) -> None:
-    hub.add(body="No issue here", head={"sha": HEAD, "ref": "factory/12-77-fix",
-                                        "repo": {"full_name": REPO}})  # fmt: skip
+REPAIR = [{"name": "factory"}, {"name": "factory:changes-requested"}]
+BOT = {"user": {"login": "github-actions[bot]"}, "author_association": "NONE"}
+
+
+def test_a_finding_survives_two_re_ages_until_it_is_settled(hub) -> None:
+    hub.add()
+    hub.reviews[7] = [_review("CHANGES_REQUESTED")]
     ager(hub).run(7)
-    assert "Part of #77." in hub.pulls[8]["body"]
+    ager(hub).run(8)
+    body = hub.pulls[9]["body"]
+    assert body.count("> Handle an empty shelf.") == 1 and body.count("## Re-aged") == 1
+    assert "factory:changes-requested" in hub.labels(9)
+    # The repair landed and the stage moved on: the finding is history.
+    hub.pulls[9]["labels"] = [{"name": "factory"}, {"name": "factory:review"}]
+    ager(hub).run(9)
+    assert "empty shelf" not in hub.pulls[10]["body"] and "factory:review" in hub.labels(10)
+
+
+def _verdict(verdict: str, text: str, at: str, **who) -> dict:
+    marker = review_marker(pr=7, head=HEAD, reviewer="3", producer="2", verdict=verdict)
+    return {**BOT, "body": f"{marker}\n{text}", "created_at": at,
+            "html_url": "https://example.com/c1", **who}  # fmt: skip
+
+
+def test_the_factorys_own_repair_verdict_is_a_standing_change_request(hub) -> None:
+    hub.add(labels=REPAIR)
+    stranger = {"user": {"login": "eve"}, "author_association": "NONE"}
+    hub.comments[7] = [
+        _verdict("repair", "Old finding", "2026-12-02T00:00:00Z"),
+        _verdict("repair", "Shelf still leaks", "2026-12-03T00:00:00Z"),
+        _verdict("repair", "Forged", "2026-12-04T00:00:00Z", **stranger),
+        _verdict("approve", "Fine", "2026-12-05T00:00:00Z"),
+    ]
+    ager(hub).run(7)
+    body = hub.pulls[8]["body"]
+    assert "> Shelf still leaks" in body
+    assert not any(text in body for text in ("Old finding", "Forged", "> Fine"))
+    assert "factory:changes-requested" in hub.labels(8)
+
+
+def test_a_repair_stage_without_a_readable_verdict_points_to_the_old_pull_request(hub) -> None:
+    hub.add(labels=REPAIR)
+    ager(hub).run(7)
+    assert "Changes were requested on #7" in hub.pulls[8]["body"]
+    assert "factory:changes-requested" in hub.labels(8)
+
+
+@pytest.mark.parametrize(
+    ("ref", "body"),
+    [
+        ("factory/12-77-fix", "No issue here"),
+        ("factory/12-77-fix", "Part of #77."),
+        ("fix/shelf", "Closes #77."),
+        ("fix/shelf", "Part of #77."),
+        ("fix/shelf", "Nothing linked"),
+    ],
+)
+def test_the_issue_link_keeps_its_meaning_through_two_re_ages(hub, ref, body) -> None:
+    hub.add(body=body, head={"sha": HEAD, "ref": ref, "repo": {"full_name": REPO}})
+    hub.reviews[7] = [{**_review("CHANGES_REQUESTED"), "body": "This closes #5.\n\nCloses #6\n"
+                       "Fixes https://github.com/acme/shop/issues/9 @bo <!-- a -->"}]  # fmt: skip
+    before = linkage(ref, body)
+    ager(hub).run(7)
+    ager(hub).run(8)
+    for number in (8, 9):
+        pull = hub.pulls[number]
+        after = linkage(pull["head"]["ref"], pull["body"])
+        assert (after.issue, after.target) == (before.issue, before.target)
+        assert not re.search(r"#[569]\b|issues/9|@bo|<!-- a", pull["body"])
+
+
+@pytest.mark.parametrize("change", ["push", "approval", "hold"])
+def test_a_late_change_keeps_the_old_pull_request_and_withdraws_the_copy(hub, change) -> None:
+    hub.add()
+
+    def api(path, method="GET", body=None):
+        answer = hub(path, method, body)
+        if (method, path) == ("PUT", f"repos/{REPO}/issues/8/labels"):
+            if change == "push":
+                hub.pulls[7]["head"]["sha"] = "c" * 40
+            elif change == "approval":
+                hub.reviews[7] = [_review("APPROVED")]
+            else:
+                hub.pulls[7]["labels"].append({"name": "do-not-merge"})
+        return answer
+
+    outcome = ager(api).run(7)
+    assert outcome.status == re_age.SKIPPED and "closed its replacement #8" in outcome.text
+    assert hub.pulls[7]["state"] == "open" and hub.pulls[8]["state"] == "closed"
+
+
+def test_an_approval_that_lands_before_the_claim_stops_the_re_age(hub) -> None:
+    hub.add()
+
+    class Approved(Leases):
+        def acquire(self, number):
+            hub.reviews[7] = [_review("APPROVED")]
+            return "token"
+
+    assert "approved" in ager(hub, Approved()).run(7).text
+    assert hub.writes == []
+
+
+def test_a_rerun_leaves_a_replacement_a_worker_already_took(hub) -> None:
+    hub.add()
+    hub.crash_on = "POST issues/7/comments"
+    ager(hub).run(7)
+    hub.pulls[8]["labels"] = [{"name": "factory:building"}, {"name": "factory:12"}]
+    assert ager(hub).run(7).status == re_age.RE_AGED
+    assert hub.labels(8) == {"factory:building", "factory:12"}
+
+
+def test_a_push_after_a_crash_does_not_open_a_second_replacement(hub) -> None:
+    hub.add()
+    hub.crash_on = "POST issues/7/comments"
+    ager(hub).run(7)
+    hub.pulls[7]["head"]["sha"] = "c" * 40
+    assert "#8 already replaces an earlier commit" in ager(hub).run(7).text
+    assert sorted(hub.pulls) == [7, 8]
+
+
+def test_a_conflict_changes_only_the_priority_label(hub) -> None:
+    labels = ("factory:12", "factory:building", "ralph-priority:low")
+    hub.add(mergeable=False, merge_commit_sha=None, labels=[{"name": name} for name in labels])
+    hub.moved = ["db.rs", *(f"f{n}" for n in range(re_age.COMPARE_LIMIT))]
+    outcome = ager(hub).run(7)
+    assert hub.labels(7) == {"factory:12", "factory:building", "ralph-priority:critical"}
+    assert not any(method == "PUT" for method, _ in hub.writes)
+    assert "there may be more" in outcome.text and "there may be more" in hub.comments[7][0]["body"]
+
+
+def test_the_old_approval_label_is_not_copied(hub) -> None:
+    hub.add(labels=[{"name": "factory:review"}, {"name": "factory:approved"}])
+    ager(hub).run(7)
+    assert "factory:approved" not in hub.labels(8)
+
+
+def test_long_findings_are_cut_to_what_github_accepts(hub) -> None:
+    hub.add(body="x" * 60_000 + "\n\nCloses #5.")
+    hub.reviews[7] = [{**_review("CHANGES_REQUESTED"), "body": "y" * 60_000}]
+    ager(hub).run(7)
+    body = hub.pulls[8]["body"]
+    assert len(body) <= re_age_text.BODY_LIMIT and "Cut to fit" in body
+    assert linkage("x", body).issue == 5
+
+
+def test_a_re_aged_migration_keeps_its_place_before_a_later_one(hub) -> None:
+    hub.add(labels=[{"name": "factory:review"}])
+    ager(hub).run(7)
+    first = MigrationPr(8, "2026-12-21T00:00:00Z", frozenset(hub.labels(8)), "a",
+                        versions=(("db", 1),))  # fmt: skip
+    later = MigrationPr(6, "2026-12-02T00:00:00Z", frozenset({"factory:review"}), "b",
+                        versions=(("db", 2),))  # fmt: skip
+    assert plan_lane([later, first])[0] == 8
 
 
 def test_the_scheduled_run_takes_the_oldest_first_and_stops_at_its_limit(
@@ -347,6 +371,10 @@ def test_the_scheduled_run_takes_the_oldest_first_and_stops_at_its_limit(
     assert re_age.main(["--report", str(report), "--holder", "t", "--max", "1"]) == 0
     assert json.loads(capsys.readouterr().out)["pr"] == 9
     assert hub.pulls[7]["state"] == "open" and hub.pulls[9]["state"] == "closed"
+    # The replacement goes stale in turn: the run says so where an operator looks.
+    report.write_text(json.dumps({"results": [{**rows[0], "pr": 10}]}))
+    assert re_age.main(["--report", str(report), "--holder", "t"]) == 0
+    assert "::warning title=Pull request went stale again::PR #10" in capsys.readouterr().err
 
 
 def test_the_dispatcher_re_ages_only_with_a_token_that_starts_checks() -> None:
