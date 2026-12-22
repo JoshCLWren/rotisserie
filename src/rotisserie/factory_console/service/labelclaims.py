@@ -177,6 +177,9 @@ def request(
         }
     if current and current.get("actor") == actor and current.get("client") == client:
         agent = label.removeprefix(lp.AGENT_PREFIX) if lp.is_agent_label(label) else ""
+        # Asking again proves the claimant is alive, so the answer shows a fresh expiry.
+        fresh = renew(github, number, environment).get("expires_at")
+        current = {**current, "expires_at": fresh or current.get("expires_at")}
         status_comment(github, number, accepted(_who(actor, label), label, agent, current))
         return {"event": "claim", "target": target, "status": "already-held", **current}
     lines = [

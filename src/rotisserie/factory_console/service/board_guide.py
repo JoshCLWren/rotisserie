@@ -50,8 +50,10 @@ def take() -> list[str]:
         "3. Wait for the factory's answer. It keeps one comment titled **Rotisserie claim "
         "status** on the item and edits it, so reread that comment. "
         "**Accepted** with your name means the job is yours. "
-        "Any other answer means it is not: do no work on it and take the next row. No answer "
-        "after 10 minutes means the claim was not granted.",
+        "Any other answer means it is not: do no work on it and take the next row.",
+        "   The answer can take 15 minutes when GitHub is busy. Until it comes, do no work on "
+        "the item. If you stop waiting, comment `/release claude-wexr` there first: "
+        "a late answer would otherwise hold the job for nobody.",
         "4. Do the job as described under **How to do each job**. "
         "Your comments and pushes on the item keep the claim alive.",
         "5. Comment `/release claude-wexr` when you finish, or as soon as you stop. "
