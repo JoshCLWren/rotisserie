@@ -18,7 +18,6 @@ from collections import Counter
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
-from functools import cached_property
 
 from rotisserie.factory_console import rest_listing, runtime
 from rotisserie.factory_console.github import (
@@ -75,19 +74,6 @@ class Board:
     incidents: dict[int, int] = field(default_factory=dict)
     claims: store_claims.Claims = field(default_factory=store_claims.Claims)
     wip_limits: dict[str, int] = field(default_factory=dict)
-
-    @cached_property
-    def ranking(self) -> object:
-        """One ranking pass over this board, shared by every issue's explanation."""
-        return runtime.module("factory_work_policy").board_ranking(
-            [dict(row) for row in self.issues],
-            [dict(row) for row in self.prs],
-            pr_wip_limit=self.pr_wip_limit,
-            review_backlog_limit=self.review_backlog_limit,
-            wip_limits=self.wip_limits,
-            external_wip=self.external_wip,
-            incidents=self.incidents,
-        )
 
     @property
     def external_wip(self) -> int:
@@ -201,7 +187,25 @@ def issue_row(github: GitHub, board: Board, number: int) -> Obj:
     }
 
 
-def explain(board: Board, row: Obj, *, blocker: bool | None) -> runtime.Explanation:
+def rank(board: Board) -> object:
+    """One ranking pass over the board, for callers that explain many issues.
+
+    Passed in, never stored on the board, so a changed board cannot get a stale answer.
+    """
+    return runtime.module("factory_work_policy").board_ranking(
+        [dict(row) for row in board.issues],
+        [dict(row) for row in board.prs],
+        pr_wip_limit=board.pr_wip_limit,
+        review_backlog_limit=board.review_backlog_limit,
+        wip_limits=board.wip_limits,
+        external_wip=board.external_wip,
+        incidents=board.incidents,
+    )
+
+
+def explain(
+    board: Board, row: Obj, *, blocker: bool | None, ranking: object = None
+) -> runtime.Explanation:
     number = row.get("number")
     assert isinstance(number, int)
     issues = (
@@ -224,7 +228,7 @@ def explain(board: Board, row: Obj, *, blocker: bool | None) -> runtime.Explanat
         incidents=board.incidents,
         external_wip=board.external_wip,
         wip_limits=board.wip_limits,
-        ranking=board.ranking,
+        ranking=ranking,
     )
 
 
@@ -371,7 +375,8 @@ def _intake_lines(number: int, board: Board, known: set[str]) -> list[Reason]:
 
 def sweep(github: GitHub, board: Board) -> list[tuple[Obj, Verdict]]:
     """Every open issue's verdict; live dependency links are read for the eligible ones."""
-    first = [(row, explain(board, row, blocker=None)) for row in board.issues]
+    ranking = rank(board)
+    first = [(row, explain(board, row, blocker=None, ranking=ranking)) for row in board.issues]
     candidates = [(row, item) for row, item in first if item.eligible]
 
     def check(entry: tuple[Obj, runtime.Explanation]) -> tuple[Obj, Verdict]:
@@ -379,7 +384,8 @@ def sweep(github: GitHub, board: Board) -> list[tuple[Obj, Verdict]]:
         number = row.get("number")
         assert isinstance(number, int)
         blocked, detail = open_blocker(github, number)
-        return row, verdict(explain(board, row, blocker=blocked), board, blocker_detail=detail)
+        item = explain(board, row, blocker=blocked, ranking=ranking)
+        return row, verdict(item, board, blocker_detail=detail)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         checked = list(pool.map(check, candidates))

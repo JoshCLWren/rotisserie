@@ -242,7 +242,8 @@ def backlog_state(
 ) -> dict[str, Any]:
     variables = providers.repository_variables(github)
     board = queue.read_board(github, variables, int(now.timestamp()), looping)
-    explained = [queue.explain(board, row, blocker=None) for row in board.issues]
+    ranking = queue.rank(board)
+    explained = [queue.explain(board, row, blocker=None, ranking=ranking) for row in board.issues]
     backlog = runtime.completion_backlog(list(board.prs))
     found: dict[str, Any] = {
         "eligible_issues": sum(1 for item in explained if item.eligible),
