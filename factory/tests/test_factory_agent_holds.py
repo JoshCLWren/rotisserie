@@ -50,20 +50,21 @@ def test_selection_skips_an_agent_held_issue_and_pr() -> None:
 HELD = frozenset({"factory", "factory:review", "agent:x"})
 
 
-@pytest.mark.parametrize(
-    ("client", "labels"),
-    [("agent.x", HELD), ("label", HELD | {"factory:claimed"})],
-    ids=["its-own-claim", "baste-assign"],
-)
-def test_the_label_policy_keeps_an_agent_label_its_claim_backs(
-    client: str, labels: frozenset[str]
-) -> None:
-    holder = label_policy.Holder("external", "alice", client, "c")
+def test_the_label_policy_keeps_an_agent_label_its_claim_backs() -> None:
+    holder = label_policy.Holder("external", "alice", "agent.x", "c")
     plan = label_policy.plan(
-        label_policy.Facts(7, "pr", labels, holder, agent_ages={"agent:x": 9999})
+        label_policy.Facts(7, "pr", HELD, holder, agent_ages={"agent:x": 9999})
     )
     assert not plan.changes
     assert plan.holds == ("outside agent hold agent:x",)
+
+
+def test_a_rejection_label_expires_on_an_agent_held_item() -> None:
+    holder = label_policy.Holder("external", "alice", "agent.x", "c")
+    labels = HELD | {"factory:claim-rejected"}
+    for age, removed in ((3599, ()), (3600, ("factory:claim-rejected",))):
+        plan = label_policy.plan(label_policy.Facts(7, "pr", labels, holder, rejected_age=age))
+        assert plan.remove == removed
 
 
 @pytest.mark.parametrize(
@@ -72,14 +73,15 @@ def test_the_label_policy_keeps_an_agent_label_its_claim_backs(
         label_policy.NO_HOLDER,
         label_policy.Holder("factory", "41"),
         label_policy.Holder("external", "alice", "agent.other", "c"),
+        label_policy.Holder("external", "alice", "label", "c"),
     ],
-    ids=["nobody", "a-worker", "another-agent"],
+    ids=["nobody", "a-worker", "another-agent", "a-plain-claim-on-one-login"],
 )
 def test_the_label_policy_drops_an_agent_label_no_claim_backs(holder: object) -> None:
     plan = label_policy.plan(
         label_policy.Facts(7, "pr", HELD, holder, agent_ages={"agent:x": 600})
     )
-    assert plan.remove == ("agent:x",)
+    assert "agent:x" in plan.remove
 
 
 @pytest.mark.parametrize(

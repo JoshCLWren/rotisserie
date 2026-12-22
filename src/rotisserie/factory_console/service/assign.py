@@ -1,8 +1,8 @@
 """Hand one issue or pull request to an outside agent, and list who holds what.
 
-``assign`` reuses the owner's label claim (``factory:claimed``), so factory
-workers stay off the item, then marks the agent with an ``agent:NAME`` label
-and posts the agent's task. ``finish`` removes the ``agent:*`` label again.
+``assign`` adds the agent's own ``agent:NAME`` label, which asks for a claim in the
+factory database, so factory workers stay off the item. Then it posts the agent's
+task. ``finish`` removes the label again, which ends the claim.
 """
 
 from __future__ import annotations
@@ -74,11 +74,20 @@ def _ensure_label(github: GitHub, name: str) -> bool:
         return True
 
 
-def remove_agent_labels(github: GitHub, number: int, *, keep: str = "") -> list[str]:
+def agent_labels(github: GitHub, number: int) -> list[str]:
+    return sorted(name for name in _labels(github, number) if name.startswith(PREFIX))
+
+
+def claim_shown(github: GitHub, number: int) -> str:
+    """The label whose removal ends the item's claim: ``factory:claimed`` or the agent's own."""
+    present = _labels(github, number)
+    agents = sorted(name for name in present if name.startswith(PREFIX))
+    return claimops.CLAIMED if claimops.CLAIMED in present or not agents else agents[0]
+
+
+def remove_agent_labels(github: GitHub, number: int) -> list[str]:
     removed = []
-    for name in sorted(_labels(github, number)):
-        if not name.startswith(PREFIX) or name == keep:
-            continue
+    for name in agent_labels(github, number):
         try:
             github.repo_api(f"issues/{number}/labels/{quote(name, safe='')}", method="DELETE")
         except GitHubNotFoundError:
@@ -124,16 +133,30 @@ def assign(
     wait: bool = True,
     timeout: float = claimops.ANSWER_TIMEOUT,
 ) -> dict[str, object]:
-    """Claim, label and brief. Nothing is labelled when the controller refuses the claim."""
+    """Claim under the agent's label, then brief. No task is posted on a refused claim."""
     _, number = claimops.parse_target(target)
     agent = check_agent(agent)
     chosen = (kind or "custom") if task.strip() else (kind or assign_task.kind_for(github, target))
-    answer = claimops.claim(github, clock, target, wait=wait, timeout=timeout)
+    label = PREFIX + agent
+    created = _ensure_label(github, label)
+    replaced = []
+    for old in agent_labels(github, number):
+        if old == label:
+            continue
+        # The earlier agent's claim must end first: one item has one claim.
+        ended = claimops.finish(github, clock, target, label=old, wait=wait, timeout=timeout)
+        if ended.get("status") in ("held", "restored"):
+            reason = f"{old} still holds it: {ended.get('reason') or ended.get('status')}"
+            return {"target": target, "agent": agent, "status": "refused", "reason": reason}
+        replaced.append(old)
+    answer = claimops.claim(github, clock, target, label=label, wait=wait, timeout=timeout)
     status = str(answer.get("status") or "unknown")
     data: dict[str, object] = {
         "target": target,
         "agent": agent,
-        "label": PREFIX + agent,
+        "label": label,
+        "label_created": created,
+        "replaced": replaced,
         "claim": answer,
         "status": status,
     }
@@ -143,10 +166,6 @@ def assign(
         data["kind"] = chosen
     else:
         data["kind"], task = assign_task.build(github, target, chosen)
-    label = PREFIX + agent
-    data["label_created"] = _ensure_label(github, label)
-    data["replaced"] = remove_agent_labels(github, number, keep=label)
-    github.repo_api(f"issues/{number}/labels", method="POST", fields={"labels[]": label})
     # Reread the owner state before recording the manual accept: the labels and
     # the open pull request's head are what this receipt claims, not the request.
     fresh = obj(github.repo_api(f"issues/{number}"))

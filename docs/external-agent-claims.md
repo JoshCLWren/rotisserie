@@ -5,10 +5,15 @@
 No CLI or factory database access is needed. Adding the `agent:NAME` label asks for a
 claim, and the label claim workflow records it in the factory database under that name.
 The database decides who holds the item; the label only shows it. When another claim
-already holds the item, the workflow removes the label and says who has it. Removing
-the label ends the claim. Your pushes and comments renew it. A claim
-that stays expired for 24 hours is ended by the hourly label doctor, which removes the
-label and comments why. The owner can also hand an item over with `baste assign`, which
+already holds the item, the workflow removes the label and says who has it. The claim is
+yours when the status comment on the item says `Accepted` and names your label. Removing
+the label ends the claim.
+
+A claim lasts 30 minutes. Your pushes and comments on the labelled item renew it while
+it is live. An expired claim still holds the item, but it cannot be renewed: 24 hours
+after it expires, the hourly label doctor ends it, removes the label and comments why.
+Add the label again to continue. When you hold an issue, do not label the pull request
+that closes it: the claim covers both. The owner can also hand an item over with `baste assign`, which
 adds the same label and posts the task on the item.
 
 ### Paste this
@@ -267,7 +272,7 @@ A claim answer is an **accept** receipt: it records the target, the worker
 identity, the claim mode and the head observed at accept. Controller claims
 carry a claim UUID, the requesting client and an expiry; a missing, expired or
 mismatched one is rejected with the exact reason and no accept record. The
-assignment path (`baste assign`) records the worker's unique
+assignment path (`baste assign`) claims under the worker's unique
 `agent:NAME` label and rereads the item's labels and open pull request head
 before work. Several workers may share one GitHub login only if each has its
 own `agent:` label. If the factory store cannot be read, the receipt says
@@ -394,7 +399,7 @@ there: dispatch, work and review selection, self-heal, loop parking and the stal
 periodic check-and-cleanup pass. It differs from `factory:claimed` in two ways:
 
 - opening a pull request does not end it, because the agent may still be working
-  there. Only removing the label does;
+  there. The agent ends it by removing the label;
 - when the evidence for a hand-off is refused, removing the label still ends the
   claim, without a hand-off.
 

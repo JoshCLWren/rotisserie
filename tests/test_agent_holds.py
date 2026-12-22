@@ -104,25 +104,70 @@ def test_another_login_cannot_end_the_claim(neon: Neon) -> None:  # noqa: F811
     assert AGENT in github.items[7] and 7 in neon.claims
 
 
-def test_an_assigned_agent_is_already_held_and_ends_the_claim_when_done(
+def test_an_agent_cannot_join_or_end_a_plain_claim_on_its_login(neon: Neon) -> None:  # noqa: F811
+    github = item("factory:claimed")
+    send(github, "factory:claimed", "labeled")
+    github.items[7].add(AGENT)
+    assert send(github, AGENT, "labeled")["status"] == "conflict"
+    assert AGENT not in github.items[7] and "Held by @alice" in github.comments[7][0]["body"]
+    assert send(github, AGENT, "unlabeled")["status"] == "no-label-claim"
+    assert neon.claims[7]["client"] == "label" and "factory:claimed" in github.items[7]
+
+
+def test_a_losing_agent_cannot_end_the_winners_claim(neon: Neon) -> None:  # noqa: F811
+    github = item(AGENT)
+    send(github, AGENT, "labeled")
+    github.items[7].add("agent:codex")
+    assert send(github, "agent:codex", "labeled")["status"] == "conflict"
+    assert send(github, "agent:codex", "unlabeled")["status"] == "no-label-claim"
+    assert neon.claims[7]["client"] == "agent.chatgpt"
+    assert AGENT in github.items[7] and "factory:claim-rejected" not in github.items[7]
+
+
+def test_a_label_removed_and_added_again_keeps_its_claim(neon: Neon) -> None:  # noqa: F811
+    github = item(AGENT)
+    send(github, AGENT, "labeled")
+    # Both events run only after the agent has put the label back.
+    assert send(github, AGENT, "unlabeled")["status"] == "kept"
+    assert send(github, AGENT, "labeled")["status"] == "already-held"
+    assert 7 in neon.claims and AGENT in github.items[7]
+
+
+def test_a_late_run_claims_nothing_when_the_label_is_gone(neon: Neon) -> None:  # noqa: F811
+    github = item()
+    assert send(github, AGENT, "labeled")["reason"] == "withdrawn"
+    assert neon.claims == {}
+
+
+def test_an_agent_that_holds_the_issue_needs_no_claim_on_its_pull_request(
     neon: Neon,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(labelclaims, "_evidence", lambda github, claim: "")
-    github = item("factory:claimed", AGENT)
-    send(github, "factory:claimed", "labeled")
-    assert send(github, AGENT, "labeled")["status"] == "already-held"
-    assert send(github, "agent:codex", "labeled")["status"] == "conflict"
-    github.items[7].discard(AGENT)
-    assert send(github, AGENT, "unlabeled")["status"] == "released"
-    assert neon.claims == {} and "factory:claimed" not in github.items[7]
+    github = item(AGENT)
+    send(github, AGENT, "labeled")
+    github.items[12] = {"factory", AGENT}
+    monkeypatch.setattr(labelclaims, "_linked_claim", lambda github, number, actor: neon.claims[7])
+    payload = event(AGENT, "labeled")
+    payload["issue"] = {**payload["issue"], "number": 12, "pull_request": {}}
+    answer = labelclaims.handle(cast(GitHub, github), "issues", payload, ACTIONS_ENV)
+    assert answer["status"] == "already-held" and set(neon.claims) == {7}
+    assert AGENT not in github.items[12] and AGENT in github.items[7]
+    assert "already holds issue:7" in github.comments[12][0]["body"]
 
 
-def test_replacing_an_assigned_agent_keeps_the_claim(neon: Neon) -> None:  # noqa: F811
-    github = item("factory:claimed", "agent:codex")
-    send(github, "factory:claimed", "labeled")
-    assert send(github, AGENT, "unlabeled")["status"] == "no-label-claim"
-    assert 7 in neon.claims
+def test_the_linked_claim_belongs_to_the_pull_requests_author(neon: Neon) -> None:  # noqa: F811
+    github = item(AGENT)
+    send(github, AGENT, "labeled")
+
+    class Pulls:
+        repo = REPO
+
+        def repo_api(self, path: str) -> dict[str, Any]:
+            return {"number": 12, "user": {"login": "alice"}, "body": "Closes #7", "title": "x"}
+
+    pulls = cast(GitHub, Pulls())
+    assert labelclaims._linked_claim(pulls, 12, "alice") == neon.claims[7]
+    assert labelclaims._linked_claim(pulls, 12, "mallory") is None
 
 
 def test_an_unusable_name_is_refused_with_a_reason(neon: Neon) -> None:  # noqa: F811
@@ -222,3 +267,5 @@ def test_an_unreadable_store_changes_no_agent_label(store: Store) -> None:  # no
 def test_the_board_flags_an_agent_label_with_no_claim(names: set[str]) -> None:
     assert board.ownership(names, None)[1] == ["an agent label with no claim in the store"]
     assert board.ownership(names, {"operation": CLIENT})[1] == []
+    other = {"operation": "external:alice/label"}
+    assert board.ownership(names, other)[1] == ["an agent label with no claim in the store"]

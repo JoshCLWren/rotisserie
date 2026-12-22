@@ -1800,9 +1800,10 @@ baste assigned                                   # who holds what, and for how l
 baste finish pr:N                                # the agent ends it; removes agent:NAME too
 ```
 
-`assign` reuses your label claim, so factory workers stay off the item. Then
-it adds the `agent:NAME` label (it creates the label when it is missing),
-removes any other `agent:*` label, and posts one task comment. Without
+`assign` adds the `agent:NAME` label (it creates the label when it is missing).
+That label asks for a claim in the factory database under the agent's own name, so
+factory workers stay off the item. `assign` first ends the claim of any other
+`agent:*` label on the item. Then it posts one task comment. Without
 `--task` the task follows the item's stage: review, merge-conflict, ci-repair,
 review-findings or implement. It adds the files main also changed (as
 `baste conflicts` shows them), the failing checks (as `baste checks` shows
@@ -1810,7 +1811,8 @@ them) and the linked issue's acceptance criteria. Each task tells the agent
 to put a `Model:` line on its commits or review, and to end with
 `baste finish`. A PR at another stage (building, ready or blocked) has no
 default task, so `assign` refuses it unless you pass `--kind` or `--task`.
-When the controller refuses the claim, nothing is labelled.
+When the controller refuses the claim, it removes the label and `assign` posts no
+task. A `factory:claimed` claim also refuses it: run `baste finish` first.
 A repeated `assign` with the same task does not post it again. The web UI's
 Item tracker has Assign to agent and Agent holds.
 

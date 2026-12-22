@@ -65,7 +65,7 @@ def cmd_assign(context: Context, arguments: argparse.Namespace) -> Outcome:
     console.finish()
     if data["status"] != "assigned":
         console.warn(f"{arguments.what}: not assigned; the claim was {data.get('reason')}")
-        console.line("  Nothing was labelled and no task was posted.")
+        console.line("  No task was posted.")
         return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
     claim = data.get("claim")
     claim_status = claim.get("status") if isinstance(claim, dict) else "requested"

@@ -126,13 +126,8 @@ class Holder:
         return self.kind == "external" and self.client == LABEL_CLIENT
 
     def backs(self, label: str) -> bool:
-        """Whether this claim is what an ``agent:NAME`` label shows.
-
-        ``baste assign`` claims with ``factory:claimed`` and names the agent beside it.
-        """
-        return self.label_claim or (
-            self.kind == "external" and self.client == claim_client(label)
-        )
+        """Whether this claim is the one that the label shows."""
+        return self.kind == "external" and self.client == claim_client(label)
 
 
 NO_HOLDER = Holder("none")
@@ -235,6 +230,8 @@ def plan(facts: Facts) -> Plan:
     _agent_labels(facts, draft)
     if facts.manual_only:
         draft.holds.append("manual-only")
+    else:
+        _expired_rejection(facts, draft)
     if facts.manual_only or work.agent_hold(draft.labels):
         return _finished(facts, draft)
 
@@ -308,6 +305,11 @@ def _agent_labels(facts: Facts, draft: _Draft) -> None:
             draft.drop(label, f"no store claim backs {label}")
 
 
+def _expired_rejection(facts: Facts, draft: _Draft) -> None:
+    if facts.rejected_age is not None and facts.rejected_age >= REJECTED_TTL_SECONDS:
+        draft.drop(REJECTED, "rejection is older than an hour")
+
+
 def _claim_labels(facts: Facts, draft: _Draft) -> None:
     holder = facts.holder
     if holder.label_claim:
@@ -325,13 +327,6 @@ def _claim_labels(facts: Facts, draft: _Draft) -> None:
             draft.drop(CLAIMED, "another lease holds the item; the label claim is not it")
         else:
             draft.holds.append("claim request not answered yet")
-
-    if (
-        REJECTED in draft.labels
-        and facts.rejected_age is not None
-        and facts.rejected_age >= REJECTED_TTL_SECONDS
-    ):
-        draft.drop(REJECTED, "rejection is older than an hour")
 
     wanted, why = available_wanted(facts, draft.labels)
     if wanted:

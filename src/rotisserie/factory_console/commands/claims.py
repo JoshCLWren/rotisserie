@@ -55,10 +55,12 @@ def cmd_claim(context: Context, arguments: argparse.Namespace) -> Outcome:
 def cmd_finish(context: Context, arguments: argparse.Namespace) -> Outcome:
     _, number = claimops.parse_target(arguments.what)
     context.console.waiting(f"Finishing {arguments.what} and waiting for the hand-off")
+    label = assign.claim_shown(context.github, number)
     data = claimops.finish(
         context.github,
         context.clock,
         arguments.what,
+        label=label,
         wait=not arguments.no_wait,
         timeout=float(arguments.timeout),
     )
