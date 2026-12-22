@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -118,3 +120,42 @@ def test_holder_validates_input(env) -> None:
         ledger.external_holder("not a repo", 7)
     with pytest.raises(ValueError):
         ledger.external_holder(repo, 0)
+
+
+def test_the_label_doctor_ends_only_claims_expired_for_a_day(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The console's release step against real lease rows and the real revoke."""
+    from rotisserie.factory_console.service import expired_claims, external, store_claims, sync
+
+    db, repo = env
+    monkeypatch.setattr(sync, "load_ledger", lambda: (ledger, ""))
+    monkeypatch.setattr(external, "ledger", lambda: ledger)
+    monkeypatch.setattr(expired_claims.frontier, "_active_leases", store_claims.active_leases)
+    now = datetime.now(UTC)
+    dead = _reserve(repo, [7, 8])["claim_id"]
+    recent = _reserve(repo, [9])["claim_id"]
+    live = _reserve(repo, [10])["claim_id"]
+    worker = support.uncapped_workers(1)[0]
+    token = ledger.acquire_lease(repo, worker, [11])
+    for claim, hours in ((dead, 25), (recent, 23), (token, 30)):
+        db.batch(
+            [
+                (
+                    "UPDATE factory_lease SET expires_at = :at WHERE claim_id = :c",
+                    {"at": int(now.timestamp()) - hours * 3600, "c": claim},
+                )
+            ]
+        )
+
+    done = expired_claims.release(SimpleNamespace(repo=repo), now)
+
+    assert done == [{"claim_id": dead, "numbers": [7, 8], "status": "released"}]
+    left = db.read("SELECT DISTINCT claim_id FROM factory_lease WHERE repo = :r", {"r": repo})
+    assert {str(row["claim_id"]) for row in left} == {recent, live, token}
+    (row,) = db.read(
+        "SELECT detail FROM factory_state_events WHERE repo = :r"
+        " AND event_type = 'external_revoked'",
+        {"r": repo},
+    )
+    assert json.loads(row["detail"])["operator"] == "label-doctor"
