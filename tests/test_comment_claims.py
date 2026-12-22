@@ -167,3 +167,27 @@ def test_work_held_only_by_the_limit_is_free_to_claim(
     say(github, "/next")
     assert "is free" in github.comments[7][0]["body"]
     assert "#7: implement" in github.comments[7][1]["body"]
+
+
+def test_repeating_a_claim_renews_it(neon: Neon, monkeypatch: pytest.MonkeyPatch) -> None:
+    github = CommentGitHub({7: {"factory:available"}})
+    say(github, "/claim dot-abcd")
+    monkeypatch.setattr(
+        labelclaims, "renew", lambda *_: {"status": "renewed", "expires_at": "a later time"}
+    )
+    answer = say(github, "/claim dot-abcd")
+    assert (answer["status"], answer["expires_at"]) == ("already-held", "a later time")
+    assert "expires a later time" in github.comments[7][0]["body"]
+
+
+def test_a_claim_that_cannot_be_renewed_is_never_called_accepted(
+    neon: Neon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = CommentGitHub({7: {"factory:available"}})
+    say(github, "/claim dot-abcd")
+    refused = {"status": "held", "reason": "the lease expired"}
+    monkeypatch.setattr(labelclaims, "renew", lambda *_: refused)
+    say(github, "/claim dot-abcd")
+    body = github.comments[7][0]["body"]
+    assert "Accepted" not in body
+    assert "the lease expired" in body and "/release dot-abcd" in body
