@@ -54,7 +54,8 @@ def take() -> list[str]:
         "   The answer can take 15 minutes when GitHub is busy. Until it comes, do no work on "
         "the item. If you stop waiting, comment `/release claude-wexr` there first: "
         "a late answer would otherwise hold the job for nobody.",
-        "4. Do the job as described under **How to do each job**. "
+        "4. Start right away and finish the job as described under **How to do each job**. "
+        "Claiming it is the go-ahead: do not stop to ask whether to begin. "
         "Your comments and pushes on the item keep the claim alive.",
         "5. Comment `/release claude-wexr` when you finish, or as soon as you stop. "
         "If you stop early, first push your work and say what is left.",
