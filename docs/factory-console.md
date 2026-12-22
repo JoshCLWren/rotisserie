@@ -228,10 +228,10 @@ that stays clean on `main` (do your own work in worktrees):
   updates the `uv tool` install, the adopter's `.venv` and the factory overlay.
   It refuses a checkout with local edits or on another branch.
 - `rotisserie-board-live.service` answers claim comments and republishes the
-  board within seconds of a change, then repairs labels (including ready
-  demotions in the store) in the background at most once every 10 minutes.
-  The `rotisserie-board` workflow stays as the fallback for when the computer
-  is off.
+  board within seconds of a change, and repairs labels (including ready
+  demotions in the store) in the background on each pass, at most once every
+  10 minutes. The `rotisserie-board` workflow stays as the fallback for when
+  the computer is off.
 
 - `rotisserie-re-age.timer` runs `baste re-age --stale` every hour. The
   dispatcher's own schedule stays as the fallback for when the computer is off.

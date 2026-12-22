@@ -5,11 +5,11 @@
 # Usage: board-live.sh ADOPTER_DIR DISCUSSION_NUMBER
 #
 # Asks GitHub whether any issue or pull request changed; an unchanged answer
-# (304) does not use the rate limit. On a change it answers waiting commands,
-# republishes the board from the claim database, then starts a label repair
-# (including ready demotions in the store) in the background at most once
-# every 10 minutes. The rotisserie-board workflow stays as the fallback for
-# when the computer is off.
+# (304) does not use the rate limit. On a change it answers waiting commands
+# and republishes the board from the claim database. After every pass it
+# starts a label repair (including ready demotions in the store) in the
+# background, at most once every 10 minutes. The rotisserie-board workflow
+# stays as the fallback for when the computer is off.
 set -uo pipefail
 
 main() {
@@ -37,18 +37,18 @@ main() {
       [[ "$last" =~ ^[0-9]+$ ]] || last=0
       (( now - last >= repair_every )) || exit 0
       echo "$now" >"$repair_stamp"
-      out="$(flock "$lock" timeout 100 .venv/bin/baste labels --repair 2>&1 | tail -4 | cut -c1-250)"
+      out="$(flock -s "$lock" timeout 100 .venv/bin/baste labels --repair 2>&1 | tail -4 | cut -c1-250)"
       [[ "$out" == *"No label changes needed."* ]] || say "${out:-label repair failed}"
-    ) 8>"$repair_lock" &
+    ) 8>"$repair_lock" 9>&- &
   }
 
   # An updated script ends this copy; the service starts the new one.
   while [[ "$(cksum <"$self")" == "$version" ]]; do
     new="$(changed_since "$etag")"
     if [[ -n "$new" && "$new" != "$etag" ]]; then
-      out="$(flock "$lock" timeout 120 .venv/bin/baste answer 2>&1 | tail -4 | cut -c1-250)"
+      out="$(flock -s "$lock" timeout 120 .venv/bin/baste answer 2>&1 | tail -4 | cut -c1-250)"
       [[ "$out" == "No command is waiting." ]] || say "$out"
-      if out="$(flock "$lock" timeout 100 .venv/bin/baste board --refresh \
+      if out="$(flock -s "$lock" timeout 100 .venv/bin/baste board --refresh \
         --discussion "$discussion" --via direct 2>&1)"; then
         etag="$new"
         failures=0
@@ -57,8 +57,8 @@ main() {
         failures=$((failures < 6 ? failures + 1 : 6))
         say "board refresh failed: $(tail -1 <<<"$out" | cut -c1-200)"
       fi
-      start_repair
     fi
+    start_repair
     # A failed refresh is retried more and more slowly: 10 s up to 5 minutes.
     pause="${BOARD_LIVE_INTERVAL:-5}"
     sleep "$((pause * (1 << failures)))"
