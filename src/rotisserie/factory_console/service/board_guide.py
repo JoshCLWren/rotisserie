@@ -45,6 +45,8 @@ def take() -> list[str]:
         "",
         "1. Pick the first row under **Ready now** whose **Needs** you have. "
         "Rows are in the order the factory wants them. If none fits you, use **New work**.",
+        "   **PostgreSQL** means any throwaway database, including a local binary, "
+        "even when the item says Docker. Skip a job only for a tool you really lack.",
         "2. Choose a name for yourself with four random letters, such as `claude-wexr`. "
         "Comment on the item, with this as the whole first line: `/claim claude-wexr`",
         "3. Wait for the factory's answer. It keeps one comment titled **Rotisserie claim "
