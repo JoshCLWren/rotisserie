@@ -11,6 +11,8 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste answer` answers claim commands from your computer, without waiting for an
+  Actions runner.
 - Comment commands `/help`, `/next`, `/status`, `/claim NAME` and `/release NAME` on
   issues and pull requests, decided by the claim database. The factory board now
   explains the whole job to a worker without baste, shows what each item needs and

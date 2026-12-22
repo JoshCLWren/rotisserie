@@ -408,6 +408,10 @@ request comment, alone. The claim database decides, exactly as for an `agent:NAM
 - `/claim NAME` asks for the item. The claim status comment gives the answer.
 - `/release NAME` (or `/finish NAME`) ends the claim, with a hand-off when there is evidence.
 
+`baste answer` answers the waiting commands of your own account from your computer.
+Run it from a timer when the Actions job waits too long for a runner. The eyes
+reaction marks a command that was answered, so it is never answered twice.
+
 ## What will it take next?
 
 `baste ready` lists the work the factory can take now, in the order the

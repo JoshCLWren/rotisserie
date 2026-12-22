@@ -8,6 +8,7 @@ label: the label is written here only so that the item shows the claim.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError, items, obj, string
@@ -34,6 +35,22 @@ def parse(body: str) -> tuple[str, str] | None:
         return None
     name = words[1].lower().removeprefix("agent:") if len(words) == 2 else ""
     return command, name
+
+
+def take(github: GitHub, comment: Mapping[str, JSON]) -> bool:
+    """Mark a command as being answered; ``False`` when `baste answer` or a job already did.
+
+    A lost race is harmless: the claim store still grants one claim.
+    """
+    number = comment.get("id")
+    if not number:
+        return True
+    row = obj(github.repo_api(f"issues/comments/{number}"))
+    if obj(row.get("reactions")).get("eyes"):
+        return False
+    route = f"repos/{github.repo}/issues/comments/{number}/reactions"
+    github.gh("api", route, "--method", "POST", "-f", "content=eyes")
+    return True
 
 
 def _may_write(github: GitHub, actor: str) -> bool:

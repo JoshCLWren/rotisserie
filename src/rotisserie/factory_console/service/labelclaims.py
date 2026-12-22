@@ -479,6 +479,8 @@ def handle(
 
         found = commentclaims.parse(string(obj(payload.get("comment")), "body"))
         if found:
+            if not commentclaims.take(github, obj(payload.get("comment"))):
+                return {"status": "ignored", "reason": "already answered"}
             return commentclaims.handle(github, kind, number, environment, *found)
         return renew(github, number, environment)
     return {"status": "ignored", "reason": f"{event}.{action} is not a claim event"}

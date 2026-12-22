@@ -29,7 +29,10 @@ def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
             if isinstance(page, list)
             for row in page
             if isinstance(row, dict)
-            and string(obj(row.get("user")), "login") == BOT
+            and (
+                string(obj(row.get("user")), "login") == BOT
+                or string(row, "author_association") == "OWNER"  # written by `baste answer`
+            )
             and string(row, "body").startswith(STATUS_MARKER)
         ),
         None,
