@@ -155,6 +155,16 @@ def test_an_older_trial_merge_goes_on_the_main_it_was_built_on(hub) -> None:
     assert fresh["parents"] == [{"sha": older}] and fresh["tree"] == {"sha": "tree-both"}
 
 
+def test_an_older_trial_merge_of_a_change_main_now_has_is_left_alone(hub) -> None:
+    hub.add()
+    older = "0" * 40
+    hub.commits[older] = {"tree": {"sha": "tree-older"}, "parents": []}
+    hub.commits["merge-7"]["parents"][0]["sha"] = older
+    hub.commits["merge-7"]["tree"]["sha"] = "tree-main"
+    assert "main already contains" in ager(hub).run(7).text
+    assert hub.writes == []
+
+
 def test_a_rebuilt_trial_merge_is_preferred(hub) -> None:
     hub.add()
     hub.commits["merge-7"]["parents"][0]["sha"] = "0" * 40

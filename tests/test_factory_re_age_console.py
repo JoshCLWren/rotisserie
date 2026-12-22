@@ -100,3 +100,14 @@ def test_a_failed_age_check_changes_nothing(
     code, out = invoke(["re-age", "--stale"])
     assert code != 0 and "GitHub said no" in out
     assert fake.calls == []
+
+
+def test_nothing_stale_is_a_clean_finish(fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unread() -> tuple[Ledger, str]:
+        raise AssertionError("claims are not needed")
+
+    monkeypatch.setattr(sync, "load_ledger", unread)
+    monkeypatch.setattr(re_age, "stale", lambda repository: [])
+    code, out = invoke(["re-age", "--stale"])
+    assert code == 0 and "past the age limit" in out
+    assert fake.calls == []

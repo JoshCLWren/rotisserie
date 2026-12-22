@@ -342,7 +342,8 @@ class ReAger:
             if pull["head"]["sha"] != head:
                 raise HubError("a push landed while it was being read")
         if last[1]:
-            return pull, *last
+            # Main may have gained this exact change since that merge was built.
+            return (pull, base, last[1]) if last[1] == self._tree(base) else (pull, *last)
         raise HubError("GitHub has not built a trial merge of this commit yet; try again")
 
     def _conflict(self, pull: Mapping[str, Any], dry_run: bool) -> Outcome:

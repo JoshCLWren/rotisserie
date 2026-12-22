@@ -66,6 +66,7 @@ def cmd_re_age(context: Context, arguments: argparse.Namespace) -> Outcome:
             raise UsageError(f"The age check failed, so nothing was re-aged: {exc}") from None
         if not numbers:
             console.ok("No pull request is past the age limit.")
+            return Outcome(Result.COMPLETED, EXIT_OK, {"dry_run": arguments.dry_run, "results": []})
     try:
         outcomes = re_age.run(
             context.github, numbers, holder="console-re-age", dry_run=arguments.dry_run
