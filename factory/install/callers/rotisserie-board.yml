@@ -31,15 +31,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   rotisserie:
-    if: >-
-      vars.FACTORY_BOARD_DISCUSSION != '' &&
-      (github.event_name != 'pull_request_review' ||
-       github.event.pull_request.head.repo.full_name == github.repository)
+    cache-mode: read
     uses: JoshCLWren/rotisserie/.github/workflows/rotisserie-board.yml@main
-    with:
-      discussion: ${{ vars.FACTORY_BOARD_DISCUSSION }}
     secrets:
       FACTORY_TURSO_URL: ${{ secrets.FACTORY_TURSO_URL }}
       FACTORY_TURSO_READ_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}
       FACTORY_TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_TOKEN }}
-      BOARD_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
+      PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
