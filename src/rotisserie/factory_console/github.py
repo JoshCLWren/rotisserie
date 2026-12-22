@@ -135,7 +135,6 @@ class GitHub:
         """
         if self._fingerprint_ready:
             return self._fingerprint
-        self._fingerprint_ready = True
         env = self._env
         secret = (
             env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or env.get("GH_ENTERPRISE_TOKEN") or ""
@@ -145,6 +144,9 @@ class GitHub:
         self._fingerprint = (
             hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16] if secret else None
         )
+        # Only now: parallel readers share this object, and one that saw
+        # "ready" before the value existed would miss every cached entry.
+        self._fingerprint_ready = True
         return self._fingerprint
 
     def _fetch_conditional(self, args: Sequence[str], etag: str | None) -> Fetched:

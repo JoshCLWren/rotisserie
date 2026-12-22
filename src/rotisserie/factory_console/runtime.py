@@ -418,6 +418,7 @@ def explain_issue(
     incidents: Mapping[int, int] | None = None,
     external_wip: int = 0,
     wip_limits: Mapping[str, int] | None = None,
+    ranking: object = None,  # ``board_ranking`` of the same board
 ) -> Explanation:
     report = module("factory_work_policy").explain_issue_report(
         number,
@@ -432,6 +433,7 @@ def explain_issue(
         incidents=incidents,
         external_wip=external_wip,
         wip_limits=wip_limits,
+        ranking=ranking,
     )
     gates = report["dynamic_gates"]
     blocker = gates.get("open_dependency_blocker")

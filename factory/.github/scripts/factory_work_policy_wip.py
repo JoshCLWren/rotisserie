@@ -192,6 +192,7 @@ def budgets(
     *,
     pr_wip_limit: int = FACTORY_PR_WIP_LIMIT,
     external_wip: int = 0,
+    causes: dict[str, Refusal] | None = None,
 ) -> dict[str, dict[str, int | bool]]:
     """Count and limit active leases per action class.
 
@@ -213,6 +214,9 @@ def budgets(
     Idle PR-WIP slots are ``pr_wip_limit`` minus leased factory PRs and
     external WIP. Elastic repair capacity therefore expands only into
     capacity no higher-priority lane is waiting for.
+
+    ``causes`` receives ``repair`` when a full repair lane is held by
+    something other than its configured ceiling.
 
     Returns:
         One row per action with ``count``, ``limit`` and ``full``. The
@@ -251,6 +255,17 @@ def budgets(
         guaranteed_slots=guaranteed,
     )
     effective['repair'] = active_repair + main_breakage_slots + normal_slots
+    # A derived limit below the ceiling is not the repair setting's doing: name what is.
+    if causes is not None and not main_breakage_slots + normal_slots and ceiling_room:
+        if not hard_room:
+            causes['repair'] = Refusal('review-ceiling', active_repair, effective['review'])
+        elif not idle_slots:
+            open_work = factory_pr_wip_count(pr_rows) + external_wip
+            causes['repair'] = Refusal('wip-limit', open_work, pr_wip_limit)
+        elif not waiting_repair:
+            causes['repair'] = Refusal('repair-loop-hold')
+        else:
+            causes['repair'] = Refusal('repair-reserved', guaranteed, idle_slots)
     return {
         action: {
             'count': counts[action],

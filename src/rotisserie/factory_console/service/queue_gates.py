@@ -62,13 +62,17 @@ def _reason(gate: Mapping[str, object], explanation: runtime.Explanation) -> Rea
             code, f"The {work} limit is full ({numbers}, setting {setting}).", setting=setting
         )
     if code == "review-limit":
+        chosen = str(gate.get("detail") or "")
+        first = f" The one urgent slot goes to #{chosen} first." if chosen else ""
+        issues = (int(chosen),) if chosen else ()
         if parked.full(explanation):
-            return Reason("parked-limit", parked.text(explanation))
+            return Reason("parked-limit", parked.text(explanation) + first, issues=issues)
+        rule = first or " Only main-breakage issues start new work until that drains."
         return Reason(
             code,
             f"{_count(gate, 'count')} pull requests are waiting on review or checks "
-            f"(limit {_count(gate, 'limit')}, FACTORY_REVIEW_BACKLOG_LIMIT). "
-            "Only main-breakage issues start new work until that drains.",
+            f"(limit {_count(gate, 'limit')}, FACTORY_REVIEW_BACKLOG_LIMIT).{rule}",
+            issues=issues,
             setting="FACTORY_REVIEW_BACKLOG_LIMIT",
         )
     if code == "partial-pr":
@@ -102,16 +106,35 @@ def gate_lines(explanation: runtime.Explanation, *, pacing: bool) -> list[Reason
     return [reason for reason in found if reason is not None]
 
 
+def _pr_text(gate: str, count: object, limit: object) -> str:
+    numbers = f"{count} of {limit}"
+    if gate == "wip-limit":
+        return (
+            f"The open PR work limit is full ({numbers}, setting FACTORY_PR_WIP_LIMIT), "
+            "so no slot is open for this one."
+        )
+    if gate == "repair-reserved":
+        return (
+            "No open PR work slot is left for repairs (FACTORY_PR_WIP_LIMIT): review, review "
+            f"findings and new implementation go first ({count} waiting, {limit} free)."
+        )
+    if gate == "review-ceiling":
+        return f"Repairs are capped by the review limit ({numbers}, setting FACTORY_WIP_REVIEW)."
+    if gate == "repair-loop-hold":
+        return "It is parked or looping, so no repair slot is opened for it."
+    name = gate.removesuffix("-budget")
+    return f"The {name} limit is full ({numbers}, setting FACTORY_WIP_{name.upper()})."
+
+
 def pr_gate_texts(refused: Mapping[str, tuple[object, ...]]) -> dict[str, str]:
-    """Why a pull request was left out of the ranking: its action class is full."""
-    texts: dict[str, str] = {}
-    for target, gates in refused.items():
-        for gate in gates:
-            if not target.startswith("pr:"):
-                continue
-            name = str(getattr(gate, "gate", "")).removesuffix("-budget")
-            texts[target] = (
-                f"The {name} limit is full ({getattr(gate, 'count', 0)} of "
-                f"{getattr(gate, 'limit', 0)}, setting FACTORY_WIP_{name.upper()})."
-            )
-    return texts
+    """Why a pull request was left out of the ranking, as the policy recorded it."""
+    return {
+        target: _pr_text(
+            str(getattr(gate, "gate", "")),
+            getattr(gate, "count", 0),
+            getattr(gate, "limit", 0),
+        )
+        for target, gates in refused.items()
+        if target.startswith("pr:")
+        for gate in gates
+    }

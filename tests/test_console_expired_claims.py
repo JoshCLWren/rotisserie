@@ -16,6 +16,7 @@ from test_factory_console import (  # type: ignore[import-not-found]
     REPO,
     FakeGitHub,
     GitHub,
+    factory_pr,
     invoke,
     open_issue,
     why_routes,
@@ -115,3 +116,47 @@ def test_an_issue_that_needs_a_split_says_so_in_both(
     assert not offered
     assert any("split" in r and "umbrella" in r for r in reasons), reasons
     assert "umbrella" in out
+
+
+def full_review_backlog() -> list[dict[str, Any]]:
+    count = runtime.setting_integer("FACTORY_REVIEW_BACKLOG_LIMIT", {})
+    return [factory_pr(300 + n, 200 + n, "factory:review") for n in range(count)]
+
+
+@pytest.mark.parametrize("stage", ["legacy", "canary"])
+def test_urgent_issues_past_the_one_reserve_slot_say_why_in_both(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    """``canary`` intake blocks the unchosen urgent issues with ``backpressure``."""
+    urgent = [open_issue(n, "factory:unowned", "priority:P0") for n in (41, 42, 43)]
+    why_routes(fake, urgent, full_review_backlog(), stage=stage)
+    store(monkeypatch, [])
+    out, offered, reasons = answers(41)
+    assert offered, reasons
+    assert "Eligible now" in out
+    backlog = runtime.setting_integer("FACTORY_REVIEW_BACKLOG_LIMIT", {})
+    for number in (42, 43):
+        out, offered, reasons = answers(number)
+        assert not offered
+        assert "Eligible now" not in out
+        words = f"{backlog} pull requests are waiting"
+        assert any(words in r and "FACTORY_REVIEW_BACKLOG_LIMIT" in r for r in reasons), reasons
+        assert any("#41" in r for r in reasons), reasons
+        assert words in out
+
+
+def test_a_repair_held_by_the_open_work_limit_does_not_blame_the_repair_setting(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conflicted = factory_pr(300, 200, "factory:changes-requested")
+    conflicted.update(mergeable="CONFLICTING", mergeStateStatus="DIRTY")
+    why_routes(fake, [], [conflicted])
+    store(monkeypatch, [claim(n, live=True) for n in range(100, 100 + limit())])
+    code, raw = invoke(["ready", "--json"])
+    assert code == 0, raw
+    data = json.loads(raw)
+    data = data.get("data", data)
+    reasons = [r for h in data["held"] if h["target"] == "pr:300" for r in h["reasons"]]
+    words = f"{limit()} of {limit()}, setting FACTORY_PR_WIP_LIMIT"
+    assert any(words in r for r in reasons), data["held"]
+    assert not any("FACTORY_WIP_REPAIR" in r for r in reasons), reasons

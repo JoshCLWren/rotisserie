@@ -88,6 +88,7 @@ from factory_work_policy_base import (
 from factory_work_policy_candidates import (
     body_depends_on_unresolved,
     build_candidates,
+    board_ranking,
     explain_issue_report,
     issue_is_static_candidate,
     matching_pr_no_diff_attempts,

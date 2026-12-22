@@ -333,3 +333,23 @@ def test_main_inheritance_reads_each_run_endpoint_once_per_report() -> None:
     assert backend is not None and backend.name == "Backend"
     # Same run, same workflow, same candidate run: one read each, not per name.
     assert dict(stub.calls) == {"repo": 1, "run": 1, "branch_runs": 1, "jobs": 1}
+
+
+def test_a_second_thread_never_reads_a_half_made_credential_fingerprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ``None`` fingerprint misses every cached entry, so panels fetched twice."""
+    github = GitHub(REPO, env={})
+    seen: list[str | None] = []
+    calls = 0
+
+    def secret(env: object) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:  # another caller arrives while the first is still hashing
+            seen.append(github._auth_fingerprint())
+        return "token"
+
+    monkeypatch.setattr("rotisserie.factory_console.github.hosts_secret", secret)
+    assert github._auth_fingerprint() is not None
+    assert seen == [github._auth_fingerprint()]
