@@ -6,19 +6,41 @@
 #
 # Asks GitHub whether any issue or pull request changed; an unchanged answer
 # (304) does not use the rate limit. On a change it answers waiting commands,
-# repairs labels (including ready demotions in the store) and republishes the
-# board from the claim database. The rotisserie-board workflow stays as the
-# fallback for when the computer is off.
+# republishes the board from the claim database, then starts a label repair
+# (including ready demotions in the store) in the background at most once
+# every 10 minutes. The rotisserie-board workflow stays as the fallback for
+# when the computer is off.
 set -uo pipefail
 
 main() {
   local adopter="$1" discussion="$2" etag='"none"' new out self version failures=0 pause
+  local key repair_lock repair_stamp repair_every
   self="$(realpath "${BASH_SOURCE[0]}")"
   version="$(cksum <"$self")"
   cd "$adopter" || exit 1
   local lock="${XDG_RUNTIME_DIR:-/tmp}/rotisserie-baste.lock"
-  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/rotisserie-board-live-$(cksum <<<"$PWD" | cut -d" " -f1)-$discussion.lock"
+  key="$(cksum <<<"$PWD" | cut -d" " -f1)"
+  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/rotisserie-board-live-$key-$discussion.lock"
   flock -n 9 || { echo "already running"; exit 1; }
+  repair_lock="${XDG_RUNTIME_DIR:-/tmp}/rotisserie-board-live-$key-$discussion-repair.lock"
+  repair_stamp="${XDG_RUNTIME_DIR:-/tmp}/rotisserie-board-live-$key-$discussion-repair.stamp"
+  repair_every="${BOARD_LIVE_REPAIR_INTERVAL:-600}"
+
+  # Start a repair at a bounded rate, never two at once. The stamp is written
+  # before the run, so a failed run also waits for the next window.
+  start_repair() {
+    (
+      flock -n 8 || exit 0
+      local now last out
+      now="$(date +%s)"
+      last="$(cat "$repair_stamp" 2>/dev/null || echo 0)"
+      [[ "$last" =~ ^[0-9]+$ ]] || last=0
+      (( now - last >= repair_every )) || exit 0
+      echo "$now" >"$repair_stamp"
+      out="$(flock "$lock" timeout 100 .venv/bin/baste labels --repair 2>&1 | tail -4 | cut -c1-250)"
+      [[ "$out" == *"No label changes needed."* ]] || say "${out:-label repair failed}"
+    ) 8>"$repair_lock" &
+  }
 
   # An updated script ends this copy; the service starts the new one.
   while [[ "$(cksum <"$self")" == "$version" ]]; do
@@ -26,8 +48,6 @@ main() {
     if [[ -n "$new" && "$new" != "$etag" ]]; then
       out="$(flock "$lock" timeout 120 .venv/bin/baste answer 2>&1 | tail -4 | cut -c1-250)"
       [[ "$out" == "No command is waiting." ]] || say "$out"
-      out="$(flock "$lock" timeout 100 .venv/bin/baste labels --repair 2>&1 | tail -4 | cut -c1-250)"
-      [[ "$out" == *"No label changes needed."* ]] || say "${out:-label repair failed}"
       if out="$(flock "$lock" timeout 100 .venv/bin/baste board --refresh \
         --discussion "$discussion" --via direct 2>&1)"; then
         etag="$new"
@@ -37,6 +57,7 @@ main() {
         failures=$((failures < 6 ? failures + 1 : 6))
         say "board refresh failed: $(tail -1 <<<"$out" | cut -c1-200)"
       fi
+      start_repair
     fi
     # A failed refresh is retried more and more slowly: 10 s up to 5 minutes.
     pause="${BOARD_LIVE_INTERVAL:-5}"

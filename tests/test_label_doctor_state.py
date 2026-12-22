@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-
 from test_label_claims import NOW, snapshot  # type: ignore[import-not-found]
 from test_label_doctor_parked import HEAD, Hub, repair  # type: ignore[import-not-found]
 

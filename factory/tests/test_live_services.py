@@ -170,10 +170,14 @@ def _live(computer: Computer, answers: list[str], board: str = "exit 0") -> subp
     )
 
 
-def test_the_board_is_published_once_per_change(computer: Computer) -> None:
+def test_two_changes_refresh_the_board_twice_and_repair_once(computer: Computer) -> None:
     done = _live(computer, ['"a"', "same", '"a"', '"b"'])
     assert done.returncode == 0, done.stderr
-    assert computer.called() == ["baste answer", "baste labels", "baste board"] * 2
+    calls = computer.called()
+    assert calls.count("baste answer") == 2
+    assert calls.count("baste board") == 2
+    assert calls.count("baste labels") == 1
+    assert calls.index("baste board") < calls.index("baste labels")
     assert "restarting" in done.stdout
 
 
