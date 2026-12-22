@@ -16,7 +16,6 @@ import json
 import re
 from collections import Counter
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 
 from rotisserie.factory_console import rest_listing, runtime
@@ -30,7 +29,7 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service import parked, store_claims
+from rotisserie.factory_console.service import board_blockers, parked, store_claims
 from rotisserie.factory_console.service.queue_gates import Reason as Reason
 from rotisserie.factory_console.service.queue_gates import gate_lines
 
@@ -379,16 +378,12 @@ def sweep(github: GitHub, board: Board) -> list[tuple[Obj, Verdict]]:
     first = [(row, explain(board, row, blocker=None, ranking=ranking)) for row in board.issues]
     candidates = [(row, item) for row, item in first if item.eligible]
 
-    def check(entry: tuple[Obj, runtime.Explanation]) -> tuple[Obj, Verdict]:
-        row, _ = entry
-        number = row.get("number")
-        assert isinstance(number, int)
-        blocked, detail = open_blocker(github, number)
+    blockers = board_blockers.read(github, [_number(row) for row, _ in candidates], open_blocker)
+    checked = []
+    for row, _ in candidates:
+        blocked, detail = blockers[_number(row)]
         item = explain(board, row, blocker=blocked, ranking=ranking)
-        return row, verdict(item, board, blocker_detail=detail)
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        checked = list(pool.map(check, candidates))
+        checked.append((row, verdict(item, board, blocker_detail=detail)))
     rest = [(row, verdict(item, board)) for row, item in first if not item.eligible]
     return checked + rest
 
