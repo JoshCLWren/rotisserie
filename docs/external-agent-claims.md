@@ -395,8 +395,9 @@ Limits:
 - A label claim records only the GitHub login that added the label, with
   client `label`. Agents that share one GitHub login cannot be told apart, and
   either can finish the other's claim.
-- Only the claimant (or the operator's `baste revoke`) can end a
-  claim. When anyone else removes `factory:claimed`, the controller puts it
+- While a claim is live, only the claimant (or the operator's `baste revoke`)
+  can end it. "Claim semantics and recovery" below lists what ends an expired
+  or finished one. When anyone else removes `factory:claimed`, the controller puts it
   back.
 - Events from bots, from forks and from reruns are ignored.
 
@@ -417,7 +418,8 @@ and after each claim event. The doctor:
 
 - leaves every item with an `agent:*` label alone, and removes that label after
   24 hours with no activity on the item;
-
+- removes an outside claim that expired at least 24 hours ago, before it audits
+  the labels;
 - adds or removes `factory:available` from the next selectable work and the factory database;
 - removes `factory:claimed` that no factory database claim backs, after a 10-minute grace
   period, and restores it when a label claim exists;
@@ -474,8 +476,15 @@ its owner can no longer renew it. Recovery needs authoritative evidence:
    outside claim whose targets are all closed or merged. The removal is
    guarded by claim UUID and logged as `external_revoked` with the reason.
 3. **The operator says so** (below).
+4. **A full day passes after expiry.** The hourly label doctor removes an
+   outside claim that expired at least 24 hours ago and clears
+   `factory:claimed` in the same pass. The removal is guarded by claim UUID and
+   logged as `external_revoked` by `label-doctor`. After that, a late `release`
+   or `handoff` returns `claim_missing_or_replaced`, and the agent must claim
+   the item again.
 
-Nothing else frees an outside claim; an elapsed timestamp alone never does.
+Nothing else frees an outside claim. Before that day passes, an elapsed
+timestamp alone never does.
 
 ### Operator override
 
@@ -495,7 +504,8 @@ baste run PROVIDER auto --target pr:123 --take-over
 Both need the factory database connection (`FACTORY_TURSO_URL` and its token file) and write
 access to the repository. Removal requires the claim UUID to still be current, so a newer claim
 on the same item is never touched, and the event log records who removed whose
-claim and why. Nothing removes an outside agent's claim automatically.
+claim and why. Only routes 2 and 4 above remove an outside agent's claim
+automatically.
 
 Outside claims set no GitHub owner label, so the factory's label-based required checks
 read the factory database instead: while an outside claim holds a PR or its linked issue, CI
@@ -505,7 +515,7 @@ claim in the factory database holds closed.
 
 Live external claims count in normal factory WIP and completion automatic pause/throttle. An
 expired claim is not open work: it counts toward no limit, but it still holds its own target
-until it is reconciled. The count and both claim statements judge "expired" on the store's
+until it is reconciled (see the recovery routes above). The count and both claim statements judge "expired" on the store's
 clock, inside the statement that acquires, so a claim that expires between the count and the
 acquire simply frees its room. External claims
 do not consume fictitious numeric provider worker numbers. Owner-promoted priorities and
