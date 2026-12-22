@@ -32,8 +32,10 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
     Outside Actions a claim is recorded for the local login. A command by anyone
     else must therefore stay with the Actions job, which knows its real author.
     ``/release`` stays there too: only the job may hand work to the next stage. A
-    claim waits for the job when a release on its item is unanswered or newer,
-    unless that release is moot: it names another agent and nobody holds the item.
+    claim waits for the job when a release on its item is unanswered or newer, with
+    two exceptions. A release is moot when it names another agent and nobody holds the
+    item. An older release by the claimant itself is replaced by its new claim: the row
+    lists it under ``superseded``, and `answer` marks it so the job will not act on it.
     """
     since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     route = f"issues/comments?since={since}&sort=created&direction=desc&per_page=100"
@@ -54,16 +56,18 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
         if done or command == "release":
             continue
         releases = [
-            (place, released, answered)
+            (place, released, answered, other)
             for place, (other, kind, released, answered) in enumerate(commands)
             if kind == "release" and _number(other) == _number(row)
         ]
         if command == "claim":
-            unanswered = [released for _, released, answered in releases if not answered]
-            if any(place > index for place, _, _ in releases) or (
-                unanswered and not _moot(github, _number(row), name, unanswered)
+            open_releases = [(who, other) for _, who, done, other in releases if not done]
+            others = [who for who, _ in open_releases if not name or who != name]
+            if any(place > index for place, *_ in releases) or (
+                others and not _moot(github, _number(row), name, others)
             ):
                 continue
+            row["superseded"] = [other for who, other in open_releases if name and who == name]
         waiting.append(row)
     return waiting
 
@@ -90,6 +94,9 @@ def answer(github: GitHub, *, now: datetime) -> list[dict[str, object]]:
         except Exception as exc:  # noqa: BLE001 - one bad item must not stop the others
             result = {"status": "failed", "reason": type(exc).__name__}
         else:
+            if result.get("status") in ("reserved", "already-held"):
+                for release in items(row.get("superseded")):
+                    commentclaims._mark(github, release)
             _repair(github, number, result)
         results.append({"number": number, "comment": row["id"], **result})
     return results

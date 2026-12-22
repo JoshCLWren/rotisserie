@@ -133,7 +133,7 @@ def test_a_claim_never_overtakes_or_revives_after_a_release(
     ("name", "holder", "expected"),
     [
         ("buffy-wxyz", None, [3]),
-        ("dot-abcd", None, []),
+        ("dot-abcd", None, [3]),
         ("buffy-wxyz", {"claim_id": "dot"}, []),
     ],
     ids=["moot", "same agent", "still held"],
@@ -147,6 +147,30 @@ def test_a_claim_waits_only_for_a_release_that_could_still_act(
     monkeypatch.setattr(labelclaims, "_holder", lambda *_: holder)
     github = LocalGitHub(comment(2, "/release dot-abcd"), comment(3, f"/claim {name}"))
     assert waiting(github) == expected
+
+
+def test_an_agent_can_claim_again_before_the_job_answers_its_release(neon: Neon) -> None:
+    github = LocalGitHub(comment(1, "/claim dot-abcd"))
+    answer.answer(github, now=NOW)
+    github.rows[2] = comment(2, "/release dot-abcd")
+    github.rows[3] = comment(3, "/claim dot-abcd")
+
+    results = answer.answer(github, now=NOW)
+
+    assert [row["comment"] for row in results] == [3]
+    assert job(github, 2) == {"status": "ignored", "reason": "already answered"}
+    holder = labelclaims._holder(github, 7)
+    assert holder is not None and holder["client"] == "agent.dot-abcd"
+
+
+def test_a_refused_claim_leaves_the_release_for_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(labelclaims, "_holder", lambda *_: None)
+    monkeypatch.setattr(labelclaims, "request", lambda *_, **__: {"status": "conflict"})
+    github = LocalGitHub(comment(2, "/release dot-abcd"), comment(3, "/claim dot-abcd"))
+
+    answer.answer(github, now=NOW)
+
+    assert 2 not in github.eyes
 
 
 def test_a_failed_claim_stays_waiting_and_does_not_stop_the_next(
