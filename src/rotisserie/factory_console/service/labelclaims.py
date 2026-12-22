@@ -29,7 +29,7 @@ from rotisserie.factory_console.github import (
     string,
 )
 from rotisserie.factory_console.service import external, labels
-from rotisserie.factory_console.service.claim_status import status_comment
+from rotisserie.factory_console.service.claim_status import accepted, status_comment
 
 DISPATCH = "fixed-model-factory-dispatch.yml"
 
@@ -147,18 +147,8 @@ def request(
     if outcome.get("status") == "reserved":
         _remove(github, number, lp.AVAILABLE, lp.REJECTED)
         # A claim establishes ownership only; factory:override stays explicit.
-        handoff = obj(outcome.get("handoff"))  # type: ignore[arg-type]
-        status_comment(
-            github,
-            number,
-            [
-                f"Accepted: {_who(actor, label)} holds `{handoff.get('action', '')}` on this item.",
-                f"Claim: `{outcome.get('claim_id')}`, expires {outcome.get('expires_at')}.",
-                "The claimant's pushes and comments on this item renew it.",
-                f"Done means: {handoff.get('evidence_required', '')}.",
-                f"Then remove `{label}`. The factory takes the next step.",
-            ],
-        )
+        agent = label.removeprefix(lp.AGENT_PREFIX) if lp.is_agent_label(label) else ""
+        status_comment(github, number, accepted(_who(actor, label), label, agent, outcome))
         return {"event": "claim", "target": target, **outcome}
     unknown = ""
     try:
@@ -186,6 +176,8 @@ def request(
             "next_owner": actor,
         }
     if current and current.get("actor") == actor and current.get("client") == client:
+        agent = label.removeprefix(lp.AGENT_PREFIX) if lp.is_agent_label(label) else ""
+        status_comment(github, number, accepted(_who(actor, label), label, agent, current))
         return {"event": "claim", "target": target, "status": "already-held", **current}
     lines = [
         f"Not claimed for {_who(actor, label)}: {outcome.get('reason', 'unknown')}.",
@@ -472,6 +464,11 @@ def handle(
     if event == "pull_request_target" and action == "synchronize":
         return renew(github, number, environment)
     if event == "issue_comment" and action == "created":
+        from rotisserie.factory_console.service import commentclaims
+
+        found = commentclaims.parse(string(obj(payload.get("comment")), "body"))
+        if found:
+            return commentclaims.handle(github, kind, number, environment, *found)
         return renew(github, number, environment)
     return {"status": "ignored", "reason": f"{event}.{action} is not a claim event"}
 

@@ -57,6 +57,16 @@ def test_check_projection_is_a_durable_writer_that_never_cancels() -> None:
     assert "github.event.workflow_run.pull_requests[0].number" in concurrency["group"]
 
 
+def test_a_later_event_never_cancels_a_waiting_claim() -> None:
+    """GitHub keeps one waiting run per group unless told to queue them all."""
+    for concurrency in (
+        _concurrency("rotisserie-label-claim.yml"),
+        _job_concurrency("rotisserie-label-claim.yml", "claim"),
+    ):
+        assert concurrency["cancel-in-progress"] is False
+        assert concurrency["queue"] == "max"
+
+
 def test_check_wakeup_reusable_backstop_serialises_the_store_write() -> None:
     concurrency = _job_concurrency("factory-check-projection.yml", "wake")
     assert concurrency["cancel-in-progress"] is False

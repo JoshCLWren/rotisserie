@@ -1,0 +1,40 @@
+name: Rotisserie Factory Board
+run-name: Factory board · ${{ github.event_name }}
+# The board is `baste board`, read from the claim database. Label and comment events made
+# by the factory's own token start no workflow, so every job that changes a claim is
+# followed through workflow_run. The schedule only covers a claim that expired in silence.
+on:
+  issues:
+    types: [opened, closed, reopened, edited, labeled, unlabeled]
+  pull_request_target:
+    types: [opened, closed, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_run:
+    workflows:
+      - CI
+      - Deploy Production
+      - Rotisserie Label Claim Controller
+      - Rotisserie External Claim Controller
+      - Fixed Model Factory Dispatcher
+      - Fixed Model Factory Entry
+      - Factory Ready Merge Drain
+    types: [completed]
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+# One run at a time and one waiting: a burst of events becomes a single later refresh.
+concurrency:
+  group: rotisserie-board
+  cancel-in-progress: false
+jobs:
+  rotisserie:
+    cache-mode: read
+    uses: JoshCLWren/rotisserie/.github/workflows/rotisserie-board.yml@main
+    secrets:
+      FACTORY_TURSO_URL: ${{ secrets.FACTORY_TURSO_URL }}
+      FACTORY_TURSO_READ_TOKEN: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}
+      FACTORY_TURSO_TOKEN: ${{ secrets.FACTORY_TURSO_TOKEN }}
+      PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}

@@ -79,7 +79,8 @@ jobs:
          (github.event.label.name == 'factory:claimed' ||
           startsWith(github.event.label.name, 'agent:'))) ||
         (github.event_name == 'issue_comment' &&
-         (contains(github.event.issue.labels.*.name, 'factory:claimed') ||
+         (startsWith(github.event.comment.body, '/') ||
+          contains(github.event.issue.labels.*.name, 'factory:claimed') ||
           contains(toJSON(github.event.issue.labels.*.name), '"agent:'))) ||
         (github.event_name == 'pull_request_target' &&
          github.event.action == 'synchronize' &&
@@ -97,6 +98,7 @@ jobs:
     # cancel: a pending claim event must still be answered after this one.
     concurrency:
       group: rotisserie-label-claim-job-${{ github.event.issue.number || github.event.pull_request.number || 'doctor' }}
+      queue: max
       cancel-in-progress: false
     steps:
       - name: Refuse reruns and impersonated triggers

@@ -1,0 +1,67 @@
+name: Rotisserie Factory Board
+# Called by the adopter's event workflow. Publishes `baste board` from the factory store.
+on:
+  workflow_call:
+    secrets:
+      FACTORY_TURSO_URL:
+        required: false
+      FACTORY_TURSO_READ_TOKEN:
+        required: false
+      FACTORY_TURSO_TOKEN:
+        required: false
+      PR_REBASE_TOKEN:
+        description: Token that may edit the board discussion
+        required: true
+env:
+  # The store is required wherever the adopter configured one; missing
+  # credentials then fail the job instead of running without coordination.
+  FACTORY_STATE_REQUIRED: ${{ secrets.FACTORY_TURSO_URL != '' }}
+  FACTORY_REPO_VARS: >-
+    {"FACTORY_SLOTS_PER_PROVIDER": "${{ vars.FACTORY_SLOTS_PER_PROVIDER }}", "FACTORY_PR_WIP_LIMIT": "${{ vars.FACTORY_PR_WIP_LIMIT }}", "FACTORY_REVIEW_BACKLOG_LIMIT": "${{ vars.FACTORY_REVIEW_BACKLOG_LIMIT }}", "FACTORY_WIP_IMPLEMENT": "${{ vars.FACTORY_WIP_IMPLEMENT }}", "FACTORY_WIP_REVIEW": "${{ vars.FACTORY_WIP_REVIEW }}", "FACTORY_WIP_FINDINGS": "${{ vars.FACTORY_WIP_FINDINGS }}", "FACTORY_WIP_REPAIR": "${{ vars.FACTORY_WIP_REPAIR }}", "FACTORY_MODEL_CONCURRENCY": "${{ vars.FACTORY_MODEL_CONCURRENCY }}", "FACTORY_ENTRY_CAP": "${{ vars.FACTORY_ENTRY_CAP }}", "FACTORY_OMNIROUTE_FREE_ENTRY_CAP": "${{ vars.FACTORY_OMNIROUTE_FREE_ENTRY_CAP }}", "FACTORY_NO_DIFF_RETRY_LIMIT": "${{ vars.FACTORY_NO_DIFF_RETRY_LIMIT }}", "FACTORY_NO_DIFF_RETRY_RESET_SECONDS": "${{ vars.FACTORY_NO_DIFF_RETRY_RESET_SECONDS }}", "FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS": "${{ vars.FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS }}", "FACTORY_FIXED_LEASE_TTL_SECONDS": "${{ vars.FACTORY_FIXED_LEASE_TTL_SECONDS }}", "FACTORY_LOCAL_LEASE_TTL_SECONDS": "${{ vars.FACTORY_LOCAL_LEASE_TTL_SECONDS }}", "FACTORY_PRIORITY_ORDER": "${{ vars.FACTORY_PRIORITY_ORDER }}", "FACTORY_DISABLED_PROVIDERS": "${{ vars.FACTORY_DISABLED_PROVIDERS }}", "FACTORY_DISABLED_MODELS": "${{ vars.FACTORY_DISABLED_MODELS }}", "FACTORY_BOOSTED_MODELS": ${{ toJSON(vars.FACTORY_BOOSTED_MODELS) }}, "FACTORY_INCIDENTS": "${{ vars.FACTORY_INCIDENTS }}"}
+
+permissions:
+  contents: read
+jobs:
+  publish:
+    # Runs only where the adopter named a board. A review from a fork carries no secrets.
+    if: >-
+      vars.FACTORY_BOARD_DISCUSSION != '' &&
+      (github.event_name != 'pull_request_review' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No pull request code is ever checked out: this job holds secrets.
+      - name: Check out adopter main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check out Rotisserie factory runtime
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .rotisserie/runtime
+          persist-credentials: false
+      - name: Bootstrap factory runtime
+        uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
+      - uses: astral-sh/setup-uv@v7
+      - name: Configure factory store observation
+        uses: ./.github/actions/factory-store
+        with:
+          url: ${{ secrets.FACTORY_TURSO_URL }}
+          token: ${{ secrets.FACTORY_TURSO_READ_TOKEN || secrets.FACTORY_TURSO_TOKEN }}
+      - name: Publish the board from the claim database
+        env:
+          GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
+          DISCUSSION: ${{ vars.FACTORY_BOARD_DISCUSSION }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$DISCUSSION" =~ ^[1-9][0-9]*$ ]]
+          uv tool run --from ./.rotisserie/runtime rotisserie factory board \
+            --repo "$GITHUB_REPOSITORY" --refresh --discussion "$DISCUSSION" --via direct
+      - name: Remove the factory store token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/factory-store-token"

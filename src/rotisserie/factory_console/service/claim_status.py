@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 from rotisserie.factory_console.github import GitHub, obj, string
 
@@ -54,3 +55,18 @@ def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
         f"body={body}",
     )
     return True
+
+
+def accepted(who: str, label: str, agent: str, claim: Mapping[str, object]) -> list[str]:
+    """The answer that means the job is theirs; also what repairs an overwritten answer."""
+    handoff = claim.get("handoff")
+    facts = handoff if isinstance(handoff, dict) else claim
+    evidence = facts.get("evidence_required")
+    done = f"comment `/release {agent}` or remove `{label}`" if agent else f"remove `{label}`"
+    return [
+        f"Accepted: {who} holds `{facts.get('action', '')}` on this item.",
+        f"Claim: `{claim.get('claim_id')}`, expires {claim.get('expires_at')}.",
+        "The claimant's pushes and comments on this item renew it.",
+        *([f"Done means: {evidence}."] if evidence else []),
+        f"Then {done}. The factory takes the next step.",
+    ]
