@@ -3,7 +3,7 @@
 Every function returns plain data, so the CLI, the web UI and any other
 consumer share one implementation. Bridge calls run the adopter's trusted
 ``rotisserie-label-claim.yml`` workflow; claim calls change only the
-``factory:claimed`` label and wait for that workflow's answer.
+claim label (``factory:claimed`` or ``agent:NAME``) and wait for that workflow's answer.
 """
 
 from __future__ import annotations
@@ -24,13 +24,12 @@ from rotisserie.factory_console.github import (
     string,
 )
 from rotisserie.factory_console.service import bridge, external
+from rotisserie.factory_console.service.claim_status import BOT, STATUS_MARKER
 from rotisserie.factory_console.tracker import Clock
 
 LABEL_WORKFLOW = "rotisserie-label-claim.yml"
 LABEL_ARTIFACT = "rotisserie-label-claim-{run_id}"
 CLAIMED = "factory:claimed"
-STATUS_MARKER = "<!-- rotisserie-label-claim-status-v1 -->"
-BOT = "github-actions[bot]"
 DOCTOR_MODES = ("dry-run", "repair", "delete-legacy")
 ANSWER_TIMEOUT = 600.0
 TARGET = re.compile(r"(issue|pr):([1-9][0-9]*)\Z")
@@ -221,30 +220,35 @@ def _wait_answer(
         clock.sleep(bridge.POLL_SECONDS)
 
 
-def claim(
-    github: GitHub,
-    clock: Clock,
-    target: str,
-    *,
-    wait: bool = True,
-    timeout: float = ANSWER_TIMEOUT,
-    on_progress: Callable[[str], None] | None = None,
-) -> dict[str, object]:
-    """Add ``factory:claimed`` and return the controller's answer.
-
-    The label is only a request: the answer (status, claim UUID, reason) comes
-    from the trusted workflow, which takes the store lease or refuses.
-    """
-    _, number = parse_target(target)
-    since = clock.now()
+def add_label(github: GitHub, number: int, label: str) -> None:
     github.gh(
         "api",
         f"repos/{github.repo}/issues/{number}/labels",
         "--method",
         "POST",
         "-f",
-        f"labels[]={CLAIMED}",
+        f"labels[]={label}",
     )
+
+
+def claim(
+    github: GitHub,
+    clock: Clock,
+    target: str,
+    *,
+    label: str = CLAIMED,
+    wait: bool = True,
+    timeout: float = ANSWER_TIMEOUT,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, object]:
+    """Add the claim label and return the controller's answer.
+
+    The label is only a request: the answer (status, claim UUID, reason) comes
+    from the trusted workflow, which takes the store lease or refuses.
+    """
+    _, number = parse_target(target)
+    since = clock.now()
+    add_label(github, number, label)
     if not wait:
         return {"status": "requested", "target": target}
     answer = _wait_answer(github, clock, number, since, timeout, on_progress)
@@ -256,22 +260,23 @@ def finish(
     clock: Clock,
     target: str,
     *,
+    label: str = CLAIMED,
     wait: bool = True,
     timeout: float = ANSWER_TIMEOUT,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, object]:
-    """Remove ``factory:claimed`` (the finished signal) and return the hand-off answer."""
+    """Remove the claim label (the finished signal) and return the hand-off answer."""
     _, number = parse_target(target)
     since = clock.now()
     try:
         github.gh(
             "api",
-            f"repos/{github.repo}/issues/{number}/labels/{quote(CLAIMED, safe='')}",
+            f"repos/{github.repo}/issues/{number}/labels/{quote(label, safe='')}",
             "--method",
             "DELETE",
         )
     except GitHubNotFoundError:
-        return {"status": "not-claimed", "target": target, "reason": "factory:claimed is not set"}
+        return {"status": "not-claimed", "target": target, "reason": f"{label} is not set"}
     if not wait:
         return {"status": "requested", "target": target}
     answer = _wait_answer(github, clock, number, since, timeout, on_progress)
@@ -282,6 +287,7 @@ def _summarize(answer: dict[str, object]) -> dict[str, object]:
     result = answer.get("result")
     data = result if isinstance(result, dict) else {}
     keys = (
+        "target",  # the item the claim is really on, when it covers this one
         "status",
         "reason",
         "claim_id",

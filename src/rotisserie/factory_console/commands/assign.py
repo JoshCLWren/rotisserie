@@ -12,12 +12,13 @@ from rotisserie.factory_console.tracker import EXIT_CODES, Result
 MAX_TASK = 20000
 
 ASSIGN_HELP = (
-    "Claim the item as you (factory:claimed, so factory workers stay off it), add the "
-    "agent:NAME label and post one task comment for the agent. Without --task the task "
-    "follows the item's stage (review, merge-conflict, ci-repair, review-findings or "
-    "implement) with conflicting files, failing checks and the linked issue's criteria. "
-    "A merge-conflict task reads a few files per changed path. The agent ends it with "
-    "'baste finish', which also removes agent:NAME."
+    "Claim the item for the agent: add its agent:NAME label, wait until the factory "
+    "database accepts the claim, then post one task comment. Factory workers stay off "
+    "it. Without --task the task follows the item's stage (review, merge-conflict, "
+    "ci-repair, review-findings or implement) with conflicting files, failing checks "
+    "and the linked issue's criteria. A merge-conflict task reads a few files per "
+    "changed path. The agent ends it with 'baste finish', which removes agent:NAME "
+    "and ends the claim."
 )
 
 
@@ -63,13 +64,16 @@ def cmd_assign(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.finish()
         raise UsageError(str(exc)) from None
     console.finish()
-    if data["status"] != "assigned":
+    if data["status"] not in ("assigned", "requested"):
         console.warn(f"{arguments.what}: not assigned; the claim was {data.get('reason')}")
-        console.line("  Nothing was labelled and no task was posted.")
+        console.line("  No task was posted.")
         return Outcome(Result.NO_WORK, EXIT_CODES[Result.NO_WORK], data)
     claim = data.get("claim")
     claim_status = claim.get("status") if isinstance(claim, dict) else "requested"
-    console.ok(f"{arguments.what} assigned to agent:{agent}", f"{data['kind']} task")
+    verb = "assigned to" if data["status"] == "assigned" else "requested for"
+    console.ok(f"{arguments.what} {verb} agent:{agent}", f"{data['kind']} task")
+    if data["status"] == "requested":
+        console.line("  The factory answers in a comment on the item; the agent waits for it.")
     console.line(f"  Claim: {claim_status}")
     replaced = data.get("replaced")
     for old in replaced if isinstance(replaced, list) else []:

@@ -2,10 +2,18 @@
 
 ## For an outside agent with only GitHub access
 
-No CLI, factory database access or answer from the factory is needed. The `agent:NAME`
-label is the hold. An `agent:*` label with no commits, comments or other
-activity for 24 hours is removed by the hourly label doctor, with one comment
-saying why. The owner can also hand an item over with `baste assign`, which
+No CLI or factory database access is needed. Adding the `agent:NAME` label asks for a
+claim, and the label claim workflow records it in the factory database under that name.
+The database decides who holds the item; the label only shows it. When another claim
+already holds the item, the workflow removes the label and says who has it. The claim is
+yours when the status comment on the item says `Accepted` and names your label. Removing
+the label ends the claim.
+
+A claim lasts 30 minutes. Your pushes and comments on the labelled item renew it while
+it is live. An expired claim still holds the item, but it cannot be renewed: 24 hours
+after it expires, the hourly label doctor ends it, removes the label and comments why.
+Add the label again to continue. When you hold an issue, do not label the pull request
+that closes it: the claim covers both. The owner can also hand an item over with `baste assign`, which
 adds the same label and posts the task on the item.
 
 ### Paste this
@@ -48,8 +56,8 @@ Read the linked issue, acceptance criteria, repository instructions and recent d
 
 Make a short unique session name: your tool name plus four random letters, such as chatgpt-qmzt or claude-wexr. This is NAME.
 - Add the label agent:NAME to the item.
-- Immediately reread the item's labels. If another agent:* label or a factory:<digits> label is present, remove your label and pick another item.
-- Once ownership is established, start work immediately.
+- The label only asks for the claim. Wait for the factory's comment on the item. "Accepted" or "Held by" with your own label means the item is yours. "Not claimed" means someone else has it: pick another item. If no answer comes within 10 minutes, remove your label and pick another item.
+- Once you are accepted, start work immediately.
 - Recheck ownership before pushing changes or issuing a review verdict.
 Do not add, remove or modify any other factory* or agent:* label. Never leave your own claim behind.
 
@@ -264,7 +272,7 @@ A claim answer is an **accept** receipt: it records the target, the worker
 identity, the claim mode and the head observed at accept. Controller claims
 carry a claim UUID, the requesting client and an expiry; a missing, expired or
 mismatched one is rejected with the exact reason and no accept record. The
-manual advisory path (`agent:NAME`, `baste assign`) records the worker's unique
+assignment path (`baste assign`) claims under the worker's unique
 `agent:NAME` label and rereads the item's labels and open pull request head
 before work. Several workers may share one GitHub login only if each has its
 own `agent:` label. If the factory store cannot be read, the receipt says
@@ -385,16 +393,21 @@ needed. The installed `rotisserie-label-claim.yml` workflow answers.
    remove `factory:claimed`. The controller hands off on evidence or clears
    the claim without evidence, and dispatches the factory's next step.
 
-An `agent:*` label (see the top of this page) needs no answer. The factory
-skips the item everywhere: dispatch, work and review selection, self-heal,
-loop parking, the stale-PR periodic check-and-cleanup pass and the label doctor. None of them change an
-`agent:*` label or a `factory:claimed` label next to it.
+An `agent:NAME` label (see the top of this page) is a label claim too, with
+client `agent.NAME`. The factory skips the item everywhere while the label is
+there: dispatch, work and review selection, self-heal, loop parking and the stale-PR
+periodic check-and-cleanup pass. It differs from `factory:claimed` in two ways:
+
+- opening a pull request does not end it, because the agent may still be working
+  there. The agent ends it by removing the label;
+- when the evidence for a hand-off is refused, removing the label still ends the
+  claim, without a hand-off.
 
 Limits:
 
-- A label claim records only the GitHub login that added the label, with
-  client `label`. Agents that share one GitHub login cannot be told apart, and
-  either can finish the other's claim.
+- A `factory:claimed` claim records only the GitHub login that added the label,
+  with client `label`. Agents that share one GitHub login cannot be told apart,
+  and either can finish the other's claim. Use `agent:NAME` to keep them apart.
 - While a claim is live, only the claimant (or the operator's `baste revoke`)
   can end it. "Claim semantics and recovery" below lists what ends an expired
   or finished one. When anyone else removes `factory:claimed`, the controller puts it
@@ -416,8 +429,9 @@ the exact label changes, with reasons, without writing anything.
 label definitions it lists. The label claim workflow runs the repair every hour
 and after each claim event. The doctor:
 
-- leaves every item with an `agent:*` label alone, and removes that label after
-  24 hours with no activity on the item;
+- leaves an item alone while a claim backs its `agent:NAME` label, and removes the
+  label, with a comment, once it is 10 minutes old and no claim backs it;
+- ends an `agent:NAME` claim whose label is gone;
 - removes an outside claim that expired at least 24 hours ago, before it audits
   the labels;
 - adds or removes `factory:available` from the next selectable work and the factory database;
@@ -478,7 +492,7 @@ its owner can no longer renew it. Recovery needs authoritative evidence:
 3. **The operator says so** (below).
 4. **A full day passes after expiry.** The hourly label doctor removes an
    outside claim that expired at least 24 hours ago and clears
-   `factory:claimed` in the same pass. The removal is guarded by claim UUID and
+   `factory:claimed` or `agent:NAME` in the same pass. The removal is guarded by claim UUID and
    logged as `external_revoked` by `label-doctor`. After that, a late `release`
    or `handoff` returns `claim_missing_or_replaced`, and the agent must claim
    the item again.

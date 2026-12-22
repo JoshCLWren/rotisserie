@@ -1,97 +1,88 @@
-"""Outside agent holds: an ``agent:NAME`` label keeps the factory off an item.
+"""Outside agent claims: an ``agent:NAME`` label shows a claim in the factory store.
 
-An outside agent adds the label itself, so nobody else ends a hold that the agent
-abandons. The hourly label doctor removes an ``agent:*`` label once the item has
-had no activity (commits, comments or label changes) for a day, with one comment
-saying why, so the item returns to the factory. It reuses the doctor's listing
-of open items, then rechecks activity under the target operation lease.
+The store decides who holds an item. Adding the label asks for a claim and
+removing it ends the claim (``labelclaims``). GitHub can drop either event, so the
+hourly label doctor closes the gap from both sides: here it ends a claim whose
+label is gone, and the label policy drops a label that no claim backs.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.github import (
-    GitHub,
-    GitHubError,
-    GitHubNotFoundError,
-    obj,
-    string,
-)
+from rotisserie.factory_console.github import GitHub, GitHubError, obj
+from rotisserie.factory_console.service import external
 
-PREFIX = "agent:"
-STALE_SECONDS = 24 * 3600
+OPERATOR = "label-doctor"
 
 
-def labels_of(row: dict[str, Any]) -> list[str]:
-    return sorted(
-        str(label.get("name"))
-        for label in row.get("labels") or []
-        if isinstance(label, dict) and str(label.get("name", "")).startswith(PREFIX)
-    )
+def names(row: Mapping[str, Any]) -> set[str]:
+    return {str(label.get("name")) for label in row.get("labels") or [] if isinstance(label, dict)}
 
 
-def stale(rows: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
-    """Open items whose agent hold has seen no activity for a day."""
-    found = []
-    for row in rows:
-        agents = labels_of(row)
-        updated = string(row, "updated_at")
-        if not agents or not updated:
-            continue
-        idle = (now - datetime.fromisoformat(updated.replace("Z", "+00:00"))).total_seconds()
-        if idle >= STALE_SECONDS:
-            found.append({"number": int(row["number"]), "agents": agents, "idle": int(idle)})
-    return found
+def agent_labels(labels: set[str]) -> list[str]:
+    return sorted(filter(runtime.module("factory_label_policy").is_agent_label, labels))
 
 
-def release(github: GitHub, rows: list[dict[str, Any]], now: datetime) -> list[dict[str, object]]:
-    """Remove each stale ``agent:*`` label and say why on the item."""
+def unlabelled(
+    leases: Mapping[int, Mapping[str, object]], rows: list[dict[str, Any]]
+) -> dict[str, tuple[str, list[int]]]:
+    """Agent claims, by claim id, whose label is on none of the items they hold.
+
+    Read ``leases`` before ``rows``: the label is always added before its claim, so
+    a claim in the older read has its label in the newer one unless it was removed.
+    """
+    lp = runtime.module("factory_label_policy")
+    shown = {int(row["number"]): names(row) for row in rows}
+    held: dict[str, tuple[str, list[int]]] = {}
+    for number, lease in sorted(leases.items()):
+        holder = lp.holder_from_lease(lease)
+        label = lp.claim_label(holder.client) if holder.kind == "external" else None
+        if label and lp.is_agent_label(label):
+            held.setdefault(holder.claim_id, (label, []))[1].append(number)
+    return {
+        claim_id: (label, numbers)
+        for claim_id, (label, numbers) in held.items()
+        if not any(label in shown.get(number, set()) for number in numbers)
+    }
+
+
+def release(
+    github: GitHub,
+    leases: Mapping[int, Mapping[str, object]],
+    rows: list[dict[str, Any]],
+) -> list[dict[str, object]]:
+    """End each agent claim whose label was removed. The store fences on the claim id."""
     done: list[dict[str, object]] = []
-    for item in stale(rows, now):
-        number = int(item["number"])
-        agents = list(item["agents"])
+    for claim_id, (label, numbers) in unlabelled(leases, rows).items():
+        entry: dict[str, object] = {"claim_id": claim_id, "numbers": numbers}
         try:
-            with runtime.module("factory_recovery_fence").reserve(github.repo, number) as owns:
-                if not owns():
-                    continue
-                fresh = obj(github.repo_api(f"issues/{number}"))
-                if (
-                    fresh.get("state") != "open"
-                    or not stale([fresh], now)
-                    or labels_of(fresh) != agents
-                ):
-                    continue
-                for name in agents:
-                    if not owns():
-                        raise RuntimeError("lost target operation lease")
-                    try:
-                        github.gh(
-                            "api",
-                            f"repos/{github.repo}/issues/{number}/labels/{quote(name, safe='')}",
-                            "--method",
-                            "DELETE",
-                        )
-                    except GitHubNotFoundError:
-                        pass
-                names = ", ".join(f"`{name}`" for name in agents)
-                github.gh(
-                    "api",
-                    f"repos/{github.repo}/issues/{number}/comments",
-                    "--method",
-                    "POST",
-                    "-f",
-                    f"body=Removed {names}: no commits, comments or other activity here for "
-                    "24 hours, so the factory takes this item back. Add the label again to "
-                    "resume work on it.",
-                )
-        except GitHubError as exc:
-            done.append(
-                {"number": number, "agents": agents, "status": "failed", "reason": str(exc)}
+            if any(label in names(obj(github.repo_api(f"issues/{n}"))) for n in numbers):
+                continue  # The agent added it again after the listing.
+            result = external.ledger().revoke_external(
+                github.repo, OPERATOR, claim_id, reason=f"{label} was removed from the item"
             )
+        except (GitHubError, RuntimeError, ValueError) as exc:
+            done.append({**entry, "status": "failed", "reason": str(exc)})
             continue
-        done.append({"number": number, "agents": agents, "status": "released"})
+        if result.get("status") == "revoked":
+            done.append({**entry, "status": "released"})
+        else:
+            done.append({**entry, "status": "failed", "reason": str(result.get("reason", ""))})
     return done
+
+
+def explain_removal(github: GitHub, number: int, removed: list[str]) -> None:
+    """Say on the item why the doctor removed an agent's label."""
+    shown = ", ".join(f"`{name}`" for name in removed)
+    github.gh(
+        "api",
+        f"repos/{github.repo}/issues/{number}/comments",
+        "--method",
+        "POST",
+        "-f",
+        f"body=Removed {shown}: the factory database has no claim behind it. The claim was "
+        "never recorded, or it ended. Add the label again to claim this item.",
+    )

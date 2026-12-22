@@ -2,9 +2,9 @@
 
 An outside claim keeps its target after it expires, because the store cannot tell
 a slow worker from a dead one. An expired claim can never be renewed, so without
-this step it held its item, and kept ``factory:claimed`` on it, until a person
-revoked it. The hourly label doctor gives it the same quiet day as an ``agent:*``
-label, then revokes it before the audit, so the same pass clears the label.
+this step it held its item, and kept its label on it, until a person revoked it.
+The hourly label doctor gives it a quiet day, then revokes it before the audit, so
+the same pass clears ``factory:claimed`` or ``agent:NAME``.
 """
 
 from __future__ import annotations
@@ -13,9 +13,9 @@ from datetime import datetime
 
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import external, frontier
-from rotisserie.factory_console.service.agent_holds import STALE_SECONDS
+from rotisserie.factory_console.service.agent_holds import OPERATOR
 
-OPERATOR = "label-doctor"
+STALE_SECONDS = 24 * 3600
 REASON = "The claim expired more than 24 hours ago and an expired claim cannot be renewed"
 
 

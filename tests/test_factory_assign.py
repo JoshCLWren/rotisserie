@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -130,12 +131,21 @@ def not_paused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pause, "record", lambda github: None)
 
 
-def test_assign_claims_labels_and_posts_the_stage_task() -> None:
+def _released(github: FakeGitHub, *_: object, label: str, **__: object) -> dict[str, str]:
+    github.labels.discard(label)
+    return {"status": "released"}
+
+
+def test_assign_claims_labels_and_posts_the_stage_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rotisserie.factory_console.service import claimops
+
+    monkeypatch.setattr(claimops, "_wait_answer", lambda *_: {"result": {"status": "reserved"}})
+    monkeypatch.setattr(claimops, "finish", _released)
     github = FakeGitHub(labels={"agent:freebuff"}, known=set())
     ctx, stream = context(github)
-    outcome = cmd_assign(ctx, arguments())
+    outcome = cmd_assign(ctx, arguments(no_wait=False))
     assert outcome.result == Result.COMPLETED
-    assert {"factory:claimed", "agent:claude"} <= github.labels
+    assert "agent:claude" in github.labels and "factory:claimed" not in github.labels
     assert "agent:freebuff" not in github.labels
     assert ("POST", "labels", {"name": "agent:claude", "color": assign.COLOR,
                                "description": assign.DESCRIPTION}) in github.writes  # fmt: skip
@@ -170,8 +180,47 @@ def test_a_refused_claim_labels_nothing(monkeypatch: pytest.MonkeyPatch) -> None
     ctx, stream = context(github)
     outcome = cmd_assign(ctx, arguments(no_wait=False))
     assert outcome.result == Result.NO_WORK
-    assert github.writes == [] and github.comments == []
+    assert github.labels == set() and github.comments == []
     assert "held by worker 4" in stream.getvalue()
+
+
+def test_assign_ends_the_earlier_agents_claim_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rotisserie.factory_console.service import claimops
+
+    calls: list[tuple[str, str]] = []
+    answers = {"finish": {"status": "released"}, "claim": {"status": "reserved"}}
+
+    def answer(name: str) -> Callable[..., dict[str, str]]:
+        def call(*_: object, label: str, **__: object) -> dict[str, str]:
+            calls.append((name, label))
+            (github.labels.add if name == "claim" else github.labels.discard)(label)
+            return answers[name]
+
+        return call
+
+    for name in answers:
+        monkeypatch.setattr(claimops, name, answer(name))
+    github = FakeGitHub(labels={"agent:freebuff"})
+    assert cmd_assign(context(github)[0], arguments(no_wait=False)).result == Result.COMPLETED
+    assert calls == [("finish", "agent:freebuff"), ("claim", "agent:claude")]
+    calls.clear()
+    answers["finish"] = {"status": "held", "reason": "store unknown"}
+    github = FakeGitHub(labels={"agent:freebuff"})
+    ctx, stream = context(github)
+    assert cmd_assign(ctx, arguments(no_wait=False)).result == Result.NO_WORK
+    assert calls == [("finish", "agent:freebuff")] and "store unknown" in stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("present", "ended"),
+    [
+        ({"agent:claude"}, "agent:claude"),
+        ({"agent:claude", "factory:claimed"}, "factory:claimed"),
+        (set(), "factory:claimed"),
+    ],
+)
+def test_finish_removes_the_label_that_shows_the_claim(present: set[str], ended: str) -> None:
+    assert assign.claim_shown(cast(GitHub, FakeGitHub(labels=present)), 7) == ended
 
 
 def test_assign_refuses_while_the_factory_is_paused(monkeypatch: pytest.MonkeyPatch) -> None:

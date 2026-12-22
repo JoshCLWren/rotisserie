@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- An `agent:NAME` label now records a claim in the factory database, and the
+  database alone decides who holds the item. Agents that share one GitHub login
+  get separate claims. The hourly label doctor removes an `agent:NAME` label that
+  no claim backs, and ends a claim whose label is gone. Before, the label was a
+  hold by itself, so a leftover label blocked an item that `baste` showed as free.
 - `baste re-age PR` makes an old pull request current: its change becomes one
   commit on main in a new pull request at the front of the queue, with its
   credits, open findings and first opened date. The old pull request closes with

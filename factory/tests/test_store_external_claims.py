@@ -334,3 +334,19 @@ def test_a_live_claim_taken_after_the_count_still_refuses_factory_intake(env) ->
         ledger.acquire_lease(repo, support.uncapped_workers(1)[0], [9], 600, external_wip_seen=seen)
         is None
     )
+
+
+def test_two_agent_labels_under_one_login_get_one_claim_in_the_store(env) -> None:
+    _, _, repo = env
+    policy = importlib.import_module("factory_label_policy")
+    first, second = (policy.claim_client(f"agent:{name}") for name in ("astra-lzks", "x" * 58))
+    claim = _implement(repo, first, 7)
+    assert claim["status"] == "reserved"
+    assert _implement(repo, second, 7)["status"] == "conflict"
+    held = ledger.external_holder(repo, 7)
+    assert policy.claim_label(held["client"]) == "agent:astra-lzks"
+    ended = ledger.external_lease_action(
+        repo, "alice", first, claim["claim_id"], operation="release"
+    )
+    assert ended["status"] == "released"
+    assert _implement(repo, second, 7)["status"] == "reserved"

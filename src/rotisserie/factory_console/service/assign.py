@@ -1,8 +1,8 @@
 """Hand one issue or pull request to an outside agent, and list who holds what.
 
-``assign`` reuses the owner's label claim (``factory:claimed``), so factory
-workers stay off the item, then marks the agent with an ``agent:NAME`` label
-and posts the agent's task. ``finish`` removes the ``agent:*`` label again.
+``assign`` adds the agent's own ``agent:NAME`` label, which asks for a claim in the
+factory database, so factory workers stay off the item. Then it posts the agent's
+task. ``finish`` removes the label again, which ends the claim.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ COLOR = "5319e7"
 DESCRIPTION = "Held by an outside agent (baste assign); baste finish releases it"
 MARKER = "<!-- rotisserie-agent-task:v1 agent={agent} task={digest} -->"
 HELD = frozenset({"reserved", "already-held", "requested"})
+# The only answers that prove an earlier agent's claim is over, or never existed.
+ENDED = frozenset({"released", "no-label-claim", "not-claimed"})
 
 
 @dataclass(frozen=True)
@@ -74,11 +76,20 @@ def _ensure_label(github: GitHub, name: str) -> bool:
         return True
 
 
-def remove_agent_labels(github: GitHub, number: int, *, keep: str = "") -> list[str]:
+def agent_labels(github: GitHub, number: int) -> list[str]:
+    return sorted(name for name in _labels(github, number) if name.startswith(PREFIX))
+
+
+def claim_shown(github: GitHub, number: int) -> str:
+    """The label whose removal ends the item's claim: ``factory:claimed`` or the agent's own."""
+    present = _labels(github, number)
+    agents = sorted(name for name in present if name.startswith(PREFIX))
+    return claimops.CLAIMED if claimops.CLAIMED in present or not agents else agents[0]
+
+
+def remove_agent_labels(github: GitHub, number: int) -> list[str]:
     removed = []
-    for name in sorted(_labels(github, number)):
-        if not name.startswith(PREFIX) or name == keep:
-            continue
+    for name in agent_labels(github, number):
         try:
             github.repo_api(f"issues/{number}/labels/{quote(name, safe='')}", method="DELETE")
         except GitHubNotFoundError:
@@ -124,29 +135,82 @@ def assign(
     wait: bool = True,
     timeout: float = claimops.ANSWER_TIMEOUT,
 ) -> dict[str, object]:
-    """Claim, label and brief. Nothing is labelled when the controller refuses the claim."""
+    """Claim under the agent's label, then brief. No task is posted on a refused claim."""
     _, number = claimops.parse_target(target)
     agent = check_agent(agent)
     chosen = (kind or "custom") if task.strip() else (kind or assign_task.kind_for(github, target))
-    answer = claimops.claim(github, clock, target, wait=wait, timeout=timeout)
+    label = PREFIX + agent
+    others = [name for name in agent_labels(github, number) if name != label]
+    if others and not wait:
+        # Without the answer nobody knows that the earlier claim ended.
+        reason = f"{', '.join(others)} is on it; assign without --no-wait to replace that agent"
+        return {"target": target, "agent": agent, "status": "refused", "reason": reason}
+    created = _ensure_label(github, label)
+    replaced = []
+    for old in others:
+        # The earlier agent's claim must end first: one item has one claim.
+        ended = claimops.finish(github, clock, target, label=old, wait=wait, timeout=timeout)
+        if ended.get("status") not in ENDED:
+            claimops.add_label(github, number, old)  # its claim may still stand: keep showing it
+            why = ended.get("reason") or ended.get("status") or "the factory gave no answer"
+            reason = f"{old} may still hold it: {why}"
+            return {"target": target, "agent": agent, "status": "refused", "reason": reason}
+        replaced.append(old)
+    answer = claimops.claim(github, clock, target, label=label, wait=wait, timeout=timeout)
     status = str(answer.get("status") or "unknown")
     data: dict[str, object] = {
         "target": target,
         "agent": agent,
-        "label": PREFIX + agent,
+        "label": label,
+        "label_created": created,
+        "replaced": replaced,
         "claim": answer,
         "status": status,
     }
     if status not in HELD:
-        return {**data, "status": "refused", "reason": answer.get("reason") or status}
+        reason = str(answer.get("reason") or status)
+        if label in _labels(github, number):
+            # A late answer can still grant it, so say how to end it.
+            reason += f"; {label} is still on it, so end it with 'baste finish {target}'"
+        return {**data, "status": "refused", "reason": reason}
+    held = str(answer.get("target") or target)
+    if held != target:
+        # The agent's claim on the linked issue covers this pull request, and only
+        # finishing that claim ends it, so a task here would name the wrong item.
+        reason = f"{agent} already holds {held}, which covers {target}; use {held} instead"
+        return {**data, "status": "refused", "reason": reason}
     if task.strip():
         data["kind"] = chosen
     else:
         data["kind"], task = assign_task.build(github, target, chosen)
-    label = PREFIX + agent
-    data["label_created"] = _ensure_label(github, label)
-    data["replaced"] = remove_agent_labels(github, number, keep=label)
-    github.repo_api(f"issues/{number}/labels", method="POST", fields={"labels[]": label})
+    # Only the controller's answer grants the claim; a label alone is a request.
+    granted = status != "requested"
+    receipt: list[str] = []
+    if granted:
+        receipt = _accept(github, target, agent, data)
+        if data.get("status") == "refused":
+            return data
+    digest = hashlib.sha256(task.strip().encode()).hexdigest()[:12]
+    marker = MARKER.format(agent=agent, digest=digest)
+    existing = _posted(github, number, marker)
+    if existing:
+        data["comment_url"], data["comment"] = existing, "already posted"
+    else:
+        body = assign_task.comment(target, agent, task, marker, granted=granted)
+        if receipt:
+            body += "\n\n" + "\n".join(receipt)
+        posted = obj(
+            github.repo_api(f"issues/{number}/comments", method="POST", fields={"body": body})
+        )
+        data["comment_url"], data["comment"] = string(posted, "html_url"), "posted"
+    data["task"] = task
+    data["status"] = "assigned" if granted else "requested"
+    return data
+
+
+def _accept(github: GitHub, target: str, agent: str, data: dict[str, object]) -> list[str]:
+    """Record the accept in ``data`` and return its receipt lines; a rejection refuses."""
+    _, number = claimops.parse_target(target)
     # Reread the owner state before recording the manual accept: the labels and
     # the open pull request's head are what this receipt claims, not the request.
     fresh = obj(github.repo_api(f"issues/{number}"))
@@ -168,21 +232,11 @@ def assign(
         store_error=store_error,
     )
     data["accept"] = accept.as_dict()
-    digest = hashlib.sha256(task.strip().encode()).hexdigest()[:12]
-    marker = MARKER.format(agent=agent, digest=digest)
-    existing = _posted(github, number, marker)
-    if existing:
-        data["comment_url"], data["comment"] = existing, "already posted"
-    else:
-        body = assign_task.comment(target, agent, task, marker)
-        body += "\n\n" + "\n".join(handoff_receipt.receipt_lines(accept))
-        posted = obj(
-            github.repo_api(f"issues/{number}/comments", method="POST", fields={"body": body})
-        )
-        data["comment_url"], data["comment"] = string(posted, "html_url"), "posted"
-    data["task"] = task
-    data["status"] = "assigned"
-    return data
+    if accept.state == handoff_receipt.REJECTED:
+        # The claim was granted, so say how to end it; no task goes out on a disputed item.
+        reason = "; ".join(accept.blockers) + f"; end the claim with 'baste finish {target}'"
+        data.update(status="refused", reason=reason)
+    return handoff_receipt.receipt_lines(accept)
 
 
 EVENTS = (

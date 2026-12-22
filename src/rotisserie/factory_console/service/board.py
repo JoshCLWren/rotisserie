@@ -103,8 +103,13 @@ def deploy_state(github: GitHub) -> str:
     return f"{outcome} on {string(run, 'headSha')[:8]} ({string(run, 'createdAt')})"
 
 
-def ownership(labels: set[str], lease: Mapping[str, object] | None) -> tuple[str, list[str]]:
-    """(who holds an item, contradictions between its labels and the store lease)."""
+def ownership(
+    labels: set[str], lease: Mapping[str, object] | None, *, store_ok: bool = True
+) -> tuple[str, list[str]]:
+    """(who holds an item, contradictions between its labels and the store lease).
+
+    An unread store proves nothing, so a missing lease is then not a contradiction.
+    """
     core = runtime.module("factory_work_policy")
     agents = sorted(label for label in labels if label.startswith("agent:"))
     numbered = sorted(label for label in labels if NUMBERED_OWNER.fullmatch(label))
@@ -121,7 +126,10 @@ def ownership(labels: set[str], lease: Mapping[str, object] | None) -> tuple[str
         conflicts.append("labelled factory:unowned and owned")
     if unowned and lease:
         conflicts.append("labelled factory:unowned but the store holds a lease")
-    if claimed and not agents and not lease and not core.external_claim_owner(labels):
+    holder = runtime.module("factory_label_policy").holder_from_lease(lease)
+    if store_ok and agents and not any(map(holder.backs, agents)):
+        conflicts.append("an agent label with no claim in the store")
+    if store_ok and claimed and not agents and not lease and not core.external_claim_owner(labels):
         conflicts.append("factory:claimed with no agent label or lease")
     holders = [*agents, *numbered]
     if "factory:local" in labels:
@@ -239,10 +247,10 @@ def build(
         if pull is not None:
             labels = _labels(pull)
             linked = runtime.linked_issue({**pull, "labels": sorted(labels)})
-        owner, conflicts = ownership(labels, lease)
+        owner, conflicts = ownership(labels, lease, store_ok=store_ok)
         if linked is not None and linked in issue_labels:
             linked_owner, linked_conflicts = ownership(
-                issue_labels[linked], leases.get(f"issue:{linked}")
+                issue_labels[linked], leases.get(f"issue:{linked}"), store_ok=store_ok
             )
             conflicts += [f"issue #{linked}: {text}" for text in linked_conflicts]
             if owner and linked_owner and owner != linked_owner:
@@ -312,7 +320,7 @@ def build(
     }
     for number, labels in issue_labels.items():
         target = f"issue:{number}"
-        found = ownership(labels, leases.get(target))[1]
+        found = ownership(labels, leases.get(target), store_ok=store_ok)[1]
         if found and target not in listed:
             conflicts[target] = found
     board: dict[str, object] = {

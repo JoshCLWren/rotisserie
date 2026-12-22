@@ -75,7 +75,10 @@ class Report:
 def _relevant(lp: ModuleType, labels: set[str], offered: bool) -> bool:
     if offered or "factory" in labels or labels & lp.CLAIM_LABELS:
         return True
-    return any(label.startswith("factory") or lp.is_legacy(label) for label in labels)
+    return any(
+        label.startswith("factory") or lp.is_legacy(label) or lp.is_agent_label(label)
+        for label in labels
+    )
 
 
 def open_items(github: GitHub) -> list[dict[str, Any]]:
@@ -225,13 +228,11 @@ def audit(
         offer = offers.get(f"{kind}:{number}")
         if not _relevant(lp, labels, offer is not None):
             continue
-        if core.eligibility.is_manual_only(string(row, "body")):
+        agents = agent_holds.agent_labels(labels)
+        manual_only = core.eligibility.is_manual_only(string(row, "body"))
+        if manual_only and not agents:
             # The controllers never write labels on a manual-only hold.
             report.holds.append({"target": f"{kind}:{number}", "holds": ["manual-only"]})
-            continue
-        agent = core.agent_hold(labels)
-        if agent:
-            report.holds.append({"target": f"{kind}:{number}", "holds": [f"outside agent {agent}"]})
             continue
         if not neon_known:
             holder = lp.UNKNOWN_HOLDER
@@ -261,6 +262,8 @@ def audit(
             and holder.kind == "none"
             and offer.action in lp.CLAIMABLE_ACTIONS
             and lp.CLAIMED not in labels
+            and not agents
+            and not manual_only
         ):
             # The frontier does not read check state; reserve-next does. A PR
             # whose checks are still running would only collect rejections.
@@ -277,6 +280,12 @@ def audit(
             rejected_age,
             dict(settled.get(f"{kind}:{number}", {})),
             override_auto,
+            {
+                label: label_age(github, number, label, instant, string(row, "updated_at"))
+                for label in agents
+                if holder.kind != "unknown" and not holder.backs(label)
+            },
+            manual_only,
         )
         result = lp.plan(facts)
         if result.changes:
@@ -360,16 +369,19 @@ def repair(
     state: Mapping[str, Mapping[str, bool]] | None = None,
 ) -> Report:
     """Apply each planned change that still matches the item's live labels."""
-    # Dead claims go first, so the audit below already sees their items as free.
-    released = [] if items is not None else expired_claims.release(github, now or datetime.now(UTC))
-    rows = items if items is not None else open_items(github)
+    released: list[dict[str, object]] = []
+    if items is None:
+        # Dead claims go first, so the audit below already sees their items as free.
+        leases, problem = frontier._active_leases(github.repo)
+        rows = open_items(github)
+        if not problem:
+            released = agent_holds.release(github, leases, rows)
+            released += expired_claims.release(github, now or datetime.now(UTC))
+    else:
+        rows = items
     report, plans = audit(github, now=now, snapshot=snapshot, items=rows, state=state)
     report.mode = "repair"
     report.released_claims = released
-    if items is None:
-        report.released_agents = agent_holds.release(
-            github, rows, now or datetime.fromisoformat(report.generated_at)
-        )
     for row, result in plans:
         number = result.number
         before = {
@@ -393,6 +405,14 @@ def repair(
             report.skipped.append({"target": f"{result.kind}:{number}", "reason": str(exc)})
             continue
         report.applied.append(result.as_dict(before))
+        agents = agent_holds.agent_labels(set(result.remove))
+        if agents:
+            entry: dict[str, object] = {"number": number, "agents": agents, "status": "released"}
+            try:
+                agent_holds.explain_removal(github, number, agents)
+            except GitHubError as exc:
+                entry["comment_error"] = str(exc)
+            report.released_agents.append(entry)
     if delete_legacy:
         for name in report.legacy_definitions:
             try:

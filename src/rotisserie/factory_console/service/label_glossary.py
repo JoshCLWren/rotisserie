@@ -260,9 +260,9 @@ _ROWS: tuple[tuple[str, str, str, str, str, str], ...] = (
     (
         "agent:*",
         "outside agent",
-        "An outside agent works on the item (agent:NAME).",
-        "The outside agent.",
-        "The agent clears it. The label doctor clears it after 24 hours with no activity.",
+        "An outside agent holds a claim on the item in the factory database (agent:NAME).",
+        "The outside agent. The label claim controller records the claim or removes the label.",
+        "The agent clears it. The label doctor clears it when no database claim backs it.",
         "The factory sends no worker, and the label doctor leaves the item alone.",
     ),
     (

@@ -151,7 +151,7 @@ def test_contradictory_ownership_blocks_a_ready_row(labels: tuple[str, ...]) -> 
 
 
 def test_one_owner_is_not_a_conflict() -> None:
-    assert board.ownership({"factory:claimed", "agent:one"}, None) == ("agent:one", [])
+    assert board.ownership({"agent:a"}, {"operation": "external:b/agent.a"})[1] == []
     assert board.ownership({"factory:claimed", "via:outside/x"}, None)[1] == []
 
 

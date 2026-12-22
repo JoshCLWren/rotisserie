@@ -1,4 +1,4 @@
-"""GitHub label claims: add ``factory:claimed`` to request work (issue #191).
+"""GitHub label claims: add ``factory:claimed`` or ``agent:NAME`` to request work (issue #191).
 
 A label is a request, never ownership. The trusted event handler checks the
 labeler's write access, the live frontier and the store fenced lease through
@@ -7,6 +7,9 @@ item with labels and one status comment edited in place. Removing the label
 is the claimant's "finished" signal; evidence decides between hand-off and
 release. Every write uses the Actions token, which starts no workflows, so the
 handler never re-triggers itself.
+
+``agent:NAME`` claims under its own client, so agents that share one GitHub login
+get separate claims and exactly one of them wins.
 """
 
 from __future__ import annotations
@@ -26,9 +29,8 @@ from rotisserie.factory_console.github import (
     string,
 )
 from rotisserie.factory_console.service import external, labels
+from rotisserie.factory_console.service.claim_status import status_comment
 
-STATUS_MARKER = "<!-- rotisserie-label-claim-status-v1 -->"
-BOT = "github-actions[bot]"
 DISPATCH = "fixed-model-factory-dispatch.yml"
 
 
@@ -69,52 +71,6 @@ def _remove(github: GitHub, number: int, *names: str) -> None:
             pass  # already gone: the change we wanted
 
 
-def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
-    """Create or edit the one bot status comment; an identical edit writes nothing."""
-    body = "\n".join([STATUS_MARKER, "**Rotisserie claim status**", "", *lines])
-    pages = json.loads(
-        github.gh(
-            "api",
-            "--paginate",
-            "--slurp",
-            f"repos/{github.repo}/issues/{number}/comments?per_page=100",
-        )
-    )
-    existing = next(
-        (
-            row
-            for page in (pages if isinstance(pages, list) else [])
-            if isinstance(page, list)
-            for row in page
-            if isinstance(row, dict)
-            and string(obj(row.get("user")), "login") == BOT
-            and string(row, "body").startswith(STATUS_MARKER)
-        ),
-        None,
-    )
-    if existing is None:
-        github.gh(
-            "api",
-            f"repos/{github.repo}/issues/{number}/comments",
-            "--method",
-            "POST",
-            "-f",
-            f"body={body}",
-        )
-        return True
-    if string(existing, "body") == body:
-        return False  # the repeated handoff of one transition: zero duplicate writes
-    github.gh(
-        "api",
-        f"repos/{github.repo}/issues/comments/{existing['id']}",
-        "--method",
-        "PATCH",
-        "-f",
-        f"body={body}",
-    )
-    return True
-
-
 def _holder(github: GitHub, number: int) -> dict[str, object] | None:
     return external.holder(github, number)
 
@@ -128,33 +84,66 @@ def _wake(github: GitHub, kind: str, number: int) -> None:
 
 
 def request(
-    github: GitHub, kind: str, number: int, environment: dict[str, str]
+    github: GitHub, kind: str, number: int, environment: dict[str, str], label: str = ""
 ) -> dict[str, object]:
     """Answer one claim request: exactly one store lease wins, the label never decides."""
     lp = _lp()
+    label = label or lp.CLAIMED
+    client = lp.claim_client(label)
     target = f"{kind}:{number}"
-    if string(obj(github.repo_api(f"issues/{number}")), "state") != "open":
+    row = obj(github.repo_api(f"issues/{number}"))
+    if string(row, "state") != "open":
         # Closed or merged work needs no answer on the item; the doctor never
         # reads closed items, so a rejection label there would never clear.
-        _remove(github, number, lp.CLAIMED)
+        _remove(github, number, label)
         status_comment(
             github,
             number,
             [
                 f"Not claimed: {target} is closed.",
-                f"Reopen {target}, then add `factory:claimed` again.",
+                f"Reopen {target}, then add `{label}` again.",
             ],
         )
         return {"event": "claim", "target": target, "status": "ignored", "reason": "closed"}
+    if client is None:
+        _remove(github, number, label)
+        status_comment(
+            github,
+            number,
+            [
+                f"Not claimed: `{label}` is not a usable agent name.",
+                "Use up to 58 letters, digits, `.`, `_` or `-` after `agent:`.",
+            ],
+        )
+        return {"event": "claim", "target": target, "status": "ignored", "reason": "agent name"}
+    actor = environment.get("GITHUB_ACTOR", "")
+    if lp.is_agent_label(label):
+        # A late run must not claim for a label that is already gone: nothing on the
+        # item would show the claim.
+        if label not in _names(row):
+            return {"event": "claim", "target": target, "status": "ignored", "reason": "withdrawn"}
+        own = _linked_claim(github, number, actor) if kind == "pr" else None
+        # A claim that already covers this PR keeps its label: removing it would end the claim.
+        if own and own.get("client") == client and number not in _covered(own):
+            _remove(github, number, label)
+            status_comment(
+                github,
+                number,
+                [
+                    f"No second claim needed: {_who(actor, label)} already holds "
+                    f"{own.get('target')}, which this pull request closes.",
+                    f"Remove `{label}` from {own.get('target')} when the work is done.",
+                ],
+            )
+            return {"event": "claim", "target": target, "status": "already-held", **own}
     try:
         outcome = external.reserve_target(
-            github, client=lp.LABEL_CLIENT, environment=environment, target=target
+            github, client=client, environment=environment, target=target
         )
     except (RuntimeError, ValueError) as exc:
         outcome = {"status": "conflict", "reason": str(exc)}
     except Exception as exc:  # noqa: BLE001 - never echo claim store details
         outcome = {"status": "held", "reason": f"claim store unavailable ({type(exc).__name__})"}
-    actor = environment.get("GITHUB_ACTOR", "")
     if outcome.get("status") == "reserved":
         _remove(github, number, lp.AVAILABLE, lp.REJECTED)
         # A claim establishes ownership only; factory:override stays explicit.
@@ -163,11 +152,11 @@ def request(
             github,
             number,
             [
-                f"Accepted: @{actor} holds `{handoff.get('action', '')}` on this item.",
+                f"Accepted: {_who(actor, label)} holds `{handoff.get('action', '')}` on this item.",
                 f"Claim: `{outcome.get('claim_id')}`, expires {outcome.get('expires_at')}.",
-                "Pushes and comments by the claimant renew it.",
+                "The claimant's pushes and comments on this item renew it.",
                 f"Done means: {handoff.get('evidence_required', '')}.",
-                "Then remove `factory:claimed`. The factory takes the next step.",
+                f"Then remove `{label}`. The factory takes the next step.",
             ],
         )
         return {"event": "claim", "target": target, **outcome}
@@ -184,7 +173,7 @@ def request(
             [
                 f"Claim state unknown for @{actor}: the factory store could not be read "
                 f"({unknown}).",
-                "`factory:claimed` is left in place; ownership is not inferred free.",
+                f"`{label}` is left in place; ownership is not inferred free.",
                 f"Next: @{actor} or the operator retries when the store is readable.",
             ],
         )
@@ -196,20 +185,32 @@ def request(
             "store": "unknown",
             "next_owner": actor,
         }
-    if current and current.get("actor") == actor and current.get("client") == lp.LABEL_CLIENT:
+    if current and current.get("actor") == actor and current.get("client") == client:
         return {"event": "claim", "target": target, "status": "already-held", **current}
     lines = [
-        f"Not claimed for @{actor}: {outcome.get('reason', 'unknown')}.",
-        f"Next: {outcome.get('next') or 'add `factory:claimed` again to retry.'}",
+        f"Not claimed for {_who(actor, label)}: {outcome.get('reason', 'unknown')}.",
+        f"Next: {outcome.get('next') or f'add `{label}` again to retry.'}",
     ]
-    if current and current.get("client") == lp.LABEL_CLIENT:
-        # Another agent's label claim won the race; its label stays.
-        lines.insert(0, f"Held by @{current.get('actor')}, claim `{current.get('claim_id')}`.")
-    else:
-        _remove(github, number, lp.CLAIMED)
-    _add(github, number, lp.REJECTED)
+    held_as = lp.claim_label(str(current.get("client") or "")) if current else None
+    if current and held_as:
+        holder = _who(str(current.get("actor")), held_as)
+        lines.insert(0, f"Held by {holder}, claim `{current.get('claim_id')}`.")
+    if held_as != label:
+        # Otherwise another claim that shows this same label won; its label stays.
+        _remove(github, number, label)
+    if label == lp.CLAIMED:
+        # An agent that lost has the comment; the winner's item needs no rejection label.
+        _add(github, number, lp.REJECTED)
     status_comment(github, number, lines)
     return {"event": "claim", "target": target, **outcome}
+
+
+def _names(row: Mapping[str, Any]) -> set[str]:
+    return {str(item.get("name")) for item in row.get("labels") or [] if isinstance(item, dict)}
+
+
+def _who(actor: str, label: str) -> str:
+    return f"@{actor}" if label == _lp().CLAIMED else f"`{label}` (@{actor})"
 
 
 def _covered(claim: Mapping[str, object]) -> list[int]:
@@ -222,7 +223,11 @@ def _held_by(github: GitHub, number: int, actor: str) -> dict[str, object] | Non
         found = _holder(github, number)
     except Exception:  # noqa: BLE001 - unknown store: not proof of a claim
         return None
-    if found and found.get("actor") == actor and found.get("client") == _lp().LABEL_CLIENT:
+    if (
+        found
+        and found.get("actor") == actor
+        and _lp().claim_label(str(found.get("client") or "")) is not None
+    ):
         return found
     return None
 
@@ -268,11 +273,14 @@ def _evidence(github: GitHub, claim: Mapping[str, object]) -> str:
 
 
 def finish(
-    github: GitHub, kind: str, number: int, environment: dict[str, str]
+    github: GitHub, kind: str, number: int, environment: dict[str, str], label: str = ""
 ) -> dict[str, object]:
-    """The claimant removed ``factory:claimed``: hand off on evidence, else release."""
+    """The claimant removed its claim label: hand off on evidence, else release."""
     lp = _lp()
+    label = label or lp.CLAIMED
     actor = environment.get("GITHUB_ACTOR", "")
+    if lp.is_agent_label(label) and label in _names(obj(github.repo_api(f"issues/{number}"))):
+        return {"event": "finish", "status": "kept", "reason": f"{label} was added again"}
     try:
         claim = _holder(github, number)
     except Exception as exc:  # noqa: BLE001 - unknown state holds, it never releases
@@ -293,56 +301,58 @@ def finish(
             "store": "unknown",
             "next_owner": "operator/claimant",
         }
-    if not claim or claim.get("client") != lp.LABEL_CLIENT:
+    if not claim:
+        return {"event": "finish", "status": "no-label-claim"}
+    if claim.get("client") != lp.claim_client(label):
         return {"event": "finish", "status": "no-label-claim"}
     if claim.get("actor") != actor:
         # Labels cannot end someone else's lease: put the projection back.
-        _add(github, number, lp.CLAIMED)
+        _add(github, number, label)
         status_comment(
             github,
             number,
             [
-                f"@{actor} removed `factory:claimed`, but @{claim.get('actor')} holds the claim.",
+                f"@{actor} removed `{label}`, but @{claim.get('actor')} holds the claim.",
                 "Only the claimant or the operator (`baste revoke`) can end it.",
             ],
         )
         return {"event": "finish", "status": "restored", "holder": claim.get("actor")}
     evidence = _evidence(github, claim)
     operation = "handoff" if evidence else "release"
-    try:
-        result = external.claim_action(
-            github,
-            client=lp.LABEL_CLIENT,
-            claim_id=str(claim["claim_id"]),
-            operation=operation,
-            environment=environment,
-            evidence=evidence,
-        )
-    except (RuntimeError, ValueError) as exc:
-        result = {"status": "held", "reason": str(exc)}
-    except Exception as exc:  # noqa: BLE001 - the ledger rolled back; the claim stays held
-        result = {"status": "held", "reason": f"hand-off failed ({type(exc).__name__})"}
+    result = _end(github, claim, operation, environment, evidence)
+    refused = ""
+    if result.get("status") != "released" and evidence and lp.is_agent_label(label):
+        # An outside agent that removed its label has left. Its unfinished evidence
+        # must not hold the item, so the claim ends without a hand-off.
+        refused = str(result.get("reason", "unknown"))
+        operation, evidence = "release", ""
+        result = _end(github, claim, operation, environment)
     if result.get("status") != "released":
-        _add(github, number, lp.CLAIMED)
+        _add(github, number, label)
         status_comment(
             github,
             number,
             [
                 f"@{actor}'s claim is still held: {result.get('reason', 'unknown')}.",
-                "Fix that, then remove `factory:claimed` again.",
+                f"Fix that, then remove `{label}` again.",
             ],
         )
         return {"event": "finish", "operation": operation, **result}
     # The lease covered the PR and its issue; the doctor projected the label on both.
-    covered = {number, *_covered(claim)}
+    # An agent label is already off this item; if it is back, that is a new request.
+    covered = {number, *_covered(claim)} - ({number} if lp.is_agent_label(label) else set())
     for item in sorted(covered):
-        _remove(github, item, lp.CLAIMED)
-    lines = [f"@{actor} finished `{claim.get('action')}`."]
+        _remove(github, item, label)
+    lines = [f"{_who(actor, label)} finished `{claim.get('action')}`."]
     if operation == "handoff":
         lines.append(f"Handed off {evidence}. The factory takes the next step.")
         _wake(github, "pr", int(evidence.rstrip("/").split("/")[-1]))
     else:
-        lines.append("No evidence was found, so the claim was released unchanged.")
+        lines.append(
+            f"The claim was released without a hand-off: {refused}."
+            if refused
+            else "No evidence was found, so the claim was released unchanged."
+        )
         _wake(github, kind, number)
     receipt = result.get("receipt")
     if isinstance(receipt, dict):
@@ -358,6 +368,28 @@ def finish(
     return {"event": "finish", "operation": operation, "evidence": evidence, **result}
 
 
+def _end(
+    github: GitHub,
+    claim: Mapping[str, object],
+    operation: str,
+    environment: dict[str, str],
+    evidence: str = "",
+) -> dict[str, object]:
+    try:
+        return external.claim_action(
+            github,
+            client=str(claim["client"]),
+            claim_id=str(claim["claim_id"]),
+            operation=operation,
+            environment=environment,
+            evidence=evidence,
+        )
+    except (RuntimeError, ValueError) as exc:
+        return {"status": "held", "reason": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - the ledger rolled back; the claim stays held
+        return {"status": "held", "reason": f"hand-off failed ({type(exc).__name__})"}
+
+
 def renew(github: GitHub, number: int, environment: dict[str, str]) -> dict[str, object]:
     actor = environment.get("GITHUB_ACTOR", "")
     claim = _held_by(github, number, actor)
@@ -366,7 +398,7 @@ def renew(github: GitHub, number: int, environment: dict[str, str]) -> dict[str,
     try:
         result = external.claim_action(
             github,
-            client=_lp().LABEL_CLIENT,
+            client=str(claim["client"]),
             claim_id=str(claim["claim_id"]),
             operation="renew",
             environment=environment,
@@ -376,9 +408,8 @@ def renew(github: GitHub, number: int, environment: dict[str, str]) -> dict[str,
     return {"event": "renew", **result}
 
 
-def _linked_issue_claim(github: GitHub, pr: Mapping[str, Any], actor: str) -> int | None:
-    core = runtime.module("factory_work_policy")
-    linked = core.issue_explicitly_closed_by_pr(
+def _linked_issue(pr: Mapping[str, Any]) -> int | None:
+    linked = runtime.module("factory_work_policy").issue_explicitly_closed_by_pr(
         {
             "number": pr.get("number"),
             "body": pr.get("body") or "",
@@ -386,10 +417,28 @@ def _linked_issue_claim(github: GitHub, pr: Mapping[str, Any], actor: str) -> in
             "headRefName": string(obj(pr.get("head")), "ref"),
         }
     )
+    return None if linked is None else int(linked)
+
+
+def _linked_claim(github: GitHub, number: int, actor: str) -> dict[str, object] | None:
+    """This login's claim on the issue that its own pull request closes."""
+    pr = obj(github.repo_api(f"pulls/{number}"))
+    if string(obj(pr.get("user")), "login") != actor:
+        return None
+    linked = _linked_issue(pr)
+    return None if linked is None else _held_by(github, linked, actor)
+
+
+def _linked_issue_claim(github: GitHub, pr: Mapping[str, Any], actor: str) -> int | None:
+    linked = _linked_issue(pr)
     if linked is None:
         return None
-    claim = _held_by(github, int(linked), actor)
-    return int(linked) if claim and claim.get("action") == "implement" else None
+    claim = _held_by(github, linked, actor)
+    # An ``agent:NAME`` claim ends only when the agent removes its label: it may still
+    # be working on the pull request it just opened.
+    if not claim or claim.get("client") != _lp().LABEL_CLIENT:
+        return None
+    return linked if claim.get("action") == "implement" else None
 
 
 def handle(
@@ -405,11 +454,13 @@ def handle(
     action = str(payload.get("action") or "")
     label = string(obj(payload.get("label")), "name")
     kind, number = _target(payload)
-    if event in ("issues", "pull_request_target") and label == lp.CLAIMED:
+    if event in ("issues", "pull_request_target") and (
+        label == lp.CLAIMED or lp.is_agent_label(label)
+    ):
         if action == "labeled":
-            return request(github, kind, number, environment)
+            return request(github, kind, number, environment, label)
         if action == "unlabeled":
-            return finish(github, kind, number, environment)
+            return finish(github, kind, number, environment, label)
     if event == "pull_request_target" and action in ("opened", "ready_for_review", "edited"):
         pr = obj(payload.get("pull_request"))
         if pr.get("draft") is True:

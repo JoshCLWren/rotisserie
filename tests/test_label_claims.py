@@ -300,7 +300,7 @@ class Neon:
             if number in self.claims:
                 return {"status": "conflict", "reason": "existing_or_unreconciled_lease"}
             claim: dict[str, object] = {
-                "claim_id": f"uuid-{environment['GITHUB_ACTOR']}",
+                "claim_id": f"uuid-{environment['GITHUB_ACTOR']}-{client}",
                 "actor": environment["GITHUB_ACTOR"],
                 "client": client,
                 "target": target,
@@ -329,7 +329,7 @@ class Neon:
         evidence: str = "",
     ) -> dict[str, object]:
         for number, claim in list(self.claims.items()):
-            if claim["claim_id"] == claim_id and claim["actor"] == environment["GITHUB_ACTOR"]:
+            if claim["claim_id"] == claim_id and claim["client"] == client:
                 if operation in ("release", "handoff"):
                     del self.claims[number]
                     return {"status": "released"}
