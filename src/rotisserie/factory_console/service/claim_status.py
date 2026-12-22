@@ -72,6 +72,7 @@ def accepted(who: str, label: str, agent: str, claim: Mapping[str, object]) -> l
     return [
         f"Accepted: {who} holds `{facts.get('action', '')}` on this item.",
         f"Claim: `{claim.get('claim_id')}`, expires {claim.get('expires_at')}.",
+        "Start now; no further go-ahead is needed.",
         "The claimant's pushes and comments on this item renew it.",
         *([f"Done means: {evidence}."] if evidence else []),
         f"Then {done}. The factory takes the next step.",
