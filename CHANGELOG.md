@@ -11,6 +11,9 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- `baste re-age --stale` re-ages every pull request past the age limit, and
+  `services.sh` runs it every hour. A re-age no longer fails because main moved
+  before GitHub rebuilt its trial merge.
 - `baste answer` answers claim commands from your computer, without waiting for an
   Actions runner.
 - Comment commands `/help`, `/next`, `/status`, `/claim NAME` and `/release NAME` on

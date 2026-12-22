@@ -6,7 +6,7 @@
 # Run again after moving a checkout or the claim database. PATH and the settings
 # named below are taken from this shell; the database token itself is never
 # copied, only the path of the file that holds it. Remove with:
-#   systemctl --user disable --now rotisserie-board-live.service rotisserie-update.timer
+#   systemctl --user disable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,7 +62,30 @@ AccuracySec=10s
 [Install]
 WantedBy=timers.target
 UNIT
+cat >"$units/rotisserie-re-age.service" <<UNIT
+[Unit]
+Description=Make old pull requests current
+
+[Service]
+Type=oneshot
+$environment
+WorkingDirectory=$adopter
+ExecStart="$adopter/.venv/bin/baste" re-age --stale
+TimeoutStartSec=900
+Nice=10
+UNIT
+cat >"$units/rotisserie-re-age.timer" <<UNIT
+[Unit]
+Description=Look for old pull requests every hour
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=1h
+
+[Install]
+WantedBy=timers.target
+UNIT
 # Without lingering, systemd stops these when the last login session closes.
 [[ "$(loginctl show-user "$(id -un)" -p Linger --value)" == yes ]] || loginctl enable-linger
 systemctl --user daemon-reload
-systemctl --user enable --now rotisserie-board-live.service rotisserie-update.timer
+systemctl --user enable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer

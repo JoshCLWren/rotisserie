@@ -143,18 +143,46 @@ def test_repeated_re_aging_keeps_the_first_date_and_counts(hub) -> None:
     assert body.count("## Re-aged") == 1 and body.count("Closes #5.") == 1
 
 
-def test_a_trial_merge_from_an_older_main_is_never_used(hub) -> None:
+def test_an_older_trial_merge_goes_on_the_main_it_was_built_on(hub) -> None:
+    hub.add()
+    older = "0" * 40
+    hub.commits[older] = {"tree": {"sha": "tree-older"}, "parents": []}
+    hub.commits["merge-7"]["parents"][0]["sha"] = older
+    waits: list[float] = []
+    assert ager(hub, sleep=waits.append).run(7).status == re_age.RE_AGED
+    assert waits == list(re_age.REBUILD_WAITS)
+    [fresh] = [row for sha, row in hub.commits.items() if sha.startswith("fresh-")]
+    assert fresh["parents"] == [{"sha": older}] and fresh["tree"] == {"sha": "tree-both"}
+
+
+def test_an_older_trial_merge_of_a_change_main_now_has_is_left_alone(hub) -> None:
+    hub.add()
+    older = "0" * 40
+    hub.commits[older] = {"tree": {"sha": "tree-older"}, "parents": []}
+    hub.commits["merge-7"]["parents"][0]["sha"] = older
+    hub.commits["merge-7"]["tree"]["sha"] = "tree-main"
+    assert "main already contains" in ager(hub).run(7).text
+    assert hub.writes == []
+
+
+def test_a_rebuilt_trial_merge_is_preferred(hub) -> None:
     hub.add()
     hub.commits["merge-7"]["parents"][0]["sha"] = "0" * 40
-    waits: list[float] = []
-    outcome = ager(hub, sleep=waits.append).run(7)
-    assert outcome.status == re_age.ERROR and "try again" in outcome.text
-    assert waits == list(re_age.REBUILD_WAITS) and hub.writes == []
 
     def rebuilt(_: float) -> None:
         hub.commits["merge-7"]["parents"][0]["sha"] = MAIN
 
     assert ager(hub, sleep=rebuilt).run(7).status == re_age.RE_AGED
+    [fresh] = [row for sha, row in hub.commits.items() if sha.startswith("fresh-")]
+    assert fresh["parents"] == [{"sha": MAIN}]
+
+
+def test_a_trial_merge_of_an_earlier_push_is_never_used(hub) -> None:
+    hub.add()
+    hub.commits["merge-7"]["parents"][1]["sha"] = "0" * 40
+    outcome = ager(hub).run(7)
+    assert outcome.status == re_age.ERROR and "try again" in outcome.text
+    assert hub.writes == []
 
 
 def test_a_change_main_already_has_is_left_for_a_person(hub) -> None:

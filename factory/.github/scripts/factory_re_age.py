@@ -250,7 +250,7 @@ class ReAger:
         opened, count = history(pull)
         count += 1
         if dry_run:
-            text = f"PR #{number}: would become one commit on current main (re-age {count})"
+            text = f"PR #{number}: would become one commit on main (re-age {count})"
             return Outcome(number, WOULD, text, count=count)
         token = self.leases.acquire(number)
         if token is None:
@@ -314,8 +314,15 @@ class ReAger:
         return next(iter([*(r for r in still_open if r in mine), *still_open, *mine]), None)
 
     def _trial_merge(self, pull: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
-        """``(pull, main, tree)``; an empty tree means the two conflict."""
+        """``(pull, main, tree)``; an empty tree means the two conflict.
+
+        A busy main moves again before GitHub rebuilds the merge, so waiting for
+        an exact match can fail for ever. The last merge GitHub built is also
+        safe: the new commit goes on the same main that it was merged with, so
+        nothing that landed later is reverted.
+        """
         head = pull["head"]["sha"]
+        last = ("", "")
         for wait in (*REBUILD_WAITS, None):
             if pull.get("mergeable") is False:
                 return pull, "", ""
@@ -323,15 +330,21 @@ class ReAger:
             if pull.get("mergeable") and merge:
                 base = self.api(f"{self.root}/git/ref/heads/{pull['base']['ref']}")["object"]["sha"]
                 commit = self.api(f"{self.root}/git/commits/{merge}")
-                if [parent["sha"] for parent in commit["parents"]] == [base, head]:
+                parents = [parent["sha"] for parent in commit["parents"]]
+                if parents == [base, head]:
                     return pull, base, commit["tree"]["sha"]
+                if len(parents) == 2 and parents[1] == head:
+                    last = (parents[0], commit["tree"]["sha"])
             if wait is None:
                 break
             self.sleep(wait)
             pull = self.api(f"{self.root}/pulls/{pull['number']}")
             if pull["head"]["sha"] != head:
                 raise HubError("a push landed while it was being read")
-        raise HubError("GitHub has not rebuilt its trial merge against current main yet; try again")
+        if last[1]:
+            # Main may have gained this exact change since that merge was built.
+            return (pull, base, last[1]) if last[1] == self._tree(base) else (pull, *last)
+        raise HubError("GitHub has not built a trial merge of this commit yet; try again")
 
     def _conflict(self, pull: Mapping[str, Any], dry_run: bool) -> Outcome:
         """Change no code; put the PR first in line for conflict repair."""

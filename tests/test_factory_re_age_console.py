@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from test_factory_console import REPO, FakeGitHub, fake, invoke  # type: ignore[import-not-found]
 
-from rotisserie.factory_console.service import sync
+from rotisserie.factory_console import runtime
+from rotisserie.factory_console.service import re_age, sync
 
 __all__ = ["fake"]
 
@@ -70,3 +73,41 @@ def test_it_refuses_when_claims_cannot_be_checked(
 def test_a_word_is_not_a_pull_request(fake: FakeGitHub) -> None:
     code, out = invoke(["re-age", "issue:7"])
     assert code != 0 and "pull requests are numbers" in out
+
+
+def test_stale_re_ages_what_the_age_check_names(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes(fake)
+    monkeypatch.setattr(sync, "load_ledger", lambda: (Ledger(), ""))
+    monkeypatch.setattr(re_age, "stale", lambda repository: [7] if repository == REPO else [])
+    code, out = invoke(["re-age", "--stale", "--dry-run"])
+    assert code == 0 and "PR #7: would become one commit" in out
+
+
+@pytest.mark.parametrize("arguments", [[], ["7", "--stale"]])
+def test_it_wants_numbers_or_stale_but_not_both(fake: FakeGitHub, arguments: list[str]) -> None:
+    code, out = invoke(["re-age", *arguments])
+    assert code != 0 and "or use --stale" in out
+    assert fake.calls == []
+
+
+def test_a_failed_age_check_changes_nothing(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "factory-work-controller.py").write_text("raise SystemExit('GitHub said no')")
+    monkeypatch.setattr(runtime, "runtime_directory", lambda: tmp_path)
+    code, out = invoke(["re-age", "--stale"])
+    assert code != 0 and "GitHub said no" in out
+    assert fake.calls == []
+
+
+def test_nothing_stale_is_a_clean_finish(fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unread() -> tuple[Ledger, str]:
+        raise AssertionError("claims are not needed")
+
+    monkeypatch.setattr(sync, "load_ledger", unread)
+    monkeypatch.setattr(re_age, "stale", lambda repository: [])
+    code, out = invoke(["re-age", "--stale"])
+    assert code == 0 and "past the age limit" in out
+    assert fake.calls == []
