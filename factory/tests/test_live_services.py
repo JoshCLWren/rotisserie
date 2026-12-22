@@ -220,7 +220,11 @@ def test_services_name_the_checkout_and_the_board(computer: Computer) -> None:
     assert "WantedBy=timers.target" in timer
     update = (units / "rotisserie-update.service").read_text(encoding="utf-8")
     assert f'ExecStart="{INSTALL}/update-baste.sh" "{computer.adopter}"' in update
-    for unit in (live, update):
+    re_age = (units / "rotisserie-re-age.service").read_text(encoding="utf-8")
+    assert f'ExecStart="{computer.adopter}/.venv/bin/baste" re-age --stale' in re_age
+    assert f"WorkingDirectory={computer.adopter}\n" in re_age
+    assert "OnUnitInactiveSec=1h" in (units / "rotisserie-re-age.timer").read_text(encoding="utf-8")
+    for unit in (live, update, re_age):
         assert 'Environment="FACTORY_TURSO_URL=https://store.example/a%%20b"' in unit
         assert 'Environment="FACTORY_TURSO_TOKEN_FILE=/keys/store"' in unit
         assert "never-copied" not in unit

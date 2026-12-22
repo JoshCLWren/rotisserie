@@ -217,7 +217,7 @@ Upgrade with `uv tool upgrade rotisserie`.
 
 ### Keep it current, and keep the board live
 
-On a computer that stays on, install two systemd user services from a checkout
+On a computer that stays on, install these systemd user services from a checkout
 that stays clean on `main` (do your own work in worktrees):
 
 ```bash
@@ -231,7 +231,11 @@ that stays clean on `main` (do your own work in worktrees):
   board within seconds of a change. The `rotisserie-board` workflow stays as the
   fallback for when the computer is off.
 
-Read their logs with `journalctl --user -u rotisserie-update -u rotisserie-board-live`.
+- `rotisserie-re-age.timer` runs `baste re-age --stale` every hour. The
+  dispatcher's own schedule stays as the fallback for when the computer is off.
+
+Read their logs with
+`journalctl --user -u rotisserie-update -u rotisserie-board-live -u rotisserie-re-age`.
 
 ### Is this build made from current main?
 
@@ -1128,6 +1132,7 @@ commit on main and opens a new pull request for it:
 ```bash
 baste re-age 123 --dry-run
 baste re-age 123
+baste re-age --stale
 ```
 
 The new pull request keeps the title, description, labels, credits and open
@@ -1143,8 +1148,9 @@ the pull request to the front of the queue and lists the files that changed on
 both sides. You can run the command again after a failure: it completes the same
 new pull request.
 
-The dispatcher does the same on its schedule for pull requests that are older
-than the adaptive age limit. It does not do this while main is red, or when
+`--stale` does this for every pull request that is older than the adaptive age
+limit, and says why it left one alone. The dispatcher does the same on its
+schedule. It does not do this while main is red, or when
 `PR_REBASE_TOKEN` is not set.
 
 `baste leases [pr:N ...]` shows who holds what: every worker and

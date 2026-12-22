@@ -16,6 +16,7 @@ Make an old pull request current: one commit on main, at the front of the queue.
   baste re-age 123             re-age one pull request
   baste re-age 123 456         several, in this order
   baste re-age 123 --dry-run   show what would happen, change nothing
+  baste re-age --stale         every pull request past the age limit
 
 The change moves to a new pull request with the same title, description, credits
 and open review findings, plus the date it was first opened and how often it was
@@ -26,8 +27,7 @@ A pull request that is approved, held, on hold, a draft, from a fork, marked
 manual-only or kept by a dependency bot is left alone. If it conflicts with
 main, no code changes: it moves to the front of the queue for repair.
 
-The scheduled stale check does the same to pull requests that are old compared
-with how long this repository's pull requests normally take.
+The age limit follows how long this repository's pull requests normally take.
 """
 
 
@@ -38,7 +38,8 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("pulls", nargs="+", metavar="PR", help="pull request numbers")
+    parser.add_argument("pulls", nargs="*", metavar="PR", help="pull request numbers")
+    parser.add_argument("--stale", action="store_true", help="every one past the age limit")
     parser.add_argument("--dry-run", action="store_true", help="show the plan, change nothing")
     _common(parser)
 
@@ -56,6 +57,15 @@ def _numbers(values: list[str]) -> list[int]:
 def cmd_re_age(context: Context, arguments: argparse.Namespace) -> Outcome:
     numbers = _numbers(arguments.pulls)
     console = context.console
+    if arguments.stale == bool(numbers):
+        raise UsageError("Name pull requests, or use --stale for every old one.")
+    if arguments.stale:
+        try:
+            numbers = re_age.stale(context.github.repo)
+        except (RuntimeError, OSError, ValueError) as exc:
+            raise UsageError(f"The age check failed, so nothing was re-aged: {exc}") from None
+        if not numbers:
+            console.ok("No pull request is past the age limit.")
     try:
         outcomes = re_age.run(
             context.github, numbers, holder="console-re-age", dry_run=arguments.dry_run
