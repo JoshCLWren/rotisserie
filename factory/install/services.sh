@@ -3,8 +3,9 @@
 #
 # Usage: services.sh ADOPTER_DIR DISCUSSION_NUMBER
 #
-# Run again after moving a checkout. PATH and CARGO_TARGET_DIR are taken from
-# this shell. Remove with:
+# Run again after moving a checkout or the claim database. PATH and the settings
+# named below are taken from this shell; the database token itself is never
+# copied, only the path of the file that holds it. Remove with:
 #   systemctl --user disable --now rotisserie-board-live.service rotisserie-update.timer
 set -Eeuo pipefail
 
@@ -15,9 +16,12 @@ discussion="$2"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$units"
 
-environment="Environment=\"PATH=$PATH\""
-[[ -z "${CARGO_TARGET_DIR:-}" ]] ||
-  environment+=$'\n'"Environment=\"CARGO_TARGET_DIR=$CARGO_TARGET_DIR\""
+environment=""
+for name in PATH CARGO_TARGET_DIR FACTORY_TURSO_URL FACTORY_TURSO_TOKEN_FILE FACTORY_STATE_SQLITE; do
+  value="${!name:-}"
+  # systemd reads % as a specifier.
+  [[ -z "$value" ]] || environment+="Environment=\"$name=${value//%/%%}\""$'\n'
+done
 
 cat >"$units/rotisserie-board-live.service" <<UNIT
 [Unit]
@@ -26,7 +30,9 @@ Description=Keep the Rotisserie factory board and claim answers live
 [Service]
 $environment
 ExecStart="$here/board-live.sh" "$adopter" $discussion
+# Exit 1 is a second copy or a missing folder; trying again would not help.
 Restart=always
+RestartPreventExitStatus=1
 RestartSec=10
 Nice=10
 
@@ -56,5 +62,7 @@ AccuracySec=10s
 [Install]
 WantedBy=timers.target
 UNIT
+# Without lingering, systemd stops these when the last login session closes.
+[[ "$(loginctl show-user "$(id -un)" -p Linger --value)" == yes ]] || loginctl enable-linger
 systemctl --user daemon-reload
 systemctl --user enable --now rotisserie-board-live.service rotisserie-update.timer

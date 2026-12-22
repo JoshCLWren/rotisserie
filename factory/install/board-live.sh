@@ -11,12 +11,12 @@
 set -uo pipefail
 
 main() {
-  local adopter="$1" discussion="$2" etag='"none"' new out self version
+  local adopter="$1" discussion="$2" etag='"none"' new out self version failures=0 pause
   self="$(realpath "${BASH_SOURCE[0]}")"
   version="$(cksum <"$self")"
   cd "$adopter" || exit 1
   local lock="${XDG_RUNTIME_DIR:-/tmp}/rotisserie-baste.lock"
-  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/rotisserie-board-live-$discussion.lock"
+  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/rotisserie-board-live-$(cksum <<<"$PWD" | cut -d" " -f1)-$discussion.lock"
   flock -n 9 || { echo "already running"; exit 1; }
 
   # An updated script ends this copy; the service starts the new one.
@@ -28,12 +28,16 @@ main() {
       if out="$(flock "$lock" timeout 100 .venv/bin/baste board --refresh \
         --discussion "$discussion" --via direct 2>&1)"; then
         etag="$new"
+        failures=0
         say "board refreshed"
       else
+        failures=$((failures < 6 ? failures + 1 : 6))
         say "board refresh failed: $(tail -1 <<<"$out" | cut -c1-200)"
       fi
     fi
-    sleep "${BOARD_LIVE_INTERVAL:-5}"
+    # A failed refresh is retried more and more slowly: 10 s up to 5 minutes.
+    pause="${BOARD_LIVE_INTERVAL:-5}"
+    sleep "$((pause * (1 << failures)))"
   done
   say "script updated, restarting"
 }
