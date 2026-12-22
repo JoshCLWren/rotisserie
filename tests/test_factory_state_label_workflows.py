@@ -68,7 +68,10 @@ def test_the_pr_review_wakeup_and_label_claim_wake_only_on_their_own_label() -> 
         "&& contains(github.event.pull_request.labels.*.name, 'factory:review')"
     ) in review
     claim = (WORKFLOWS / "rotisserie-label-claim.yml").read_text()
-    assert "github.event.label.name == 'factory:claimed')" in claim
+    assert "github.event.label.name == 'factory:claimed' ||" in claim
+    assert "startsWith(github.event.label.name, 'agent:')" in claim
+    # A push or comment renews an agent's claim, so both must start the job too.
+    assert claim.count("""labels.*.name), '"agent:')""") == 2
 
 
 def test_the_owner_incident_label_still_wakes_work() -> None:

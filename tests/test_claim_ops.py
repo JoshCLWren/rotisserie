@@ -14,6 +14,7 @@ from rotisserie import web
 from rotisserie.factory_console import github as gh
 from rotisserie.factory_console.github import GitHub, GitHubNotFoundError, describe_request
 from rotisserie.factory_console.service import bridge, claimops, external
+from rotisserie.factory_console.service.claim_status import STATUS_MARKER
 from rotisserie.factory_console.tracker import Clock
 
 REPO = "acme/widgets"
@@ -58,7 +59,7 @@ class Fake:
                 [
                     {
                         "user": {"login": "github-actions[bot]"},
-                        "body": claimops.STATUS_MARKER + "\n" + body,
+                        "body": STATUS_MARKER + "\n" + body,
                     }
                 ]
                 if body

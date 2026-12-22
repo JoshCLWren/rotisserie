@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- An `agent:NAME` label now records a claim in the factory database, and the
+  database alone decides who holds the item. Agents that share one GitHub login
+  get separate claims. The hourly label doctor removes an `agent:NAME` label that
+  no claim backs, and ends a claim whose label is gone. Before, the label was a
+  hold by itself, so a leftover label blocked an item that `baste` showed as free.
 - The hourly label doctor now ends an outside claim that has been expired for 24
   hours and clears its `factory:claimed` label in the same pass. Before, an
   expired claim held its item until a person revoked it.

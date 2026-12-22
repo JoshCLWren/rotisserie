@@ -10,6 +10,7 @@ never fights the existing reconcilers.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
@@ -21,6 +22,11 @@ REJECTED = "factory:claim-rejected"
 OVERRIDE = "factory:override"
 CLAIM_LABELS = frozenset({AVAILABLE, CLAIMED, REJECTED})
 LABEL_CLIENT = "label"
+# ``agent:NAME`` claims under its own client, so agents that share one GitHub
+# login still get separate claims. The store accepts these characters only.
+AGENT_PREFIX = "agent:"
+AGENT_CLIENT_PREFIX = "agent."
+_CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 MERGE_CONFLICT = "factory:merge-conflict"
 
 # Actions an outside agent can claim. Merge and post-merge verification stay
@@ -60,6 +66,29 @@ LEGACY_LABELS = frozenset(
 )
 
 
+def is_agent_label(label: str) -> bool:
+    return label.startswith(AGENT_PREFIX) and label != AGENT_PREFIX
+
+
+def claim_client(label: str) -> str | None:
+    """The store client a claim label asks for, or None when it cannot claim."""
+    if label == CLAIMED:
+        return LABEL_CLIENT
+    if not is_agent_label(label):
+        return None
+    client = AGENT_CLIENT_PREFIX + label.removeprefix(AGENT_PREFIX)
+    return client if _CLIENT.fullmatch(client) else None
+
+
+def claim_label(client: str) -> str | None:
+    """The label that shows a store client's claim, or None for a claim without one."""
+    if client == LABEL_CLIENT:
+        return CLAIMED
+    if client.startswith(AGENT_CLIENT_PREFIX):
+        return AGENT_PREFIX + client.removeprefix(AGENT_CLIENT_PREFIX)
+    return None
+
+
 def is_legacy(label: str) -> bool:
     return label in LEGACY_LABELS or _quoted(label) is not None
 
@@ -96,6 +125,15 @@ class Holder:
     def label_claim(self) -> bool:
         return self.kind == "external" and self.client == LABEL_CLIENT
 
+    def backs(self, label: str) -> bool:
+        """Whether this claim is what an ``agent:NAME`` label shows.
+
+        ``baste assign`` claims with ``factory:claimed`` and names the agent beside it.
+        """
+        return self.label_claim or (
+            self.kind == "external" and self.client == claim_client(label)
+        )
+
 
 NO_HOLDER = Holder("none")
 UNKNOWN_HOLDER = Holder("unknown")
@@ -115,6 +153,10 @@ class Facts:
     state: Mapping[str, bool] = field(default_factory=dict)
     # Who last added factory:override: True=bot (auto), False=human, None=unknown.
     override_bot_added: bool | None = None
+    # Seconds since each ``agent:NAME`` label was added; a missing name is unknown.
+    agent_ages: Mapping[str, int | None] = field(default_factory=dict)
+    # Factory writers leave a manual-only item alone, except for a dead agent label.
+    manual_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -190,9 +232,11 @@ def available_wanted(facts: Facts, labels: set[str]) -> tuple[bool, str]:
 def plan(facts: Facts) -> Plan:
     """Exact label changes that bring one item to its trustworthy projection."""
     draft = _Draft(set(facts.labels))
-    agent = work.agent_hold(facts.labels)
-    if agent:
-        return Plan(facts.number, facts.kind, (), (), (), (f"outside agent hold {agent}",))
+    _agent_labels(facts, draft)
+    if facts.manual_only:
+        draft.holds.append("manual-only")
+    if facts.manual_only or work.agent_hold(draft.labels):
+        return _finished(facts, draft)
 
     for label in sorted(facts.labels):
         if not is_legacy(label):
@@ -237,6 +281,10 @@ def plan(facts: Facts) -> Plan:
         else:
             draft.drop(name, f"the factory store no longer holds {name}")
 
+    return _finished(facts, draft)
+
+
+def _finished(facts: Facts, draft: _Draft) -> Plan:
     return Plan(
         facts.number,
         facts.kind,
@@ -245,6 +293,19 @@ def plan(facts: Facts) -> Plan:
         tuple(draft.reasons),
         tuple(draft.holds),
     )
+
+
+def _agent_labels(facts: Facts, draft: _Draft) -> None:
+    """An ``agent:NAME`` label shows a store claim; without one it holds nothing."""
+    for label in sorted(name for name in facts.labels if is_agent_label(name)):
+        if facts.holder.kind == "unknown":
+            draft.holds.append(f"Factory store unavailable: {label} left as is")
+        elif facts.holder.backs(label):
+            draft.holds.append(f"outside agent hold {label}")
+        elif (facts.agent_ages.get(label) or 0) < CLAIM_REQUEST_GRACE_SECONDS:
+            draft.holds.append(f"{label}: claim request not answered yet")
+        else:
+            draft.drop(label, f"no store claim backs {label}")
 
 
 def _claim_labels(facts: Facts, draft: _Draft) -> None:

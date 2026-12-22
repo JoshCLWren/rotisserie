@@ -24,13 +24,12 @@ from rotisserie.factory_console.github import (
     string,
 )
 from rotisserie.factory_console.service import bridge, external
+from rotisserie.factory_console.service.claim_status import BOT, STATUS_MARKER
 from rotisserie.factory_console.tracker import Clock
 
 LABEL_WORKFLOW = "rotisserie-label-claim.yml"
 LABEL_ARTIFACT = "rotisserie-label-claim-{run_id}"
 CLAIMED = "factory:claimed"
-STATUS_MARKER = "<!-- rotisserie-label-claim-status-v1 -->"
-BOT = "github-actions[bot]"
 DOCTOR_MODES = ("dry-run", "repair", "delete-legacy")
 ANSWER_TIMEOUT = 600.0
 TARGET = re.compile(r"(issue|pr):([1-9][0-9]*)\Z")
