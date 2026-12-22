@@ -5,9 +5,10 @@
 # Usage: board-live.sh ADOPTER_DIR DISCUSSION_NUMBER
 #
 # Asks GitHub whether any issue or pull request changed; an unchanged answer
-# (304) does not use the rate limit. On a change it answers waiting commands
-# and republishes the board from the claim database. The rotisserie-board
-# workflow stays as the fallback for when the computer is off.
+# (304) does not use the rate limit. On a change it answers waiting commands,
+# repairs labels (including ready demotions in the store) and republishes the
+# board from the claim database. The rotisserie-board workflow stays as the
+# fallback for when the computer is off.
 set -uo pipefail
 
 main() {
@@ -25,6 +26,8 @@ main() {
     if [[ -n "$new" && "$new" != "$etag" ]]; then
       out="$(flock "$lock" timeout 120 .venv/bin/baste answer 2>&1 | tail -4 | cut -c1-250)"
       [[ "$out" == "No command is waiting." ]] || say "$out"
+      out="$(flock "$lock" timeout 100 .venv/bin/baste labels --repair 2>&1 | tail -4 | cut -c1-250)"
+      [[ "$out" == *"No label changes needed."* ]] || say "${out:-label repair failed}"
       if out="$(flock "$lock" timeout 100 .venv/bin/baste board --refresh \
         --discussion "$discussion" --via direct 2>&1)"; then
         etag="$new"

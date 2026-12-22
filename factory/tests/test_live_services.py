@@ -161,7 +161,8 @@ def _live(computer: Computer, answers: list[str], board: str = "exit 0") -> subp
     )
     _stub(
         computer.adopter / ".venv/bin/baste",
-        f'echo "baste $1" >>"{computer.calls}"; [ "$1" = answer ] && {{ echo "No command is waiting."; exit; }}; {board}',
+        f'echo "baste $1" >>"{computer.calls}"; [ "$1" = answer ] && {{ echo "No command is waiting."; exit; }}\n'
+        f'[ "$1" = labels ] && {{ echo "No label changes needed."; exit 0; }}; {board}',
     )
     return subprocess.run(
         [str(script), str(computer.adopter), "7"],
@@ -172,7 +173,7 @@ def _live(computer: Computer, answers: list[str], board: str = "exit 0") -> subp
 def test_the_board_is_published_once_per_change(computer: Computer) -> None:
     done = _live(computer, ['"a"', "same", '"a"', '"b"'])
     assert done.returncode == 0, done.stderr
-    assert computer.called() == ["baste answer", "baste board"] * 2
+    assert computer.called() == ["baste answer", "baste labels", "baste board"] * 2
     assert "restarting" in done.stdout
 
 
