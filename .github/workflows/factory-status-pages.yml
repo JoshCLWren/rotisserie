@@ -122,11 +122,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p site
-          if gh api -H 'Accept: application/vnd.github.raw+json' \
+          gh api -H 'Accept: application/vnd.github.raw+json' \
             "repos/${GITHUB_REPOSITORY}/contents/funnel-cache.json?ref=factory-status-live" \
-            > site/funnel-cache.json; then
-            :
-          fi
+            > site/funnel-cache.json 2>/dev/null || rm -f site/funnel-cache.json
 
       - name: Generate factory dashboard
         env:
@@ -228,7 +226,7 @@ jobs:
           if [[ ! -s site/factory-stats.json ]]; then
             gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/${GITHUB_REPOSITORY}/contents/factory-stats.json?ref=factory-status-live" \
-              > site/factory-stats.json 2>/dev/null || true
+              > site/factory-stats.json 2>/dev/null || rm -f site/factory-stats.json
           fi
           if [[ ! -s site/factory-stats.json ]]; then
             echo "::warning::No reliability stats to carry Turso usage; skipped"

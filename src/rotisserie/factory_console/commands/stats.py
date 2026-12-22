@@ -27,19 +27,21 @@ _count = reliability.count
 
 
 def _published_stats(context: Context) -> tuple[Obj | None, Outcome | None]:
-    """The published snapshot, or a truthful failure for missing, unreadable or stale."""
+    """The published snapshot, or a truthful failure for missing or unreadable."""
     console = context.console
     found = reliability.read_stats(context.github)
     stats = found.stats
     if stats is not None:
         generated = timestamp(stats, "generated_at")
-        if generated is None or context.clock.now() - generated > reliability.STATS_STALE_AFTER:
-            console.fail(
+        if generated is None:
+            console.warn("The reliability snapshot is stale: factory-stats.json has no time on it")
+            console.line("  The dashboard job publishes it every 15 minutes.")
+        elif context.clock.now() - generated > reliability.STATS_STALE_AFTER:
+            console.warn(
                 "The reliability snapshot is stale: factory-stats.json was generated "
                 f"{since(generated, context.clock.now())} ago"
             )
             console.line("  The dashboard job publishes it every 15 minutes.")
-            return None, Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], {})
         return stats, None
     if found.reason == "unreadable":
         console.fail("The published reliability snapshot is unreadable")
@@ -74,9 +76,12 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
     window = arguments.window
     words = {"24h": "last 24 hours", "7d": "last 7 days"}[window]
     console.heading(f"Reliability, {words}")
-    console.note(
-        f"Counts of finished worker runs, updated {since(generated, context.clock.now())} ago"
-    )
+    if generated is None:
+        console.note("Counts of finished worker runs, with no time on it")
+    else:
+        console.note(
+            f"Counts of finished worker runs, updated {since(generated, context.clock.now())} ago"
+        )
     console.line()
     console.line(console.bold("Providers"))
     console.table(

@@ -20,7 +20,7 @@ NOW = datetime(2026, 12, 22, 13, 0, tzinfo=UTC)
 RAW = "Accept: application/vnd.github.raw+json"
 
 
-def payload(*, generated_at: str = "2026-12-22T12:50:00Z") -> dict[str, Any]:
+def payload(*, generated_at: str | None = "2026-12-22T12:50:00Z") -> dict[str, Any]:
     return {
         "generated_at": generated_at,
         "models": [
@@ -87,6 +87,8 @@ class Published:
             return "not json" if raw else json.dumps({"encoding": "none", "content": ""})
         if self.mode == "stale":
             body = json.dumps(payload(generated_at="2026-12-22T10:00:00Z"))
+        elif self.mode == "no_time":
+            body = json.dumps(payload(generated_at=None))
         else:
             body = big_payload()
         if raw:
@@ -132,18 +134,45 @@ def test_stats_and_providers_audit_read_a_file_over_1mb_through_the_raw_media_ty
 
 
 @pytest.mark.parametrize("command", [["stats"], ["providers", "audit"]])
-def test_missing_unreadable_and_stale_each_give_a_different_true_message(
+def test_missing_and_unreadable_each_give_a_different_true_message(
     monkeypatch: pytest.MonkeyPatch, command: list[str]
 ) -> None:
     messages: list[str] = []
     for mode, expected in (
         ("missing", "No reliability snapshot has been published yet"),
         ("unreadable", "The published reliability snapshot is unreadable"),
-        ("stale", "The reliability snapshot is stale"),
     ):
         code, out = invoke(monkeypatch, Published(mode=mode), command)
         assert code != 0
         assert expected in out
         assert "factory-stats.json" in out
         messages.append(out)
-    assert len(set(messages)) == 3
+    assert len(set(messages)) == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "table_markers"),
+    [
+        (["stats"], ("Providers", "Models", "m-one")),
+        (["providers", "audit"], ("No-delivery providers", "opencode-go")),
+    ],
+)
+def test_stale_snapshot_warns_and_still_shows_the_counts(
+    monkeypatch: pytest.MonkeyPatch, command: list[str], table_markers: tuple[str, ...]
+) -> None:
+    code, out = invoke(monkeypatch, Published(mode="stale"), command)
+    assert code == 0, out
+    assert "The reliability snapshot is stale" in out
+    assert "factory-stats.json was generated 3h 00m ago" in out
+    for marker in table_markers:
+        assert marker in out
+
+
+def test_a_snapshot_with_no_time_warns_and_still_shows_the_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    code, out = invoke(monkeypatch, Published(mode="no_time"), ["stats"])
+    assert code == 0, out
+    assert "The reliability snapshot is stale" in out
+    assert "with no time on it" in out
+    assert "Providers" in out and "m-one" in out
