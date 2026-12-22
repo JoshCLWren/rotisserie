@@ -98,6 +98,7 @@ jobs:
     # cancel: a pending claim event must still be answered after this one.
     concurrency:
       group: rotisserie-label-claim-job-${{ github.event.issue.number || github.event.pull_request.number || 'doctor' }}
+      queue: max
       cancel-in-progress: false
     steps:
       - name: Refuse reruns and impersonated triggers
