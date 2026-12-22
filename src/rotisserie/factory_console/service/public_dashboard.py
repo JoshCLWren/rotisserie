@@ -8,22 +8,19 @@ is never treated as healthy.
 
 from __future__ import annotations
 
-import base64
-import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from rotisserie.factory_console.github import (
-    JSON,
     GitHub,
     GitHubError,
     Obj,
     integer,
     items,
     obj,
-    string,
     timestamp,
 )
+from rotisserie.factory_console.service.published import read_raw_json
 
 DATA_PATH = "factory-health/data.json"
 STALE_AFTER = timedelta(hours=1)
@@ -56,17 +53,10 @@ def pages_url(repo: str) -> str:
 def _snapshot(github: GitHub, repo: str) -> Obj | None:
     owner = repo.split("/", 1)[0]
     try:
-        fetched = github.api(f"repos/{owner}/{owner}.github.io/contents/{DATA_PATH}")
+        fetched = read_raw_json(github, f"repos/{owner}/{owner}.github.io/contents/{DATA_PATH}")
     except GitHubError:
         return None
-    raw = string(obj(fetched), "content")
-    if not raw:
-        return None
-    try:
-        decoded: JSON = json.loads(base64.b64decode(raw))
-    except ValueError:
-        return None
-    return obj(decoded)
+    return obj(fetched)
 
 
 def _recent(now: datetime, value: datetime | None) -> bool:

@@ -112,3 +112,14 @@ def test_published_stats_carry_the_workers_model_exclusions() -> None:
     assert "if: steps.reliability.outcome == 'success'" in workflow
     assert "factory_state_operations.py export-model-exclusions" in workflow
     assert ".model_exclusions = {generated_at: $at, sources: $sources[0]}" in workflow
+
+
+def test_published_status_reads_use_the_raw_media_type_not_the_1mb_capped_contents_api() -> None:
+    """Over 1 MB, the contents API returns empty content; raw returns the whole file."""
+    workflow = adopter_view(WORKFLOW.name)
+
+    assert workflow.count("Accept: application/vnd.github.raw+json") >= 4
+    for path in ("factory-stats.json", "funnel-cache.json"):
+        assert f"--jq '.content'" not in workflow
+    assert "base64 -d" not in workflow
+    assert "base64 --decode" not in workflow

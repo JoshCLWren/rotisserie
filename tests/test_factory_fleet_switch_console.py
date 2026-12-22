@@ -46,7 +46,11 @@ class Variables(GitHub):
         if argv[:2] == ["secret", "list"]:
             return json.dumps([{"name": "OPENCODE_GO_CLIENT_ID"}, {"name": "NVIDIA_API_KEY"}])
         if argv[0] == "api" and any("factory-stats.json" in item for item in argv):
-            return json.dumps(self.stats or {})
+            value = self.stats or {}
+            raw = "Accept: application/vnd.github.raw" in " ".join(argv)
+            if raw and isinstance(value, dict) and set(value) == {"content"}:
+                return base64.b64decode(str(value["content"])).decode()
+            return json.dumps(value)
         return "[]" if argv[0] != "api" else "{}"
 
 

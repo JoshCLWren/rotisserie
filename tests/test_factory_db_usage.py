@@ -280,6 +280,8 @@ def run_cli(
 
     def github_run(self: GitHub, args: Sequence[str], **_: object) -> str:
         calls.append(args[1])
+        if any("Accept: application/vnd.github.raw" in item for item in args):
+            return json.dumps(stats)
         blob = base64.b64encode(json.dumps(stats).encode()).decode()
         return json.dumps({"content": blob})
 
