@@ -184,6 +184,7 @@ def test_assign_ends_the_earlier_agents_claim_first(monkeypatch: pytest.MonkeyPa
     def answer(name: str) -> Callable[..., dict[str, str]]:
         def call(*_: object, label: str, **__: object) -> dict[str, str]:
             calls.append((name, label))
+            (github.labels.add if name == "claim" else github.labels.discard)(label)
             return answers[name]
 
         return call
@@ -195,6 +196,7 @@ def test_assign_ends_the_earlier_agents_claim_first(monkeypatch: pytest.MonkeyPa
     assert calls == [("finish", "agent:freebuff"), ("claim", "agent:claude")]
     calls.clear()
     answers["finish"] = {"status": "held", "reason": "store unknown"}
+    github = FakeGitHub(labels={"agent:freebuff"})
     ctx, stream = context(github)
     assert cmd_assign(ctx, arguments(no_wait=False)).result == Result.NO_WORK
     assert calls == [("finish", "agent:freebuff")] and "store unknown" in stream.getvalue()

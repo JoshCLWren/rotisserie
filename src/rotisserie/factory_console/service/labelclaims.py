@@ -123,7 +123,8 @@ def request(
         if label not in _names(row):
             return {"event": "claim", "target": target, "status": "ignored", "reason": "withdrawn"}
         own = _linked_claim(github, number, actor) if kind == "pr" else None
-        if own and own.get("client") == client:
+        # A claim that already covers this PR keeps its label: removing it would end the claim.
+        if own and own.get("client") == client and number not in _covered(own):
             _remove(github, number, label)
             status_comment(
                 github,

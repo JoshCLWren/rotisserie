@@ -66,9 +66,13 @@ def cmd_finish(context: Context, arguments: argparse.Namespace) -> Outcome:
     )
     context.console.finish()
     if data.get("store") == "unknown" or data.get("status") == "held":
-        # Unknown ownership holds: never drop the agent:* projection on a guess.
+        # Unknown ownership holds: put the label back so the claim still shows.
         removed: list[str] = []
-        context.console.warn("Claim state is unknown; the agent:* hold was left in place.")
+        try:
+            claimops.add_label(context.github, number, label)
+            context.console.warn(f"Claim state is unknown, so {label} was put back. Try again.")
+        except GitHubError as exc:
+            context.console.warn(f"Claim state is unknown and {label} is off the item: {exc}")
     else:
         try:
             removed = assign.remove_agent_labels(context.github, number)

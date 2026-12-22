@@ -12,12 +12,13 @@ from rotisserie.factory_console.tracker import EXIT_CODES, Result
 MAX_TASK = 20000
 
 ASSIGN_HELP = (
-    "Claim the item as you (factory:claimed, so factory workers stay off it), add the "
-    "agent:NAME label and post one task comment for the agent. Without --task the task "
-    "follows the item's stage (review, merge-conflict, ci-repair, review-findings or "
-    "implement) with conflicting files, failing checks and the linked issue's criteria. "
-    "A merge-conflict task reads a few files per changed path. The agent ends it with "
-    "'baste finish', which also removes agent:NAME."
+    "Claim the item for the agent: add its agent:NAME label, wait until the factory "
+    "database accepts the claim, then post one task comment. Factory workers stay off "
+    "it. Without --task the task follows the item's stage (review, merge-conflict, "
+    "ci-repair, review-findings or implement) with conflicting files, failing checks "
+    "and the linked issue's criteria. A merge-conflict task reads a few files per "
+    "changed path. The agent ends it with 'baste finish', which removes agent:NAME "
+    "and ends the claim."
 )
 
 

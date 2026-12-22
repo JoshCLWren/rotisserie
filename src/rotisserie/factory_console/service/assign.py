@@ -34,6 +34,8 @@ COLOR = "5319e7"
 DESCRIPTION = "Held by an outside agent (baste assign); baste finish releases it"
 MARKER = "<!-- rotisserie-agent-task:v1 agent={agent} task={digest} -->"
 HELD = frozenset({"reserved", "already-held", "requested"})
+# The only answers that prove an earlier agent's claim is over, or never existed.
+ENDED = frozenset({"released", "no-label-claim", "not-claimed", "requested"})
 
 
 @dataclass(frozen=True)
@@ -145,8 +147,10 @@ def assign(
             continue
         # The earlier agent's claim must end first: one item has one claim.
         ended = claimops.finish(github, clock, target, label=old, wait=wait, timeout=timeout)
-        if ended.get("status") in ("held", "restored"):
-            reason = f"{old} still holds it: {ended.get('reason') or ended.get('status')}"
+        if ended.get("status") not in ENDED:
+            claimops.add_label(github, number, old)  # its claim may still stand: keep showing it
+            why = ended.get("reason") or ended.get("status") or "the factory gave no answer"
+            reason = f"{old} may still hold it: {why}"
             return {"target": target, "agent": agent, "status": "refused", "reason": reason}
         replaced.append(old)
     answer = claimops.claim(github, clock, target, label=label, wait=wait, timeout=timeout)
@@ -162,6 +166,12 @@ def assign(
     }
     if status not in HELD:
         return {**data, "status": "refused", "reason": answer.get("reason") or status}
+    held = str(answer.get("target") or target)
+    if held != target:
+        # The agent's claim on the linked issue covers this pull request, and only
+        # finishing that claim ends it, so a task here would name the wrong item.
+        reason = f"{agent} already holds {held}, which covers {target}; use {held} instead"
+        return {**data, "status": "refused", "reason": reason}
     if task.strip():
         data["kind"] = chosen
     else:
@@ -187,6 +197,10 @@ def assign(
         store_error=store_error,
     )
     data["accept"] = accept.as_dict()
+    if accept.state == handoff_receipt.REJECTED:
+        # The claim was granted, so say how to end it; no task goes out on a disputed item.
+        reason = "; ".join(accept.blockers) + f"; end the claim with 'baste finish {target}'"
+        return {**data, "status": "refused", "reason": reason}
     digest = hashlib.sha256(task.strip().encode()).hexdigest()[:12]
     marker = MARKER.format(agent=agent, digest=digest)
     existing = _posted(github, number, marker)

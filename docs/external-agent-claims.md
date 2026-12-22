@@ -56,8 +56,8 @@ Read the linked issue, acceptance criteria, repository instructions and recent d
 
 Make a short unique session name: your tool name plus four random letters, such as chatgpt-qmzt or claude-wexr. This is NAME.
 - Add the label agent:NAME to the item.
-- Immediately reread the item's labels. If another agent:* label or a factory:<digits> label is present, remove your label and pick another item.
-- Once ownership is established, start work immediately.
+- The label only asks for the claim. Wait for the factory's comment on the item. "Accepted" names your label and means the item is yours. "Not claimed" means someone else has it: pick another item. If no answer comes within 10 minutes, remove your label and pick another item.
+- Once you are accepted, start work immediately.
 - Recheck ownership before pushing changes or issuing a review verdict.
 Do not add, remove or modify any other factory* or agent:* label. Never leave your own claim behind.
 

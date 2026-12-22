@@ -220,6 +220,17 @@ def _wait_answer(
         clock.sleep(bridge.POLL_SECONDS)
 
 
+def add_label(github: GitHub, number: int, label: str) -> None:
+    github.gh(
+        "api",
+        f"repos/{github.repo}/issues/{number}/labels",
+        "--method",
+        "POST",
+        "-f",
+        f"labels[]={label}",
+    )
+
+
 def claim(
     github: GitHub,
     clock: Clock,
@@ -237,14 +248,7 @@ def claim(
     """
     _, number = parse_target(target)
     since = clock.now()
-    github.gh(
-        "api",
-        f"repos/{github.repo}/issues/{number}/labels",
-        "--method",
-        "POST",
-        "-f",
-        f"labels[]={label}",
-    )
+    add_label(github, number, label)
     if not wait:
         return {"status": "requested", "target": target}
     answer = _wait_answer(github, clock, number, since, timeout, on_progress)
@@ -283,6 +287,7 @@ def _summarize(answer: dict[str, object]) -> dict[str, object]:
     result = answer.get("result")
     data = result if isinstance(result, dict) else {}
     keys = (
+        "target",  # the item the claim is really on, when it covers this one
         "status",
         "reason",
         "claim_id",
