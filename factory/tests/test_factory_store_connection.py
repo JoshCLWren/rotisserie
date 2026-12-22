@@ -11,7 +11,7 @@ from tests.workflow_files import adopter_view, own_steps
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT.parent / ".github" / "workflows"
 CALLERS = ROOT / "install" / "callers"
-READ_ONLY = {"rotisserie-operator-read.yml", "rotisserie-external-frontier.yml",
+READ_ONLY = {"rotisserie-board.yml", "rotisserie-operator-read.yml", "rotisserie-external-frontier.yml",
              "factory-pr-review-wakeup.yml", "factory-migration-lane-release.yml",
              "factory-checkpoint-reconcile.yml"}
 STORE_STEP = "./.github/actions/factory-store"
@@ -34,7 +34,7 @@ def test_store_step_masks_and_writes_only_a_private_token_file() -> None:
 
 def test_every_store_job_removes_the_token_and_uses_the_right_token() -> None:
     found = store_workflows()
-    assert len(found) == 18
+    assert len(found) == 19
     for path in found:
         text = path.read_text()
         doc = yaml.safe_load(text)
