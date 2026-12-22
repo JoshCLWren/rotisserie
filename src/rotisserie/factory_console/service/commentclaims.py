@@ -10,10 +10,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from rotisserie.factory_console.github import GitHub, GitHubError, items, obj, string
-from rotisserie.factory_console.service import frontier, labelclaims
+from rotisserie.factory_console.github import JSON, GitHub, GitHubError, items, obj, string
+from rotisserie.factory_console.service import board_publish, frontier, labelclaims, queue_gates
 from rotisserie.factory_console.service import ready as ready_service
-from rotisserie.factory_console.service.claim_status import status_comment
 
 COMMANDS = {
     "help": "Show these commands.",
@@ -60,6 +59,10 @@ def _help() -> list[str]:
     ]
 
 
+def _list(value: JSON) -> list[JSON]:
+    return value if isinstance(value, list) else []
+
+
 def _look(github: GitHub, kind: str, number: int, command: str) -> list[str]:
     """Answer ``/next`` or ``/status`` from the same work list that decides claims."""
     try:
@@ -72,27 +75,26 @@ def _look(github: GitHub, kind: str, number: int, command: str) -> list[str]:
     size = len(offers) if isinstance(offers, (list, tuple)) else 0
     shown = obj(ready_service.project(found, limit=size, repository=github.repo))  # type: ignore[arg-type]
     ready = items(shown.get("ready"))
+    held = {
+        string(row, "target"): [str(reason) for reason in _list(row.get("reasons"))]
+        for row in items(shown.get("held"))
+    }
+    spare = [name for name, why in held.items() if queue_gates.waits_only_for_a_worker(name, why)]
     if command == "next":
-        rows = [
-            f"{rank}. #{string(row, 'target').partition(':')[2]}: {string(row, 'action')}"
-            for rank, row in enumerate(ready[:NEXT_ROWS], 1)
-        ]
-        if not rows:
+        jobs = [(string(row, "target"), string(row, "action")) for row in ready]
+        jobs += [(name, "implement") for name in spare]
+        if not jobs:
             return ["Nothing can be claimed now."]
-        return [
-            "Best jobs now, in order:",
-            "",
-            *rows,
-            "",
-            "Comment `/claim NAME` on the one you take.",
+        rows = [
+            f"{rank}. #{name.partition(':')[2]}: {action}"
+            for rank, (name, action) in enumerate(jobs[:NEXT_ROWS], 1)
         ]
+        return ["Good jobs now, in order:", "", *rows, "", "Comment `/claim NAME` on one of them."]
     target = f"{kind}:{number}"
-    if any(row.get("target") == target for row in ready):
+    if target in spare or any(row.get("target") == target for row in ready):
         return ["This item is free. Comment `/claim NAME` to take it."]
-    held = next((row for row in items(shown.get("held")) if row.get("target") == target), {})
-    reasons = held.get("reasons")
-    why = [str(reason) for reason in reasons] if isinstance(reasons, list) else []
-    return ["This item cannot be claimed now.", *(f"- {reason}" for reason in why)]
+    why = [f"- {board_publish._text(reason)}" for reason in held.get(target, [])]
+    return ["This item cannot be claimed now.", *why]
 
 
 def handle(
@@ -112,7 +114,7 @@ def handle(
     lp = labelclaims._lp()
     label = f"{lp.AGENT_PREFIX}{name}"
     if not name or lp.claim_client(label) is None:
-        status_comment(
+        _reply(
             github,
             number,
             [
@@ -130,5 +132,5 @@ def handle(
     if result.get("store") == "unknown":
         labelclaims._add(github, number, label)  # the claim may still stand: keep showing it
     elif result.get("status") == "no-label-claim":
-        status_comment(github, number, [f"Nothing to release: `{label}` holds no claim here."])
+        _reply(github, number, [f"Nothing to release: `{label}` holds no claim here."])
     return result

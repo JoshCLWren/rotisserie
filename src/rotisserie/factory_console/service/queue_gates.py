@@ -6,7 +6,7 @@ numbers (``explain_issue_report``'s ``refused``); this module only words it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from rotisserie.factory_console import runtime
@@ -36,6 +36,15 @@ class Reason:
 IMPLEMENT_FULL = "The implementation limit is full"
 
 
+def waits_only_for_a_worker(target: str, reasons: Sequence[str]) -> bool:
+    """A claim by name succeeds on this issue: only the factory's own pacing holds it."""
+    return (
+        target.startswith("issue:")
+        and bool(reasons)
+        and all(IMPLEMENT_FULL in reason for reason in reasons)
+    )
+
+
 def _count(gate: Mapping[str, object], key: str) -> int:
     value = gate.get(key)
     return value if isinstance(value, int) else 0
@@ -60,11 +69,9 @@ def _reason(gate: Mapping[str, object], explanation: runtime.Explanation) -> Rea
             setting="FACTORY_PR_WIP_LIMIT",
         )
     if code in ("implement-budget", "review-budget"):
-        work = "implementation" if code == "implement-budget" else "review"
+        full = IMPLEMENT_FULL if code == "implement-budget" else "The review limit is full"
         setting = f"FACTORY_WIP_{code.removesuffix('-budget').upper()}"
-        return Reason(
-            code, f"The {work} limit is full ({numbers}, setting {setting}).", setting=setting
-        )
+        return Reason(code, f"{full} ({numbers}, setting {setting}).", setting=setting)
     if code == "review-limit":
         chosen = str(gate.get("detail") or "")
         first = f" The one urgent slot goes to #{chosen} first." if chosen else ""

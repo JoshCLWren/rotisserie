@@ -170,7 +170,6 @@ def render_markdown(data: Obj) -> str:
     for key, words in (
         ("held_issues", "the held issues list"),
         ("ownership_conflicts", "the ownership conflicts list"),
-        ("new_work", "the new work list"),
     ):
         del trimmed[key]
         omitted.append(words)
@@ -184,6 +183,14 @@ def render_markdown(data: Obj) -> str:
         gone = set(spare[-count:])
         trimmed["queue"] = cast(JSON, [row for i, row in enumerate(rows) if i not in gone])
         omitted = [*base, f"{count} of {len(spare)} non-executable rows"]
+        body = _document(trimmed, omitted)
+        if len(body) <= DISCUSSION_BODY_LIMIT:
+            return body
+    waiting = items(data.get("new_work"))
+    base = list(omitted)
+    for count in range(1, len(waiting) + 1):
+        trimmed["new_work"] = cast(JSON, waiting[:-count])
+        omitted = [*base, f"{count} of {len(waiting)} new work rows"]
         body = _document(trimmed, omitted)
         if len(body) <= DISCUSSION_BODY_LIMIT:
             return body

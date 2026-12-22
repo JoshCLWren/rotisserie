@@ -60,8 +60,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$DISCUSSION" =~ ^[1-9][0-9]*$ ]]
-          uv tool run --from ./.rotisserie/runtime rotisserie --repo "$GITHUB_REPOSITORY" \
-            board --refresh --discussion "$DISCUSSION" --via direct
+          uv tool run --from ./.rotisserie/runtime rotisserie factory board \
+            --repo "$GITHUB_REPOSITORY" --refresh --discussion "$DISCUSSION" --via direct
       - name: Remove the factory store token
         if: always()
         run: rm -f "$RUNNER_TEMP/factory-store-token"

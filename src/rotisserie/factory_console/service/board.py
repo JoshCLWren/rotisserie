@@ -319,11 +319,9 @@ def build(
     spare = [
         int(target.partition(":")[2])
         for target, reasons in held.items()
-        if target.startswith("issue:")
+        if queue_gates.waits_only_for_a_worker(target, reasons)
         and target not in listed
         and store_ok
-        and reasons
-        and all(queue_gates.IMPLEMENT_FULL in reason for reason in reasons)
         and int(target.partition(":")[2]) in issue_rows
         and ownership(issue_labels[int(target.partition(":")[2])], leases.get(target)) == ("", [])
     ]

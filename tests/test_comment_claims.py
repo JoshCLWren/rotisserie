@@ -15,7 +15,7 @@ from test_label_claims import (  # type: ignore[import-not-found]
     snapshot,
 )
 
-from rotisserie.factory_console.service import commentclaims, frontier, labelclaims
+from rotisserie.factory_console.service import commentclaims, frontier, labelclaims, queue_gates
 
 __all__ = ["neon"]  # shared fixture: the claim store
 
@@ -123,3 +123,47 @@ def test_status_and_next_answer_from_the_claimable_work(
     free, following = (row["body"] for row in github.comments[7])
     assert expected in free and expected in following
     assert ("#7: implement" in following) is store
+
+
+@pytest.mark.parametrize("typo", ["/release dot-abcq", "/release", "/claim"])
+def test_a_typo_never_overwrites_the_accepted_answer(neon: Neon, typo: str) -> None:
+    github = CommentGitHub({7: {"factory:available"}})
+    say(github, "/claim dot-abcd")
+    say(github, typo)
+    assert "Accepted" in github.comments[7][0]["body"]
+    assert len(github.comments[7]) == 2
+
+
+def test_repeating_a_claim_restores_the_accepted_answer(neon: Neon) -> None:
+    github = CommentGitHub({7: {"factory:available"}})
+    say(github, "/claim dot-abcd")
+    github.comments[7][0]["body"] = github.comments[7][0]["body"].split("\n")[0] + "\nother"
+    assert say(github, "/claim dot-abcd")["status"] == "already-held"
+    assert "Accepted" in github.comments[7][0]["body"]
+
+
+def test_release_keeps_the_label_when_the_store_is_unreadable(
+    neon: Neon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = CommentGitHub({7: {"factory:available"}})
+    say(github, "/claim dot-abcd")
+
+    def unreadable(github: object, number: int) -> None:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(labelclaims, "_holder", unreadable)
+    assert say(github, "/release dot-abcd")["store"] == "unknown"
+    assert "agent:dot-abcd" in github.items[7]
+
+
+def test_work_held_only_by_the_limit_is_free_to_claim(
+    neon: Neon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = f"{queue_gates.IMPLEMENT_FULL} (6 of 6)."
+    held = replace(offer("issue:7", "implement", status="held"), hold_reasons=(full,))
+    monkeypatch.setattr(frontier, "capture", lambda github, *, now: snapshot(held))
+    github = CommentGitHub({7: {"factory:available"}})
+    say(github, "/status")
+    say(github, "/next")
+    assert "is free" in github.comments[7][0]["body"]
+    assert "#7: implement" in github.comments[7][1]["body"]
