@@ -24,7 +24,7 @@ from rotisserie.factory_console.github import (
     string,
 )
 from rotisserie.factory_console.service import bridge, external
-from rotisserie.factory_console.service.claim_status import BOT, STATUS_MARKER
+from rotisserie.factory_console.service.claim_status import STATUS_MARKER, is_status
 from rotisserie.factory_console.tracker import Clock
 
 LABEL_WORKFLOW = "rotisserie-label-claim.yml"
@@ -174,11 +174,7 @@ def status_comment(github: GitHub, number: int) -> str:
     )
     for page in pages if isinstance(pages, list) else []:
         for row in page if isinstance(page, list) else []:
-            if (
-                isinstance(row, dict)
-                and string(obj(row.get("user")), "login") == BOT
-                and string(row, "body").startswith(STATUS_MARKER)
-            ):
+            if isinstance(row, dict) and is_status(row):
                 return string(row, "body").removeprefix(STATUS_MARKER).strip()
     return ""
 

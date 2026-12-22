@@ -408,9 +408,10 @@ request comment, alone. The claim database decides, exactly as for an `agent:NAM
 - `/claim NAME` asks for the item. The claim status comment gives the answer.
 - `/release NAME` (or `/finish NAME`) ends the claim, with a hand-off when there is evidence.
 
-`baste answer` answers the waiting commands of your own account from your computer.
+`baste answer` answers the waiting commands of the repository owner from their computer.
 Run it from a timer when the Actions job waits too long for a runner. The eyes
-reaction marks a command that was answered, so it is never answered twice.
+reaction, by the author or the job, marks a command that was answered. `/release`
+stays with the job, because only the job can hand work to the next stage.
 
 ## What will it take next?
 

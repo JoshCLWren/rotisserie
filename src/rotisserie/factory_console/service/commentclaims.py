@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError, items, obj, string
 from rotisserie.factory_console.service import board_publish, frontier, labelclaims, queue_gates
 from rotisserie.factory_console.service import ready as ready_service
+from rotisserie.factory_console.service.claim_status import BOT
 
 COMMANDS = {
     "help": "Show these commands.",
@@ -37,20 +38,44 @@ def parse(body: str) -> tuple[str, str] | None:
     return command, name
 
 
-def take(github: GitHub, comment: Mapping[str, JSON]) -> bool:
-    """Mark a command as being answered; ``False`` when `baste answer` or a job already did.
+def answered(github: GitHub, comment: Mapping[str, JSON]) -> bool:
+    """Whether the job or `baste answer` marked this command; other reactions do not."""
+    route = f"issues/comments/{comment['id']}/reactions?content=eyes&per_page=100"
+    markers = (BOT, string(obj(comment.get("user")), "login"))
+    rows = items(github.repo_api(route))
+    return any(string(obj(row.get("user")), "login") in markers for row in rows)
 
-    A lost race is harmless: the claim store still grants one claim.
-    """
-    number = comment.get("id")
-    if not number:
-        return True
-    row = obj(github.repo_api(f"issues/comments/{number}"))
-    if obj(row.get("reactions")).get("eyes"):
-        return False
-    route = f"repos/{github.repo}/issues/comments/{number}/reactions"
+
+def _mark(github: GitHub, comment: Mapping[str, JSON]) -> None:
+    route = f"repos/{github.repo}/issues/comments/{comment['id']}/reactions"
     github.gh("api", route, "--method", "POST", "-f", "content=eyes")
-    return True
+
+
+def answer_once(
+    github: GitHub,
+    kind: str,
+    number: int,
+    environment: dict[str, str],
+    comment: Mapping[str, JSON],
+    found: tuple[str, str],
+) -> dict[str, object]:
+    """Answer one command comment and mark it, unless it was already answered.
+
+    A claim or release is marked after the answer: a crash in between repeats it,
+    and the store makes the repeat harmless. The other commands post a new comment
+    each time, so they are marked first.
+    """
+    if not comment.get("id"):
+        return handle(github, kind, number, environment, *found)
+    if answered(github, comment):
+        return {"status": "ignored", "reason": "already answered"}
+    decides = found[0] in ("claim", "release")
+    if not decides:
+        _mark(github, comment)
+    result = handle(github, kind, number, environment, *found)
+    if decides and result.get("store") != "unknown":
+        _mark(github, comment)
+    return result
 
 
 def _may_write(github: GitHub, actor: str) -> bool:
