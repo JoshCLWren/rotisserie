@@ -27,7 +27,7 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service import pr_ready
+from rotisserie.factory_console.service import board_guide, pr_ready, queue_gates
 from rotisserie.factory_console.service import ready as ready_service
 
 SNAPSHOT_FORMAT = "%Y-%m-%d %H:%M:%SZ"
@@ -37,9 +37,10 @@ NUMBERED_OWNER = re.compile(r"^factory:[1-9][0-9]*$")
 _PULL_FIELDS = (
     "number title url isDraft mergeable reviewDecision headRefOid headRefName body "
     "labels(first: 100) { nodes { name } } "
-    "reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }"
+    "reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } "
+    "files(first: 100) { nodes { path } }"
 )
-_ISSUE_FIELDS = "number labels(first: 100) { nodes { name } }"
+_ISSUE_FIELDS = "number title body labels(first: 100) { nodes { name } }"
 
 
 def _open_nodes(github: GitHub, connection: str, fields: str) -> list[Obj]:
@@ -232,6 +233,7 @@ def build(
     )
     problem = "" if store_ok else "factory store not read, so no claim can be confirmed"
     issue_labels = {integer(row, "number"): _labels(row) for row in issues}
+    issue_rows = {integer(row, "number"): row for row in issues}
     pull_rows = {f"pr:{integer(row, 'number')}": row for row in pulls}
     checked = {pull.number: pull for pull in readiness.pulls}
 
@@ -262,8 +264,16 @@ def build(
         if problem:
             why_not.append(problem)
         why_not += conflicts
+        if pull is not None:
+            touched = [string(node, "path") for node in items(obj(pull.get("files")).get("nodes"))]
+            needs = board_guide.needs("\n".join(touched))
+        else:
+            issue = issue_rows.get(number, {})
+            needs = board_guide.needs(f"{string(issue, 'title')}\n{string(issue, 'body')}")
         row: dict[str, object] = {
             "rank": rank,
+            "needs": needs,
+            "priority": board_guide.priority(labels | issue_labels.get(linked or 0, set())),
             "target": target,
             "number": number,
             "title": string(pull or {}, "title") or string(offer, "title"),
@@ -305,6 +315,36 @@ def build(
     queue = [row_for(target, rank) for rank, target in enumerate([*ready, *rest], 1)]
 
     listed = {str(row["target"]) for row in queue}
+    # Held only because the factory's own workers are busy: a claim by name still succeeds.
+    spare = [
+        int(target.partition(":")[2])
+        for target, reasons in held.items()
+        if target.startswith("issue:")
+        and target not in listed
+        and store_ok
+        and reasons
+        and all(queue_gates.IMPLEMENT_FULL in reason for reason in reasons)
+        and int(target.partition(":")[2]) in issue_rows
+        and ownership(issue_labels[int(target.partition(":")[2])], leases.get(target)) == ("", [])
+    ]
+    new_work = sorted(
+        (
+            {
+                "target": f"issue:{number}",
+                "number": number,
+                "title": string(issue_rows[number], "title"),
+                "url": f"https://github.com/{repository}/issues/{number}",
+                "action": "implement",
+                "needs": board_guide.needs(
+                    f"{string(issue_rows[number], 'title')}\n{string(issue_rows[number], 'body')}"
+                ),
+                "priority": board_guide.priority(issue_labels[number]),
+            }
+            for number in spare
+        ),
+        key=lambda row: (board_guide.urgency(str(row["priority"])), row["number"]),
+    )
+    listed |= {str(row["target"]) for row in new_work}
     grouped: dict[tuple[str, ...], list[int]] = {}
     for target, reasons in held.items():
         if target.startswith("issue:") and target not in listed:
@@ -339,6 +379,7 @@ def build(
         },
         "checks_truncated": readiness.truncated,
         "queue": queue,
+        "new_work": new_work,
         "held_issues": held_issues,
         "ownership_conflicts": [
             {"target": target, "conflicts": found} for target, found in sorted(conflicts.items())

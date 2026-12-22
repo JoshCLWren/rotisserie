@@ -156,7 +156,11 @@ def request(
                 f"Claim: `{outcome.get('claim_id')}`, expires {outcome.get('expires_at')}.",
                 "The claimant's pushes and comments on this item renew it.",
                 f"Done means: {handoff.get('evidence_required', '')}.",
-                f"Then remove `{label}`. The factory takes the next step.",
+                f"Then comment `/release {label.removeprefix(lp.AGENT_PREFIX)}` "
+                f"or remove `{label}`. "
+                "The factory takes the next step."
+                if lp.is_agent_label(label)
+                else f"Then remove `{label}`. The factory takes the next step.",
             ],
         )
         return {"event": "claim", "target": target, **outcome}
@@ -472,6 +476,11 @@ def handle(
     if event == "pull_request_target" and action == "synchronize":
         return renew(github, number, environment)
     if event == "issue_comment" and action == "created":
+        from rotisserie.factory_console.service import commentclaims
+
+        found = commentclaims.parse(string(obj(payload.get("comment")), "body"))
+        if found:
+            return commentclaims.handle(github, kind, number, environment, *found)
         return renew(github, number, environment)
     return {"status": "ignored", "reason": f"{event}.{action} is not a claim event"}
 

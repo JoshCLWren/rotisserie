@@ -32,6 +32,10 @@ class Reason:
     setting: str | None = None
 
 
+# Part of the hold text for an issue that waits only for a free factory worker.
+IMPLEMENT_FULL = "The implementation limit is full"
+
+
 def _count(gate: Mapping[str, object], key: str) -> int:
     value = gate.get(key)
     return value if isinstance(value, int) else 0

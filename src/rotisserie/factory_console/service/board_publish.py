@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import cast
 
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError, Obj, items, obj, string
-from rotisserie.factory_console.service import providers
+from rotisserie.factory_console.service import board_guide, providers
 from rotisserie.factory_console.service.board import SNAPSHOT_FORMAT
 
 DISCUSSION_VARIABLE = "FACTORY_BOARD_DISCUSSION"
@@ -50,29 +50,40 @@ def _numbers(value: JSON) -> list[int]:
     return [n for n in value if isinstance(n, int)] if isinstance(value, list) else []
 
 
-def _row(row: Obj) -> str:
-    state = ""
-    if "head_sha" in row:
-        threads = f"{row['unresolved_threads']}{'+' if row['more_threads'] else ''}"
-        state = (
-            f"review {row['review']}, merge {row['mergeable']}, ci {row['ci']} "
-            f"({row['checks']}), open threads {threads}"
-        )
-    held = "; ".join(_strings(row.get("why_not")))
-    lease = obj(row.get("lease"))
-    owner = str(row["owner"] or "-")
-    if lease:
-        owner += f" (lease {lease.get('worker')} until {lease.get('expires_at')})"
+def _item(row: Obj) -> str:
+    return f"[{_text(row['target'])}]({row['url']}) {_text(row['title'])}"
+
+
+def _ready_row(row: Obj) -> str:
     cells = (
         str(row["rank"]),
-        f"[{_text(row['target'])}]({row['url']}) {_text(row['title'])}",
-        f"`{str(row.get('head_sha'))[:10]}`" if row.get("head_sha") else "-",
-        "yes" if row["executable"] else "no",
-        _text(owner),
-        _text(state or row.get("stage") or "-"),
-        _text(held or "-"),
-        _text(row["next_action"]),
+        _item(row),
+        _text(board_guide.job(str(row["action"]))),
+        _text(", ".join(_strings(row.get("needs"))) or "any"),
+        _text(row.get("priority") or "-"),
     )
+    return "| " + " | ".join(cells) + " |"
+
+
+def _new_work(rows: list[Obj]) -> list[str]:
+    if not rows:
+        return []
+    return [
+        "",
+        f"## New work ({len(rows)})",
+        "",
+        "Also free to claim. The factory's own workers are busy with other jobs, so these wait "
+        "for someone like you. Finishing an open pull request above helps more.",
+        "",
+        "| Item | Job | Needs | Priority |",
+        "|---|---|---|---|",
+        *("| " + _ready_row({"rank": 0, **row}).split(" | ", 1)[1] for row in rows),
+    ]
+
+
+def _other_row(row: Obj) -> str:
+    held = "; ".join(_strings(row.get("why_not")))
+    cells = (_item(row), _text(row["owner"] or "-"), _text(held or "-"), _text(row["next_action"]))
     return "| " + " | ".join(cells) + " |"
 
 
@@ -82,15 +93,12 @@ def _document(data: Obj, omitted: list[str]) -> str:
     baste = obj(data["baste"])
     store = "read" if baste["ok"] else f"NOT read ({_text(baste['note'])}); nothing is executable"
     lines = [
-        "# Factory Board (LIVE view) — work ready to be claimed",
+        "# Factory board: work you can take now",
         "",
-        "> **Read-only derived view, not the source of truth.** Claimability comes from "
-        "`baste ready` and the factory store; a row is not a lease.",
-        ">",
-        f"> **Snapshot:** {data['snapshot_at']} · **Deploy:** {_text(data['deploy'])} · "
-        f"**Factory store:** {store}",
-        f"> Treat a snapshot older than {int(STALE_AFTER.total_seconds() // 60)} minutes, or a row "
-        "whose head differs from live, as stale.",
+        f"Updated {data['snapshot_at']} from the factory's claim database "
+        f"(**Factory store:** {store}). Last deploy: {_text(data['deploy'])}.",
+        "",
+        *board_guide.take(),
     ]
     if omitted:
         lines += [
@@ -98,22 +106,28 @@ def _document(data: Obj, omitted: list[str]) -> str:
             f"**Trimmed to fit GitHub's size limit.** Left out: {'; '.join(omitted)}. "
             "`baste board` shows everything.",
         ]
+    ready = [row for row in items(data["queue"]) if row["executable"]]
+    others = [row for row in items(data["queue"]) if not row["executable"]]
     lines += [
+        f"## Ready now ({len(ready)})",
         "",
-        "## Metrics",
+        "| # | Item | Job | Needs | Priority |",
+        "|---:|---|---|---|---|",
+        *(_ready_row(row) for row in ready),
+        *([] if ready else ["", "Nothing can be claimed at the moment."]),
+        *_new_work(items(data.get("new_work"))),
+        *board_guide.jobs(str(row["action"]) for row in [*ready, *items(data.get("new_work"))]),
+        "",
+        "## Open pull requests nobody can take now",
+        "",
+        "| Item | Holder | Why not | What moves it |",
+        "|---|---|---|---|",
+        *(_other_row(row) for row in others),
         "",
         " · ".join(f"{name.replace('_', ' ')}: **{value}**" for name, value in metrics.items()),
     ]
     if data.get("checks_truncated"):
         lines += ["", "Check results cover only the first page of open pull requests."]
-    lines += [
-        "",
-        "## Queue (executable rows are the `baste ready` order)",
-        "",
-        "| # | Item | Head | Executable | Owner | State | Why not | Next action |",
-        "|---:|---|---|---|---|---|---|---|",
-        *(_row(row) for row in items(data["queue"])),
-    ]
     if "ownership_conflicts" in data:
         lines += [
             "",
@@ -137,16 +151,6 @@ def _document(data: Obj, omitted: list[str]) -> str:
             ),
             *([] if data["held_issues"] else ["None."]),
         ]
-    lines += [
-        "",
-        "## Claim rules",
-        "",
-        "1. Read the item live first: exact head, checks, reviews, labels.",
-        "2. Claim before working (`baste claim`, or your own unique `agent:NAME` label), then "
-        "reread the labels. If another owner appeared, withdraw.",
-        "3. Never review your own change. Put the exact head SHA and `Model:` on evidence.",
-        "4. Release only your own claim, with a handoff comment.",
-    ]
     shown = {**data, "omitted": list(omitted)} if omitted else data
     machine = json.dumps(shown, sort_keys=True, separators=(",", ":"))
     return "\n".join(lines) + f"\n{MACHINE_HEADING}\n```json\n{machine}\n```\n"
@@ -166,6 +170,7 @@ def render_markdown(data: Obj) -> str:
     for key, words in (
         ("held_issues", "the held issues list"),
         ("ownership_conflicts", "the ownership conflicts list"),
+        ("new_work", "the new work list"),
     ):
         del trimmed[key]
         omitted.append(words)
