@@ -22,7 +22,6 @@ from rotisserie.factory_console.github import (
     GitHubRateLimitError,
 )
 from rotisserie.factory_console.service import fleet, providers
-from rotisserie.factory_console.service.labelclaims import _add, _remove
 
 MAX_REASON = 200
 
@@ -186,6 +185,8 @@ def start(
         }
         _save_notes(github, notes)
     if module.LABEL not in _labels(issue):
+        from rotisserie.factory_console.service.labelclaims import _add  # it imports this
+
         _add(github, number, module.LABEL)
     incidents = read(github)
     current = next(item for item in incidents if item.issue == number)
@@ -233,6 +234,8 @@ def stop(github: GitHub, number: int) -> Change:
                 )  # fmt: skip
                 closed.append(pr)
         if module.LABEL in _labels(issue):
+            from rotisserie.factory_console.service.labelclaims import _remove
+
             _remove(github, number, module.LABEL)
     ended = before or Incident(number, 0)
     ended = Incident(

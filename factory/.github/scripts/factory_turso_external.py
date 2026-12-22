@@ -86,7 +86,7 @@ def reserve_external(
         f"NOT EXISTS (SELECT 1 FROM factory_lease WHERE lease_key IN ({marks})"
         " AND (expires_at > unixepoch() OR external = 1))"
         " AND (:capacity = 0 OR :observed"
-        " + (SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external' AND wip = 1)"
+        f" + {core.LIVE_EXTERNAL_WIP}"
         " + (SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'worker'"
         " AND expires_at > unixepoch() AND acquired_at > :offer - 300) < :limit)"
         f" AND {urgent_sql} AND {split_sql} AND {slot_sql}",
@@ -403,13 +403,9 @@ def external_lease_action(
 
 
 def external_wip_count(repo: str) -> int:
-    """All external WIP claims, expired or not, each counted once."""
+    """Live external WIP claims, each counted once; expired ones only hold their target."""
     _require()
-    rows = core.store().read(
-        "SELECT count(*) AS n FROM factory_lease WHERE repo = :repo AND kind = 'external'"
-        " AND wip = 1",
-        {"repo": repo},
-    )
+    rows = core.store().read(f"SELECT {core.LIVE_EXTERNAL_WIP} AS n", {"repo": repo})
     return int(rows[0]["n"])
 
 

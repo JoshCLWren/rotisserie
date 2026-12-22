@@ -2052,7 +2052,7 @@ def explain_issue(
         issues=issue_rows,
         prs=pr_rows,
         no_diff_attempts=counts,
-        intake=rotisserie_issue_intake(issue_rows, pr_rows),
+        intake=rotisserie_issue_intake(issue_rows, pr_rows), external_wip=external_wip_count(REPO) if ledger_enabled() else 0,
         open_blocker=issue_has_open_blocker(number) if include_dynamic_gates else None,
     )
 

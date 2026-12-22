@@ -1,15 +1,20 @@
 """Static eligibility, candidate building and issue explanations."""
 from __future__ import annotations
 from collections.abc import Iterable, Mapping
+from dataclasses import asdict
 from typing import Any
 
 from factory_work_policy_backlog import (
+    action_class_for,
     factory_parked_count,
     factory_pr_wip_count,
     intake_backlog_count,
+    matching_pr_no_diff_attempts,
     issue_bypasses_wip_limit,
     parked_pr_limit,
     needs_urgent_reserve,
+    pr_suppresses_issue_candidate,
+    suppressing_issue_numbers,
     urgent_reserve_available,
 )
 from factory_work_policy_base import (
@@ -32,7 +37,7 @@ from factory_work_policy_base import (
 )
 import factory_issue_intake_guard as intake_guard
 import factory_issue_pr_guard as issue_pr_guard
-from factory_work_policy_wip import budgets, candidate_over_budget, intake_saturated
+from factory_work_policy_wip import INTAKE_ACTIONS, Refusal, budget_refusals, budgets, candidate_over_budget, hold_refusals
 from factory_work_policy_wip import gates as wip_gates
 from factory_incident import active as active_incidents
 from factory_incident import linked_issue as incident_issue_of
@@ -42,44 +47,6 @@ from factory_work_policy_priority import (
     priority_rank,
     provenance_lane,
 )
-
-
-def matching_pr_no_diff_attempts(
-    attempts: Iterable[NoDiffAttempt],
-    *,
-    pr_number: int,
-    head_sha: str,
-    stage: str | None,
-    conflicted: bool,
-) -> int:
-    """Count no-diff retries that still apply to this exact PR generation.
-
-    Only trusted markers pinned to the current head and conflict state count.
-    A repair that persisted no changes consumes the same budget across the
-    review/changes-requested handoff: a label flip is not new code. Other
-    failures remain stage-scoped. A new push or conflict starts a fresh budget.
-    Unscoped legacy PR markers do not suppress a known current generation.
-    """
-    current_sha = head_sha.strip().lower()
-    if not current_sha:
-        return 0
-    count = 0
-    for attempt in attempts:
-        if attempt.kind != 'pr' or attempt.number != pr_number:
-            continue
-        if not attempt.sha or attempt.sha != current_sha:
-            continue
-        if attempt.stage is None:
-            continue
-        if attempt.stage != stage and not (
-            attempt.reason == 'repair-no-persisted-change-handoff'
-            and {attempt.stage, stage} <= {'factory:review', 'factory:changes-requested'}
-        ):
-            continue
-        if attempt.conflicted is None or attempt.conflicted != conflicted:
-            continue
-        count += 1
-    return count
 
 
 def issue_is_static_candidate(
@@ -147,43 +114,6 @@ def pr_is_static_candidate(
     return True
 
 
-def pr_suppresses_issue_candidate(pr: dict[str, Any], issue_map: dict[int, dict[str, Any]]) -> bool:
-    """Return whether an open PR is canonical work for its issue.
-
-    Any open PR that claims an issue — a ``factory/<worker>-<issue>-...``
-    branch, an explicit ``Closes #N``/``Fixes #N``/``Resolves #N`` reference
-    in its body, or a ``Fix #N`` title — owns that issue regardless of author
-    or branch naming. Once canonical work exists, the issue must not become
-    fresh implementation work again for any reason. Closing or explicitly
-    superseding the PR releases the issue. Urgency changes ranking, never
-    canonical PR identity.
-
-    Factory provenance is intentionally NOT required here: a manually opened
-    ``local/*`` (or any other) PR that explicitly closes an issue is the same
-    canonical implementation candidate and must suppress duplicate factory
-    intake (#2164). Draft PRs still claim identity for the same fail-closed
-    reason; the issue re-enters fresh implementation only when the PR is
-    actually closed or superseded.
-    """
-    del issue_map  # Kept in the signature for compatibility with existing callers.
-    return (
-        str(pr.get('state') or 'OPEN').upper() == 'OPEN'
-        and linked_issue_from_pr(pr) is not None
-    )
-
-
-def suppressing_issue_numbers(
-    prs: Iterable[Mapping[str, Any]], issue_map: Mapping[int, dict[str, Any]],
-    exempt: set[int] = frozenset(),
-) -> set[int]:
-    """Issues an open PR claims in full; ``exempt`` drops only broad checkpoint/reference claims."""
-    broad = {issue for pr in prs if (issue := issue_pr_guard.whole_issue_claims(pr)) is not None} - exempt
-    narrow = {linked for pr in prs
-              if (linked := linked_issue_from_pr(dict(pr))) is not None
-              and pr_suppresses_issue_candidate(dict(pr), dict(issue_map))}
-    return broad | narrow
-
-
 def parse_depends_on_numbers(body: str) -> set[int]:
     """Return issue numbers declared as explicit prerequisites in the body.
 
@@ -211,6 +141,7 @@ def build_candidates(
     external_wip: int = 0,
     incidents: Mapping[int, int] | None = None,
     intake_holds: bool = True,
+    refused: dict[str, tuple[Refusal, ...]] | None = None,
 ) -> list[Candidate]:
     """Build and rank executable issue and pull-request candidates.
 
@@ -230,6 +161,8 @@ def build_candidates(
             issue bypasses intake limits, and other new issue intake pauses.
         intake_holds: Hold issues with an open partial PR or that need a split
             (``factory_issue_intake_guard``). A targeted run passes False.
+        external_wip: Live external claims; they count as open PR work.
+        refused: Filled with ``kind:number`` -> the gates that dropped it.
     """
     issue_map = {int(issue['number']): issue for issue in issues}
     retry_counts = no_diff_attempts_by_issue or {}
@@ -245,16 +178,20 @@ def build_candidates(
         raise ValueError('factory WIP and review backlog limits must be positive')
     if external_wip < 0:
         raise ValueError('external WIP must be nonnegative')
-    pr_wip_full = factory_pr_wip_count(prs) + external_wip >= pr_wip_limit
-    review_backlog_full = (
-        intake_backlog_count(prs, review_backlog_limit) >= review_backlog_limit
-    )
+    open_work = factory_pr_wip_count(prs) + external_wip
+    backlog = intake_backlog_count(prs, review_backlog_limit)
+    review_backlog_full = backlog >= review_backlog_limit
     # Capability-aware intake: implementation and review are the actions the
     # fleet completes at 35-96%, so saturating them is a real reason to stop
     # opening work. A saturated repair lane is not: it must not hold back
     # implementation while red PRs wait for the few models that can repair them.
-    wip = budgets(issues, prs, wip_limits, pr_wip_limit=pr_wip_limit, external_wip=external_wip)
-    intake_full = pr_wip_full or intake_saturated(wip)
+    causes: dict[str, Refusal] = {}
+    wip = budgets(
+        issues, prs, wip_limits,
+        pr_wip_limit=pr_wip_limit, external_wip=external_wip, causes=causes,
+    )
+    full = [Refusal('wip-limit', open_work, pr_wip_limit)] if open_work >= pr_wip_limit else []
+    full += budget_refusals(wip, INTAKE_ACTIONS)
     slices = intake_guard.open_slice_issues(prs) if intake_holds else set()
     limit = intake_guard.body_limit()
     candidates: list[Candidate] = []
@@ -276,21 +213,25 @@ def build_candidates(
         body = str(issue.get('body') or '')
         if body_depends_on_unresolved(body, open_numbers - {number}):
             continue
-        if intake_holds and not in_incident and intake_guard.held(issue, slices, limit=limit):
-            continue
+        found = hold_refusals(issue, prs, slices, limit) if intake_holds and not in_incident else []
         use_reserve = False
         if not include_backpressured_issues and not in_incident:
             if incident_issues:
-                continue
-            if intake_full and not issue_bypasses_wip_limit(issue):
-                continue
+                found.append(Refusal('incident'))
+            if not issue_bypasses_wip_limit(issue):
+                found += full
             if review_backlog_full and not issue_bypasses_wip_limit(
                 issue,
                 review_backlog_saturated=True,
             ):
-                if not reserve or not needs_urgent_reserve(issue):
-                    continue
-                use_reserve = True
+                if reserve and needs_urgent_reserve(issue):
+                    use_reserve = True
+                else:
+                    found.append(Refusal('review-limit', backlog, review_backlog_limit))
+        if found:
+            if refused is not None:
+                refused[f'issue:{number}'] = tuple(found)
+            continue
         labels = labels_of(issue)
         (overflow if use_reserve else candidates).append(
             Candidate(
@@ -306,7 +247,11 @@ def build_candidates(
             )
         )
     if overflow:
-        candidates.append(min(overflow, key=Candidate.sort_key))
+        chosen = min(overflow, key=Candidate.sort_key)
+        candidates.append(chosen)
+        if refused is not None:
+            waits = Refusal('review-limit', backlog, review_backlog_limit, detail=str(chosen.number))
+            refused.update({f'issue:{c.number}': (waits,) for c in overflow if c is not chosen})
     for pr in prs:
         pr_number = int(pr['number'])
         pr_labels = labels_of(pr)
@@ -345,6 +290,10 @@ def build_candidates(
         if candidate_over_budget(
             wip, pr_labels, conflicted=pr_is_conflicted(pr), protected=protected
         ):
+            if refused is not None:
+                action = action_class_for(pr_labels, conflicted=pr_is_conflicted(pr))
+                cause = causes.get(action)
+                refused[f'pr:{pr_number}'] = (cause,) if cause else tuple(budget_refusals(wip, [action]))
             continue
         candidates.append(
             Candidate(
@@ -386,6 +335,28 @@ def reserved_urgent_issue(
     ), None)
 
 
+def board_ranking(
+    issues: list[dict[str, Any]],
+    prs: list[dict[str, Any]],
+    *,
+    pr_wip_limit: int = FACTORY_PR_WIP_LIMIT,
+    review_backlog_limit: int = FACTORY_REVIEW_BACKLOG_LIMIT,
+    wip_limits: Mapping[str, int] | None = None,
+    external_wip: int = 0,
+    incidents: Mapping[int, int] | None = None,
+) -> tuple[dict[str, tuple[Refusal, ...]], int | None]:
+    """The whole-board facts every explanation needs: refusals and the urgent reserve."""
+    refused: dict[str, tuple[Refusal, ...]] = {}
+    build_candidates(
+        issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit,
+        wip_limits=wip_limits, external_wip=external_wip, incidents=incidents, refused=refused,
+    )
+    reserved = reserved_urgent_issue(
+        issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit
+    )
+    return refused, reserved
+
+
 def explain_issue_report(
     number: int,
     payload: dict[str, Any],
@@ -400,6 +371,8 @@ def explain_issue_report(
     wip_limits: Mapping[str, int] | None = None,
     no_diff_limit: int = FACTORY_NO_DIFF_RETRY_LIMIT,
     incidents: Mapping[int, int] | None = None,
+    external_wip: int = 0,
+    ranking: tuple[dict[str, tuple[Refusal, ...]], int | None] | None = None,
 ) -> dict[str, Any]:
     """Explain one issue's queue eligibility from already-read factory state.
 
@@ -419,10 +392,13 @@ def explain_issue_report(
         review_backlog_limit: Effective ``FACTORY_REVIEW_BACKLOG_LIMIT``.
         no_diff_limit: Effective ``FACTORY_NO_DIFF_RETRY_LIMIT``.
         incidents: Declared incidents; None reads ``FACTORY_INCIDENTS``.
+        external_wip: Live external claims, as the ranking counts them.
+        ranking: ``board_ranking`` of this board, to explain many issues from one
+            ranking pass; None computes it.
 
     Returns:
         A JSON-serializable report with the verdict, its reasons, the canonical
-        owning PRs, and the dynamic gate results.
+        owning PRs, the gates that drop it from the ranking and their numbers.
     """
     issue_map = {int(row['number']): row for row in issues}
     suppressing = suppressing_issue_numbers(prs, issue_map)
@@ -449,14 +425,18 @@ def explain_issue_report(
         if linked_issue_from_pr(pr) == number and pr_suppresses_issue_candidate(pr, issue_map)
     )
     review_backlog = intake_backlog_count(prs, review_backlog_limit)
-    wip = budgets(issues, prs, wip_limits, pr_wip_limit=pr_wip_limit)
+    wip = budgets(issues, prs, wip_limits, pr_wip_limit=pr_wip_limit, external_wip=external_wip)
+    refused, reserved = ranking or board_ranking(
+        issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit,
+        wip_limits=wip_limits, external_wip=external_wip, incidents=incidents,
+    )
     in_incident = number in incident_issues
-    reserved = reserved_urgent_issue(issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit)
     gates: dict[str, Any] = {
         'active_incidents': incident_issues,
         'incident_intake_pause': bool(incident_issues) and not in_incident,
         'factory_pr_wip': factory_pr_wip_count(prs),
         'factory_pr_wip_limit': pr_wip_limit,
+        'external_wip': external_wip,
         **wip_gates(wip),
         'review_backlog': review_backlog,
         'review_backlog_limit': review_backlog_limit,
@@ -485,6 +465,7 @@ def explain_issue_report(
         'labels': sorted(labels_of(payload)),
         'open_canonical_prs': owning_prs,
         'dynamic_gates': gates,
+        'refused': [asdict(found) for found in refused.get(f'issue:{number}', ())],
     }
     dedicated = intake_guard.dedicated_branch(payload)
     if dedicated or (hold := payload.get('_split_hold') or issue_map.get(number, {}).get('_split_hold')):

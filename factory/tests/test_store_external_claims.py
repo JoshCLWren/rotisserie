@@ -288,3 +288,49 @@ def test_handoff_refuses_an_evidence_pr_someone_else_holds(env) -> None:
     assert refused == {"status": "conflict", "reason": "evidence_target_held"}
     assert called == []
     assert any(k.endswith(":target:7") for k in _keys(db, repo))
+
+
+def _expired_claims(db: Any, repo: str, count: int) -> None:
+    """``count`` unreconciled implement claims whose time has run out."""
+    for number in range(100, 100 + count):
+        assert _implement(repo, f"gone-{number}", number)["status"] == "reserved"
+    _expire_all(db, repo, 60)
+
+
+def test_expired_claims_do_not_count_as_open_work_but_still_hold_their_target(env) -> None:
+    _, db, repo = env
+    _expired_claims(db, repo, 3)
+    assert ledger.external_wip_count(repo) == 0
+    assert _implement(repo, "codex-2", 9, wip_limit=1)["status"] == "reserved"
+    assert ledger.external_wip_count(repo) == 1
+    assert _reserve(repo, "codex-3", [100])["reason"] == "existing_or_unreconciled_lease"
+
+
+def test_factory_claim_counts_live_outside_claims_the_same_way_as_the_count(env) -> None:
+    _, db, repo = env
+    _expired_claims(db, repo, 3)
+    seen = ledger.external_wip_count(repo)
+    assert ledger.acquire_lease(
+        repo, support.uncapped_workers(1)[0], [9], 600, external_wip_seen=seen
+    )
+
+
+def test_a_claim_that_expires_between_count_and_claim_frees_its_room(env) -> None:
+    _, db, repo = env
+    assert _implement(repo, "codex-1", 7)["status"] == "reserved"
+    seen = ledger.external_wip_count(repo)
+    _expire_all(db, repo, 1)
+    assert ledger.acquire_lease(
+        repo, support.uncapped_workers(1)[0], [9], 600, external_wip_seen=seen
+    )
+
+
+def test_a_live_claim_taken_after_the_count_still_refuses_factory_intake(env) -> None:
+    _, db, repo = env
+    _expired_claims(db, repo, 3)
+    seen = ledger.external_wip_count(repo)
+    assert _implement(repo, "codex-9", 7)["status"] == "reserved"
+    assert (
+        ledger.acquire_lease(repo, support.uncapped_workers(1)[0], [9], 600, external_wip_seen=seen)
+        is None
+    )

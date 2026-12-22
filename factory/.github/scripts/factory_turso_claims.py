@@ -4,8 +4,8 @@ Every admission decision is re-read and re-validated inside these statements
 against current store rows, so callers may overlap their snapshot, reconcile,
 ranking and dispatch phases freely: nothing here trusts a caller's view. One
 guarded statement refuses a held worker or target, a spent per-source
-concurrency or daily budget, a spent daily source cap, an external WIP count
-that grew mid-pass, a taken slot or slot provider collision, a full entry cap
+concurrency or daily budget, a spent daily source cap, a live external WIP
+count that grew mid-pass, a taken slot or slot provider collision, a full entry cap
 and a taken urgent reserve, and writes the anchor row only when all hold.
 """
 
@@ -47,9 +47,6 @@ BUDGET_GUARD = (
     " AND event_type = 'worker_assigned' AND source = :source"
     " AND created_at >= unixepoch('now', 'start of day')) < coalesce((SELECT daily_limit"
     " FROM factory_provider_budget WHERE repo = :repo AND source = :source), 1000000000)"
-)
-EXTERNAL_WIP = (
-    "(SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external' AND wip = 1)"
 )
 ENTRY_CAP_GUARD = (
     "(:entry_cap IS NULL OR (SELECT count(*) FROM factory_lease WHERE repo = :repo"
@@ -109,7 +106,7 @@ def claim_statements(
     urgent_sql, urgent_params = core.urgent_reserve_guard(repo, urgent_reserve_targets, targets)
     guard = (
         f"{free_sql} AND {DAILY_CAP_GUARD} AND {BUDGET_GUARD} AND {slot_sql} AND {split_sql}"
-        f" AND (:wip_seen IS NULL OR {EXTERNAL_WIP} <= :wip_seen)"
+        f" AND (:wip_seen IS NULL OR {core.LIVE_EXTERNAL_WIP} <= :wip_seen)"
         f" AND {ENTRY_CAP_GUARD} AND {urgent_sql}",
         {
             **free_params,

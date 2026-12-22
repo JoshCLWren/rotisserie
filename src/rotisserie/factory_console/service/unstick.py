@@ -146,7 +146,7 @@ def plan(
     summary = queue.summarize_queue(github, now=int(now.timestamp()), variables=variables)
     board = summary.board
     backlog = runtime.completion_backlog(list(board.prs))
-    wip = runtime.pr_wip_count(list(board.prs))
+    wip = runtime.pr_wip_count(list(board.prs)) + board.external_wip
     step(
         f"Read {len(board.prs)} open pull requests; {len(backlog)} wait on review or checks, "
         f"{len(summary.ready)} issues can start",
@@ -186,8 +186,8 @@ def plan(
         diagnosis.append(
             queue.Reason(
                 "wip-limit",
-                f"{wip} of {board.pr_wip_limit} factory pull requests already have a worker. "
-                "Those workers have to finish before more issues start.",
+                f"The open PR work limit is full ({wip} of {board.pr_wip_limit}). That work "
+                "has to finish before more issues start.",
                 setting="FACTORY_PR_WIP_LIMIT",
             )
         )

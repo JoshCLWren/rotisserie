@@ -151,10 +151,7 @@ _NATIVE_NAMES = {
 
 
 def _model_prefixes(manual: ModuleType, source: str) -> tuple[str, ...]:
-    """Ask the runtime's own exact-model validator which prefixes it accepts.
-
-    Returns () when the provider only supports automatic model choice.
-    """
+    """The prefixes the runtime's model validator accepts; () means automatic choice only."""
     spec = module("factory_provider_registry").PROVIDERS.get(source)
     candidates = [
         "opencode-go",
@@ -221,9 +218,7 @@ def validate_model(provider: Provider, model: str) -> None:
 
 
 def qualify_model(provider: Provider, model: str) -> str:
-    """Exact model ID for ``provider``: a bare or provider-local ID (nvidia's
-    ``llama-org/llama-9``) is scoped under the primary prefix, a full accepted
-    ``provider/model`` ID is kept, and ``auto`` passes through."""
+    """Exact model ID for ``provider``: a local ID gets its prefix; ``auto`` passes through."""
     if model == "auto":
         return model
     if not provider.prefixes:
@@ -364,9 +359,8 @@ def intake_verdicts(
 ) -> dict[int, tuple[bool, tuple[str, ...]]] | None:
     """Rotisserie's issue-intake verdicts, computed exactly as the controller does.
 
-    Returns None while the adopter lane is legacy (no intake restriction).
-    Raises one of ``INTAKE_ERRORS`` when the
-    decision cannot be made; the controller then admits no fresh issue.
+    Returns None while the adopter lane is legacy (no intake restriction). Raises one of
+    ``INTAKE_ERRORS`` when undecidable; the controller then admits no fresh issue.
     """
     adopter = module("factory_rotisserie_adopter")
     with _adopter_repository(repository):
@@ -408,6 +402,7 @@ class Explanation:
     incident_pause: bool = False
     parked: int = 0
     parked_limit: int = 0
+    refused: tuple[Row, ...] = ()  # the ranking gates that dropped it
 
 
 def explain_issue(
@@ -421,6 +416,9 @@ def explain_issue(
     pr_wip_limit: int,
     review_backlog_limit: int,
     incidents: Mapping[int, int] | None = None,
+    external_wip: int = 0,
+    wip_limits: Mapping[str, int] | None = None,
+    ranking: object = None,  # ``board_ranking`` of the same board
 ) -> Explanation:
     report = module("factory_work_policy").explain_issue_report(
         number,
@@ -433,6 +431,9 @@ def explain_issue(
         pr_wip_limit=pr_wip_limit,
         review_backlog_limit=review_backlog_limit,
         incidents=incidents,
+        external_wip=external_wip,
+        wip_limits=wip_limits,
+        ranking=ranking,
     )
     gates = report["dynamic_gates"]
     blocker = gates.get("open_dependency_blocker")
@@ -442,7 +443,7 @@ def explain_issue(
         reasons=tuple(str(item) for item in report["reasons"]),
         labels=tuple(str(item) for item in report["labels"]),
         owning_prs=tuple(int(item) for item in report["open_canonical_prs"]),
-        pr_wip=int(gates["factory_pr_wip"]),
+        pr_wip=int(gates["factory_pr_wip"]) + external_wip,
         pr_wip_limit=int(gates["factory_pr_wip_limit"]),
         review_backlog=int(gates["review_backlog"]),
         review_backlog_limit=int(gates["review_backlog_limit"]),
@@ -453,6 +454,7 @@ def explain_issue(
         incident_pause=bool(gates.get("incident_intake_pause")),
         parked=int(gates.get("parked_prs", 0)),
         parked_limit=int(gates.get("parked_pr_limit", 0)),
+        refused=tuple(dict(gate) for gate in report.get("refused", ())),
     )
 
 
@@ -488,7 +490,7 @@ def completion_backlog(prs: list[Row]) -> list[BacklogPR]:
 
 
 def pr_wip_count(prs: list[Row]) -> int:
-    """Factory PRs holding a worker lease (FACTORY_PR_WIP_LIMIT counts these)."""
+    """Factory PRs holding a worker lease; live outside claims count on top of these."""
     return int(module("factory_work_policy").factory_pr_wip_count([dict(row) for row in prs]))
 
 

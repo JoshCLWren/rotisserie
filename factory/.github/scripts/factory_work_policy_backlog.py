@@ -1,12 +1,13 @@
 """Worker WIP and completion backlog counting for the factory work policy."""
 from __future__ import annotations
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from factory_work_policy_base import (
     BLOCKED_LABELS,
     FACTORY_REVIEW_BACKLOG_LIMIT,
+    NoDiffAttempt,
     is_factory_managed_pr,
     item_is_unowned,
     linked_issue_from_pr,
@@ -17,10 +18,86 @@ from factory_work_policy_base import (
 )
 from factory_work_policy_priority import OVERRIDE_LABEL
 from factory_issue_intake_guard import sliced_issue
+import factory_issue_pr_guard as issue_pr_guard
 
 LOOP_HOLD_KEY = 'factoryLoopHold'
 LOOP_HOLDS = frozenset({'held: loop-parked', 'held: looping'})
 PARKED_LIMIT_ENV = 'FACTORY_PARKED_PR_LIMIT'
+
+
+def matching_pr_no_diff_attempts(
+    attempts: Iterable[NoDiffAttempt],
+    *,
+    pr_number: int,
+    head_sha: str,
+    stage: str | None,
+    conflicted: bool,
+) -> int:
+    """Count no-diff retries that still apply to this exact PR generation.
+
+    Only trusted markers pinned to the current head and conflict state count.
+    A repair that persisted no changes consumes the same budget across the
+    review/changes-requested handoff: a label flip is not new code. Other
+    failures remain stage-scoped. A new push or conflict starts a fresh budget.
+    Unscoped legacy PR markers do not suppress a known current generation.
+    """
+    current_sha = head_sha.strip().lower()
+    if not current_sha:
+        return 0
+    count = 0
+    for attempt in attempts:
+        if attempt.kind != 'pr' or attempt.number != pr_number:
+            continue
+        if not attempt.sha or attempt.sha != current_sha:
+            continue
+        if attempt.stage is None:
+            continue
+        if attempt.stage != stage and not (
+            attempt.reason == 'repair-no-persisted-change-handoff'
+            and {attempt.stage, stage} <= {'factory:review', 'factory:changes-requested'}
+        ):
+            continue
+        if attempt.conflicted is None or attempt.conflicted != conflicted:
+            continue
+        count += 1
+    return count
+
+
+def pr_suppresses_issue_candidate(pr: dict[str, Any], issue_map: dict[int, dict[str, Any]]) -> bool:
+    """Return whether an open PR is canonical work for its issue.
+
+    Any open PR that claims an issue — a ``factory/<worker>-<issue>-...``
+    branch, an explicit ``Closes #N``/``Fixes #N``/``Resolves #N`` reference
+    in its body, or a ``Fix #N`` title — owns that issue regardless of author
+    or branch naming. Once canonical work exists, the issue must not become
+    fresh implementation work again for any reason. Closing or explicitly
+    superseding the PR releases the issue. Urgency changes ranking, never
+    canonical PR identity.
+
+    Factory provenance is intentionally NOT required here: a manually opened
+    ``local/*`` (or any other) PR that explicitly closes an issue is the same
+    canonical implementation candidate and must suppress duplicate factory
+    intake (#2164). Draft PRs still claim identity for the same fail-closed
+    reason; the issue re-enters fresh implementation only when the PR is
+    actually closed or superseded.
+    """
+    del issue_map  # Kept in the signature for compatibility with existing callers.
+    return (
+        str(pr.get('state') or 'OPEN').upper() == 'OPEN'
+        and linked_issue_from_pr(pr) is not None
+    )
+
+
+def suppressing_issue_numbers(
+    prs: Iterable[Mapping[str, Any]], issue_map: Mapping[int, dict[str, Any]],
+    exempt: set[int] = frozenset(),
+) -> set[int]:
+    """Issues an open PR claims in full; ``exempt`` drops only broad checkpoint/reference claims."""
+    broad = {issue for pr in prs if (issue := issue_pr_guard.whole_issue_claims(pr)) is not None} - exempt
+    narrow = {linked for pr in prs
+              if (linked := linked_issue_from_pr(dict(pr))) is not None
+              and pr_suppresses_issue_candidate(dict(pr), dict(issue_map))}
+    return broad | narrow
 
 
 def loop_held(pr: dict[str, Any]) -> bool:

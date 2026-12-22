@@ -9,18 +9,19 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, Obj, string
-from rotisserie.factory_console.service import providers, queue
+from rotisserie.factory_console.service import providers, queue, store_claims
 from rotisserie.factory_console.service import ready as ready_service
-from rotisserie.factory_console.service import sync as branch_sync
+from rotisserie.factory_console.service.queue_gates import pr_gate_texts
 
 SCHEMA_VERSION = 1
 FRESH_FOR = timedelta(seconds=60)
+_active_leases = store_claims.active_leases
 
 
 @dataclass(frozen=True)
@@ -74,45 +75,6 @@ class Frontier:
                 "reserve work. Requery and acquire a trusted fenced claim before acting."
             ),
         }
-
-
-def _active_leases(repository: str) -> tuple[dict[int, dict[str, object]], str]:
-    """Read the shared ledger, never infer that a missing reader means no leases."""
-    ledger, problem = branch_sync.load_ledger()
-    if ledger is None:
-        return {}, problem
-    try:
-        rows: list[dict[str, Any]] = ledger.list_leases(repository)
-        leases = _target_leases(repository, rows)
-    except Exception as exc:
-        return {}, f"store lease state unavailable ({type(exc).__name__})"
-    return leases, ""
-
-
-def _target_leases(repository: str, rows: list[dict[str, Any]]) -> dict[int, dict[str, object]]:
-    """Decode the target keyed row, not the other targets in a claim payload."""
-    prefix = f"factory-lease-v1:{repository}:target:"
-    leases: dict[int, dict[str, object]] = {}
-    for row in rows:
-        key = row.get("key")
-        if not isinstance(key, str) or not key.startswith(prefix):
-            continue  # Worker rows share target lists, but are not target leases.
-        number_text = key.removeprefix(prefix)
-        if not number_text.isascii() or not number_text.isdecimal():
-            raise ValueError("store ledger returned an invalid target lease key")
-        number = int(number_text)
-        if number <= 0 or number in leases:
-            raise ValueError("store ledger returned a duplicate or invalid target")
-        # Expired rows remain holds until trusted liveness reconciliation.
-        leases[number] = {
-            "claim_id": str(row.get("claim_id", "")),
-            "worker": str(row.get("worker", "")),
-            "operation": str(row.get("operation", "")),
-            "expires_at": str(row.get("expires_at", "")),
-            "active": row.get("active") is True,
-            "wip": row.get("wip") is True,
-        }
-    return leases
 
 
 RETRY_HISTORY_UNAVAILABLE = (
@@ -216,9 +178,7 @@ def from_snapshot(
             touched.append(int(candidate.linked_issue))
         claimed = [n for n in touched if n in active_targets]
         if claimed:
-            blockers.append(
-                "Existing or unreconciled store lease on " + ", ".join(f"#{n}" for n in claimed)
-            )
+            blockers.append(store_claims.held_text(claimed))
         dependencies: set[int] = set()
         if kind == "issue" and issue_hold:
             unknown.append(issue_hold)
@@ -361,16 +321,92 @@ def from_snapshot(
     )
 
 
+def _ranked_pool(
+    github: GitHub,
+    board: queue.Board,
+    variables: Mapping[str, str],
+    now: datetime,
+    refused: dict[str, tuple[object, ...]] | None = None,
+    *,
+    history: bool = True,
+) -> tuple[Any, list[Any] | None, ready_service.StoreInputs]:
+    """The dispatcher's pool over one board; ``ready`` and ``why`` both read it."""
+    core = runtime.module("factory_work_policy")
+    attempts = _retry_history(github, core, now) if history else []
+    # Imported before the store overlay joins the path, so the pool is this console's.
+    ready_pool = runtime.module("factory_ready").pool
+    with ready_service.store_inputs(github.repo, board.issues, board.prs) as store:
+        found = ready_pool(
+            board.issues,
+            store.prs,
+            attempt_records=attempts,
+            external_wip=board.external_wip,
+            intake=board.admitted(),
+            links=store.links,
+            holds=store.holds,
+            rank=core.build_candidates,
+            pr_wip_limit=board.pr_wip_limit,
+            review_backlog_limit=board.review_backlog_limit,
+            wip_limits=board.wip_limits,
+            incidents=core.declared_incidents(dict(variables)),
+            refused=refused,
+        )
+    return found, attempts, store
+
+
+def _with_hold(verdict: queue.Verdict, hold: str | None) -> queue.Verdict:
+    """Add a pool hold (retry limit, store link) to an otherwise startable issue."""
+    if not hold or verdict.status == "not-eligible":
+        return verdict
+    reason = queue.Reason("pool-hold", hold)
+    return queue.Verdict("waiting", (*verdict.reasons, reason))
+
+
+def why_queue(github: GitHub, *, now: datetime, variables: Mapping[str, str]) -> queue.QueueSummary:
+    """Every open issue's verdict, holding what ``ready`` holds.
+
+    The summary skips the paginated retry-history read: retry counts never hold
+    an issue (#90), and ``why N`` and ``ready`` report an unreadable history.
+    """
+    summary = queue.summarize_queue(github, now=int(now.timestamp()), variables=variables)
+    found, _, _ = _ranked_pool(github, summary.board, variables, now, history=False)
+    entries = tuple(
+        replace(entry, verdict=_with_hold(entry.verdict, found.held.get(f"issue:{entry.issue}")))
+        for entry in summary.entries
+    )
+    return replace(summary, entries=entries)
+
+
+def why_issue(
+    github: GitHub, number: int, *, now: datetime, variables: Mapping[str, str], board: queue.Board
+) -> queue.IssueAnswer:
+    """One issue's verdict, holding what ``ready`` holds."""
+    answer = queue.answer_issue(
+        github, number, now=int(now.timestamp()), variables=variables, board=board
+    )
+    found, _, store = _ranked_pool(github, board, variables, now)
+    graph = runtime.module("factory_deps").graph(board.issues, store.links)
+    hold = found.held.get(f"issue:{number}")
+    if hold == graph.reason(number):
+        hold = None  # ``why`` prints dependency links itself
+    return replace(answer, verdict=_with_hold(answer.verdict, hold))
+
+
 def capture(github: GitHub, *, now: datetime) -> Frontier:
     """Read existing GitHub/controller eligibility, ranking and store lease state."""
     variables = providers.repository_variables(github)
-    summary = queue.summarize_queue(github, now=int(now.timestamp()), variables=variables)
+    # Shared store target keys record external ownership. One read serves the
+    # open-work count, the per-issue verdicts and the offers.
+    leases, problem = _active_leases(github.repo)
+    summary = queue.summarize_queue(
+        github,
+        now=int(now.timestamp()),
+        variables=variables,
+        claims=store_claims.Claims(leases, problem),
+    )
     board = summary.board
     # This is precisely the installed factory policy's deterministic candidate
     # order. In-flight Jev overrides remain controller-owned, never simulated.
-    # Shared store target keys record external ownership; count each linked
-    # PR/issue claim only once when enforcing the normal WIP gate.
-    leases, problem = _active_leases(github.repo)
     if len(board.issues) >= 1000 or len(board.prs) >= 500:
         # gh list --limit is a cap, not proof that the server has no more rows.
         # A partial graph may conceal a higher-priority item or active PR.
@@ -378,29 +414,8 @@ def capture(github: GitHub, *, now: datetime) -> Frontier:
             "GitHub open issue/PR listing reached its pagination cap; "
             "a complete work view cannot be established" + (f"; {problem}" if problem else "")
         )
-    external_wip = len(
-        {
-            str(value["claim_id"])
-            for value in leases.values()
-            if str(value.get("operation", "")).startswith("external:") and value.get("wip") is True
-        }
-    )
-    core = runtime.module("factory_work_policy")
-    attempts = _retry_history(github, core, now)
-    with ready_service.store_inputs(github.repo, board.issues, board.prs) as store:
-        found = runtime.module("factory_ready").pool(
-            board.issues,
-            store.prs,
-            attempt_records=attempts,
-            external_wip=external_wip,
-            intake=board.admitted(),
-            links=store.links,
-            holds=store.holds,
-            rank=core.build_candidates,
-            pr_wip_limit=board.pr_wip_limit,
-            review_backlog_limit=board.review_backlog_limit,
-            incidents=core.declared_incidents(variables),
-        )
+    refused: dict[str, tuple[object, ...]] = {}
+    found, attempts, store = _ranked_pool(github, board, variables, now, refused)
     by_issue = {entry.issue: entry.verdict for entry in summary.entries}
     rows_for_counts: list[Mapping[str, object]] = list(board.prs)
     return from_snapshot(
@@ -417,7 +432,7 @@ def capture(github: GitHub, *, now: datetime) -> Frontier:
         wip_limit=board.pr_wip_limit,
         review_backlog=len(runtime.completion_backlog(rows_for_counts)),
         pr_wip=runtime.pr_wip_count(rows_for_counts),
-        pool_held=found.held,
+        pool_held={**pr_gate_texts(refused), **found.held},
         cycles=tuple(found.cycles),
         store_checked=store.checked,
         notes=(store.note,) if store.note else (),
