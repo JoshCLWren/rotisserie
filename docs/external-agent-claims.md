@@ -395,8 +395,9 @@ Limits:
 - A label claim records only the GitHub login that added the label, with
   client `label`. Agents that share one GitHub login cannot be told apart, and
   either can finish the other's claim.
-- Only the claimant (or the operator's `baste revoke`) can end a
-  claim. When anyone else removes `factory:claimed`, the controller puts it
+- While a claim is live, only the claimant (or the operator's `baste revoke`)
+  can end it. "Claim semantics and recovery" below lists what ends an expired
+  or finished one. When anyone else removes `factory:claimed`, the controller puts it
   back.
 - Events from bots, from forks and from reruns are ignored.
 
@@ -417,7 +418,8 @@ and after each claim event. The doctor:
 
 - leaves every item with an `agent:*` label alone, and removes that label after
   24 hours with no activity on the item;
-
+- removes an outside claim that expired at least 24 hours ago, before it audits
+  the labels;
 - adds or removes `factory:available` from the next selectable work and the factory database;
 - removes `factory:claimed` that no factory database claim backs, after a 10-minute grace
   period, and restores it when a label claim exists;
