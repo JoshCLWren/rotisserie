@@ -2,12 +2,11 @@ name: Rotisserie Factory Board
 run-name: Factory board · ${{ github.event_name }}
 # The board is `baste board`, read from the claim database. Label and comment events made
 # by the factory's own token start no workflow, so every job that changes a claim is
-# followed through workflow_run. The schedule only covers a claim that expired in silence.
+# followed through workflow_run. Pull request events arrive the same way: the claim
+# controller runs on them. The schedule only covers a claim that expired in silence.
 on:
   issues:
     types: [opened, closed, reopened, edited, labeled, unlabeled]
-  pull_request_target:
-    types: [opened, closed, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
   pull_request_review:
     types: [submitted, dismissed]
   workflow_run:
