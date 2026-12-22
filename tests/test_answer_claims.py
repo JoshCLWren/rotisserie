@@ -117,13 +117,36 @@ def test_a_strangers_reaction_does_not_block_the_answer(neon: Neon) -> None:
     assert job(github, 1)["status"] == "reserved"
 
 
-def test_a_claim_never_overtakes_or_revives_after_a_release() -> None:
+def test_a_claim_never_overtakes_or_revives_after_a_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(labelclaims, "_holder", lambda *_: {"claim_id": "dot"})
     released = comment(2, "/release dot-abcd")
     github = LocalGitHub(comment(1, "/claim dot-abcd"), released, comment(3, "/claim buffy-wxyz"))
     assert waiting(github) == []  # the job has not released it yet
 
     github.react(2, "github-actions[bot]")
     assert waiting(github) == [3]  # the older claim ended with the release
+
+
+@pytest.mark.parametrize(
+    ("name", "holder", "expected"),
+    [
+        ("buffy-wxyz", None, [3]),
+        ("dot-abcd", None, []),
+        ("buffy-wxyz", {"claim_id": "dot"}, []),
+    ],
+    ids=["moot", "same agent", "still held"],
+)
+def test_a_claim_waits_only_for_a_release_that_could_still_act(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    holder: dict[str, str] | None,
+    expected: list[int],
+) -> None:
+    monkeypatch.setattr(labelclaims, "_holder", lambda *_: holder)
+    github = LocalGitHub(comment(2, "/release dot-abcd"), comment(3, f"/claim {name}"))
+    assert waiting(github) == expected
 
 
 def test_a_failed_claim_stays_waiting_and_does_not_stop_the_next(
