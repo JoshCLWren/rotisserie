@@ -387,6 +387,27 @@ non-executable detail, says so, and never drops an executable row. The control
 rooms show the board and do not publish it: the operator workflow token has no
 discussion write permission.
 
+The published page is written for a worker that has only GitHub access. **Ready now**
+is the `baste ready` order. **New work** lists issues held only because the
+implementation limit is full; a claim by name still succeeds on them. **Needs** comes
+from the file names an item touches or mentions. The page also explains how to claim
+and how to do each kind of job.
+
+The reusable workflow `rotisserie-board.yml` publishes the board from the claim
+database. An adopter calls it on issue, pull request and review events and after each
+workflow that changes a claim, and passes a token that may edit the discussion.
+
+### Commands in a comment
+
+Anyone with write access can put one of these on the first line of an issue or pull
+request comment, alone. The claim database decides, exactly as for an `agent:NAME` label.
+
+- `/help` lists the commands.
+- `/next` lists the best jobs now.
+- `/status` says whether the item can be taken, or why not.
+- `/claim NAME` asks for the item. The claim status comment gives the answer.
+- `/release NAME` (or `/finish NAME`) ends the claim, with a hand-off when there is evidence.
+
 ## What will it take next?
 
 `baste ready` lists the work the factory can take now, in the order the

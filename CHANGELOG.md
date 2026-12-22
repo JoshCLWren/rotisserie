@@ -11,6 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- Comment commands `/help`, `/next`, `/status`, `/claim NAME` and `/release NAME` on
+  issues and pull requests, decided by the claim database. The factory board now
+  explains the whole job to a worker without baste, shows what each item needs and
+  lists new work that waits only for a free factory worker. The reusable
+  `rotisserie-board.yml` workflow publishes it on events.
 - An `agent:NAME` label now records a claim in the factory database, and the
   database alone decides who holds the item. Agents that share one GitHub login
   get separate claims. The hourly label doctor removes an `agent:NAME` label that

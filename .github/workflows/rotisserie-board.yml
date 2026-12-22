@@ -1,0 +1,59 @@
+name: Rotisserie Factory Board
+run-name: Factory board · ${{ github.event_name }}
+# Called by the adopter's event workflow. Publishes `baste board` from the factory store.
+on:
+  workflow_call:
+    inputs:
+      discussion:
+        description: Discussion number of the board
+        type: string
+        required: true
+    secrets:
+      FACTORY_TURSO_URL:
+        required: true
+      FACTORY_TURSO_READ_TOKEN:
+        required: true
+      BOARD_TOKEN:
+        description: Token that may edit the board discussion
+        required: true
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No pull request code is ever checked out: this job holds secrets.
+      - name: Check out adopter main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check out Rotisserie factory runtime
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .rotisserie/runtime
+          persist-credentials: false
+      - name: Bootstrap factory runtime
+        uses: ./.rotisserie/runtime/factory/.github/actions/factory-runtime-bootstrap
+      - uses: astral-sh/setup-uv@v7
+      - name: Configure factory store observation
+        uses: ./.github/actions/factory-store
+        with:
+          url: ${{ secrets.FACTORY_TURSO_URL }}
+          token: ${{ secrets.FACTORY_TURSO_READ_TOKEN }}
+      - name: Publish the board from the claim database
+        env:
+          GH_TOKEN: ${{ secrets.BOARD_TOKEN }}
+          DISCUSSION: ${{ inputs.discussion }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$DISCUSSION" =~ ^[1-9][0-9]*$ ]]
+          uv tool run --from ./.rotisserie/runtime rotisserie --repo "$GITHUB_REPOSITORY" \
+            board --refresh --discussion "$DISCUSSION" --via direct
+      - name: Remove the factory store token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/factory-store-token"
