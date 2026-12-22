@@ -335,6 +335,12 @@ def _adopter_repository(repository: str) -> Iterator[None]:
             os.environ["GITHUB_REPOSITORY"] = previous
 
 
+def stale_report(repository: str) -> dict[str, object]:
+    """The age check the dispatcher runs, read only: which open pull requests are too old."""
+    with _adopter_repository(repository):
+        return {"results": module("stale_pr_decay").process_stale_prs(dry_run=True)}
+
+
 # The failures the controller treats as "intake unavailable; hold fresh issues".
 INTAKE_ERRORS: tuple[type[Exception], ...] = (
     KeyError,

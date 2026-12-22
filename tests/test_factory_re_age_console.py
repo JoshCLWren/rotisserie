@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_factory_console import REPO, FakeGitHub, fake, invoke  # type: ignore[import-not-found]
@@ -92,11 +92,35 @@ def test_it_wants_numbers_or_stale_but_not_both(fake: FakeGitHub, arguments: lis
     assert fake.calls == []
 
 
+def test_the_real_age_check_names_old_pulls_oldest_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check runs in process from files the installed package carries (#771)."""
+    age_check = runtime.module("stale_pr_decay")
+
+    def pull(number: int, created: str) -> dict[str, object]:
+        labels = [{"name": "factory"}]
+        ref = f"factory/1-{number}-x"
+        return {"number": number, "state": "OPEN", "title": "", "body": "", "labels": labels,
+                "headRefName": ref, "createdAt": created, "mergedAt": None}  # fmt: skip
+
+    now = datetime.now(UTC)
+    pulls = [
+        pull(7, (now - timedelta(days=9)).isoformat()),
+        pull(8, now.isoformat()),
+        pull(9, (now - timedelta(days=20)).isoformat()),
+    ]
+    monkeypatch.setattr(age_check, "list_factory_prs", lambda now_epoch=None: pulls)
+    monkeypatch.setattr(age_check, "get_pr_comments", lambda number: [])
+    assert re_age.stale(REPO) == [9, 7]
+    assert "stale_pr_decay" in runtime.RUNTIME_SOURCES
+
+
 def test_a_failed_age_check_changes_nothing(
-    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "factory-work-controller.py").write_text("raise SystemExit('GitHub said no')")
-    monkeypatch.setattr(runtime, "runtime_directory", lambda: tmp_path)
+    def refuse(now_epoch: int | None = None) -> list[dict[str, object]]:
+        raise RuntimeError("GitHub said no")
+
+    monkeypatch.setattr(runtime.module("stale_pr_decay"), "list_factory_prs", refuse)
     code, out = invoke(["re-age", "--stale"])
     assert code != 0 and "GitHub said no" in out
     assert fake.calls == []
