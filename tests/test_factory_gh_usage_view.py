@@ -119,6 +119,8 @@ def _limits(monkeypatch: pytest.MonkeyPatch, stats: object) -> tuple[str, list[s
         calls.append(args[1])
         if args[1] == "rate_limit":
             return json.dumps(quota)
+        if any("Accept: application/vnd.github.raw" in item for item in args):
+            return json.dumps(stats)
         encoded = base64.b64encode(json.dumps(stats).encode()).decode()
         return json.dumps({"content": encoded})
 

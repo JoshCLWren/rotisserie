@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import io
 import json
 from datetime import UTC, datetime, timedelta
@@ -26,8 +25,7 @@ PATH = "repos/JoshCLWren/JoshCLWren.github.io/contents/factory-health/data.json"
 
 
 def contents(value: object) -> JSON:
-    raw = json.dumps(value).encode()
-    return {"content": base64.b64encode(raw).decode()}
+    return cast(JSON, value)
 
 
 def snapshot(published: datetime, observed: object) -> JSON:

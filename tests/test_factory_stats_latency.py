@@ -8,7 +8,6 @@ aggregation it feeds.
 
 from __future__ import annotations
 
-import base64
 import io
 import json
 from datetime import UTC, datetime
@@ -34,7 +33,7 @@ class Snapshot:
     def repo_api(self, route: str, **_kwargs: object) -> Any:
         self.calls.append(route)
         if route.startswith("contents/factory-stats.json"):
-            return {"content": base64.b64encode(json.dumps(self.payload).encode()).decode()}
+            return self.payload
         raise AssertionError(f"unexpected GitHub read: {route}")
 
 
