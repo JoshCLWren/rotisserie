@@ -165,3 +165,19 @@ def test_a_conflicting_draft_is_blocked(fake: FakeGitHub) -> None:
     codes = [reason["code"] for reason in data["reasons"]]
     assert data["status"] == "blocked"
     assert "draft" in codes and "conflict" in codes and "no-approval" in codes
+
+
+def test_why_never_says_every_gate_passes_beside_a_failing_check(fake: FakeGitHub) -> None:
+    fake.routes[r"pulls/41$"] = _pull(labels=["factory:unowned", "factory:ready"])
+    fake.routes[r"commits/a+/check-runs"] = {
+        "check_runs": [_run(1, "Rendered UI Audit (Chromium)", conclusion="failure")]
+    }
+    fake.routes[r"issues/41/comments"] = [_approval_comment(HEAD)]
+
+    code, data = _why("pr:41")
+    assert code == 0
+    assert data["status"] == "blocked"
+    assert "every merge gate passes" not in (data["next"] or "")
+    code, out = invoke(["why", "pr:41"])
+    assert code == 0
+    assert "every merge gate passes" not in out

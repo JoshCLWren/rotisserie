@@ -216,6 +216,14 @@ def explain_pr(github: GitHub, number: int) -> PrAnswer:
             )
         )
 
+    if string(pull, "reviewDecision") == "CHANGES_REQUESTED":
+        reasons.append(
+            PrReason(
+                "changes-requested",
+                BLOCK,
+                "A reviewer requested changes at this head; repair the review findings.",
+            )
+        )
     approval = approval_verdict(github, number)
     if approval.get("approved") is not True:
         reasons.append(
@@ -230,6 +238,10 @@ def explain_pr(github: GitHub, number: int) -> PrAnswer:
 
     severities = {reason.severity for reason in reasons}
     status = "blocked" if BLOCK in severities else "waiting" if WAIT in severities else "mergeable"
+    next_step = label_explain.next_step(labels)
+    if status != "mergeable" and "factory:ready" in labels:
+        # The label is stale: never print "every merge gate passes" beside a failing gate.
+        next_step = None
     return PrAnswer(
         pr=number,
         title=title,
@@ -239,7 +251,7 @@ def explain_pr(github: GitHub, number: int) -> PrAnswer:
         base=base,
         default_branch=default_branch,
         labels=tuple(labels),
-        next=label_explain.next_step(labels),
+        next=next_step,
         checks=counts,
         failing=failing,
         pending=pending,

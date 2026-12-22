@@ -359,6 +359,25 @@ def _write(github: GitHub, number: int, add: tuple[str, ...], remove: tuple[str,
             pass  # already gone: the change we wanted
 
 
+def _demote_ready_store(github: GitHub, plans: list[tuple[dict[str, Any], Any]]) -> None:
+    """Mirror label-doctor ready demotions into the store; no store leaves labels alone."""
+    stages = {
+        result.number: next(
+            (label for label in result.add if label in ("factory:ci", "factory:changes-requested")),
+            "",
+        )
+        for _row, result in plans
+        if result.kind == "pr" and "factory:ready" in result.remove
+    }
+    targets = {number: stage for number, stage in stages.items() if stage}
+    if not targets:
+        return
+    try:
+        runtime.module("factory_turso_stage").demote_ready(github.repo, targets)
+    except Exception:  # noqa: BLE001 - the doctor still writes the GitHub labels
+        pass
+
+
 def repair(
     github: GitHub,
     *,
@@ -382,6 +401,7 @@ def repair(
     report, plans = audit(github, now=now, snapshot=snapshot, items=rows, state=state)
     report.mode = "repair"
     report.released_claims = released
+    _demote_ready_store(github, plans)
     for row, result in plans:
         number = result.number
         before = {

@@ -65,6 +65,35 @@ def record_stage(repo: str, number: int, stage: str | None, claim_id: str) -> bo
     return bool(rows)
 
 
+def demote_ready(repo: str, stages: Mapping[int, str]) -> list[int]:
+    """Move ready items to a repair stage when their current head says they are not ready.
+
+    Existing ready rows change even without a claim. A row already in another
+    stage keeps it; an item with no row gets a recorded row for the new stage.
+    """
+    for number, stage in stages.items():
+        _check(number, stage)
+        if stage not in ("factory:ci", "factory:changes-requested"):
+            raise ValueError(f"invalid ready demotion stage {stage!r}")
+    if not stages:
+        return []
+    results = _db().batch(
+        [
+            (
+                "INSERT INTO factory_item_stage"
+                " (repo, number, stage, provenance, claim_id, updated_at)"
+                " VALUES (:repo, :number, :stage, 'recorded', NULL, unixepoch())"
+                " ON CONFLICT (repo, number) DO UPDATE SET stage = excluded.stage,"
+                " provenance = 'recorded', claim_id = NULL, updated_at = excluded.updated_at"
+                " WHERE factory_item_stage.stage = 'factory:ready' RETURNING number",
+                {"repo": repo, "number": number, "stage": stage},
+            )
+            for number, stage in sorted(stages.items())
+        ]
+    )
+    return [int(rows[0]["number"]) for rows in results if rows]
+
+
 def backfill_inferred(repo: str, stages: Mapping[int, str]) -> list[int]:
     """Copy label stages in one batch; returns the numbers written or refreshed."""
     for number, stage in stages.items():
