@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any, cast
 
+import pytest
 from test_label_claims import NOW, snapshot  # type: ignore[import-not-found]
 from test_label_doctor_parked import HEAD, Hub, repair  # type: ignore[import-not-found]
 
@@ -161,3 +165,27 @@ def test_the_doctor_reports_and_repairs_a_ready_pr_with_changes_requested() -> N
     labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot())
     assert ("remove", 9, "factory:ready") in github.writes
     assert ("add", 9, "factory:changes-requested") in github.writes
+
+
+@pytest.fixture
+def stage_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "store.db"))
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    stage = runtime.module("factory_turso_stage")
+    core = importlib.import_module("factory_turso_core")
+    core.use_store(None)
+    yield stage
+    core.use_store(None)
+
+
+def test_a_ready_pr_with_a_failed_required_check_leaves_ready_after_one_pass(
+    stage_store: Any,
+) -> None:
+    github = ReadyHub(required="FAILURE")
+    leases = importlib.import_module("factory_turso_leases")
+    token = leases.acquire_operation_lease(github.repo, "test", 9)
+    assert stage_store.record_stage(github.repo, 9, "factory:ready", token)
+    leases.release_operation_lease(github.repo, 9, token, "done")
+    labels.repair(cast(GitHub, github), now=NOW, snapshot=snapshot())
+    _, stages = stage_store.read_projection_facts(github.repo)
+    assert stages[9] == ("factory:ci", "recorded")

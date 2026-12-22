@@ -146,7 +146,12 @@ def test_a_checkout_in_use_is_refused_and_kept(computer: Computer, problem: str)
     assert _git(computer.checkout, "rev-parse", "HEAD") == before
 
 
-def _live(computer: Computer, answers: list[str], board: str = "exit 0") -> subprocess.CompletedProcess[str]:
+def _live(
+    computer: Computer,
+    answers: list[str],
+    board: str = "exit 0",
+    labels: str = 'echo "No label changes needed."; exit 0',
+) -> subprocess.CompletedProcess[str]:
     """Run the loop over scripted GitHub answers; the last one ends it by updating the script."""
     script = computer.checkout / "factory/install/board-live.sh"
     replies = computer.tmp / "replies"
@@ -161,7 +166,9 @@ def _live(computer: Computer, answers: list[str], board: str = "exit 0") -> subp
     )
     _stub(
         computer.adopter / ".venv/bin/baste",
-        f'echo "baste $1" >>"{computer.calls}"; [ "$1" = answer ] && {{ echo "No command is waiting."; exit; }}; {board}',
+        f'echo "baste $1" >>"{computer.calls}"; [ "$1" = answer ] && {{ echo "No command is waiting."; exit; }}\n'
+        f'[ "$1" = labels ] && {{ {labels}; }}\n'
+        f"{board}",
     )
     return subprocess.run(
         [str(script), str(computer.adopter), "7"],
@@ -169,11 +176,48 @@ def _live(computer: Computer, answers: list[str], board: str = "exit 0") -> subp
     )
 
 
-def test_the_board_is_published_once_per_change(computer: Computer) -> None:
+def test_two_changes_refresh_the_board_twice_and_repair_once(computer: Computer) -> None:
     done = _live(computer, ['"a"', "same", '"a"', '"b"'])
     assert done.returncode == 0, done.stderr
-    assert computer.called() == ["baste answer", "baste board"] * 2
+    calls = computer.called()
+    assert calls.count("baste answer") == 2
+    assert calls.count("baste board") == 2
+    assert calls.count("baste labels") == 1
+    assert calls.index("baste board") < calls.index("baste labels")
     assert "restarting" in done.stdout
+
+
+def test_a_pass_with_no_change_still_repairs_and_does_not_refresh_the_board(
+    computer: Computer,
+) -> None:
+    done = _live(computer, ["same", "same"])
+    assert done.returncode == 0, done.stderr
+    calls = computer.called()
+    assert calls.count("baste board") == 0
+    assert calls.count("baste labels") == 1
+
+
+def test_a_slow_repair_does_not_hold_up_the_next_board_refresh(computer: Computer) -> None:
+    started = computer.tmp / "repair-started"
+    gate = computer.tmp / "repair-gate"
+    labels = (
+        f'touch "{started}"\n'
+        f'until [ -e "{gate}" ]; do :; done\n'
+        'echo "No label changes needed."\nexit 0'
+    )
+    board = (
+        f'if [ "$(grep -c "^baste board$" "{computer.calls}")" -ge 2 ]; then\n'
+        f'  until [ -e "{started}" ]; do :; done\n'
+        f'  touch "{gate}"\n'
+        "fi\nexit 0"
+    )
+    done = _live(computer, ['"a"', '"b"', "same"], board=board, labels=labels)
+    assert done.returncode == 0, done.stderr
+    calls = computer.called()
+    assert calls.count("baste board") == 2
+    assert calls.count("baste labels") == 1
+    assert started.exists()
+    assert gate.exists()
 
 
 def test_a_failing_board_is_retried_more_and_more_slowly(computer: Computer) -> None:

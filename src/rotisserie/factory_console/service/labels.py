@@ -359,7 +359,9 @@ def _write(github: GitHub, number: int, add: tuple[str, ...], remove: tuple[str,
             pass  # already gone: the change we wanted
 
 
-def _demote_ready_store(github: GitHub, plans: list[tuple[dict[str, Any], Any]]) -> None:
+def _demote_ready_store(
+    github: GitHub, plans: list[tuple[dict[str, Any], Any]]
+) -> list[dict[str, object]]:
     """Mirror label-doctor ready demotions into the store; no store leaves labels alone."""
     stages = {
         result.number: next(
@@ -371,11 +373,17 @@ def _demote_ready_store(github: GitHub, plans: list[tuple[dict[str, Any], Any]])
     }
     targets = {number: stage for number, stage in stages.items() if stage}
     if not targets:
-        return
+        return []
     try:
         runtime.module("factory_turso_stage").demote_ready(github.repo, targets)
-    except Exception:  # noqa: BLE001 - the doctor still writes the GitHub labels
-        pass
+    except Exception as exc:  # noqa: BLE001 - the doctor still writes the GitHub labels
+        return [
+            {
+                "target": "store:ready-demotion",
+                "reason": f"ready demotions were not written to the factory store: {exc}",
+            }
+        ]
+    return []
 
 
 def repair(
@@ -401,7 +409,7 @@ def repair(
     report, plans = audit(github, now=now, snapshot=snapshot, items=rows, state=state)
     report.mode = "repair"
     report.released_claims = released
-    _demote_ready_store(github, plans)
+    report.skipped.extend(_demote_ready_store(github, plans))
     for row, result in plans:
         number = result.number
         before = {
