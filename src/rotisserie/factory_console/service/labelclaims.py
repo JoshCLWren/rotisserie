@@ -185,7 +185,7 @@ def request(
         renewed = renew(github, number, environment)
         if renewed.get("status") == "renewed":
             expiry = renewed.get("expires_at") or current.get("expires_at")
-            current = {**current, "expires_at": expiry}
+            current = {**current, "expires_at": expiry, "renewal": "renewed"}
             lines = accepted(_who(actor, label), label, agent, current)
         else:
             lines = [

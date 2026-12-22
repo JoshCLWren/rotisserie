@@ -26,6 +26,15 @@ def _moot(github: GitHub, number: int, claimant: str, released: list[str]) -> bo
         return False
 
 
+def _expired(github: GitHub, number: int, now: datetime) -> bool:
+    """Whether the item's lease has run out, or cannot be read."""
+    try:
+        expiry = (labelclaims._holder(github, number) or {}).get("expires_at")
+        return expiry is not None and datetime.fromisoformat(str(expiry)) <= now
+    except Exception:  # noqa: BLE001 - an unreadable store proves nothing
+        return True
+
+
 def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON]]:
     """Unanswered commands by ``login`` that this computer may answer, oldest first.
 
@@ -34,8 +43,9 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
     ``/release`` stays there too: only the job may hand work to the next stage. A
     claim waits for the job when a release on its item is unanswered or newer, with
     two exceptions. A release is moot when it names another agent and nobody holds the
-    item. An older release by the claimant itself is replaced by its new claim: the row
-    lists it under ``superseded``, and `answer` marks it so the job will not act on it.
+    item. An older release by the claimant itself is replaced by its new claim, unless
+    its lease has expired: only the job can end that one. The row lists the replaced
+    releases under ``superseded``, and they are marked once the claim stands.
     """
     since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     route = f"issues/comments?since={since}&sort=created&direction=desc&per_page=100"
@@ -67,7 +77,10 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
                 others and not _moot(github, _number(row), name, others)
             ):
                 continue
-            row["superseded"] = [other for who, other in open_releases if name and who == name]
+            own: list[JSON] = [other for who, other in open_releases if name and who == name]
+            if own and _expired(github, _number(row), now):
+                continue
+            row["superseded"] = own
         waiting.append(row)
     return waiting
 
@@ -94,9 +107,6 @@ def answer(github: GitHub, *, now: datetime) -> list[dict[str, object]]:
         except Exception as exc:  # noqa: BLE001 - one bad item must not stop the others
             result = {"status": "failed", "reason": type(exc).__name__}
         else:
-            if result.get("status") in ("reserved", "already-held"):
-                for release in items(row.get("superseded")):
-                    commentclaims._mark(github, release)
             _repair(github, number, result)
         results.append({"number": number, "comment": row["id"], **result})
     return results
