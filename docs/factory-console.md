@@ -215,6 +215,24 @@ baste --help
 
 Upgrade with `uv tool upgrade rotisserie`.
 
+### Keep it current, and keep the board live
+
+On a computer that stays on, install two systemd user services from a checkout
+that stays clean on `main` (do your own work in worktrees):
+
+```bash
+<checkout>/factory/install/services.sh <adopter-dir> <board-discussion-number>
+```
+
+- `rotisserie-update.timer` checks `main` every two minutes. When it moves, it
+  updates the `uv tool` install, the adopter's `.venv` and the factory overlay.
+  It refuses a checkout with local edits or on another branch.
+- `rotisserie-board-live.service` answers claim comments and republishes the
+  board within seconds of a change. The `rotisserie-board` workflow stays as the
+  fallback for when the computer is off.
+
+Read their logs with `journalctl --user -u rotisserie-update -u rotisserie-board-live`.
+
 ### Is this build made from current main?
 
 The provenance line names what is actually running.
