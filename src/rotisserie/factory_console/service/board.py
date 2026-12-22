@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import cast
 
@@ -388,11 +389,16 @@ def build(
 
 def read(github: GitHub, snapshot: Mapping[str, object]) -> Obj:
     """Gather the live pull request facts and build the board around ``snapshot``."""
-    return build(
-        repository=github.repo,
-        snapshot=snapshot,
-        pulls=_open_nodes(github, "pullRequests", _PULL_FIELDS),
-        issues=_open_nodes(github, "issues", _ISSUE_FIELDS),
-        readiness=pr_ready.read(github),
-        deploy=deploy_state(github),
-    )
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pulls = pool.submit(_open_nodes, github, "pullRequests", _PULL_FIELDS)
+        issues = pool.submit(_open_nodes, github, "issues", _ISSUE_FIELDS)
+        readiness = pool.submit(pr_ready.read, github)
+        deploy = pool.submit(deploy_state, github)
+        return build(
+            repository=github.repo,
+            snapshot=snapshot,
+            pulls=pulls.result(),
+            issues=issues.result(),
+            readiness=readiness.result(),
+            deploy=deploy.result(),
+        )

@@ -934,10 +934,11 @@ def why_routes(
     blockers: dict[int, list[JSON]] | None = None,
 ) -> None:
     import base64
-
-    fake.routes["issue-list"] = list[JSON](issues)
-    fake.routes["pr-list"] = list[JSON](prs or [])
-    fake.routes.update({"issues/comments": [[]], "commits/HEAD$": {"sha": HEAD_SHA}})
+    fake.routes.update({"issue-list": list[JSON](issues), "pr-list": list[JSON](prs or []), "issues/comments": [[]], "commits/HEAD$": {"sha": HEAD_SHA}})
+    fake.routes["graphql"] = {"data": {"repository": {
+        f"i{row['number']}": {"blockedBy": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
+        for row in issues
+    }}}
     if stage is not None:
         control = {
             "schema_version": 1,
