@@ -7,11 +7,17 @@ from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands import _shared
 from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
 from rotisserie.factory_console.commands.fleet import _reason, _report, _switch_words
-from rotisserie.factory_console.commands.stats import _count, _load_stats, _provider_rows, _window
+from rotisserie.factory_console.commands.stats import (
+    _count,
+    _load_stats,
+    _provider_rows,
+    _published_stats,
+    _window,
+)
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import Obj, items, string
 from rotisserie.factory_console.service import fleet, providers
-from rotisserie.factory_console.tracker import EXIT_CODES, Result
+from rotisserie.factory_console.tracker import Result
 from rotisserie.factory_console.work import current_work
 
 AUDIT_MIN_RUNS = 10
@@ -133,11 +139,10 @@ def _audit(context: Context, arguments: argparse.Namespace, words: list[str]) ->
         )
     if arguments.min_runs < 1:
         raise UsageError("--min-runs must be at least 1")
-    stats = _load_stats(context.github)
-    if stats is None:
-        console.fail("No reliability snapshot has been published yet")
-        console.line("  The dashboard job publishes it every 15 minutes.")
-        return Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], {})
+    stats, failure = _published_stats(context)
+    if failure is not None:
+        return failure
+    assert stats is not None
     window, min_runs = arguments.window, arguments.min_runs
     switched = fleet.read(context.github)
     found = _zero_delivery(stats, window, min_runs)

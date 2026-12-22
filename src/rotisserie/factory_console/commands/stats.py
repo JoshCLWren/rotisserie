@@ -26,16 +26,45 @@ _window = reliability.window
 _count = reliability.count
 
 
-def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
+def _published_stats(context: Context) -> tuple[Obj | None, Outcome | None]:
+    """The published snapshot, or a truthful failure for missing or unreadable."""
     console = context.console
-    stats = _load_stats(context.github)
-    if stats is None:
+    found = reliability.read_stats(context.github)
+    stats = found.stats
+    if stats is not None:
+        generated = timestamp(stats, "generated_at")
+        if generated is None:
+            console.warn("The reliability snapshot is stale: factory-stats.json has no time on it")
+            console.line("  The dashboard job publishes it every 15 minutes.")
+        elif context.clock.now() - generated > reliability.STATS_STALE_AFTER:
+            console.warn(
+                "The reliability snapshot is stale: factory-stats.json was generated "
+                f"{since(generated, context.clock.now())} ago"
+            )
+            console.line("  The dashboard job publishes it every 15 minutes.")
+        return stats, None
+    if found.reason == "unreadable":
+        console.fail("The published reliability snapshot is unreadable")
+        detail = f" ({found.detail})" if found.detail else ""
+        console.line(
+            "  factory-stats.json exists on the "
+            f"{STATS_BRANCH} branch, but it could not be read{detail}."
+        )
+    else:
         console.fail("No reliability snapshot has been published yet")
         console.line(
             "  The dashboard job publishes factory-stats.json to the "
             f"{STATS_BRANCH} branch every 15 minutes."
         )
-        return Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], {})
+    return None, Outcome(Result.UNKNOWN, EXIT_CODES[Result.UNKNOWN], {})
+
+
+def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
+    console = context.console
+    stats, failure = _published_stats(context)
+    if failure is not None:
+        return failure
+    assert stats is not None
     generated = timestamp(stats, "generated_at")
     if arguments.via == "github":
         console.waiting("Reading live cooldowns through the label claim workflow on GitHub")
@@ -47,9 +76,12 @@ def cmd_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
     window = arguments.window
     words = {"24h": "last 24 hours", "7d": "last 7 days"}[window]
     console.heading(f"Reliability, {words}")
-    console.note(
-        f"Counts of finished worker runs, updated {since(generated, context.clock.now())} ago"
-    )
+    if generated is None:
+        console.note("Counts of finished worker runs, with no time on it")
+    else:
+        console.note(
+            f"Counts of finished worker runs, updated {since(generated, context.clock.now())} ago"
+        )
     console.line()
     console.line(console.bold("Providers"))
     console.table(

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
-import json
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -19,6 +16,7 @@ from rotisserie.factory_console.github import (
     string,
     timestamp,
 )
+from rotisserie.factory_console.service.published import read_raw_json
 from rotisserie.factory_console.tracker import WORKER_WORKFLOW, Tracker, session_started
 from rotisserie.factory_console.work_open_items import (
     LOCAL_OWNER,
@@ -79,14 +77,10 @@ def published_worker_models(github: GitHub) -> dict[str, tuple[str, str]]:
     snapshot degrades to the configured slot label instead of failing status.
     """
     try:
-        row = github.repo_api("contents/factory-status-snapshot.json?ref=factory-status-live")
-        if not isinstance(row, dict):
-            return {}
-        encoded = string(row, "content")
-        if not encoded:
-            return {}
-        payload = json.loads(base64.b64decode(encoded))
-    except GitHubError, ValueError, binascii.Error, json.JSONDecodeError:
+        payload = read_raw_json(
+            github, "contents/factory-status-snapshot.json?ref=factory-status-live"
+        )
+    except GitHubError:
         return {}
     return _models_from_payload(payload)
 

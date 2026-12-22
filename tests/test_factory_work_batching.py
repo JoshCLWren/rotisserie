@@ -60,10 +60,14 @@ class Fake:
             if not item.startswith("-") and argv[index - 1] not in ("-f", "--method")
         )
         method = argv[argv.index("--method") + 1] if "--method" in argv else "GET"
+        raw = any("Accept: application/vnd.github.raw" in item for item in argv)
         for pattern, value in self.routes.items():
             verb, _, regex = pattern.partition(" ") if " " in pattern else ("GET", "", pattern)
             if verb == method and re.search(regex, path):
                 found = value(argv) if callable(value) else value
+                if raw and isinstance(found, dict) and set(found) == {"content"}:
+                    encoded = found.get("content")
+                    return base64.b64decode(encoded).decode() if isinstance(encoded, str) else ""
                 return json.dumps(found)
         return json.dumps({})
 

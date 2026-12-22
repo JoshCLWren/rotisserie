@@ -358,11 +358,14 @@ class GitHub:
         method: str = "GET",
         fields: dict[str, str] | None = None,
         final: str = "",
+        headers: Mapping[str, str] | None = None,
     ) -> JSON:
         """``final`` names a version of ``path`` whose response can never change."""
         args = ["api", path]
         if method != "GET":
             args[1:1] = ["--method", method]
+        for key, value in (headers or {}).items():
+            args += ["-H", f"{key}: {value}"]
         for key, value in (fields or {}).items():
             args += ["-f", f"{key}={value}"]
         output = self._call(args, final=final)
@@ -377,11 +380,13 @@ class GitHub:
         method = kwargs.get("method", "GET")
         fields = kwargs.get("fields")
         final = kwargs.get("final", "")
+        headers = kwargs.get("headers")
         return self.api(
             f"repos/{self.repo}/{path}",
             method=str(method),
             fields=cast(dict[str, str] | None, fields),
             final=str(final),
+            headers=cast(Mapping[str, str] | None, headers),
         )
 
     def replace_labels(self, number: int, labels: Sequence[str]) -> None:

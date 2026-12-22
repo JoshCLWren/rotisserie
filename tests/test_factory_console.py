@@ -6,6 +6,7 @@ verification: that requires a real authenticated dispatch (see the PR notes).
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import re
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from fake_raw import raw_response  # type: ignore[import-not-found]
 
 from rotisserie import cli
 from rotisserie.factory_console import commands, runtime
@@ -158,10 +160,11 @@ class FakeGitHub:
                     if path.endswith(prefix):
                         return text() if callable(text) else text
                 return ""
+            raw = any("Accept: application/vnd.github.raw" in item for item in argv)
             for prefix, value in self.routes.items():
                 if re.search(prefix, path):
                     found = value() if callable(value) else value
-                    return json.dumps(found)
+                    return str(raw_response(argv if raw else [], found))
             return json.dumps({})
         if argv[:2] == ["run", "cancel"]:
             return ""
@@ -933,7 +936,6 @@ def why_routes(
     stage: str | None = "legacy",
     blockers: dict[int, list[JSON]] | None = None,
 ) -> None:
-    import base64
 
     fake.routes["issue-list"] = list[JSON](issues)
     fake.routes["pr-list"] = list[JSON](prs or [])
@@ -1069,7 +1071,6 @@ def test_why_explains_a_closed_issue(fake: FakeGitHub) -> None:
 
 
 def stats_snapshot(*models: tuple[str, str, int, int, Obj]) -> Obj:
-    import base64
 
     entries: list[JSON] = [
         {
@@ -1820,7 +1821,6 @@ def test_doctor_reports_a_missing_stats_snapshot_and_a_failed_publisher(
 
 
 def test_doctor_fix_reruns_the_publisher_for_a_stale_snapshot(fake: FakeGitHub) -> None:
-    import base64
 
     stale = {"generated_at": "2026-11-21T20:00:00Z", "models": [], "providers": []}
     fake.routes["contents/factory-stats.json"] = {

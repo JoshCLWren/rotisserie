@@ -8,17 +8,18 @@ paused only while its cooldown lasts.
 
 from __future__ import annotations
 
-import base64
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
-    JSON,
     GitHub,
+    GitHubAuthError,
+    GitHubError,
     GitHubNotFoundError,
+    GitHubRateLimitError,
+    GitHubTimeoutError,
     Obj,
     integer,
     items,
@@ -26,25 +27,40 @@ from rotisserie.factory_console.github import (
     string,
     timestamp,
 )
+from rotisserie.factory_console.service.published import read_raw_json
 
 STATS_BRANCH = "factory-status-live"
+STATS_STALE_AFTER = timedelta(hours=1)
 PAUSED = ("cooling", "unavailable")
 
 
-def load_stats(github: GitHub) -> Obj | None:
-    """The published snapshot, or None when none has been published."""
+@dataclass(frozen=True)
+class StatsRead:
+    """The published reliability snapshot, or why there is none to read."""
+
+    stats: Obj | None
+    reason: str = ""  # "" | "missing" | "unreadable"
+    detail: str = ""
+
+
+def read_stats(github: GitHub) -> StatsRead:
+    """Read the published snapshot through the raw media type and say why it failed."""
     try:
-        content = obj(github.repo_api(f"contents/factory-stats.json?ref={STATS_BRANCH}"))
+        parsed = read_raw_json(github, f"contents/factory-stats.json?ref={STATS_BRANCH}")
     except GitHubNotFoundError:
-        return None
-    raw = string(content, "content")
-    if not raw:
-        return None
-    try:
-        parsed: JSON = json.loads(base64.b64decode(raw))
-    except ValueError:
-        return None
-    return obj(parsed)
+        return StatsRead(None, "missing")
+    except GitHubAuthError, GitHubRateLimitError, GitHubTimeoutError:
+        raise
+    except GitHubError as exc:
+        return StatsRead(None, "unreadable", str(exc))
+    if not isinstance(parsed, dict) or not parsed:
+        return StatsRead(None, "unreadable", "the file is not a JSON object")
+    return StatsRead(obj(parsed))
+
+
+def load_stats(github: GitHub) -> Obj | None:
+    """The published snapshot, or None when none can be read."""
+    return read_stats(github).stats
 
 
 def window(entry: Obj, name: str) -> Obj:
