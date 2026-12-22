@@ -106,6 +106,11 @@ CLI_ONLY: dict[str, str] = {
         "clone and --execute pushes to those branches with the operator's own git "
         "credentials, which the hosted control room does not have or may not do"
     ),
+    "re-age": (
+        "moves a pull request to a new one and closes the old one under a store lease, "
+        "which the hosted control room cannot take; the scheduled stale check already "
+        "does it without an operator"
+    ),
     "drain": (
         "batch arming over every open PR: it rewrites labels and attaches auto-merge "
         "across the whole backlog from one decision, while the control room acts on "

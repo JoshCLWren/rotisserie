@@ -1077,6 +1077,32 @@ head is a new head, so its approval on the current commit has to be renewed (a p
 merge keeps its approval under the review policy; a merge that edited files,
 such as a regenerated snapshot, does not).
 
+`baste re-age` is for a pull request that has become old. GitHub keeps a trial
+merge of each open pull request with main. The command puts that result in one
+commit on main and opens a new pull request for it:
+
+```bash
+baste re-age 123 --dry-run
+baste re-age 123
+```
+
+The new pull request keeps the title, description, labels, credits and open
+review findings. It also shows the date of the first pull request and how many
+times the work was re-aged. It goes to the front of the queue with
+`ralph-priority:critical`. It needs a new review and new checks. The old pull
+request closes with a link, and its branch stays.
+
+The command does not change a pull request that is approved, held by a worker,
+on hold, a draft, from a fork, marked manual-only or kept by a dependency bot.
+If the pull request conflicts with main, the command changes no code. It moves
+the pull request to the front of the queue and lists the files that changed on
+both sides. You can run the command again after a failure: it completes the same
+new pull request.
+
+The dispatcher does the same on its schedule for pull requests that are older
+than the adaptive age limit. It does not do this while main is red, or when
+`PR_REBASE_TOKEN` is not set.
+
 `baste leases [pr:N ...]` shows who holds what: every worker and
 target claim row from the factory database (active or expired, with its claim and holder) where
 the factory database is reachable (`FACTORY_TURSO_URL` set and the ledger importable).

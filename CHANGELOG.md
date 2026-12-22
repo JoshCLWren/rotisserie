@@ -16,6 +16,11 @@ such change must be called out here and in its release notes.
   get separate claims. The hourly label doctor removes an `agent:NAME` label that
   no claim backs, and ends a claim whose label is gone. Before, the label was a
   hold by itself, so a leftover label blocked an item that `baste` showed as free.
+- `baste re-age PR` makes an old pull request current: its change becomes one
+  commit on main in a new pull request at the front of the queue, with its
+  credits, open findings and first opened date. The old pull request closes with
+  a link and keeps its branch. The scheduled stale check does the same to pull
+  requests past the adaptive age limit.
 - The hourly label doctor now ends an outside claim that has been expired for 24
   hours and clears its `factory:claimed` label in the same pass. Before, an
   expired claim held its item until a person revoked it.
