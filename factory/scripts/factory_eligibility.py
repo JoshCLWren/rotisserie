@@ -68,6 +68,7 @@ import _rotisserie_native
 
 MANUAL_ONLY_MARKER = "<!-- factory-execution:manual-only -->"
 
+
 def nonclosing_issue_numbers(body: str | None) -> set[int]:
     """Find issue numbers explicitly denied closure or declared as partial."""
     return _rotisserie_native.nonclosing_issue_numbers(body)
@@ -94,6 +95,7 @@ BLOCKED_LABELS = frozenset(
 TERMINAL_LABELS = frozenset({"ralph-status:done", "factory:ready"})
 
 FACTORY_OWNER_RE = re.compile(r"^factory:(?:unowned|local|[1-9][0-9]*)$")
+
 
 def strip_code_segments(text: str) -> str:
     """Remove fenced code blocks and inline code spans from markdown text."""
@@ -131,9 +133,7 @@ def is_acceptance_parent(body: str | None) -> bool:
         True when the body declares a parent acceptance contract.
     """
     text = body or ""
-    return bool(
-        ACCEPTANCE_PARENT_BODY_RE.search(text) and ACCEPTANCE_PARENT_CHILD_RE.search(text)
-    )
+    return bool(ACCEPTANCE_PARENT_BODY_RE.search(text) and ACCEPTANCE_PARENT_CHILD_RE.search(text))
 
 
 def parse_inline_depends_on_numbers(body: str) -> set[int]:
@@ -146,7 +146,7 @@ def parse_heading_dependency_numbers(body: str) -> set[int]:
     return _rotisserie_native.parse_heading_dependency_numbers(body)
 
 
-def parse_declared_dependencies(body: str | None) -> set[int]:
+def parse_declared_dependencies(body: str | None, repository: str | None = None) -> set[int]:
     """Return every issue number declared as an explicit prerequisite.
 
     Unions the inline ``Depends on #N`` cluster form and the
@@ -154,11 +154,16 @@ def parse_declared_dependencies(body: str | None) -> set[int]:
 
     Args:
         body: The raw issue body, or None for an empty body.
+        repository: Current owner/name; qualified foreign references are never local IDs.
 
     Returns:
         The set of declared prerequisite issue numbers.
     """
-    return _rotisserie_native.parse_declared_dependencies(body)
+    return (
+        _rotisserie_native.parse_declared_dependencies(body, repository)
+        if repository is not None
+        else _rotisserie_native.parse_declared_dependencies(body)
+    )
 
 
 def owner_of(labels: Iterable[str]) -> str | None:
@@ -201,6 +206,7 @@ def explain_issue_eligibility(
     no_diff_attempts: int = 0,
     no_diff_limit: int = 3,
     require_ralph_labels: bool = False,
+    repository: str | None = None,
 ) -> EligibilityVerdict:
     """Explain why one issue is or is not currently queue-eligible.
 
@@ -218,6 +224,7 @@ def explain_issue_eligibility(
         labels: The issue's normalized label names.
         body: The raw issue body, or None.
         open_numbers: Numbers of currently open issues for dependency checks.
+        repository: Current repository identity for qualified prerequisites.
         suppressing_issue_numbers: Issues owning an open canonical PR.
         non_executable_numbers: Product-excluded issue numbers (registry, …).
         no_diff_attempts: Consumed no-diff retries inside the rolling window.
@@ -255,13 +262,10 @@ def explain_issue_eligibility(
     owner = owner_of(labels)
     if owner is not None and owner != "factory:unowned":
         block(f"active factory lease held by {owner}")
-    declared = parse_declared_dependencies(body)
+    declared = parse_declared_dependencies(body, repository)
     unresolved = sorted(declared & (open_numbers - {number}))
     if unresolved:
-        block(
-            "unresolved dependencies: "
-            + ", ".join(f"#{entry}" for entry in unresolved)
-        )
+        block("unresolved dependencies: " + ", ".join(f"#{entry}" for entry in unresolved))
     if suppressing_issue_numbers and number in suppressing_issue_numbers:
         block("an open canonical PR already owns this issue")
     if require_ralph_labels:

@@ -364,9 +364,20 @@ def test_a_transferred_issue_is_skipped_on_the_next_run(fake: Fake) -> None:
     assert not fake.writes()
 
 
-def test_inventory_keeps_qualified_dependency_ids_and_checks_foreign_state(fake: Fake) -> None:
+@pytest.mark.parametrize(
+    "reference",
+    ["acme/other#5", "[#5](https://github.com/acme/other/issues/5#issuecomment-42)"],
+)
+def test_inventory_keeps_qualified_dependency_ids_and_checks_foreign_state(
+    fake: Fake, reference: str
+) -> None:
     fake.routes[r"issues\?state=open.*page=1$"] = [
-        issue(5, "Child", "Requires #1, acme/other#5 & #7\nIt loads after #8.", ["blocked"]),
+        issue(
+            5,
+            "Child",
+            f"Requires #1, {reference} & #7\nIt loads after #8.",
+            ["blocked"],
+        ),
     ]
     fake.routes[r"repos/acme/widgets/issues/(1|7)$"] = {"state": "closed"}
     fake.routes[r"repos/acme/other/issues/5$"] = {"state": "open"}

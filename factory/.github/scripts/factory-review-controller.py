@@ -1748,7 +1748,7 @@ def declared_dependency_gate(pr_number: int) -> GateResult:
     if not isinstance(body, str):
         return gate_result("retry", "linked issue body could not be read")
     try:
-        declared = eligibility.parse_declared_dependencies(body)
+        declared = eligibility.parse_declared_dependencies(body, REPO)
     except Exception:
         return gate_result("retry", "dependency parse failed")
     open_deps: list[int] = []

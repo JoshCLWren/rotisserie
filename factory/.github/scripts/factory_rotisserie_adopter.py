@@ -216,7 +216,7 @@ def graph_snapshot(view: dict[str, Any]) -> dict[str, object]:
 
     dependencies: list[dict[str, object]] = []
     for issue in issues:
-        for required in sorted(parse_depends_on_numbers(str(issue.get("body") or ""))):
+        for required in sorted(parse_depends_on_numbers(str(issue.get("body") or ""), repository())):
             if required in issue_numbers:
                 dependencies.append(
                     {
@@ -375,7 +375,7 @@ def _work_blocks(
     number = int(issue["number"])
     if str(issue.get("state", "OPEN")).upper() != "OPEN":
         blocks.append("not_open")
-    if parse_depends_on_numbers(str(issue.get("body") or "")) & open_numbers:
+    if parse_depends_on_numbers(str(issue.get("body") or ""), repository()) & open_numbers:
         blocks.append("dependency_incomplete")
     if _human_gate(issue):
         blocks.append("human_boundary")
@@ -407,7 +407,7 @@ def legacy_decisions(view: dict[str, Any]) -> dict[str, object]:
     }
     raw_retry_counts = view.get("no_diff_attempts_by_issue") or {}
     retry_counts = {int(number): int(count) for number, count in raw_retry_counts.items()}
-    candidates = build_candidates(issues, prs, no_diff_attempts_by_issue=retry_counts)
+    candidates = build_candidates(issues, prs, no_diff_attempts_by_issue=retry_counts, repository=repository())
     issue_candidates = [candidate for candidate in candidates if candidate.kind == "issue"]
     rank_by_issue = {candidate.number: rank for rank, candidate in enumerate(issue_candidates)}
     eligible_issues = set(rank_by_issue)

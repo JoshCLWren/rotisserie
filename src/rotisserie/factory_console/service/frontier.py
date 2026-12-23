@@ -188,7 +188,7 @@ def from_snapshot(
                 blockers.append("No complete issue eligibility verdict")
             elif verdict.status != "ready":
                 blockers.extend(reason.text for reason in verdict.reasons)
-            dependencies = core.parse_declared_dependencies(string(row, "body"))
+            dependencies = core.parse_declared_dependencies(string(row, "body"), repository)
         if kind == "pr" and not string(row, "headRefOid"):
             blockers.append("Missing exact pull-request head SHA")
         if (
@@ -345,6 +345,7 @@ def _ranked_pool(
             links=store.links,
             holds=store.holds,
             rank=core.build_candidates,
+            repository=github.repo,
             pr_wip_limit=board.pr_wip_limit,
             review_backlog_limit=board.review_backlog_limit,
             wip_limits=board.wip_limits,
@@ -385,7 +386,7 @@ def why_issue(
         github, number, now=int(now.timestamp()), variables=variables, board=board
     )
     found, _, store = _ranked_pool(github, board, variables, now)
-    graph = runtime.module("factory_deps").graph(board.issues, store.links)
+    graph = runtime.module("factory_deps").graph(board.issues, store.links, repository=github.repo)
     hold = found.held.get(f"issue:{number}")
     if hold == graph.reason(number):
         hold = None  # ``why`` prints dependency links itself
