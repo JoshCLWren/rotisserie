@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -337,14 +338,30 @@ def _claimant_review(
         and string(row, "commit_id") == head
         and string(row, "state") in ("APPROVED", "CHANGES_REQUESTED")
     ]
+    if offer_at:
+        offered = _review_time(offer_at)
+        reviews = [row for row in reviews if _review_time(string(row, "submitted_at")) >= offered]
     wanted = REVIEW_ID.search(evidence)
-    if wanted:
-        reviews = [row for row in reviews if str(row.get("id")) == wanted.group("id")]
-    if reviews:
-        return reviews[-1]
+    latest = reviews[-1] if reviews else None
+    if wanted and (latest is None or str(latest.get("id")) != wanted.group("id")):
+        raise ValueError(
+            "the evidence is not the claimant's latest decisive review after the offer"
+        )
+    if latest is not None:
+        return latest
     if offer_at and not wanted:
         return None
     raise ValueError("no Approve or Request changes review by the claimant on the claimed head")
+
+
+def _review_time(value: str) -> datetime:
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("review submission time is missing or invalid") from exc
+    if moment.tzinfo is None:
+        raise ValueError("review submission time must have a timezone")
+    return moment
 
 
 def _check_review_stage(stage: str | None, state: str) -> None:
