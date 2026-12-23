@@ -122,7 +122,7 @@ def test_holder_validates_input(env) -> None:
         ledger.external_holder(repo, 0)
 
 
-def test_the_label_doctor_ends_only_claims_expired_for_a_day(
+def test_the_label_doctor_ends_only_claims_expired_past_the_hold(
     env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The console's release step against real lease rows and the real revoke."""
@@ -138,7 +138,7 @@ def test_the_label_doctor_ends_only_claims_expired_for_a_day(
     live = _reserve(repo, [10])["claim_id"]
     worker = support.uncapped_workers(1)[0]
     token = ledger.acquire_lease(repo, worker, [11])
-    for claim, hours in ((dead, 25), (recent, 23), (token, 30)):
+    for claim, hours in ((dead, 3), (recent, 1), (token, 30)):
         db.batch(
             [
                 (

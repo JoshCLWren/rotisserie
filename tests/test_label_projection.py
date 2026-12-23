@@ -180,7 +180,14 @@ def test_the_mode_defaults_to_off_which_reads_nothing() -> None:
         ("external", ["factory", "factory:unowned"], ["factory"]),
         ("unsettled", ["factory", "factory:unowned"], ["factory", "factory:unowned"]),
         ("none", ["factory", "factory:local"], ["factory", "factory:local"]),
-        ("none", ["factory", "factory:9", "agent:codex"], None),
+        # A lone agent label is a claim request, not an owner to clear.
+        ("none", ["factory", "agent:codex"], ["factory", "agent:codex"]),
+        ("none", ["factory", "factory:9", "agent:codex"], ["factory", "agent:codex"]),
+        (
+            "none",
+            ["factory", "factory:unowned", "agent:codex"],
+            ["factory", "agent:codex"],
+        ),
         ("none", ["factory", "factory:unowned", "factory:blocked", "factory:review"], None),
         (
             "none",
@@ -194,6 +201,62 @@ def test_holder_and_hold_rules(holder: Any, labels: list[str], expected: list[st
     assert result.expected == frozenset(labels if expected is None else expected)
     again = domain.project(domain.ItemFacts(result.expected, domain.Holder(holder)))
     assert not again.drift
+
+
+@pytest.mark.parametrize(
+    ("holder", "labels", "expected"),
+    [
+        (
+            domain.Holder("external", label="agent:codex"),
+            ["factory", "factory:unowned"],
+            ["factory", "agent:codex"],
+        ),
+        (
+            domain.Holder("external", label="agent:codex"),
+            ["factory", "factory:unowned", "agent:other"],
+            ["factory", "agent:codex"],
+        ),
+        (
+            domain.Holder("external", label="agent:codex"),
+            ["factory", "factory:unowned", "factory:9"],
+            ["factory", "agent:codex"],
+        ),
+        (
+            domain.Holder("external"),
+            ["factory", "factory:unowned", "agent:codex"],
+            ["factory", "agent:codex"],
+        ),
+        (
+            domain.Holder("worker", "7"),
+            ["factory", "factory:unowned", "agent:codex"],
+            ["factory", "factory:7"],
+        ),
+        (
+            domain.Holder("label-claim", label="factory:claimed"),
+            ["factory", "factory:unowned", "agent:codex"],
+            ["factory", "factory:claimed"],
+        ),
+    ],
+)
+def test_an_agent_label_follows_the_store_holder(
+    holder: domain.Holder, labels: list[str], expected: list[str]
+) -> None:
+    result = domain.project(domain.ItemFacts(frozenset(labels), holder))
+    assert result.expected == frozenset(expected)
+    again = domain.project(domain.ItemFacts(result.expected, holder))
+    assert not again.drift
+
+
+def test_the_holder_maps_store_clients_to_owner_labels() -> None:
+    assert service._holder([{"kind": "target", "external": 1, "client": "agent.codex"}]) == (
+        domain.Holder("external", label="agent:codex")
+    )
+    assert service._holder([{"kind": "target", "external": 1, "client": "label"}]) == (
+        domain.Holder("label-claim", label="factory:claimed")
+    )
+    assert service._holder([{"kind": "target", "active": 1, "worker": "7"}]) == (
+        domain.Holder("worker", "7")
+    )
 
 
 def test_the_projected_labels_match_the_factory_policy() -> None:
@@ -212,6 +275,68 @@ def test_the_command_is_off_by_default_and_reads_nothing(monkeypatch: pytest.Mon
     assert gh.calls == []
     code, out = invoke(["labels", "--projection", "shadow", "--via", "github"])
     assert code != 0 and "on their own" in out
+
+
+def test_the_older_outside_claim_on_a_linked_pair_is_released(store: Any) -> None:
+    ledger = importlib.import_module("factory_state_ledger")
+    core = turso_core()
+
+    def reserve(actor: str, client: str, number: int, target: str) -> str:
+        claim = ledger.reserve_external(
+            REPO,
+            actor,
+            client,
+            [number],
+            target=target,
+            action="review",
+            head=None,
+            observed_wip=0,
+            wip_limit=8,
+            offer_at="2026-11-22T00:00:00+00:00",
+        )
+        assert claim["status"] == "reserved"
+        return str(claim["claim_id"])
+
+    older = reserve("alice", "agent.old", 1, "issue:1")
+    newer = reserve("bob", "agent.new", 2, "pr:2")
+    core.store().batch(
+        [
+            (
+                "UPDATE factory_lease SET acquired_at = 100 WHERE claim_id = :claim",
+                {"claim": older},
+            ),
+            (
+                "UPDATE factory_lease SET acquired_at = 200 WHERE claim_id = :claim",
+                {"claim": newer},
+            ),
+        ]
+    )
+    github = FakeGitHub({1: ["factory", "agent:old"], 2: ["factory", "agent:new"]})
+    github.items[2].update({"body": "Closes #1", "pull_request": {}})
+
+    report = run(github, "enforce")
+
+    assert report["resolved"] == [{"target": "issue:1", "status": "revoked", "reason": ""}]
+    assert ledger.external_holder(REPO, 1) is None
+    assert ledger.external_holder(REPO, 2) is not None
+
+
+def test_projection_with_a_number_reads_only_that_item(
+    store: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gh = FakeCli()
+    gh.routes[r"repos/acme/widgets/issues/1$"] = {
+        "number": 1,
+        "state": "open",
+        "body": "",
+        "labels": [{"name": "factory"}, {"name": "factory:unowned"}],
+    }
+    monkeypatch.setattr(GitHub, "_run", lambda _self, args, **_options: gh(_self, args))
+    code, out = invoke(["labels", "--projection", "shadow", "1"])
+    assert code == 0 and "Label projection (shadow)" in out
+    called = [" ".join(call) for call in gh.calls]
+    assert any("repos/acme/widgets/issues/1" in call for call in called)
+    assert not any("issues?state=open" in call for call in called)
 
 
 def test_only_the_shadow_report_is_a_control_room_read() -> None:

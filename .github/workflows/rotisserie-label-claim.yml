@@ -135,6 +135,23 @@ jobs:
           url: ${{ secrets.FACTORY_TURSO_URL }}
           token: ${{ secrets.FACTORY_TURSO_TOKEN }}
 
+      # The store is the source of truth for ownership; labels mirror it. The
+      # hourly sweep repairs every contradiction in one deterministic pass, so
+      # nobody has to untangle owner labels by hand.
+      - name: Project owner labels from the store
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'repair')
+        continue-on-error: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          rotisserie=(uv tool run --from ./.rotisserie/runtime rotisserie)
+          "${rotisserie[@]}" factory labels --projection enforce --repo "$GITHUB_REPOSITORY" --json \
+            > "$RUNNER_TEMP/label-projection.json"
+          jq -r '"Label projection: \(.drift | length) differed, \(.applied | length) rewritten"' \
+            "$RUNNER_TEMP/label-projection.json" >> "$GITHUB_STEP_SUMMARY" || true
+
       - name: Answer the claim event or run the label doctor
         id: run
         if: github.event_name != 'issues' || github.event.action != 'closed'
@@ -203,6 +220,22 @@ jobs:
           echo "handed_off=$handed" >> "$GITHUB_OUTPUT"
           jq -r '"Status: \(.status // .mode // "unknown")  Reason: \(.reason // "none")"' \
             "$RUNNER_TEMP/label-claim.json" >> "$GITHUB_STEP_SUMMARY" || true
+
+      # Write-through: the item the controller just answered is projected from
+      # the store in the same job and concurrency group, so its owner label
+      # never waits for the hourly sweep. It fails soft: the sweep is the net.
+      - name: Project the answered item's owner labels
+        if: success() && steps.run.outcome == 'success' && (github.event_name == 'issues' || github.event_name == 'pull_request_target')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set -Eeuo pipefail
+          rotisserie=(uv tool run --from ./.rotisserie/runtime rotisserie)
+          "${rotisserie[@]}" factory labels --projection enforce "$NUMBER" --repo "$GITHUB_REPOSITORY" --json \
+            > "$RUNNER_TEMP/label-projection-item.json"
 
       # A startup or runtime failure used to end with no report at all, so a
       # waiting lane saw only silence (issue #709: #704/#685). Always leave one

@@ -14,11 +14,78 @@ from typing import Any
 from rotisserie.domain import label_projection as domain
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, obj
+from rotisserie.factory_console.service import external
 from rotisserie.factory_console.service import labels as doctor
 
 MODE_ENV = "FACTORY_LABEL_PROJECTION"
 MODES = ("off", "shadow", "enforce")
 LEASE_HOLDER = "label-projection"
+PAIR_REASON = "one claim covers an issue and its pull request"
+
+
+def _target_row(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return next(
+        (
+            row
+            for row in rows
+            if row.get("kind") == "target" and (row.get("external") or row.get("active"))
+        ),
+        None,
+    )
+
+
+def resolve_linked_claims(
+    github: GitHub, items: list[dict[str, Any]], held: dict[int, list[dict[str, Any]]]
+) -> list[dict[str, object]]:
+    """Release the older of two outside claims on one issue/PR pair.
+
+    The policy is one claim per pair (the issue claim covers its pull request),
+    so two different outside owners cannot both be right. The newest lease
+    wins and the older one is revoked with a reason; a worker lease is left to
+    its own controller, which ends it when the attempt ends.
+    """
+    released: list[dict[str, object]] = []
+    for item in items:
+        if "pull_request" not in item:
+            continue
+        number = int(item["number"])
+        linked = runtime.linked_issue(item)
+        if linked is None or linked == number:
+            continue
+        pair = [
+            (number, _target_row(held.get(number) or [])),
+            (linked, _target_row(held.get(linked) or [])),
+        ]
+        if any(row is None or not row.get("external") for _, row in pair):
+            continue
+        (first, left), (second, right) = pair
+        assert left is not None and right is not None
+        if left.get("claim_id") == right.get("claim_id"):
+            continue
+        if str(left.get("client") or "") == str(right.get("client") or ""):
+            continue  # the same owner holds both sides
+        older, newer = sorted(
+            [(number, left), (linked, right)],
+            key=lambda entry: (int(entry[1].get("acquired_at") or 0), entry[0]),
+        )
+        try:
+            result = external.ledger().revoke_external(
+                github.repo,
+                LEASE_HOLDER,
+                str(older[1]["claim_id"]),
+                reason=f"{PAIR_REASON}: #{newer[0]} is the newer claim",
+            )
+        except (RuntimeError, ValueError) as exc:
+            released.append({"target": f"issue:{older[0]}", "status": "failed", "reason": str(exc)})
+            continue
+        released.append(
+            {
+                "target": f"issue:{older[0]}",
+                "status": str(result.get("status") or ""),
+                "reason": str(result.get("reason") or ""),
+            }
+        )
+    return released
 
 
 class StoreRefused(RuntimeError):
@@ -54,8 +121,11 @@ def _holder(rows: list[dict[str, Any]], own_claim: str = "") -> domain.Holder:
     target = next((row for row in rows if row.get("kind") == "target"), None)
     if target is not None and target.get("external"):
         # An expired outside claim holds until it is released or revoked.
-        label = target.get("client") == runtime.module("factory_label_policy").LABEL_CLIENT
-        return domain.Holder("label-claim" if label else "external")
+        policy = runtime.module("factory_label_policy")
+        client = str(target.get("client") or "")
+        if client == policy.LABEL_CLIENT:
+            return domain.Holder("label-claim", label=policy.CLAIMED)
+        return domain.Holder("external", label=policy.claim_label(client) or "")
     if target is not None and target.get("active") and target.get("worker"):
         return domain.Holder("worker", str(target["worker"]))
     return domain.Holder("unsettled")
@@ -121,6 +191,7 @@ def reconcile(
     skipped: list[dict[str, object]] = []
     drift: list[dict[str, object]] = []
     held_back: list[dict[str, object]] = []
+    resolved: list[dict[str, object]] = []
     report: dict[str, object] = {
         "repository": github.repo,
         "projection": mode,
@@ -128,11 +199,16 @@ def reconcile(
         "notes": held_back,
         "applied": applied,
         "skipped": skipped,
+        "resolved": resolved,
     }
     if mode == "off":
         return report
     rows = items if items is not None else doctor.open_items(github)
     held, stages = _facts_from_store(github.repo)
+    if mode == "enforce":
+        resolved += resolve_linked_claims(github, rows, held)
+        if any(row.get("status") == "revoked" for row in resolved):
+            held, stages = _facts_from_store(github.repo)
     for item in rows:
         number = int(item["number"])
         result = _project(item, held.get(number, []), stages.get(number))
