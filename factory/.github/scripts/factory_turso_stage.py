@@ -124,7 +124,8 @@ def read_projection_facts(
         [
             (
                 "SELECT number, kind, worker, operation, external, claim_id,"
-                " detail ->> 'client' AS client, expires_at > unixepoch() AS active"
+                " detail ->> 'client' AS client, expires_at > unixepoch() AS active,"
+                " acquired_at, expires_at"
                 " FROM factory_lease WHERE repo = :repo AND kind IN ('target', 'slot')"
                 " AND number IS NOT NULL",
                 {"repo": repo},
@@ -138,6 +139,4 @@ def read_projection_facts(
     held: dict[int, list[dict[str, Any]]] = {}
     for row in leases:
         held.setdefault(int(row["number"]), []).append(dict(row))
-    return held, {
-        int(row["number"]): (row["stage"], str(row["provenance"])) for row in stages
-    }
+    return held, {int(row["number"]): (row["stage"], str(row["provenance"])) for row in stages}

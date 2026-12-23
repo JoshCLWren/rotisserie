@@ -8,6 +8,7 @@ from typing import cast
 from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common, _via
 from rotisserie.factory_console.commands.claims import cmd_label_doctor
 from rotisserie.factory_console.context import Context, UsageError
+from rotisserie.factory_console.github import obj
 from rotisserie.factory_console.service import label_explain, label_glossary, label_projection
 from rotisserie.factory_console.tracker import Result
 
@@ -73,7 +74,7 @@ def _doctor(arguments: argparse.Namespace) -> bool:
 
 def cmd_labels(context: Context, arguments: argparse.Namespace) -> Outcome:
     if arguments.projection is not None or arguments.backfill_stage:
-        if arguments.item or _doctor(arguments):
+        if _doctor(arguments) or (arguments.item and arguments.backfill_stage):
             raise UsageError("Use --projection and --backfill-stage on their own, locally")
         return _cmd_projection(context, arguments)
     if _doctor(arguments):
@@ -104,7 +105,14 @@ def _cmd_projection(context: Context, arguments: argparse.Namespace) -> Outcome:
             )
             if arguments.projection is None:
                 return Outcome(Result.COMPLETED, EXIT_OK, data)
-        data |= label_projection.reconcile(context.github, mode)
+        items = None
+        if arguments.item:
+            found = ITEM.fullmatch(str(arguments.item).strip())
+            if found is None:
+                raise UsageError(f"Not an issue or PR number: {arguments.item}")
+            number = int(found.group(1))
+            items = [obj(context.github.repo_api(f"issues/{number}"))]
+        data |= label_projection.reconcile(context.github, mode, items)
     except (label_projection.StoreRefused, ValueError) as exc:
         console.fail(f"Label projection stopped: {exc}")
         return Outcome(Result.FAILED, 4, {"status": "unavailable", "reason": str(exc)})
