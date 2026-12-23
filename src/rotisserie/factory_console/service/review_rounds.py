@@ -60,8 +60,10 @@ def rounds(
         end = attempts[i + 1][0] if i + 1 < len(attempts) else None
         proof = sorted(
             (
-                item for item in outcomes
-                if item[1] == worker and started <= item[0] <= now
+                item
+                for item in outcomes
+                if item[1] == worker
+                and started <= item[0] <= now
                 and (end is None or item[0] < end)
             ),
             key=lambda item: item[0],

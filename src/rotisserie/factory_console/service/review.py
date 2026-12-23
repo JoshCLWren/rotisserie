@@ -220,7 +220,12 @@ def inspect(
         pr=number,
         head=head,
         rounds=review_rounds.rounds(
-            rows, pr=number, head=head, owner=owner, stage=stage, now=int(time()),
+            rows,
+            pr=number,
+            head=head,
+            owner=owner,
+            stage=stage,
+            now=int(time()),
             ttl=int(work_policy.FIXED_LEASE_TTL_SECONDS),
         ),
         stage=stage,

@@ -20,7 +20,9 @@ TTL = 60
 
 def row(body: str, at: int, link: str = "receipt") -> Obj:
     return {
-        "user": {"login": POLICY.TRUSTED_COMMENT_LOGIN}, "body": body, "html_url": link,
+        "user": {"login": POLICY.TRUSTED_COMMENT_LOGIN},
+        "body": body,
+        "html_url": link,
         "created_at": datetime.fromtimestamp(at, UTC).isoformat(),
     }
 
@@ -28,7 +30,9 @@ def row(body: str, at: int, link: str = "receipt") -> Obj:
 def claim(at: int, head: str = HEAD) -> Obj:
     return row(
         f"<!-- {POLICY.MARKER_PREFIX}-factory-controller-claim-v1:pr-5:42:{at}"
-        f":source=operator:action=review:head={head} -->", at, "claim",
+        f":source=operator:action=review:head={head} -->",
+        at,
+        "claim",
     )
 
 
@@ -46,7 +50,11 @@ def inspect(rows: list[Obj], now: int) -> tuple[review_rounds.Round, ...]:
 def test_exact_head_owner_round_and_trusted_receipt_required() -> None:
     foreign: Obj = {**verdict(START + 1), "performed_via_github_app": {"slug": "some-worker"}}
     rows = [
-        claim(START - 1, "2" * 40), claim(START), foreign, verdict(START - 1), verdict(START, "9")
+        claim(START - 1, "2" * 40),
+        claim(START),
+        foreign,
+        verdict(START - 1),
+        verdict(START, "9"),
     ]
     (working,) = inspect(rows, START + 3)
     assert (working.state, working.sla) == ("working", "pending")
