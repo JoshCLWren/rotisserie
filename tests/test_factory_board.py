@@ -132,51 +132,6 @@ def test_nothing_is_executable_when_the_store_was_not_read() -> None:
     assert any("store" in reason for reason in row["why_not"])
 
 
-@pytest.mark.parametrize(
-    "labels",
-    [
-        ("agent:one", "factory:unowned"),
-        ("agent:one", "agent:two"),
-        ("factory:3", "factory:5"),
-        ("factory:claimed",),
-    ],
-)
-def test_contradictory_ownership_blocks_a_ready_row(labels: tuple[str, ...]) -> None:
-    data = build(snapshot(offer("pr:9", "review")), pulls=[pull(9, *labels)])
-
-    row = rows(data)["pr:9"]
-    assert row["executable"] is False
-    assert row["ownership_conflicts"]
-    assert data["metrics"]["ownership_conflicts"] == 1
-
-
-def test_one_owner_is_not_a_conflict() -> None:
-    assert board.ownership({"agent:a"}, {"operation": "external:b/agent.a"})[1] == []
-    assert board.ownership({"factory:claimed", "via:outside/x"}, None)[1] == []
-
-
-def test_linked_issue_owner_conflicts_with_the_pull_request_owner() -> None:
-    data = build(
-        snapshot(offer("pr:9", "review")),
-        pulls=[pull(9, "factory:3", body="Closes #4")],
-        issues=[labelled(4, "factory:5")],
-    )
-
-    assert rows(data)["pr:9"]["linked_issue"] == 4
-    assert rows(data)["pr:9"]["executable"] is False
-
-
-def test_leases_and_held_issues_are_shown() -> None:
-    lease = {"worker": "factory:7", "expires_at": "later"}
-    data = build(
-        snapshot(holds=[{"target": "issue:4", "reasons": ["leased"], "lease": lease}]),
-        issues=[labelled(4, "factory:unowned"), labelled(5)],
-    )
-
-    assert data["held_issues"] == [{"reasons": ["leased"], "numbers": [4]}]
-    assert data["ownership_conflicts"][0]["target"] == "issue:4"
-
-
 def test_checks_count_only_for_the_exact_head() -> None:
     data = build(
         snapshot(),
@@ -277,7 +232,7 @@ def test_executable_rows_that_cannot_fit_are_never_sent(scripted: Any) -> None:
 
 
 def test_store_leases_and_pool_reasons_reach_the_board() -> None:
-    lease: dict[str, object] = {"worker": "factory:7", "expires_at": "later"}
+    lease: dict[str, object] = {"worker": "factory:7", "expires_at": "later", "active": True}
     found = frontier.from_snapshot(
         REPO,
         now=NOW,

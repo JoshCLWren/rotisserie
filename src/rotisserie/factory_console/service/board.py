@@ -105,6 +105,18 @@ def deploy_state(github: GitHub) -> str:
     return f"{outcome} on {string(run, 'headSha')[:8]} ({string(run, 'createdAt')})"
 
 
+def _holds(lease: Mapping[str, object] | None) -> bool:
+    """Whether a lease still holds its item.
+
+    A live worker lease does, and an outside claim does even after expiry: it
+    holds until it is released or revoked. An expired worker lease is a
+    leftover row the store's cleanup ends, so it must not read as an owner.
+    """
+    if not lease:
+        return False
+    return lease.get("active") is True or str(lease.get("operation") or "").startswith("external:")
+
+
 def ownership(
     labels: set[str], lease: Mapping[str, object] | None, *, store_ok: bool = True
 ) -> tuple[str, list[str]]:
@@ -113,6 +125,7 @@ def ownership(
     An unread store proves nothing, so a missing lease is then not a contradiction.
     """
     core = runtime.module("factory_work_policy")
+    lease = lease if _holds(lease) else None
     agents = sorted(label for label in labels if label.startswith("agent:"))
     numbered = sorted(label for label in labels if NUMBERED_OWNER.fullmatch(label))
     claimed = "factory:claimed" in labels
@@ -184,7 +197,7 @@ def _snapshot_at(snapshot: Mapping[str, object]) -> str:
 def _next_action(row: Mapping[str, object], instruction: str) -> str:
     """The one step that would convert this row toward done."""
     if row["ownership_conflicts"]:
-        return "Coordinator: resolve the ownership labels and lease before anyone claims"
+        return "Run the label projection: baste labels --projection enforce"
     if row["executable"]:
         return f"{row['action']}: {instruction}" if instruction else str(row["action"])
     if row["baste_ready"]:

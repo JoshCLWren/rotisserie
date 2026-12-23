@@ -6,9 +6,15 @@ Pure and deterministic: the caller passes one item's labels plus the store facts
 Label classes:
 
 * **Projected** -- ownership (``factory:unowned``, ``factory:claimed``,
-  ``factory:<n>``) and stage (:data:`STAGE_LABELS`). Only these change, plus the
-  ``factory`` marker (added with a worker owner) and ``factory:available``
-  (dropped beside an owner).
+  ``factory:<n>``, ``agent:<name>``) and stage (:data:`STAGE_LABELS`). Only these
+  change, plus the ``factory`` marker (added with a worker owner) and
+  ``factory:available`` (dropped beside an owner).
+
+An ``agent:<name>`` label is a claim request until the store records it and the
+owner label after: with a live outside claim the projection keeps exactly the
+label the store's client names, and with no claim it keeps a lone request for the
+claim controller to answer. It never removes the last agent label of an
+unclaimed item, because that would cancel a request that is still being read.
 * **Blocked-reason** (:data:`BLOCKED_REASON_LABELS`) -- never added or removed
   here (the dependency reconciler and people own them). ``factory:blocked`` and
   ``ralph-status:blocked`` also freeze the stage.
@@ -51,6 +57,7 @@ BLOCKED_REASON_LABELS = STAGE_BLOCKERS | {
 }
 DONE = "ralph-status:done"
 AGENT_PREFIX = "agent:"
+_AGENT_OWNER = re.compile(r"^agent:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _WORKER_OWNER = re.compile(r"^factory:[1-9][0-9]*$")
 
 # worker: a factory worker lease. external: an outside claim taken through the
@@ -64,6 +71,9 @@ Provenance = Literal["recorded", "inferred"]
 class Holder:
     kind: HolderKind
     worker: str = ""
+    # The owner label the store's outside claim names (agent:<name> or
+    # factory:claimed), resolved by the caller from the claim client.
+    label: str = ""
 
 
 NO_HOLDER = Holder("none")
@@ -105,7 +115,11 @@ class Projection:
 
 
 def is_owner_label(label: str) -> bool:
-    return label in (UNOWNED, CLAIMED, LOCAL) or _WORKER_OWNER.fullmatch(label) is not None
+    return (
+        label in (UNOWNED, CLAIMED, LOCAL)
+        or _WORKER_OWNER.fullmatch(label) is not None
+        or _AGENT_OWNER.fullmatch(label) is not None
+    )
 
 
 def stage_from_labels(labels: Iterable[str]) -> str | None:
@@ -127,8 +141,6 @@ def project(facts: ItemFacts) -> Projection:
 
     if facts.manual_only:
         return unchanged("manual-only: never written")
-    if any(label.startswith(AGENT_PREFIX) for label in current):
-        return unchanged("an agent:* hold: never written")
     if DONE in current:
         return unchanged("done: left to settlement")
     if facts.holder.kind == "none" and not managed(current):
@@ -143,6 +155,7 @@ def project(facts: ItemFacts) -> Projection:
 def _ownership(holder: Holder, labels: set[str], notes: list[str]) -> None:
     owners = {label for label in labels if is_owner_label(label)}
     workers = {label for label in owners if _WORKER_OWNER.fullmatch(label)}
+    agents = {label for label in owners if _AGENT_OWNER.fullmatch(label)}
     if holder.kind == "unsettled":
         notes.append("unsettled lease (slot, operation or expired): owner left as is")
     elif holder.kind == "worker":
@@ -157,12 +170,25 @@ def _ownership(holder: Holder, labels: set[str], notes: list[str]) -> None:
         labels.difference_update({AVAILABLE})
         labels.add(CLAIMED)
     elif holder.kind == "external":
-        # No owner label names a store-only outside claim; the label doctor
-        # removes a factory:claimed that is not the holder's own.
-        labels.difference_update(workers | {UNOWNED, AVAILABLE})
+        labels.difference_update({UNOWNED, AVAILABLE})
+        if holder.label:
+            # The store names the one owner: its label replaces every other.
+            labels.difference_update(owners - {holder.label, LOCAL})
+            labels.add(holder.label)
+            labels.add(FACTORY)
+        else:
+            # A store-only outside claim no label names: drop the factory
+            # owners it contradicts, keep an agent label as the only clue.
+            labels.difference_update(workers)
+            notes.append("outside claim with no matching owner label")
     elif LOCAL in owners:
         notes.append("factory:local has no store lease: label-only local claim kept")
         labels.difference_update(workers | {UNOWNED})
+    elif agents:
+        # A claim request the store has not answered yet: the claim controller
+        # decides it, so neither unowned nor a worker label may sit beside it.
+        labels.difference_update(workers | {UNOWNED})
+        notes.append("agent claim request: left to the claim controller")
     elif CLAIMED in owners:
         labels.difference_update(workers | {UNOWNED})
     else:
