@@ -21,10 +21,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
+from time import time
 from types import ModuleType
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, Obj, items, label_names, obj, string
+from rotisserie.factory_console.service import review_rounds
 
 BLOCKED = "factory:blocked"
 REVIEW = "factory:review"
@@ -67,6 +69,7 @@ class ReviewReport:
     # unrecorded-worker): no proven author model is excluded, so recorded
     # approvals count by reviewer attestation instead.
     author_unresolved: bool = False
+    rounds: tuple[review_rounds.Round, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -173,7 +176,8 @@ def inspect(
     head = string(obj(raw.get("head")), "sha")
     labels = label_names(raw)
     # The factory's own stage rule, so every stage (and precedence) matches it.
-    stage = runtime.module("factory_work_policy").stage_of(labels) or ""
+    work_policy = runtime.module("factory_work_policy")
+    stage = work_policy.stage_of(labels) or ""
     owner = next(
         (label for label in sorted(labels) if label.startswith("factory:") and _is_owner(label)),
         "",
@@ -215,6 +219,10 @@ def inspect(
     return ReviewReport(
         pr=number,
         head=head,
+        rounds=review_rounds.rounds(
+            rows, pr=number, head=head, owner=owner, stage=stage, now=int(time()),
+            ttl=int(work_policy.FIXED_LEASE_TTL_SECONDS),
+        ),
         stage=stage,
         owner=owner,
         author_models=tuple(exclusion.earlier_authors),
