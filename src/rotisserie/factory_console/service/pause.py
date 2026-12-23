@@ -89,8 +89,8 @@ def workflows(github: GitHub) -> dict[str, Workflow]:
     return found
 
 
-def _read(github: GitHub) -> dict[str, object] | None:
-    """The pause record, or ``None`` when none is set. Other read errors propagate."""
+def _read(github: GitHub, *, strict: bool = False) -> dict[str, object] | None:
+    """Read the pause record; mutators require a valid record if one exists."""
     try:
         row = obj(github.repo_api(f"actions/variables/{VARIABLE}"))
     except GitHubNotFoundError:
@@ -98,10 +98,14 @@ def _read(github: GitHub) -> dict[str, object] | None:
     try:
         data = json.loads(string(row, "value"))
     except ValueError:
+        if not strict:
+            return None
         raise GitHubError(
             f"{VARIABLE} contains invalid JSON; refusing to change workflows"
         ) from None
     if not isinstance(data, dict):
+        if not strict:
+            return None
         raise GitHubError(f"{VARIABLE} is not a pause record; refusing to change workflows")
     return data
 
@@ -109,7 +113,7 @@ def _read(github: GitHub) -> dict[str, object] | None:
 def _restore_record(github: GitHub) -> dict[str, object] | None:
     """Mutators require authoritative, valid restore evidence; never infer it."""
     try:
-        found = _read(github)
+        found = _read(github, strict=True)
     except GitHubError as exc:
         raise PauseCredentialError(f"Cannot read {VARIABLE}: {exc}") from None
     if found is not None:
