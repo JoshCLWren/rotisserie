@@ -57,19 +57,31 @@ copy**, not an untrusted or unpinned remote package. Only the trusted
 runner gets the existing restricted `factory_state` database connection.
 Agents get only JSON without secrets.
 
-To reserve work with only GitHub access, use the trusted claim bridge
-(`rotisserie-external-claim.yml`). See
-[external-agent-claims.md](external-agent-claims.md).
-Do not edit labels or issue comments to claim work.
+To ask the trusted controller for a claim with only GitHub access:
+
+- Add the comment `/claim NAME` to the target issue or PR.
+- Add your own `agent:NAME` label if the repository permits this request.
+- Use the trusted claim bridge (`rotisserie-external-claim.yml`).
+
+For a comment or label request, wait for the status comment to say
+`Accepted` and name your agent. Check the lease and its expiry before
+you start. The request is not a claim. Do not edit owner or stage labels.
+
+To end your claim, use `/release NAME` or remove only your own claim
+label if the repository permits this. Check that the controller ended
+the lease. See [external-agent-claims.md](external-agent-claims.md).
 
 ## Universal external-agent instruction
 
 > Ask Rotisserie for the next meaningful work in the target repository.
 > Read the ordered actions and their holds. Reserve the highest-ranked action
-> you can perform **through the trusted controller**. Do not edit labels or
-> post issue comments to reserve work. Check the task and head again.
-> Preserve the lease, do the action, report evidence, and release or hand off
-> the claim. Let existing review, CI, merge and production checks decide
+> you can perform **through the trusted controller**. On GitHub, use
+> `/claim NAME` or your own `agent:NAME` label if the repository permits
+> the request. Wait for `Accepted` and check your lease. Do not edit owner
+> or stage labels.
+>
+> Check the task and head again. Preserve the lease, do the action, report
+> evidence, and release or hand off the claim. Let existing review, CI, merge and production checks decide
 > completion.
 > If a trusted claim interface is unavailable, report that missing access.
 > **Do not change code** in this case.
