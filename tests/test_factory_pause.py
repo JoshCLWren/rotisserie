@@ -187,6 +187,65 @@ def test_bad_restore_record_refuses_any_workflow_mutation(record: str) -> None:
     assert github.variable == record
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {},
+        {"since": NOW.isoformat(), "reason": ""},
+        {"since": NOW.isoformat(), "by": "owner"},
+        {"by": "owner", "reason": ""},
+        {"since": "not a date", "by": "owner", "reason": ""},
+        {"since": "2026-11-25T18:00:00", "by": "owner", "reason": ""},
+        {"since": 123, "by": "owner", "reason": ""},
+        {"since": NOW.isoformat(), "by": "", "reason": ""},
+        {"since": NOW.isoformat(), "by": "  ", "reason": ""},
+        {"since": NOW.isoformat(), "by": 42, "reason": ""},
+        {"since": NOW.isoformat(), "by": "owner", "reason": None},
+    ],
+)
+def test_allowlisted_incomplete_restore_receipt_is_not_authority(
+    metadata: dict[str, object],
+) -> None:
+    target = "fixed-model-factory-dispatch.yml"
+    github = FakeGitHub(installed(**{target: "disabled_manually"}))
+    record = json.dumps({"disabled": [target], **metadata})
+    github.variable = record
+    before = dict(github.states)
+    ctx, _ = context(github)
+    with pytest.raises(UsageError, match="FACTORY_PAUSED"):
+        cmd_resume(ctx, argparse.Namespace(yes=True))
+    with pytest.raises(UsageError, match="FACTORY_PAUSED"):
+        cmd_pause(ctx, argparse.Namespace(reason="maintenance", yes=True))
+    assert github.log == [] and github.states == before
+    assert github.variable == record
+
+
+def test_canonical_pause_with_blank_reason_restores_only_its_receipt() -> None:
+    off = "factory-status-pages.yml"
+    github = FakeGitHub(installed(**{off: "disabled_manually"}))
+    ctx, _ = context(github)
+    cmd_pause(ctx, argparse.Namespace(reason="", yes=True))
+    recorded = json.loads(github.variable or "{}")
+    assert recorded["since"] == NOW.isoformat()
+    assert recorded["by"] == "owner" and recorded["reason"] == ""
+    github.log.clear()
+    cmd_resume(ctx, argparse.Namespace(yes=True))
+    assert set(github.log) == {
+        *(f"enable {name}" for name in pause.WORKFLOWS if name != off),
+        "variable delete",
+    }
+    assert github.states[off] == "disabled_manually" and github.variable is None
+
+
+def test_pause_cannot_write_a_receipt_without_an_operator() -> None:
+    invalid_login = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n{}"
+    github = FakeGitHub(installed(), scopes=invalid_login)
+    ctx, _ = context(github)
+    with pytest.raises(UsageError, match="FACTORY_PAUSED"):
+        cmd_pause(ctx, argparse.Namespace(reason="", yes=True))
+    assert github.log == [] and github.variable is None
+
+
 def test_unreadable_restore_record_refuses_both_operations() -> None:
     github = FakeGitHub(installed())
     github.variable_readable = False

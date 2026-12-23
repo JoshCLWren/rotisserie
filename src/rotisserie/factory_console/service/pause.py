@@ -110,6 +110,32 @@ def _read(github: GitHub, *, strict: bool = False) -> dict[str, object] | None:
     return data
 
 
+def _validate_restore_record(found: dict[str, object]) -> None:
+    """Validate the complete format written by pause, not just its targets."""
+    since = found.get("since")
+    operator = found.get("by")
+    reason = found.get("reason")
+    if not isinstance(operator, str) or not operator.strip() or not isinstance(reason, str):
+        raise PauseCredentialError(
+            f"{VARIABLE} has invalid pause metadata; refusing to change workflows"
+        )
+    try:
+        timestamp = datetime.fromisoformat(since) if isinstance(since, str) else None
+    except ValueError:
+        timestamp = None
+    if timestamp is None or timestamp.utcoffset() is None:
+        raise PauseCredentialError(
+            f"{VARIABLE} has an invalid pause timestamp; refusing to change workflows"
+        )
+    disabled = found.get("disabled")
+    if not isinstance(disabled, list) or any(
+        not isinstance(file, str) or file not in WORKFLOWS for file in disabled
+    ):
+        raise PauseCredentialError(
+            f"{VARIABLE} has an invalid workflow list; refusing to change workflows"
+        )
+
+
 def _restore_record(github: GitHub) -> dict[str, object] | None:
     """Mutators require authoritative, valid restore evidence; never infer it."""
     try:
@@ -117,13 +143,7 @@ def _restore_record(github: GitHub) -> dict[str, object] | None:
     except GitHubError as exc:
         raise PauseCredentialError(f"Cannot read {VARIABLE}: {exc}") from None
     if found is not None:
-        disabled = found.get("disabled")
-        if not isinstance(disabled, list) or any(
-            not isinstance(file, str) or file not in WORKFLOWS for file in disabled
-        ):
-            raise PauseCredentialError(
-                f"{VARIABLE} has an invalid workflow list; refusing to change workflows"
-            )
+        _validate_restore_record(found)
     return found
 
 
@@ -160,12 +180,13 @@ def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
     already = _files(previous.get("disabled"))
     active = [row for row in found.values() if row.state == "active"]
     disabled = sorted({*already, *(row.file for row in active)})
-    value = {
+    value: dict[str, object] = {
         "since": previous.get("since") or now.isoformat(timespec="seconds"),
         "reason": reason or str(previous.get("reason") or ""),
         "by": login,
         "disabled": disabled,
     }
+    _validate_restore_record(value)
     # The record goes first: if a disable fails midway, resume still knows every target.
     github.gh("variable", "set", VARIABLE, "--repo", github.repo, "--body", json.dumps(value))
     turned_off: list[str] = []
