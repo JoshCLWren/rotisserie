@@ -67,6 +67,30 @@ def answer_once(
     """
     if not comment.get("id"):
         return handle(github, kind, number, environment, *found)
+    if (
+        found[0] == "release" and found[1] and string(comment, "created_at")
+        and (environment.get("GITHUB_ACTIONS") == "true"
+             or environment.get("ROTISSERIE_LOCAL_ANSWER") == "true")
+    ):
+        from rotisserie.factory_console.service import comment_release
+
+        # A local acknowledgement of release is not a trusted handoff. Actions
+        # must inspect the receipt even if a reaction is already present.
+        if environment.get("GITHUB_ACTIONS") != "true" and answered(github, comment):
+            return {"status": "ignored", "reason": "already answered"}
+        if (
+            environment.get("GITHUB_ACTIONS") == "true"
+            and answered(github, comment)
+            and not comment_release.recorded(github, int(str(comment["id"])))
+        ):
+            # An old release superseded by a newer claim, not a pending handoff.
+            return {"status": "ignored", "reason": "already answered"}
+        result = comment_release.answer(github, number, environment, comment, found[1])
+        if not answered(github, comment):
+            if result["status"] == "refused":
+                _reply(github, number, [f"Nothing released: {result['reason']}."])
+            _mark(github, comment)
+        return result
     if answered(github, comment):
         return {"status": "ignored", "reason": "already answered"}
     decides = found[0] in ("claim", "release")

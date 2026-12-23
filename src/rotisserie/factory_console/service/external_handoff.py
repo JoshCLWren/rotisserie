@@ -161,10 +161,21 @@ def _record_authors(
             "-f operation=handoff -f client=CLIENT -f claim_id=UUID -f evidence=URL"
         )
     policy = runtime.module("factory_review_policy")
+    existing: set[str] = set()
+    if environment.get("ROTISSERIE_DEFERRED_HANDOFF") == "true":
+        route = f"repos/{github.repo}/issues/{pr}/comments?per_page=100"
+        pages = json.loads(github.gh("api", "--paginate", "--slurp", route))
+        existing = {
+            str(row.get("body", "")) for page in pages if isinstance(page, list)
+            for row in page if isinstance(row, dict)
+            and string(obj(row.get("user")), "login") == "github-actions[bot]"
+        }
     for commit, model in authors:
         marker = policy.agent_model_author_marker(
             pr=pr, head=commit, model=model, agent=f"external-{client}"
         )
+        if marker in existing:
+            continue
         # REST, not `gh issue comment`: its GraphQL addComment needs
         # pull-requests: write, which the bridge's token does not hold.
         github.gh(
