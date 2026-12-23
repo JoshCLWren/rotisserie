@@ -45,6 +45,7 @@ BASELINE = frozenset(
         "disposition",
         "doctor",
         "drain",
+        "epic",
         "estimate",
         "estimate-history",
         "explain",
