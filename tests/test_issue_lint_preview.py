@@ -1,16 +1,43 @@
 """Exercise actual local command registration against deterministic GitHub inputs."""
 
+import base64
+import hashlib
 import json
+import re
 from pathlib import Path
 
+import pytest
 from test_factory_console import FakeGitHub, fake, invoke  # type: ignore[import-not-found]
 
 __all__ = ["fake"]
 
 
+def _config(
+    fake: FakeGitHub, repo: str, label: str, *, revision: str = "a" * 40, rank: int = 4
+) -> None:
+    branch = "trunk"
+    owner, name = repo.split("/")
+    data = (
+        f'[repository]\nowner="{owner}"\nname="{name}"\n[split.priority_labels]\n"{label}"={rank}\n'
+    ).encode()
+    blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+    route = "repos/" + re.escape(repo)
+    fake.routes[route + "$"] = {"default_branch": branch}
+    fake.routes[route + "/commits/" + branch + "$"] = {"sha": revision}
+    fake.routes[route + r"/contents/\.rotisserie/config\.toml\?ref=" + revision + "$"] = {
+        "type": "file",
+        "path": ".rotisserie/config.toml",
+        "encoding": "base64",
+        "sha": blob,
+        "size": len(data),
+        "content": base64.b64encode(data).decode(),
+    }
+
+
 def test_draft_preflight_uses_dependency_parser_and_never_writes(
     fake: FakeGitHub, tmp_path: Path
 ) -> None:
+    _config(fake, "acme/widgets", "remote:urgent")
     body = tmp_path / "draft.md"
     body.write_text("Part of #7.\nDepends on #4, #5\n\nFixes #6\n", encoding="utf-8")
     fake.routes["issues/4$"] = {"number": 4, "state": "closed"}
@@ -32,6 +59,7 @@ def test_draft_preflight_uses_dependency_parser_and_never_writes(
 
 
 def test_filed_self_reference_and_not_planned_are_reported(fake: FakeGitHub) -> None:
+    _config(fake, "acme/widgets", "remote:urgent")
     fake.routes["issues/9$"] = {"number": 9, "state": "open", "body": "Depends on #9, #8"}
     fake.routes["issues/8$"] = {"number": 8, "state": "closed", "state_reason": "not_planned"}
     code, out = invoke(["lint", "issue:9", "--json"])
@@ -40,3 +68,79 @@ def test_filed_self_reference_and_not_planned_are_reported(fake: FakeGitHub) -> 
     assert data["static_eligible"] is False
     assert any("itself" in warning for warning in data["warnings"])
     assert data["dependencies"] == [{"issue": 8, "state": "closed-not-planned"}]
+
+
+def test_priority_diagnostic_uses_selected_repo_not_local_config(
+    fake: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = tmp_path / "adopter.toml"
+    local.write_text(
+        '[repository]\nowner="acme"\nname="widgets"\n[split.priority_labels]\n"local:urgent"=4\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(local))
+    _config(fake, "acme/widgets", "local:urgent")
+    _config(fake, "other/repo", "other:urgent", revision="b" * 40)
+    for repo, label, missing in (
+        ("acme/widgets", "local:urgent", False),
+        ("other/repo", "other:urgent", False),
+        ("other/repo", "local:urgent", True),
+    ):
+        fake.routes[f"repos/{repo}/issues/9$"] = {
+            "number": 9,
+            "state": "open",
+            "body": "",
+            "labels": [{"name": label}],
+        }
+        code, out = invoke(["lint", "issue:9", "--repo", repo, "--json"])
+        assert code == 0, out
+        report = json.loads(out)
+        assert ("Missing recognized priority label." in report["warnings"]) is missing
+        assert report["priority_config_revision"] == ("a" if repo == "acme/widgets" else "b") * 40
+    assert all("--method" not in call for call in fake.calls)
+
+
+def test_no_remote_configuration_does_not_guess_local_priority(fake: FakeGitHub) -> None:
+    fake.routes["repos/other/repo/issues/9$"] = {
+        "number": 9,
+        "state": "open",
+        "labels": [{"name": "ralph-priority:high"}],
+    }
+    fake.routes["repos/other/repo$"] = {"default_branch": "trunk"}
+    fake.routes["repos/other/repo/commits/trunk$"] = {"sha": "b" * 40}
+    code, out = invoke(["lint", "issue:9", "--repo", "other/repo", "--json"])
+    assert code != 0, out
+    result = json.loads(out)
+    assert "configuration" in result["error"]
+    assert "warnings" not in result
+    assert "static_eligible" not in result
+
+
+@pytest.mark.parametrize("problem", ["bad-blob", "bad-rank", "bad-toml"])
+def test_untrusted_priority_config_cannot_report_eligibility(
+    fake: FakeGitHub, problem: str
+) -> None:
+    repo = "other/repo"
+    _config(fake, repo, "other:urgent", rank=99 if problem == "bad-rank" else 4)
+    key = next(k for k in fake.routes if "contents/" in k)
+    raw = fake.routes[key]
+    assert isinstance(raw, dict)
+    if problem == "bad-blob":
+        raw["sha"] = "0" * 40
+    elif problem == "bad-toml":
+        data = b"[not valid TOML"
+        raw["content"] = base64.b64encode(data).decode()
+        raw["size"] = len(data)
+        raw["sha"] = hashlib.sha1(
+            f"blob {len(data)}\0".encode() + data, usedforsecurity=False
+        ).hexdigest()
+    fake.routes[f"repos/{repo}/issues/9$"] = {
+        "number": 9,
+        "state": "open",
+        "labels": [{"name": "other:urgent"}],
+    }
+    code, out = invoke(["lint", "issue:9", "--repo", repo, "--json"])
+    assert code != 0, out
+    result = json.loads(out)
+    assert "warnings" not in result and "static_eligible" not in result
+    assert "configuration" in result["error"]

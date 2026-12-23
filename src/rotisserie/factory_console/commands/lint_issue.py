@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import re
 from pathlib import Path
+from typing import cast
+from urllib.parse import quote
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcome, _common
@@ -21,6 +26,46 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     parser.add_argument("--body-file", type=Path, help="local draft issue body")
     parser.add_argument("--labels", help="comma-separated labels for a draft")
     _common(parser)
+
+
+def _selected_config(context: Context) -> tuple[dict[str, object], str]:
+    """Read the selected adopter's config only at its observed default-branch commit."""
+    github = context.github
+    branch = string(obj(github.api(f"repos/{github.repo}")), "default_branch")
+    if not branch:
+        raise UsageError("Selected adopter configuration: default branch is unavailable.")
+    revision = string(obj(github.repo_api(f"commits/{quote(branch, safe='')}")), "sha")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise UsageError("Selected adopter configuration: default branch revision is unavailable.")
+    path = ".rotisserie/config.toml"
+    try:
+        raw = obj(github.repo_api(f"contents/{path}?ref={revision}", final=revision))
+    except GitHubNotFoundError:
+        raise UsageError(
+            "Selected adopter configuration is missing at the observed revision."
+        ) from None
+    encoded = string(raw, "content")
+    try:
+        contents = base64.b64decode("".join(encoded.splitlines()), validate=True)
+    except ValueError:
+        raise UsageError("Selected adopter configuration is not valid base64.") from None
+    blob = hashlib.sha1(
+        f"blob {len(contents)}\0".encode() + contents, usedforsecurity=False
+    ).hexdigest()
+    if (
+        raw.get("type") != "file"
+        or raw.get("path") != path
+        or raw.get("encoding") != "base64"
+        or raw.get("size") != len(contents)
+        or raw.get("sha") != blob
+    ):
+        raise UsageError("Selected adopter configuration is incomplete at the observed revision.")
+    adopter = runtime.module("factory_adopter")
+    try:
+        config = cast(dict[str, object], adopter.load_config(contents=contents))
+    except adopter.AdopterConfigError:
+        raise UsageError("Selected adopter configuration is invalid TOML.") from None
+    return config, revision
 
 
 def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
@@ -78,12 +123,14 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
         else:
             unresolved.add(dependency)
             states[dependency] = string(item, "state") or "unknown"
-    if not work.priority_rank(labels):
+    config, revision = _selected_config(context)
+    if not work.priority_rank(labels, config=config):
         warnings.append("Missing recognized priority label.")
     verdict = policy.explain_issue_eligibility(
         number=number, state=state, labels=labels, body=body, open_numbers=unresolved
     )
     console = context.console
+    console.line(f"Priority configuration revision: {revision}")
     console.line(f"Parent/partial references: {parents or 'none'}")
     console.line(f"Affirmative closing target: {closing or 'none'}")
     for dependency, status in states.items():
@@ -105,6 +152,7 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
             "dependencies": [{"issue": n, "state": s} for n, s in states.items()],
             "closing": closing,
             "labels": sorted(labels),
+            "priority_config_revision": revision,
             "static_eligible": verdict.eligible,
             "reasons": list(verdict.reasons),
             "warnings": warnings,

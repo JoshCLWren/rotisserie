@@ -1,6 +1,6 @@
 """Priority and lane ranking for factory work candidates."""
 from __future__ import annotations
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -62,10 +62,14 @@ _PRIORITY_LABELS = {
 }
 
 
-def _priority_labels() -> dict[str, int]:
+def _priority_labels(config: Mapping[str, object] | None = None) -> dict[str, int]:
     from factory_adopter import load_config
 
-    configured = load_config().get("split", {}).get("priority_labels", {})
+    selected = load_config() if config is None else config
+    split = selected.get("split", {})
+    if not isinstance(split, Mapping):
+        raise ValueError("invalid [split] configuration")
+    configured = split.get("priority_labels", {})
     if not isinstance(configured, dict) or any(
         not _safe_metadata(label) or type(rank) is not int or rank not in range(1, 5)
         for label, rank in configured.items()
@@ -80,9 +84,11 @@ def _safe_metadata(label: str) -> bool:
     ) and label.lower() not in {"user-reported", "epic", "prd", "tracking", "umbrella", "blocked", "manual-only"}
 
 
-def priority_rank(labels: Iterable[str]) -> int:
+def priority_rank(
+    labels: Iterable[str], *, config: Mapping[str, object] | None = None
+) -> int:
     """Rank configured and historical scheduling labels identically for parents and children."""
-    ranks = _priority_labels()
+    ranks = _priority_labels(config)
     return max((ranks.get(name, 0) for name in labels), default=0)
 
 
