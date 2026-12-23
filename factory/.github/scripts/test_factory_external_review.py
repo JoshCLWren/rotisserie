@@ -287,6 +287,28 @@ def test_summary_must_be_current_and_by_the_claimant(ctrl, monkeypatch, comment,
     assert fake.posted == [] and fake.repairs == []
 
 
+
+@pytest.mark.parametrize("resource", ["issues/4/comments", "pulls/4/commits"])
+def test_summary_incomplete_history_cannot_record_or_release(ctrl, monkeypatch, resource):
+    from factory_strict_pagination import IncompleteHistory
+
+    fake = ctrl("gpt-5.2")
+    args = _summary_claim(fake, monkeypatch)
+    read = fake.repo_fetch
+
+    def incomplete(path):
+        if path == f"{resource}?per_page=100&page=1":
+            return [*read(path), *([{}] * 99)]
+        if path == f"{resource}?per_page=100&page=2":
+            return None
+        return read(path)
+
+    monkeypatch.setattr(fake, "repo_fetch", incomplete)
+    with pytest.raises(IncompleteHistory, match="unreadable history page"):
+        fe.record_summary(**args)
+    assert fake.posted == [] and fake.repairs == [] and fake.labels == []
+
+
 def test_summary_cannot_release_with_author_model_or_competing_owner(ctrl, monkeypatch):
     fake = ctrl("gpt-5.2")
     with pytest.raises(ValueError, match="authored a PR commit"):
