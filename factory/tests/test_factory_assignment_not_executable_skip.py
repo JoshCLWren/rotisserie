@@ -169,6 +169,7 @@ def test_workflow_releases_and_skips_without_starting_a_model():
     reusable = (ROOT.parent / '.github/workflows/free-model-factory-run.yml').read_text()
     assert 'value: ${{ jobs.validate_assignment.outputs.skip }}' in reusable
     assert 'skip: ${{ steps.prepare.outputs.skip }}' in reusable
+    reusable += (ROOT / ".github/scripts/free-model-factory-validate-assignment.sh").read_text()
     assert ".kind // empty" in reusable
     assert 'echo "skip=true" >> "$GITHUB_OUTPUT"' in reusable
     assert "if: ${{ needs.validate_assignment.outputs.skip != 'true' }}" in reusable

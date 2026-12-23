@@ -254,4 +254,5 @@ def test_model_choice_is_end_to_end_and_never_falls_back():
     assert "Exact requested model could not be selected; no provider fallback" in runner
     assert 'FACTORY_EXACT_MODEL: ${{ inputs.model ||' in runner
     assert "Explicit operator provider/model selection" in worker
+    runner += (ROOT / ".github/scripts/free-model-factory-validate-assignment.sh").read_text()
     assert "factory-work-controller.py validate-assignment" in runner

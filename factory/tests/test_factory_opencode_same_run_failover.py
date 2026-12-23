@@ -66,6 +66,7 @@ def test_executor_uses_the_trusted_reservation_and_fails_closed_without_one() ->
     text = WORKFLOW.read_text()
     text += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert "FACTORY_RESERVED_PAIRS" in text
+    text += (ROOT / ".github/scripts/free-model-factory-reserve-models.sh").read_text()
     assert "reserved_pairs=$(jq -c '.pairs'" in text
     assert "reserved_exact=true" in text
     assert "no provider/model pair was reserved by trusted preparation" in text

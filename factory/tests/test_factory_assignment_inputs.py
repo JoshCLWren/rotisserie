@@ -105,7 +105,8 @@ def test_trusted_validation_and_health_outputs_are_under_worker_lock():
     assert preparation['outputs']['exclusions'] == '${{ steps.prepare.outputs.exclusions }}'
     assert 'NEON_API_KEY' not in json.dumps(factory)
     assert 'FACTORY_TURSO_TOKEN_FILE' not in json.dumps(factory)
-    assert 'validate-assignment' in json.dumps(preparation)
+    assert 'free-model-factory-validate-assignment.sh' in json.dumps(preparation)
+    assert 'validate-assignment' in (ROOT / '.github/scripts/free-model-factory-validate-assignment.sh').read_text()
 
 
 def test_assigned_worker_general_cleanup_does_not_scan_or_mutate():
