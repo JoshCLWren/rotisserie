@@ -14,8 +14,14 @@ class Disposition:
 
 
 def classify(
-    *, path: str, head: str, now: int, grace_seconds: int,
-    last_activity: int, unprotected: tuple[str, ...], reasons: tuple[str, ...],
+    *,
+    path: str,
+    head: str,
+    now: int,
+    grace_seconds: int,
+    last_activity: int,
+    unprotected: tuple[str, ...],
+    reasons: tuple[str, ...],
 ) -> Disposition:
     """A candidate is an advisory snapshot, never permission to delete."""
     if grace_seconds <= 0:

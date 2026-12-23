@@ -9,9 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _OID = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})")
-_LOG = re.compile(
-    rb"([0-9a-f]+) ([0-9a-f]+) [^\n]+> ([0-9]+) [+-][0-9]{4}(?:\t.*)?"
-)
+_LOG = re.compile(rb"([0-9a-f]+) ([0-9a-f]+) [^\n]+> ([0-9]+) [+-][0-9]{4}(?:\t.*)?")
 
 
 class IncompleteEvidence(RuntimeError):
@@ -33,7 +31,10 @@ def git(path: Path, *args: str) -> bytes:
     try:
         result = subprocess.run(
             ["git", "-C", str(path), "-c", "core.fsmonitor=false", *args],
-            env=env, capture_output=True, timeout=30, check=False,
+            env=env,
+            capture_output=True,
+            timeout=30,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise IncompleteEvidence("git-command-unavailable") from exc
@@ -51,15 +52,24 @@ def detached(repo: Path) -> tuple[Worktree, ...]:
             continue
         if b"worktree" not in fields or not _OID.fullmatch(fields.get(b"HEAD", b"")):
             raise IncompleteEvidence("invalid-worktree-record")
-        entries.append(Worktree(Path(os.fsdecode(fields[b"worktree"])),
-                                fields[b"HEAD"].decode(), b"locked" in fields,
-                                b"prunable" in fields, index == 0))
+        entries.append(
+            Worktree(
+                Path(os.fsdecode(fields[b"worktree"])),
+                fields[b"HEAD"].decode(),
+                b"locked" in fields,
+                b"prunable" in fields,
+                index == 0,
+            )
+        )
     return tuple(entries)
 
 
 def _path(tree: Path, name: str) -> Path:
-    return Path(os.fsdecode(git(tree, "rev-parse", "--path-format=absolute",
-                               "--git-path", name).rstrip(b"\n")))
+    return Path(
+        os.fsdecode(
+            git(tree, "rev-parse", "--path-format=absolute", "--git-path", name).rstrip(b"\n")
+        )
+    )
 
 
 def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
@@ -81,8 +91,14 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
     if git(path, "rev-parse", "HEAD").strip().decode() != tree.head:
         raise IncompleteEvidence("head-changed")
     reasons: tuple[str, ...] = ()
-    status_args = ("status", "--porcelain=v1", "-z", "--untracked-files=all",
-                   "--ignored=matching", "--ignore-submodules=none")
+    status_args = (
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+        "--ignore-submodules=none",
+    )
     if git(path, *status_args):
         reasons = ("dirty",)
     # Skip-worktree and assume-unchanged flags can hide modified files.
@@ -119,9 +135,11 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
     # Only persistent local branches are proof, not cached remote/PR refs or
     # patch equivalence. A branch can later be deleted: this is advisory.
     unprotected = tuple(
-        commit for commit in sorted(commits)
-        if not git(path, "for-each-ref", "--format=%(refname)",
-                   "--contains", commit, "refs/heads/").strip()
+        commit
+        for commit in sorted(commits)
+        if not git(
+            path, "for-each-ref", "--format=%(refname)", "--contains", commit, "refs/heads/"
+        ).strip()
     )
     try:
         unchanged = log.read_bytes() == snapshot

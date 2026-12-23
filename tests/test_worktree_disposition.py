@@ -14,7 +14,9 @@ from rotisserie.factory_console.service.worktree_disposition import inspect_deta
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -85,8 +87,9 @@ def test_dirty_worktree_is_kept(repos: tuple[Path, Path], dirty: str) -> None:
         git(worktree, "add", "readme")
     else:
         if dirty == "ignored":
-            info = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path",
-                            "info/exclude"))
+            info = Path(
+                git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+            )
             info.write_text("ignored\n")
         (worktree / dirty).write_text("important")
     result = inspect(repo)
@@ -104,8 +107,7 @@ def test_recent_or_locked_worktree_is_kept(repos: tuple[Path, Path]) -> None:
 
 def test_missing_reflog_keeps_worktree(repos: tuple[Path, Path]) -> None:
     repo, worktree = repos
-    path = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path",
-                    "logs/HEAD"))
+    path = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"))
     path.unlink()
     assert inspect(repo).state == "keep"
 
@@ -122,6 +124,7 @@ def test_shallow_history_keeps_worktree(repos: tuple[Path, Path]) -> None:
     path = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "shallow"))
     path.write_text(git(repo, "rev-parse", "HEAD") + "\n")
     assert inspect(repo).state == "keep"
+
 
 def test_hidden_index_entries_keep_worktree(repos: tuple[Path, Path]) -> None:
     repo, worktree = repos
