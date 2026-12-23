@@ -1,0 +1,151 @@
+"""Local-only #762 outbox and reconciliation; no network or store tokens."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from rotisserie.factory_console.service import local_claim_mirror as mirror
+from rotisserie.factory_console.service.store_claims import Claims, target_leases
+
+REPO = "acme/comics"
+
+
+def snapshot(*numbers: int, worker: str = "astra", repo: str = REPO) -> Claims:
+    return Claims(
+        target_leases(
+            repo,
+            [
+                {
+                    "key": f"factory-lease-v1:{repo}:target:{n}",
+                    "claim_id": f"lease-{n}",
+                    "worker": worker,
+                    "operation": "external:review",
+                    "expires_at": "2026-12-24T00:00:00Z",
+                    "active": True,
+                    "wip": False,
+                }
+                for n in numbers
+            ],
+        )
+    )
+
+
+def events(db: sqlite3.Connection, repo: str = REPO) -> list[tuple[int, str]]:
+    return db.execute(
+        "SELECT target, change FROM mirror_claim_outbox WHERE repository=? ORDER BY sequence",
+        (repo,),
+    ).fetchall()
+
+
+def test_reconcile_atomically_reports_changes_and_only_changed_rows_trigger_outbox() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        assert mirror.read(db, REPO, now=101, max_age_seconds=10).stale
+        assert [
+            c.operation for c in mirror.reconcile(db, REPO, snapshot(1, 2), captured_at=100)
+        ] == ["insert", "insert"]
+        assert mirror.reconcile(db, REPO, snapshot(1, 2), captured_at=101) == ()
+        assert events(db) == [(1, "insert"), (2, "insert")]
+        changes = mirror.reconcile(db, REPO, snapshot(2, 3, worker="other"), captured_at=102)
+        assert [(c.target, c.operation) for c in changes] == [
+            (1, "delete"),
+            (2, "update"),
+            (3, "insert"),
+        ]
+        assert changes[1].fields == ("worker",)
+        assert events(db) == [
+            (1, "insert"),
+            (2, "insert"),
+            (1, "delete"),
+            (2, "update"),
+            (3, "insert"),
+        ]
+        read = mirror.read(db, REPO, now=103, max_age_seconds=10)
+        assert not read.stale and read.age_seconds == 1
+        assert read.leases == snapshot(2, 3, worker="other").leases
+
+
+def test_unavailable_and_older_snapshots_do_not_clear_local_copy() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+        with pytest.raises(ValueError, match="unavailable"):
+            mirror.reconcile(db, REPO, Claims(problem="store unavailable"), captured_at=150)
+        with pytest.raises(ValueError, match="older"):
+            mirror.reconcile(db, REPO, snapshot(), captured_at=99)
+        read = mirror.read(db, REPO, now=150, max_age_seconds=10)
+        assert read.stale and read.age_seconds == 50 and read.leases == snapshot(1).leases
+        assert mirror.read(db, REPO, now=99, max_age_seconds=10).stale
+        assert events(db) == [(1, "insert")]
+
+
+def test_repair_dirty_local_row_and_keep_other_repository_independent() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+        mirror.reconcile(db, "acme/other", snapshot(1, repo="acme/other"), captured_at=100)
+        db.execute(
+            "UPDATE mirror_target_lease SET worker='local-drift' WHERE repository=?", (REPO,)
+        )
+        db.commit()
+        changes = mirror.reconcile(db, REPO, snapshot(1), captured_at=101)
+        assert changes == (mirror.Change(1, "update", ("worker",)),)
+        assert events(db, "acme/other") == [(1, "insert")]
+        assert (
+            mirror.read(db, "acme/other", now=101, max_age_seconds=10).leases
+            == snapshot(1, repo="acme/other").leases
+        )
+
+
+def test_rejects_non_mirror_database_without_writing() -> None:
+    with sqlite3.connect(":memory:") as db:
+        db.execute("CREATE TABLE factory_ledger (key TEXT PRIMARY KEY)")
+        with pytest.raises(ValueError, match="non-mirror"):
+            mirror.initialize(db)
+        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [
+            ("factory_ledger",)
+        ]
+
+
+def test_failed_reconcile_rolls_back_all_rows_outbox_and_capture_time() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1, 2), captured_at=100)
+        db.execute("""
+            CREATE TRIGGER reject_target_3 BEFORE INSERT ON mirror_target_lease
+            WHEN NEW.target=3 BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="fixture failure"):
+            mirror.reconcile(db, REPO, snapshot(2, 3, worker="new"), captured_at=101)
+        assert mirror.read(db, REPO, now=101, max_age_seconds=10) == mirror.Snapshot(
+            100, 1, False, snapshot(1, 2).leases
+        )
+        assert events(db) == [(1, "insert"), (2, "insert")]
+
+
+def test_equal_capture_time_cannot_overwrite_conflicting_projection() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+        assert mirror.reconcile(db, REPO, snapshot(1), captured_at=100) == ()
+        with pytest.raises(ValueError, match="Equal-time"):
+            mirror.reconcile(db, REPO, snapshot(2), captured_at=100)
+        assert mirror.read(db, REPO, now=101, max_age_seconds=10).leases == snapshot(1).leases
+
+
+def test_file_snapshot_and_outbox_survive_reopen_with_explicit_autocommit(tmp_path: Path) -> None:
+    path = tmp_path / "mirror.sqlite"
+    db = sqlite3.connect(path, autocommit=True)
+    mirror.initialize(db)
+    mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+    assert not db.in_transaction
+    db.close()
+    db = sqlite3.connect(path, autocommit=True)
+    assert mirror.read(db, REPO, now=120, max_age_seconds=10).stale
+    assert mirror.read(db, REPO, now=120, max_age_seconds=10).leases == snapshot(1).leases
+    assert events(db) == [(1, "insert")]
+    assert not db.in_transaction
+    db.close()
