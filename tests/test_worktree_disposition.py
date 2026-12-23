@@ -139,3 +139,57 @@ def test_primary_detached_is_not_removal_candidate(repos: tuple[Path, Path]) -> 
     findings = inspect_detached_worktrees(repo, now=4_000_000_000, grace_seconds=3600)
     assert findings[0].state == "keep"
     assert findings[0].reasons == ("primary-worktree",)
+
+
+def unvisited_commit(repo: Path) -> str:
+    tree = git(repo, "rev-parse", "HEAD^{tree}")
+    return git(repo, "commit-tree", tree, "-p", "HEAD", "-m", "unvisited local work")
+
+
+@pytest.mark.parametrize(
+    "ref", ["refs/worktree/recovery", "refs/bisect/hidden", "refs/rewritten/hidden"]
+)
+def test_unique_worktree_ref_is_not_removal_candidate(repos: tuple[Path, Path], ref: str) -> None:
+    repo, worktree = repos
+    orphan = unvisited_commit(repo)
+    git(worktree, "update-ref", ref, orphan)
+    assert git(worktree, "rev-parse", ref) == orphan
+    assert not git(repo, "branch", "--contains", orphan)
+    assert orphan not in git(worktree, "reflog", "show", "--format=%H", "HEAD")
+    result = inspect(repo)
+    assert result.state == "keep"
+    assert "worktree-local-state" in result.reasons
+
+
+def test_unfinished_operation_without_dirty_index_keeps_worktree(repos: tuple[Path, Path]) -> None:
+    repo, worktree = repos
+    orphan = unvisited_commit(repo)
+    pseudoref = Path(
+        git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+    )
+    pseudoref.write_text(orphan + "\n")
+    assert not git(worktree, "status", "--porcelain")
+    assert inspect(repo).state == "keep"
+
+
+def test_orig_head_is_preservation_evidence(repos: tuple[Path, Path]) -> None:
+    repo, worktree = repos
+    orphan = unvisited_commit(repo)
+    git(worktree, "update-ref", "ORIG_HEAD", orphan)
+    result = inspect(repo)
+    assert result.state == "preserve"
+    assert result.preserve == (orphan,)
+
+
+def test_retained_worktree_ref_reflog_without_ref_keeps_worktree(repos: tuple[Path, Path]) -> None:
+    repo, worktree = repos
+    orphan = unvisited_commit(repo)
+    ref = "refs/worktree/recovery"
+    git(worktree, "update-ref", "--create-reflog", ref, orphan)
+    path = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", ref))
+    log = Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "logs/" + ref))
+    assert orphan in log.read_text()
+    # A stale private reflog can retain evidence after the ref file is gone.
+    path.unlink()
+    path.parent.rmdir()
+    assert inspect(repo).state == "keep"

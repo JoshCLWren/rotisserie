@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -72,6 +73,43 @@ def _path(tree: Path, name: str) -> Path:
     )
 
 
+def _local_state(path: Path, head: str) -> bytes | None:
+    """Refuse unknown linked-worktree metadata; return the exact ORIG_HEAD if present.
+
+    In the files ref backend, refs, pseudorefs and unfinished operation state
+    can be private to this administrative directory. Its removal would discard
+    evidence that never passed through HEAD. Treat unfamiliar entries as
+    preservation blockers rather than trying to interpret every Git operation.
+    """
+    admin = Path(os.fsdecode(git(path, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+    regular = {"HEAD", "index", "commondir", "gitdir", "ORIG_HEAD", "COMMIT_EDITMSG"}
+    try:
+        original = None
+        for entry in admin.iterdir():
+            mode = entry.lstat().st_mode
+            if entry.name in regular and stat.S_ISREG(mode):
+                if entry.name == "ORIG_HEAD":
+                    original = entry.read_bytes()
+            elif entry.name == "refs" and stat.S_ISDIR(mode):
+                if any(entry.iterdir()):
+                    raise IncompleteEvidence("worktree-local-state")
+            elif entry.name == "logs" and stat.S_ISDIR(mode):
+                for log in entry.iterdir():
+                    if log.name != "HEAD" or not stat.S_ISREG(log.lstat().st_mode):
+                        raise IncompleteEvidence("worktree-local-state")
+            else:
+                # Includes MERGE_HEAD, FETCH_HEAD, CHERRY_PICK_HEAD,
+                # bisect/rebase/sequencer state, and future Git metadata.
+                raise IncompleteEvidence("worktree-local-state")
+        if original is not None:
+            oid = original.strip()
+            if not _OID.fullmatch(oid) or len(oid) != len(head) or not oid.strip(b"0"):
+                raise IncompleteEvidence("worktree-local-state")
+        return original
+    except OSError as exc:
+        raise IncompleteEvidence("worktree-state-unavailable") from exc
+
+
 def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
     path = tree.path
     if tree.primary:
@@ -90,6 +128,7 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
         raise IncompleteEvidence("partial-history")
     if git(path, "rev-parse", "HEAD").strip().decode() != tree.head:
         raise IncompleteEvidence("head-changed")
+    original = _local_state(path, tree.head)
     reasons: tuple[str, ...] = ()
     status_args = (
         "status",
@@ -115,6 +154,8 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
     if not lines or not snapshot.endswith(b"\n"):
         raise IncompleteEvidence("incomplete-reflog")
     commits = {tree.head}
+    if original is not None:
+        commits.add(original.strip().decode())
     latest = 0
     final_head = ""
     for line in lines:
@@ -147,6 +188,8 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
         raise IncompleteEvidence("missing-reflog") from exc
     if not unchanged or git(path, "rev-parse", "HEAD").strip().decode() != tree.head:
         raise IncompleteEvidence("head-changed")
+    if _local_state(path, tree.head) != original:
+        raise IncompleteEvidence("worktree-local-state-changed")
     if git(path, *status_args) and "dirty" not in reasons:
         reasons = (*reasons, "dirty")
     return latest, unprotected, reasons
