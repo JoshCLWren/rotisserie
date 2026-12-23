@@ -8,8 +8,11 @@ module owns only the lease decision so it can be tested in isolation.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
+
+from factory_adopter import MARKER_PREFIX
 
 
 def validate_review_lease(
@@ -49,3 +52,60 @@ def validate_review_lease(
         # verdict record the truthful next stage.
         return None
     raise RuntimeError(f"PR #{pr_number} is not in factory:review")
+
+
+# This diagnostic receipt is deliberately outside the semantic verdict grammar.
+# It cannot establish an approval, repair verdict or surviving merge authority.
+_BLOCKED_RE = re.compile(
+    rf"<!-- {re.escape(MARKER_PREFIX)}-factory-review-round-blocked-v1:"
+    r"pr-(?P<pr>[1-9][0-9]*):head-(?P<head>[0-9a-f]{40}):"
+    r"reviewer-(?P<reviewer>[1-9][0-9]*):status-(?P<status>[a-z0-9-]+) -->"
+)
+_HEADING = "### Factory semantic review · Factory "
+_DETAILS = "<details><summary>Review output</summary>"
+
+
+def blocked_note(
+    *, pr: int, head: str, reviewer: str, verdict: str, status: str, note: str,
+) -> str:
+    """Add an exact-head diagnostic only for a fixed worker's NOT-READY round."""
+    if verdict != "not-ready":
+        return note
+    marker = (
+        f"<!-- {MARKER_PREFIX}-factory-review-round-blocked-v1:"
+        f"pr-{pr}:head-{head}:reviewer-{reviewer}:status-{status} -->"
+    )
+    if not _BLOCKED_RE.fullmatch(marker):
+        return note
+    return f"{marker}\n\n{note}"
+
+
+def review_comment_body(
+    *, marker: str | None, reviewer: str, verdict: str, excerpt: str,
+    note: str, acceptance_marker: str | None,
+) -> str:
+    """Render controller metadata before any model-provided excerpt."""
+    parts = [value for value in (marker, acceptance_marker) if value]
+    parts.append(f"{_HEADING}{reviewer} · {verdict.upper()}")
+    if note:
+        parts.append(note)
+    if excerpt:
+        parts.append(_DETAILS + "\n\n```text\n" + excerpt + "\n```\n</details>")
+    return "\n\n".join(parts)
+
+
+def parse_blocked_receipt(body: str) -> dict[str, str] | None:
+    """Read only the controller receipt position, never a lookalike in its output."""
+    parts = body.split("\n\n")
+    # Earlier canonical markers (if any) retain their existing first-line position.
+    while parts and re.fullmatch(r"<!-- [^\n]+ -->", parts[0]):
+        parts.pop(0)
+    if len(parts) < 2:
+        return None
+    receipt = _BLOCKED_RE.fullmatch(parts[1])
+    if not receipt or parts[0] != f"{_HEADING}{receipt['reviewer']} · NOT-READY":
+        return None
+    reason = "\n\n".join(parts[2:]).split("\n\n" + _DETAILS, 1)[0].strip()
+    if reason.startswith(_DETAILS):
+        reason = ""
+    return {**receipt.groupdict(), "detail": reason or receipt["status"]}

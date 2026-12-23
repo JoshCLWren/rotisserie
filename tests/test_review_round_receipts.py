@@ -41,6 +41,36 @@ def verdict(at: int, who: str = "42", note: str = "") -> Obj:
     return row(marker + note, at)
 
 
+def blocked_receipt(
+    at: int,
+    *,
+    who: str = "42",
+    head: str = HEAD,
+    pr: int = 5,
+    reason: str = "Blocked: trusted controller provenance could not be recorded.",
+) -> Obj:
+    receipts = runtime.module("factory_review_lease")
+    note = receipts.blocked_note(
+        pr=pr,
+        head=head,
+        reviewer=who,
+        verdict="not-ready",
+        status="provenance-infrastructure-blocked",
+        note=reason,
+    )
+    return row(
+        receipts.review_comment_body(
+            marker=None,
+            reviewer=who,
+            verdict="not-ready",
+            excerpt="diagnostic",
+            note=note,
+            acceptance_marker=None,
+        ),
+        at,
+    )
+
+
 def inspect(rows: list[Obj], now: int) -> tuple[review_rounds.Round, ...]:
     return review_rounds.rounds(
         rows, pr=5, head=HEAD, owner="factory:42", stage="factory:review", now=now, ttl=TTL
@@ -64,12 +94,52 @@ def test_exact_head_owner_round_and_trusted_receipt_required() -> None:
 
 def test_later_round_cannot_rescue_missing_receipt_and_blocker_is_evidence() -> None:
     block = "Blocked: missing provenance"
-    rows = [claim(START), claim(START + 5), verdict(START + 8, note=f"\n\n{block}")]
+    rows = [claim(START), claim(START + 5), blocked_receipt(START + 8, reason=block)]
     stale, latest = inspect(rows, START + 10)
     assert stale.sla == "missed"
     assert (latest.state, latest.detail, latest.sla) == ("blocked", block, "met")
     rows.append(verdict(START + TTL + 50))
     assert inspect(rows, START + TTL + 51)[1].state == "verdict-posted"
+
+
+def test_unattributed_not_ready_and_output_lookalikes_do_not_satisfy_round() -> None:
+    genuine = blocked_receipt(START + 2)
+    lookalike = row(
+        "### Factory semantic review · Factory 42 · NOT-READY\n\nBlocked: unbound",
+        START + 2,
+    )
+    embedded = row(
+        f"### Factory semantic review · Factory 42 · NOT-READY\n\n"
+        f"Untrusted diagnostic:\n\n{genuine['body']}",
+        START + 2,
+    )
+    other = [
+        lookalike,
+        embedded,
+        {**genuine, "performed_via_github_app": {"slug": "some-worker"}},
+        {**genuine, "user": {"login": "owner"}},
+        blocked_receipt(START + 2, who="6"),
+        blocked_receipt(START + 2, head="2" * 40),
+        blocked_receipt(START + 2, pr=6),
+        blocked_receipt(START - 1),
+        {**genuine, "created_at": "2026-01-01T00:00:00"},
+    ]
+    (working,) = inspect([claim(START), *other], START + 4)
+    assert (working.state, working.sla) == ("working", "pending")
+    (recorded,) = inspect([claim(START), *other, genuine], START + 4)
+    assert (recorded.state, recorded.detail, recorded.sla) == (
+        "blocked",
+        "Blocked: trusted controller provenance could not be recorded.",
+        "met",
+    )
+
+
+def test_semantic_verdict_excerpt_does_not_become_a_blocked_receipt() -> None:
+    (result,) = inspect(
+        [claim(START), verdict(START + 1, note="\n\nBlocked: model prose")],
+        START + 2,
+    )
+    assert (result.state, result.detail, result.sla) == ("verdict-posted", "approve", "met")
 
 
 class Fixture(GitHub):

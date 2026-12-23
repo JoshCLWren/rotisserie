@@ -26,6 +26,7 @@ def rounds(
     records: Sequence[Obj], *, pr: int, head: str, owner: str, stage: str, now: int, ttl: int
 ) -> tuple[Round, ...]:
     policy = runtime.module("factory_review_policy")
+    receipts = runtime.module("factory_review_lease")
     prefix = re.escape(policy.MARKER_PREFIX)
     claim = re.compile(
         rf"<!-- {prefix}-factory-controller-claim-v1:pr-{pr}:(\d+):(\d{{10}})"
@@ -43,16 +44,20 @@ def rounds(
         if match:
             starts[(int(match[2]), match[1])] = url
             continue
-        verdict = policy.parse_review_marker(first)
+        blocked = receipts.parse_blocked_receipt(body)
+        verdict = blocked or policy.parse_review_marker(first)
         if not verdict or verdict["head"] != head or int(verdict["pr"]) != pr:
             continue
         try:
-            at = datetime.fromisoformat(string(row, "created_at")).timestamp()
+            created = datetime.fromisoformat(string(row, "created_at"))
+            if created.tzinfo is None:
+                continue
+            at = created.timestamp()
         except ValueError:
             continue
-        block = next((line for line in body.splitlines() if line.startswith("Blocked: ")), "")
-        state = "blocked" if block else "verdict-posted"
-        outcomes.append((at, verdict["reviewer"], state, block or verdict["verdict"], url))
+        state = "blocked" if blocked else "verdict-posted"
+        detail = verdict["detail"] if blocked else verdict["verdict"]
+        outcomes.append((at, verdict["reviewer"], state, detail, url))
     attempts = sorted(starts)
     results: list[Round] = []
     for i, (started, worker) in enumerate(attempts):
