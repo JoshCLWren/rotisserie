@@ -149,3 +149,71 @@ def test_file_snapshot_and_outbox_survive_reopen_with_explicit_autocommit(tmp_pa
     assert events(db) == [(1, "insert")]
     assert not db.in_transaction
     db.close()
+
+
+@pytest.mark.parametrize("explicit_autocommit", [True, False])
+def test_busy_commit_rolls_back_snapshot_and_outbox_then_can_retry(
+    tmp_path: Path,
+    explicit_autocommit: bool,
+) -> None:
+    path = tmp_path / "busy.sqlite"
+    connection = (
+        sqlite3.connect(path, timeout=0, autocommit=True)
+        if explicit_autocommit
+        else sqlite3.connect(path, timeout=0)
+    )
+    with connection as writer:
+        assert writer.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        mirror.initialize(writer)
+        mirror.reconcile(writer, REPO, snapshot(1, 2), captured_at=100)
+        with sqlite3.connect(path, timeout=0, autocommit=True) as reader:
+            reader.execute("BEGIN")
+            # Establish a shared read lock without blocking BEGIN IMMEDIATE.
+            assert events(reader) == [(1, "insert"), (2, "insert")]
+            statements: list[str] = []
+            writer.set_trace_callback(statements.append)
+            with pytest.raises(sqlite3.OperationalError) as failure:
+                mirror.reconcile(writer, REPO, snapshot(2, 3, worker="new"), captured_at=101)
+            assert failure.value.sqlite_errorcode == sqlite3.SQLITE_BUSY
+            assert "COMMIT" in statements  # the error must be at commit, not BEGIN
+            assert not writer.in_transaction
+            assert mirror.read(writer, REPO, now=101, max_age_seconds=10) == mirror.Snapshot(
+                100, 1, False, snapshot(1, 2).leases
+            )
+            assert events(writer) == [(1, "insert"), (2, "insert")]
+            assert events(reader) == [(1, "insert"), (2, "insert")]
+            reader.execute("ROLLBACK")
+        # The same writer is reusable; no failed mutation leaks into the retry.
+        assert [
+            change.operation
+            for change in mirror.reconcile(
+                writer, REPO, snapshot(2, 3, worker="new"), captured_at=101
+            )
+        ] == ["delete", "update", "insert"]
+        assert (
+            mirror.read(writer, REPO, now=101, max_age_seconds=10).leases
+            == snapshot(2, 3, worker="new").leases
+        )
+        assert events(writer) == [
+            (1, "insert"),
+            (2, "insert"),
+            (1, "delete"),
+            (2, "update"),
+            (3, "insert"),
+        ]
+        assert not writer.in_transaction
+
+
+def test_implicit_rollback_preserves_original_trigger_error() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+        db.execute(
+            "CREATE TRIGGER rollback_target BEFORE INSERT ON mirror_target_lease "
+            "WHEN NEW.target=2 BEGIN SELECT RAISE(ROLLBACK, 'original fixture failure'); END"
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="original fixture failure"):
+            mirror.reconcile(db, REPO, snapshot(2), captured_at=101)
+        assert not db.in_transaction
+        assert mirror.read(db, REPO, now=101, max_age_seconds=10).leases == snapshot(1).leases
+        assert events(db) == [(1, "insert")]

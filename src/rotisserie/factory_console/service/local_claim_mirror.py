@@ -111,11 +111,16 @@ def _transaction(connection: sqlite3.Connection, *, write: bool) -> Iterator[Non
     connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
     try:
         yield
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
-    else:
         connection.execute("COMMIT")
+    except BaseException as error:
+        # SQLITE_BUSY at COMMIT can leave this transaction active. Also
+        # handle statement failures that already rolled it back themselves.
+        try:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+        except BaseException as rollback_error:
+            error.add_note(f"Mirror rollback failed ({type(rollback_error).__name__})")
+        raise
 
 
 def _decode(row: tuple[object, ...]) -> dict[str, object]:
