@@ -166,8 +166,11 @@ def _record_authors(
         route = f"repos/{github.repo}/issues/{pr}/comments?per_page=100"
         pages = json.loads(github.gh("api", "--paginate", "--slurp", route))
         existing = {
-            str(row.get("body", "")) for page in pages if isinstance(page, list)
-            for row in page if isinstance(row, dict)
+            str(row.get("body", ""))
+            for page in pages
+            if isinstance(page, list)
+            for row in page
+            if isinstance(row, dict)
             and string(obj(row.get("user")), "login") == "github-actions[bot]"
         }
     for commit, model in authors:

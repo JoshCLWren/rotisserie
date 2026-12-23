@@ -39,7 +39,11 @@ def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evid
     event = _key(repo, comment_id)
     before = read(repo, comment_id)
     if before is not None:
-        return before if (actor, client, number) == (before["actor"], before["client"], before["number"]) else None
+        return (
+            before
+            if (actor, client, number) == (before["actor"], before["client"], before["number"])
+            else None
+        )
     db = core.store()
     claim = _claim(db, repo, claim_id)
     if not claim or (actor, client) != (claim["actor"], claim["client"]):
@@ -50,37 +54,64 @@ def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evid
     released = datetime.fromisoformat(created_at)
     if released.tzinfo is None:
         raise ValueError("release timestamp must be offset aware")
-    if evidence and (not re.fullmatch(rf"https://github\.com/{re.escape(repo)}/pull/[1-9][0-9]*", evidence)
-                     or not core.HEAD_RE.fullmatch(head)):
+    if evidence and (
+        not re.fullmatch(rf"https://github\.com/{re.escape(repo)}/pull/[1-9][0-9]*", evidence)
+        or not core.HEAD_RE.fullmatch(head)
+    ):
         raise ValueError("release evidence must identify one exact same-repo PR head")
     anchor = _external_key(repo, claim_id)
     guard, params = _fence(repo, claim_id, targets, active=True)
     # GitHub timestamps have one-second precision. Equal seconds don't establish
     # ordering, so leave ambiguous events alone rather than free a replacement.
-    guard += (" AND EXISTS (SELECT 1 FROM factory_lease WHERE lease_key=:f_key"
-              " AND acquired_at < :created AND (detail->>'pending' IS NULL OR"
-              " detail->>'pending_until' <= unixepoch()))")
+    guard += (
+        " AND EXISTS (SELECT 1 FROM factory_lease WHERE lease_key=:f_key"
+        " AND acquired_at < :created AND (detail->>'pending' IS NULL OR"
+        " detail->>'pending_until' <= unixepoch()))"
+    )
     params["created"] = int(released.timestamp())
-    receipt = {**claim, "event_id": event, "comment_id": comment_id, "number": number,
-               "evidence": evidence, "evidence_head": head}
+    receipt = {
+        **claim,
+        "event_id": event,
+        "comment_id": comment_id,
+        "number": number,
+        "evidence": evidence,
+        "evidence_head": head,
+    }
     accepted, ap = core.event_guard(event)
     keys, kp = placeholders("release_key", [anchor, *[_target_key(repo, n) for n in targets]])
     stmts = [
-        core.event_insert(repo, ORIGIN, "external_released", receipt,
-                          subject_type="target", subject_number=number, guard=(guard, params)),
-        (f"DELETE FROM factory_lease WHERE lease_key IN ({keys}) AND claim_id=:old"
-         f" AND {accepted} AND EXISTS (SELECT 1 FROM factory_state_events"
-         " WHERE event_id=:g_event AND claim_id=:old)", {**ap, **kp, "old": claim_id}),
+        core.event_insert(
+            repo,
+            ORIGIN,
+            "external_released",
+            receipt,
+            subject_type="target",
+            subject_number=number,
+            guard=(guard, params),
+        ),
+        (
+            f"DELETE FROM factory_lease WHERE lease_key IN ({keys}) AND claim_id=:old"
+            f" AND {accepted} AND EXISTS (SELECT 1 FROM factory_state_events"
+            " WHERE event_id=:g_event AND claim_id=:old)",
+            {**ap, **kp, "old": claim_id},
+        ),
     ]
     core.reconciled_batch(db, stmts, lambda: core.event_exists(db, event))
     saved = read(repo, comment_id)
-    return saved if saved and (saved["actor"], saved["client"], saved["number"]) == (actor, client, number) else None
+    return (
+        saved
+        if saved and (saved["actor"], saved["client"], saved["number"]) == (actor, client, number)
+        else None
+    )
 
 
 def publish(repo, receipt, pr, verify: Callable[[], object]):
     """Publish the old receipt once without deleting or writing a successor's lease."""
     key = _key(repo, receipt["comment_id"])
-    if read(repo, receipt["comment_id"]) != receipt or receipt["evidence"] != f"https://github.com/{repo}/pull/{pr}":
+    if (
+        read(repo, receipt["comment_id"]) != receipt
+        or receipt["evidence"] != f"https://github.com/{repo}/pull/{pr}"
+    ):
         raise ValueError("unbound release receipt")
     db = core.store()
     done = key + ":published"
@@ -90,23 +121,42 @@ def publish(repo, receipt, pr, verify: Callable[[], object]):
     token = str(uuid.uuid4())
     free, fp = core.free_keys_guard([target])
     slots, sp = core.free_slot_targets_guard([pr])
-    free += " AND " + slots + " AND NOT EXISTS (SELECT 1 FROM factory_state_events WHERE event_id=:done)"
+    free += (
+        " AND "
+        + slots
+        + " AND NOT EXISTS (SELECT 1 FROM factory_state_events WHERE event_id=:done)"
+    )
     params = {**fp, **sp, "repo": repo, "done": done}
     own = core.held_guard(target, token)
     reserved = core.lease_upsert(
-        key=target, repo=repo, kind="target", token=token, ttl=600, number=pr,
-        operation="publish-comment-release", targets=[pr], guard=(free, params),
+        key=target,
+        repo=repo,
+        kind="target",
+        token=token,
+        ttl=600,
+        number=pr,
+        operation="publish-comment-release",
+        targets=[pr],
+        guard=(free, params),
     )
     core.reconciled_batch(db, [reserved], lambda: core.claim_of(db, target) == token)
     if core.claim_of(db, target) != token:
         return "already-published" if core.event_exists(db, done) else "evidence-target-held"
-    cleanup = ("DELETE FROM factory_lease WHERE lease_key=:k AND claim_id=:t", {"k": target, "t": token})
+    cleanup = (
+        "DELETE FROM factory_lease WHERE lease_key=:k AND claim_id=:t",
+        {"k": target, "t": token},
+    )
     try:
         verify()
         guard, gp = own
         stmt = core.event_insert(
-            repo, ORIGIN, "external_handoff", {**receipt, "event_id": done},
-            subject_type="target", subject_number=pr, guard=(guard, gp),
+            repo,
+            ORIGIN,
+            "external_handoff",
+            {**receipt, "event_id": done},
+            subject_type="target",
+            subject_number=pr,
+            guard=(guard, gp),
         )
         core.reconciled_batch(db, [stmt], lambda: core.event_exists(db, done))
         return "published" if core.event_exists(db, done) else "publication-fence-lost"

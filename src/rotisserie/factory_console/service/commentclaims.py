@@ -68,9 +68,13 @@ def answer_once(
     if not comment.get("id"):
         return handle(github, kind, number, environment, *found)
     if (
-        found[0] == "release" and found[1] and string(comment, "created_at")
-        and (environment.get("GITHUB_ACTIONS") == "true"
-             or environment.get("ROTISSERIE_LOCAL_ANSWER") == "true")
+        found[0] == "release"
+        and found[1]
+        and string(comment, "created_at")
+        and (
+            environment.get("GITHUB_ACTIONS") == "true"
+            or environment.get("ROTISSERIE_LOCAL_ANSWER") == "true"
+        )
     ):
         from rotisserie.factory_console.service import comment_release
 

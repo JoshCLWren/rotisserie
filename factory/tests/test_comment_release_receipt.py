@@ -15,8 +15,16 @@ ledger = importlib.import_module("factory_turso_external")
 
 def reserve(repo, actor="alice", client="agent.alpha"):
     row = ledger.reserve_external(
-        repo, actor, client, [7], target="issue:7", action="implement", head=None,
-        observed_wip=0, wip_limit=8, offer_at=datetime.now(UTC).isoformat(),
+        repo,
+        actor,
+        client,
+        [7],
+        target="issue:7",
+        action="implement",
+        head=None,
+        observed_wip=0,
+        wip_limit=8,
+        offer_at=datetime.now(UTC).isoformat(),
     )
     assert row["status"] == "reserved"
     return row
@@ -25,11 +33,21 @@ def reserve(repo, actor="alice", client="agent.alpha"):
 def test_release_is_fenced_and_replay_does_not_end_successor(tmp_path: Path, monkeypatch):
     with turso_support.bound("file", tmp_path / "state.sqlite", monkeypatch) as (db, repo):
         old = reserve(repo)
-        db.batch([("UPDATE factory_lease SET acquired_at=unixepoch()-60 WHERE repo=:r", {"r": repo})])
+        db.batch(
+            [("UPDATE factory_lease SET acquired_at=unixepoch()-60 WHERE repo=:r", {"r": repo})]
+        )
         rel = importlib.import_module("factory_turso_comment_release")
-        args = dict(repo=repo, actor="alice", client="agent.alpha", number=7, comment_id=42,
-                    created_at=datetime.now(UTC).isoformat(), claim_id=old["claim_id"],
-                    evidence="https://github.com/" + repo + "/pull/9", head="a"*40)
+        args = dict(
+            repo=repo,
+            actor="alice",
+            client="agent.alpha",
+            number=7,
+            comment_id=42,
+            created_at=datetime.now(UTC).isoformat(),
+            claim_id=old["claim_id"],
+            evidence="https://github.com/" + repo + "/pull/9",
+            head="a" * 40,
+        )
         assert rel.begin(**{**args, "actor": "wrong"}) is None
         assert rel.begin(**{**args, "client": "agent.other"}) is None
         assert ledger.external_holder(repo, 7)["claim_id"] == old["claim_id"]
@@ -49,10 +67,25 @@ def test_expired_or_younger_claim_is_not_released(tmp_path: Path, monkeypatch):
     with turso_support.bound("file", tmp_path / "state.sqlite", monkeypatch) as (db, repo):
         row = reserve(repo)
         rel = importlib.import_module("factory_turso_comment_release")
-        args = dict(repo=repo, actor="alice", client="agent.alpha", number=7,
-                    comment_id=43, claim_id=row["claim_id"], evidence="", head="")
+        args = dict(
+            repo=repo,
+            actor="alice",
+            client="agent.alpha",
+            number=7,
+            comment_id=43,
+            claim_id=row["claim_id"],
+            evidence="",
+            head="",
+        )
         assert rel.begin(**args, created_at="2020-01-01T00:00:00Z") is None
-        db.batch([("UPDATE factory_lease SET acquired_at=unixepoch()-60,expires_at=unixepoch()-1 WHERE repo=:r", {"r": repo})])
+        db.batch(
+            [
+                (
+                    "UPDATE factory_lease SET acquired_at=unixepoch()-60,expires_at=unixepoch()-1 WHERE repo=:r",
+                    {"r": repo},
+                )
+            ]
+        )
         assert rel.begin(**args, created_at=datetime.now(UTC).isoformat()) is None
         assert ledger.external_holder(repo, 7)["claim_id"] == row["claim_id"]
 
@@ -60,25 +93,45 @@ def test_expired_or_younger_claim_is_not_released(tmp_path: Path, monkeypatch):
 def test_busy_evidence_pr_and_failed_verification_leave_it_retryable(tmp_path: Path, monkeypatch):
     with turso_support.bound("file", tmp_path / "state.sqlite", monkeypatch) as (db, repo):
         old = reserve(repo)
-        db.batch([("UPDATE factory_lease SET acquired_at=unixepoch()-60 WHERE repo=:r", {"r": repo})])
+        db.batch(
+            [("UPDATE factory_lease SET acquired_at=unixepoch()-60 WHERE repo=:r", {"r": repo})]
+        )
         rel = importlib.import_module("factory_turso_comment_release")
         receipt = rel.begin(
-            repo=repo, actor="alice", client="agent.alpha", number=7, comment_id=51,
-            created_at=datetime.now(UTC).isoformat(), claim_id=old["claim_id"],
-            evidence=f"https://github.com/{repo}/pull/9", head="a"*40,
+            repo=repo,
+            actor="alice",
+            client="agent.alpha",
+            number=7,
+            comment_id=51,
+            created_at=datetime.now(UTC).isoformat(),
+            claim_id=old["claim_id"],
+            evidence=f"https://github.com/{repo}/pull/9",
+            head="a" * 40,
         )
         other = ledger.reserve_external(
-            repo, "bob", "agent.b", [9], target="pr:9", action="review", head="a"*40,
-            observed_wip=0, wip_limit=8, offer_at=datetime.now(UTC).isoformat(),
+            repo,
+            "bob",
+            "agent.b",
+            [9],
+            target="pr:9",
+            action="review",
+            head="a" * 40,
+            observed_wip=0,
+            wip_limit=8,
+            offer_at=datetime.now(UTC).isoformat(),
         )
         assert other["status"] == "reserved"
+
         def unexpected():
             pytest.fail("must not enter a held PR's handoff")
+
         assert rel.publish(repo, receipt, 9, unexpected) == "evidence-target-held"
         assert ledger.external_holder(repo, 9)["claim_id"] == other["claim_id"]
         ledger.external_lease_action(repo, "bob", "agent.b", other["claim_id"], operation="release")
+
         def reject():
             raise ValueError("PR head moved")
+
         with pytest.raises(ValueError, match="head moved"):
             rel.publish(repo, receipt, 9, reject)
         assert rel.read(repo, 51) == receipt

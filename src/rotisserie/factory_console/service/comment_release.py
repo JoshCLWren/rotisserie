@@ -25,7 +25,7 @@ def locally_applicable(github: GitHub, number: int, name: str, now: datetime) ->
             and holder.get("client") == labelclaims._lp().claim_client("agent:" + name)
             and datetime.fromisoformat(str(holder.get("expires_at"))) > now
         )
-    except (RuntimeError, TypeError, ValueError):
+    except RuntimeError, TypeError, ValueError:
         return False
 
 
@@ -65,9 +65,15 @@ def answer(
             pr = int(evidence.rsplit("/", 1)[-1]) if evidence else 0
             head = string(obj(obj(github.repo_api(f"pulls/{pr}")).get("head")), "sha") if pr else ""
             receipt = store.begin(
-                repo=github.repo, actor=actor, client=client, number=number, comment_id=comment_id,
-                created_at=string(comment, "created_at"), claim_id=old["claim_id"],
-                evidence=evidence, head=head,
+                repo=github.repo,
+                actor=actor,
+                client=client,
+                number=number,
+                comment_id=comment_id,
+                created_at=string(comment, "created_at"),
+                claim_id=old["claim_id"],
+                evidence=evidence,
+                head=head,
             )
         if receipt is None:
             reason = "no matching unexpired claim predates the release"
@@ -100,8 +106,9 @@ def answer(
         lines = [f"Released `{label}` (@{actor}); claim `{receipt['claim_id']}`."]
         if evidence:
             lines.append(
-                f"Handed off {evidence}." if published in ("published", "already-published")
-                else f"Waiting for trusted verification: {evidence} at `{receipt['evidence_head']}`."
+                f"Handed off {evidence}."
+                if published in ("published", "already-published")
+                else f"Awaiting trusted check: {evidence} at `{receipt['evidence_head']}`."
             )
         status_comment(github, number, lines)
     return {**base, "handoff": published or ("waiting-for-job" if evidence else "none")}

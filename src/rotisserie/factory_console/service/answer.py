@@ -68,9 +68,10 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
         if command == "release":
             # A newer request under the same name intentionally supersedes its old
             # release. Do not undo the latest request while scanning old comments.
-            if (not any(k == "claim" and n == name and _number(other) == _number(row)
-                        for other, k, n, _ in commands[index + 1:])
-                    and comment_release.locally_applicable(github, _number(row), name, now)):
+            if not any(
+                k == "claim" and n == name and _number(other) == _number(row)
+                for other, k, n, _ in commands[index + 1 :]
+            ) and comment_release.locally_applicable(github, _number(row), name, now):
                 waiting.append(row)
             continue
         releases = [
