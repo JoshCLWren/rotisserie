@@ -54,7 +54,8 @@ def answer(
     label = "agent:" + name
     client = labelclaims._lp().claim_client(label)
     comment_id = int(str(comment["id"]))
-    if not name or not client or not string(comment, "created_at"):
+    created_at = comment.get("created_at")
+    if not name or not client or not isinstance(created_at, str) or not created_at:
         return {"status": "ignored", "reason": "missing release identity"}
     store = runtime.module("factory_turso_comment_release")
     receipt = store.read(github.repo, comment_id)
@@ -70,7 +71,7 @@ def answer(
                 client=client,
                 number=number,
                 comment_id=comment_id,
-                created_at=string(comment, "created_at"),
+                created_at=created_at,
                 claim_id=old["claim_id"],
                 evidence=evidence,
                 head=head,

@@ -70,7 +70,8 @@ def answer_once(
     if (
         found[0] == "release"
         and found[1]
-        and string(comment, "created_at")
+        and isinstance(comment.get("created_at"), str)
+        and comment["created_at"]
         and (
             environment.get("GITHUB_ACTIONS") == "true"
             or environment.get("ROTISSERIE_LOCAL_ANSWER") == "true"
