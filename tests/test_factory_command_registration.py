@@ -2,7 +2,8 @@
 
 ``parser.py`` and ``entry.py`` derive the inventory from the ``commands``
 package (precedent: ``runtime_manifest.py``, #613). ``BASELINE`` is the
-inventory at the refactor's base commit, ``104a03ca``: 77 names, including
+inventory at the refactor's base commit, ``104a03ca``, plus intentional new
+commands (including checkpoint-cleanup in #778), including
 the ``who`` and ``explain`` aliases. A command added later edits only its own
 module, so this frozen set is the parity contract for the move, not a cap.
 """
@@ -35,6 +36,7 @@ BASELINE = frozenset(
         "cache-trim",
         "cancel",
         "checks",
+        "checkpoint-cleanup",
         "ci-stats",
         "ci-watchdog",
         "claim",
