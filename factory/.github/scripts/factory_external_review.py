@@ -64,7 +64,7 @@ def record_summary(
 
     import factory_outside_approval as approvals
     import factory_outside_verdict as verdicts
-    from factory_strict_pagination import strict_paged_records
+    from factory_strict_pagination import strict_paged_records, strict_pr_commits
 
     ctrl = controller()
     owner = ctrl.REPO.split("/", 1)[0]
@@ -92,7 +92,7 @@ def record_summary(
     if not (approvals.substantive(model) or approvals.tool_identity(model)):
         raise ValueError("the review summary names no model id")
     models = approvals.commit_models(
-        strict_paged_records(ctrl.repo_fetch, f"pulls/{pr_number}/commits")
+        strict_pr_commits(ctrl.repo_fetch, pr_number, head=head)
     )
     if any(approvals.same_model(model, author) for author in models):
         raise ValueError("the review summary model authored a PR commit")

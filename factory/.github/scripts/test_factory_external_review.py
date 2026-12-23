@@ -239,8 +239,10 @@ def _summary_claim(fake, monkeypatch, *, comment=None, earlier_author="gpt-5.2")
     def fetch(path):
         if path.startswith("issues/4/comments?"):
             return [{**row, **(comment or {})}]
+        if path == "pulls/4":
+            return {"commits": 1, "head": {"sha": HEAD}}
         if path.startswith("pulls/4/commits?"):
-            return [{"commit": {"message": f"Prior work\n\nModel: {earlier_author}"}}]
+            return [{"sha": HEAD, "commit": {"message": f"Prior work\n\nModel: {earlier_author}"}}]
         return original(path)
 
     monkeypatch.setattr(fake, "repo_fetch", fetch)
@@ -307,6 +309,36 @@ def test_summary_incomplete_history_cannot_record_or_release(ctrl, monkeypatch, 
     with pytest.raises(IncompleteHistory, match="unreadable history page"):
         fe.record_summary(**args)
     assert fake.posted == [] and fake.repairs == [] and fake.labels == []
+
+
+@pytest.mark.parametrize("reported", [250, 251, 249, None])
+def test_summary_commit_collection_count_is_required(ctrl, monkeypatch, reported):
+    from factory_strict_pagination import IncompleteHistory
+
+    fake = ctrl("gpt-5.2")
+    args = _summary_claim(fake, monkeypatch)
+    read = fake.repo_fetch
+    rows = [
+        {"sha": f"{i:040x}", "commit": {"message": "work\n\nModel: gpt-5.2"}}
+        for i in range(1, 250)
+    ] + [{"sha": HEAD, "commit": {"message": "head\n\nModel: gpt-5.2"}}]
+
+    def capped(path):
+        if path == "pulls/4":
+            return {"commits": reported, "head": {"sha": HEAD}}
+        if path.startswith("pulls/4/commits?"):
+            page = int(path.rsplit("=", 1)[1])
+            return rows[(page - 1) * 100 : page * 100]
+        return read(path)
+
+    monkeypatch.setattr(fake, "repo_fetch", capped)
+    if reported == 250:
+        assert fe.record_summary(**args)["next"] == "factory:changes-requested"
+        assert len(fake.repairs) == 1
+    else:
+        with pytest.raises(IncompleteHistory):
+            fe.record_summary(**args)
+        assert fake.posted == [] and fake.repairs == [] and fake.labels == []
 
 
 def test_summary_cannot_release_with_author_model_or_competing_owner(ctrl, monkeypatch):

@@ -33,7 +33,7 @@ import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
-from factory_strict_pagination import IncompleteHistory, strict_paged_records
+from factory_strict_pagination import IncompleteHistory, strict_paged_records, strict_pr_commits
 
 Fetch = Callable[[str], object]
 Diff = Callable[[int], str]
@@ -301,7 +301,7 @@ def _evaluate_history(fetch: Fetch, pr: int, pull: dict[str, Any], *, head: str,
         blocked = change_request(reviews, comments, head=head, owner=owner)
         if blocked:
             return Approval(False, blocked, head, fmodel, url, login)
-        if fmodel and any(same_model(fmodel, a) for a in commit_models(strict_paged_records(fetch, f"pulls/{pr}/commits"))):
+        if fmodel and any(same_model(fmodel, a) for a in commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull))):
             return Approval(False, f"{fmodel} authored this PR", head, fmodel, url, login)
         return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login)
     found = latest_approval(reviews, comments, head=head, owner=owner)
@@ -325,7 +325,7 @@ def _evaluate_history(fetch: Fetch, pr: int, pull: dict[str, Any], *, head: str,
     blocked = change_request(reviews, comments, head=head, owner=owner)
     if blocked:
         return Approval(False, blocked, head, model, url, login)
-    authors = commit_models(strict_paged_records(fetch, f"pulls/{pr}/commits"))
+    authors = commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull))
     recorded = exclusion.resolve(
         fetch,
         pr=pr,

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Mapping
 from typing import Any
 
 Fetch = Callable[[str], object]
 PAGE_SIZE = 100
 HISTORY_PAGE_CAP = 30
+PR_COMMIT_CAP = 250
 
 
 class IncompleteHistory(ValueError):
@@ -68,3 +70,51 @@ def strict_paged_records(
             f"history continues past the {limit}-page cap at {resource}"
         )
     return rows
+
+
+def strict_pr_commits(
+    fetch: Fetch, pr: int, *, head: str, pull: Mapping[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Prove the commit history for the exact PR revision.
+
+    GitHub REST's List commits on a pull request returns at most 250 commits,
+    even when more exist. A short valid page alone does not prove completeness
+    for this endpoint. The authoritative pull resource supplies the count.
+    """
+    resource = f"pulls/{pr}"
+    if pull is None:
+        try:
+            candidate = fetch(resource)
+        except Exception as exc:  # noqa: BLE001 - no history evidence
+            raise IncompleteHistory(f"cannot read PR commit count at {resource}") from exc
+        pull = candidate if isinstance(candidate, Mapping) else None
+    if not isinstance(pull, Mapping):
+        raise IncompleteHistory(f"cannot read PR commit count at {resource}")
+    current = pull.get("head")
+    if not isinstance(current, Mapping) or current.get("sha") != head or not head:
+        raise IncompleteHistory(f"PR commit count is not for the expected head at {resource}")
+    count = pull.get("commits")
+    if type(count) is not int or count < 1:
+        raise IncompleteHistory(f"missing or invalid PR commit count at {resource}")
+    if count > PR_COMMIT_CAP:
+        raise IncompleteHistory(
+            f"PR declares {count} commits; REST history cap is {PR_COMMIT_CAP} at {resource}"
+        )
+    records = strict_paged_records(fetch, f"{resource}/commits")
+    if len(records) != count:
+        raise IncompleteHistory(
+            f"PR declares {count} commits but returned {len(records)} at {resource}"
+        )
+    shas: set[str] = set()
+    for row in records:
+        sha = row.get("sha")
+        commit = row.get("commit")
+        if (
+            not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha) or sha in shas
+            or not isinstance(commit, Mapping) or not isinstance(commit.get("message"), str)
+        ):
+            raise IncompleteHistory(f"missing or duplicate PR commit evidence at {resource}")
+        shas.add(sha)
+    if head not in shas:
+        raise IncompleteHistory(f"PR commit history omits the expected head at {resource}")
+    return records
