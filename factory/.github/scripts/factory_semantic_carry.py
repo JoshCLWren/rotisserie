@@ -40,6 +40,7 @@ import factory_outside_approval as outside
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
 import factory_semantic_carry_rules as _rules
+from factory_strict_pagination import HISTORY_PAGE_CAP, IncompleteHistory, strict_paged_records
 
 # The pure decision layer lives in factory_semantic_carry_rules (split out
 # so this module may only shrink); re-exported for existing callers/tests.
@@ -56,8 +57,6 @@ is_execution_context_path = _rules.is_execution_context_path
 
 Fetch = Callable[[str], object]
 DiffFetch = Callable[[str], str | None]
-PAGE_SIZE = 100
-HISTORY_PAGE_CAP = 30
 STAGE_LABELS = frozenset(
     {
         "factory:building",
@@ -86,61 +85,11 @@ def _safe(call: Callable[[str], Any], path: str) -> Any:
         return None
 
 
-class IncompleteHistory(ValueError):
-    """A paged history could not be proven complete; nothing may be carried from it."""
-
-
-def _strict_history_page(payload: object, path: str) -> list[dict[str, Any]]:
-    """One provably well-formed history page, or :class:`IncompleteHistory`.
-
-    A failed read, an empty body (``None`` / ``""``), an error object, a
-    scalar, a non-object row, or an oversized page is an *unreadable* page,
-    never a short one: silently treating it as the end of the history could
-    hide a later veto and let an approval carry.
-    """
-    if not isinstance(payload, list):
-        raise IncompleteHistory(f"unreadable history page {path}: not a list")
-    if len(payload) > PAGE_SIZE:
-        raise IncompleteHistory(f"unreadable history page {path}: more than {PAGE_SIZE} rows")
-    if any(not isinstance(row, dict) for row in payload):
-        raise IncompleteHistory(f"unreadable history page {path}: non-object row")
-    return payload
-
-
 def strict_comment_records(
     fetch: Fetch, pr: int, *, limit: int = HISTORY_PAGE_CAP
 ) -> list[dict[str, Any]]:
-    """Every issue comment on the PR, proven complete, or :class:`IncompleteHistory`.
-
-    Completeness is proven only by a short (``< PAGE_SIZE``) well-formed page
-    -- the pagination marker -- or, after ``limit`` full pages, by a provably
-    empty probe of the next page. The carry never acts on a history it cannot
-    prove complete: a failed fetch, an empty body, a malformed first or middle
-    page, a missing pagination marker (a full final page with no empty probe),
-    a truncated final page, or history past the cap all raise instead of
-    returning a partial list.
-    """
-    rows: list[dict[str, Any]] = []
-    for page in range(1, limit + 1):
-        path = f"issues/{pr}/comments?per_page={PAGE_SIZE}&page={page}"
-        try:
-            payload = fetch(path)
-        except Exception as exc:  # noqa: BLE001 - a failed read proves nothing
-            raise IncompleteHistory(f"unreadable history page {path}: {exc}") from exc
-        batch = _strict_history_page(payload, path)
-        rows += batch
-        if len(batch) < PAGE_SIZE:
-            return rows
-    probe = f"issues/{pr}/comments?per_page={PAGE_SIZE}&page={limit + 1}"
-    try:
-        payload = fetch(probe)
-    except Exception as exc:  # noqa: BLE001 - a failed read proves nothing
-        raise IncompleteHistory(f"unreadable history page {probe}: {exc}") from exc
-    if _strict_history_page(payload, probe):
-        raise IncompleteHistory(
-            f"history continues past the {limit}-page cap at issues/{pr}/comments"
-        )
-    return rows
+    """The same complete history required for semantic carry; no partial records."""
+    return strict_paged_records(fetch, f"issues/{pr}/comments", limit=limit)
 
 
 def _parsed_markers(bodies: list[str]) -> list[tuple[int, dict[str, str]]]:

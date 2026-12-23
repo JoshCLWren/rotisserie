@@ -272,6 +272,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_gh_budget.py",
         ".github/scripts/factory_outside_approval.py",
         ".github/scripts/factory_semantic_carry.py",
+        ".github/scripts/factory_strict_pagination.py",
         ".github/scripts/factory_semantic_carry_rules.py",
         ".github/scripts/factory_outside_verdict.py",
         ".github/scripts/factory_issue_acceptance.py",

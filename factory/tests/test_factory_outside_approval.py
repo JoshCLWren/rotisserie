@@ -90,6 +90,66 @@ def test_a_verdict_approve_at_the_head_by_an_independent_model_authorizes() -> N
     assert found.url.endswith("#issuecomment-9")
 
 
+
+@pytest.mark.parametrize("endpoint", [f"pulls/{PR}/reviews", f"issues/{PR}/comments", f"pulls/{PR}/commits"])
+@pytest.mark.parametrize("bad_page", [None, {"message": "unreadable"}, "", ["not an object"]])
+def test_incomplete_history_cannot_authorize(endpoint: str, bad_page: object) -> None:
+    approval = verdict("approve")
+    read = fetcher(comments=[approval])
+
+    def broken(path: str) -> object:
+        if path == f"{endpoint}?per_page=100&page=1":
+            # A valid initial approval can still hide later changes or an author.
+            return ([approval] if endpoint.endswith("/comments") else []) + [
+                {} for _ in range(99 if endpoint.endswith("/comments") else 100)
+            ]
+        if path == f"{endpoint}?per_page=100&page=2":
+            return bad_page
+        return read(path)
+
+    result = outside.evaluate(broken, PR, owner="acme")
+    assert not result.approved
+    assert "history" in result.reason
+
+
+
+def test_approval_after_full_page_observes_later_veto() -> None:
+    read = fetcher(comments=[verdict("approve")])
+
+    def complete(path: str) -> object:
+        if path == f"pulls/{PR}/reviews?per_page=100&page=1":
+            return [{}] * 100
+        if path == f"pulls/{PR}/reviews?per_page=100&page=2":
+            return [review("CHANGES_REQUESTED", "Fix it", login="other")]
+        return read(path)
+
+    result = outside.evaluate(complete, PR, owner="acme")
+    assert not result.approved and "changes" in result.reason
+
+
+def test_sweep_preserves_existing_query_and_rejects_incomplete_inventory(monkeypatch: MonkeyPatch) -> None:
+    from factory_strict_pagination import IncompleteHistory
+
+    called: list[str] = []
+
+    def fetch(path: str) -> object:
+        called.append(path)
+        if path.endswith("page=1"):
+            return [{"number": n, "labels": [{"name": "factory"}]} for n in range(100)]
+        return None
+
+    # No mutation can precede completion of the inventory read.
+    def fail_promote(*args: object, **kwargs: object) -> dict[str, object]:
+        pytest.fail("partial inventory reached promotion")
+    monkeypatch.setattr(outside, "promote", fail_promote)
+    with pytest.raises(IncompleteHistory):
+        outside.sweep("acme/widgets", fetch)
+    assert called == [
+        "pulls?state=open&sort=created&direction=asc&per_page=100&page=1",
+        "pulls?state=open&sort=created&direction=asc&per_page=100&page=2",
+    ]
+
+
 def test_a_formal_approved_review_with_a_model_line_authorizes() -> None:
     assert check(reviews=[review("APPROVED", f"Looks right.\n{SONNET}")]).approved
     assert not check(reviews=[review("APPROVED", "Looks right.")]).approved

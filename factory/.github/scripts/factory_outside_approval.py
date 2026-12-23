@@ -33,6 +33,7 @@ import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 
 Fetch = Callable[[str], object]
 Diff = Callable[[int], str]
@@ -108,16 +109,6 @@ def patch_of(body: str) -> tuple[str, str] | None:
 
 def _rows(value: object) -> list[dict[str, Any]]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
-
-
-def _paged(fetch: Fetch, path: str, limit: int = 30) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for page in range(1, limit + 1):
-        batch = _rows(fetch(f"{path}?per_page=100&page={page}"))
-        rows += batch
-        if len(batch) < 100:
-            break
-    return rows
 
 
 def approver_model(body: str) -> str:
@@ -288,8 +279,15 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> 
     head = str((pull.get("head") or {}).get("sha") or "")
     if pull.get("state") != "open" or pull.get("draft") or not head:
         return Approval(False, "the PR is not an open, ready pull request", head)
-    reviews = _paged(fetch, f"pulls/{pr}/reviews")
-    comments = exclusion.comment_records(fetch, pr)
+    try:
+        return _evaluate_history(fetch, pr, pull, head=head, owner=owner, diff=diff)
+    except IncompleteHistory as exc:
+        return Approval(False, f"outside approval history incomplete: {exc}", head)
+
+
+def _evaluate_history(fetch: Fetch, pr: int, pull: dict[str, Any], *, head: str, owner: str, diff: Diff | None) -> Approval:
+    reviews = strict_paged_records(fetch, f"pulls/{pr}/reviews")
+    comments = strict_paged_records(fetch, f"issues/{pr}/comments")
     # Formal lane: designated reviewer's APPROVED on exact head stands alone
     # (no Model: line, no patch carry); account independence + model check if named.
     formal = factory_approval.formal_approval(
@@ -303,7 +301,7 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> 
         blocked = change_request(reviews, comments, head=head, owner=owner)
         if blocked:
             return Approval(False, blocked, head, fmodel, url, login)
-        if fmodel and any(same_model(fmodel, a) for a in commit_models(_paged(fetch, f"pulls/{pr}/commits"))):
+        if fmodel and any(same_model(fmodel, a) for a in commit_models(strict_paged_records(fetch, f"pulls/{pr}/commits"))):
             return Approval(False, f"{fmodel} authored this PR", head, fmodel, url, login)
         return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login)
     found = latest_approval(reviews, comments, head=head, owner=owner)
@@ -327,7 +325,7 @@ def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> 
     blocked = change_request(reviews, comments, head=head, owner=owner)
     if blocked:
         return Approval(False, blocked, head, model, url, login)
-    authors = commit_models(_paged(fetch, f"pulls/{pr}/commits"))
+    authors = commit_models(strict_paged_records(fetch, f"pulls/{pr}/commits"))
     recorded = exclusion.resolve(
         fetch,
         pr=pr,
@@ -458,7 +456,7 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
 def sweep(repo: str, fetch: Fetch | None = None) -> dict[str, object]:
     """Drain sweep: promote open factory PRs an approval now covers (bounded, oldest first)."""
     read = fetch or _fetch(repo)
-    rows = _paged(read, "pulls?state=open&sort=created&direction=asc")
+    rows = strict_paged_records(read, "pulls?state=open&sort=created&direction=asc")
     promoted: list[int] = []
     for row in rows[:100]:
         labels = {str(l.get("name")) for l in _rows(row.get("labels")) if isinstance(l, dict)}
