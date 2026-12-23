@@ -125,8 +125,6 @@ def test_guard_check_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_run_workflow_reads_authors_once_and_reselects_without_more_calls() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert "run: bash .github/scripts/free-model-factory-validate-assignment.sh" in text
-    text += (SCRIPTS / "free-model-factory-validate-assignment.sh").read_text()
     assert text.count("factory_review_model_guard.py authors") == 1
     assert "review_authors: ${{ steps.prepare.outputs.review_authors }}" in text
     selector = text.split("- name: Select execution candidate at dispatch time", 1)[1]

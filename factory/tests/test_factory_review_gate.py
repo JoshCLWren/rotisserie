@@ -3671,7 +3671,7 @@ def test_review_restores_per_worker_provider_instead_of_a_shared_composite() -> 
     assert "Register composite OpenRouter model for semantic review only" not in workflow
     assert "Factory $worker: routing leased semantic review via" not in workflow
     # Each worker's provider comes from its generated slot (#5213).
-    lane = (SCRIPTS / "free-model-factory-resolve-lane.sh").read_text()
+    lane = workflow.split("- name: Resolve executor slot policy", 1)[1].split("- name:", 1)[0]
     assert "factory_worker_slots.py" in lane
     assert 'source="$(jq -er \'.source\' <<< "$slot")"' in lane
     assert 'echo "source=$source"' in lane

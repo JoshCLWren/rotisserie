@@ -302,7 +302,69 @@ jobs:
           FACTORY_WORKER: ${{ inputs.worker }}
           REQUESTED_MODEL: ${{ inputs.model || 'auto' }}
           REQUESTED_PROVIDER: ${{ inputs.provider || 'auto' }}
-        run: bash .github/scripts/free-model-factory-validate-assignment.sh
+        run: |
+          set -Eeuo pipefail
+          validated="$(printf '%s' "$FACTORY_ASSIGNMENT" | python3 .github/scripts/factory-work-controller.py validate-assignment --worker "$FACTORY_WORKER")"
+          # Dispatch leases from a snapshot; a PR can enter CI or change stage
+          # before this trusted read. That race is a clean skip: the pre-session
+          # cleanup discharges the lease and no model starts.
+          if [[ "$(jq -r '.kind // empty' <<< "$validated")" == none ]]; then
+            skip_reason="$(jq -r '.detail // "assignment is no longer executable"' <<< "$validated")"
+            echo "::notice::Skipping the assignment: $skip_reason"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=$skip_reason" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Only a verified operator claim (baste run --force, baste unstick) is forced.
+          operator_forced="$(jq -r 'if .operator_forced == true then "true" else "false" end' <<< "$validated" 2>/dev/null || echo false)"
+          if [[ "$REQUESTED_MODEL" != auto || "$REQUESTED_PROVIDER" != auto ]]; then
+            slot="$(python3 .github/scripts/factory_worker_slots.py resolve --worker "$FACTORY_WORKER")"
+            worker_source="$(jq -er '.source' <<< "$slot")"
+            if [[ "$REQUESTED_PROVIDER" != auto && "$worker_source" != "$REQUESTED_PROVIDER" ]]; then
+              echo '::error::Operator-pinned provider differs from leased worker' >&2
+              exit 1
+            fi
+            if [[ "$REQUESTED_MODEL" != auto ]]; then
+              python3 - "$worker_source" "$REQUESTED_MODEL" <<'PY'
+          import sys
+          sys.path.insert(0, '.github/scripts')
+          from factory_manual_model import validate_model_syntax
+          validate_model_syntax(sys.argv[1], sys.argv[2])
+          PY
+            fi
+          fi
+          forced_note="$RUNNER_TEMP/factory-forced-exclusion-note"
+          snapshot="$(python3 .github/scripts/factory_state_operations.py export-model-exclusions --repo "$GITHUB_REPOSITORY" --worker "$FACTORY_WORKER" --requested-model "$REQUESTED_MODEL" --operator-forced "$operator_forced" 2> "$forced_note")" || {
+            cat "$forced_note" >&2
+            exit 1
+          }
+          if [[ "$operator_forced" == true && -s "$forced_note" ]]; then
+            echo "::notice::$(head -c 400 "$forced_note" | tr '\n' ' ')"
+            { echo "### Operator-forced model"; echo; head -c 400 "$forced_note"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          jq -e 'type == "object"' <<< "$snapshot" >/dev/null
+          echo "exclusions=$snapshot" >> "$GITHUB_OUTPUT"
+          candidate_health="$(python3 .github/scripts/factory_state_operations.py export-candidate-health --repo "$GITHUB_REPOSITORY")"
+          jq -e '.models | type == "array"' <<< "$candidate_health" >/dev/null
+          echo "candidate_health=$candidate_health" >> "$GITHUB_OUTPUT"
+          fleet_sources="$(python3 .github/scripts/factory_state_operations.py export-fleet-failover-sources --repo "$GITHUB_REPOSITORY" --worker "$FACTORY_WORKER")"
+          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$fleet_sources" >/dev/null
+          echo "fleet_sources=$fleet_sources" >> "$GITHUB_OUTPUT"
+          # A review must not run on the model that authored the current head.
+          # Resolve it once here and hand the excluded models to selection.
+          review_authors='[]'
+          if jq -e '.kind == "pr" and .stage == "factory:review"' <<< "$FACTORY_ASSIGNMENT" >/dev/null; then
+            review_pr="$(jq -er '.number' <<< "$FACTORY_ASSIGNMENT")"
+            review_authors="$(python3 .github/scripts/factory_review_model_guard.py authors --repo "$GITHUB_REPOSITORY" --pr "$review_pr")" \
+              || review_authors='[]'
+            # A model whose repair verdict named no finding sits out the next review.
+            if avoided="$(python3 .github/scripts/factory_self_heal.py --repo "$GITHUB_REPOSITORY" avoided-reviewers --pr "$review_pr")" &&
+               jq -e 'type == "array"' <<< "$avoided" >/dev/null 2>&1; then
+              review_authors="$(jq -cn --argjson a "$review_authors" --argjson b "$avoided" '($a + $b) | unique' 2>/dev/null || echo "$review_authors")"
+            fi
+          fi
+          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$review_authors" >/dev/null || review_authors='[]'
+          echo "review_authors=$(jq -c . <<< "$review_authors")" >> "$GITHUB_OUTPUT"
       # Trusted preparation reserves the provider/model pair(s) before the
       # model job starts. The model job never receives the store token and may
       # only run the pairs in this output.
@@ -406,7 +468,38 @@ jobs:
           VOLCENGINE_ARK_API_KEY: ${{ secrets.VOLCENGINE_ARK_API_KEY }}
           WALLABY_API_KEY: ${{ secrets.WALLABY_API_KEY }}
           ALIBABA_WORKSPACE_ID: ${{ vars.ALIBABA_WORKSPACE_ID }}
-        run: bash .github/scripts/free-model-factory-reserve-models.sh
+        run: |
+          set -Eeuo pipefail
+          # OpenCode Go free models still use the OIDC exchange. A failure only
+          # removes the Go catalog from this selection; it is not a provider ban.
+          source .github/scripts/factory_opencode_go_oidc.sh
+          factory_opencode_go_oidc || true
+          exclusions_file="$RUNNER_TEMP/factory-trusted-model-exclusions.json"
+          printf '%s\n' "$EXCLUSIONS_JSON" > "$exclusions_file"
+          fleet_file="$RUNNER_TEMP/factory-fleet-sources.json"
+          printf '%s\n' "$FLEET_SOURCES_JSON" > "$fleet_file"
+          claim_id="$(jq -r '.claim_id // empty' <<< "$FACTORY_ASSIGNMENT")"
+          [[ -n "$claim_id" ]] || { echo '::error::assignment has no claim id' >&2; exit 1; }
+          if ! pairs="$(python3 .github/scripts/factory_model_reservation.py \
+              --repo "$GITHUB_REPOSITORY" --worker "$FACTORY_WORKER" --claim-id "$claim_id" \
+              --source auto --fleet-sources-file "$fleet_file" \
+              --exclusions-file "$exclusions_file" \
+              --review-authors "$REVIEW_AUTHORS_JSON" \
+              --requested-model "$REQUESTED_MODEL" --requested-provider "$REQUESTED_PROVIDER" \
+              --count 2 --rotation "${GITHUB_RUN_ID:-0}" \
+              --catalog-cache "$RUNNER_TEMP/factory-fleet-catalogs.json")"; then
+            pairs='{"pairs":[],"reason":"trusted model reservation failed"}'
+          fi
+          if ! jq -e '.pairs | type == "array"' <<< "$pairs" >/dev/null 2>&1; then
+            pairs='{"pairs":[],"reason":"trusted model reservation returned invalid JSON"}'
+          fi
+          echo "reserved_pairs=$(jq -c '.pairs' <<< "$pairs")" >> "$GITHUB_OUTPUT"
+          mode="$(jq -r '.pairs[0].mode // "none"' <<< "$pairs")"
+          echo "reserved_mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Reserved model pairs: $(jq -c '.pairs' <<< "$pairs")"
+          if [[ "$mode" == none && "$REQUESTED_MODEL" == auto ]]; then
+            echo '::warning::No provider/model pair was reserved; the model job will report no_capacity'
+          fi
       # Summaries of related closed issues for an issue worker's prompt. The
       # model job never holds the store token, so this trusted job reads them.
       - name: Gather related closed-issue memories
@@ -644,7 +737,74 @@ jobs:
           REQUESTED_WORKER: ${{ inputs.worker }}
           REQUESTED_MODEL: ${{ inputs.model || 'auto' }}
           REQUESTED_PROVIDER: ${{ inputs.provider || 'auto' }}
-        run: bash .github/scripts/free-model-factory-resolve-lane.sh
+        run: |
+          set -Eeuo pipefail
+          slot="$(python3 .github/scripts/factory_worker_slots.py resolve --worker "$REQUESTED_WORKER")"
+          worker="$(jq -er '.worker' <<< "$slot")"
+          source="$(jq -er '.source' <<< "$slot")"
+          minute="$(jq -er '.minute' <<< "$slot")"
+          scheduler="$(jq -er '.scheduler' <<< "$slot")"
+          display="$(jq -er '.display_name' <<< "$slot")"
+          model=''
+          runtime_model=''
+          deepseek_mode=normal
+          branch_suffix="$source"
+          configure_adapter=false
+          case "$source" in
+            opencode-free)
+              # Keep already-leased work eligible for fleet fallback when
+              # authentication fails. The dispatcher gates new Go claims.
+              configured=true
+              if [[ "${FACTORY_GO_TOKEN_READY:-}" == true ]]; then
+                reason='Go-service-account-authenticated'
+              else
+                reason='Go-service-account-oidc-unavailable-try-fleet'
+              fi
+              ;;
+            openrouter-free|kilo-auto)
+              configured=true
+              reason='catalog-discovery-at-execution'
+              ;;
+            omniroute-free)
+              if [[ "${FACTORY_OMNIROUTE_ENABLED:-off}" =~ ^(1|on|true|yes)$ ]] &&
+                 [[ -n "${OMNIROUTE_API_KEY:-}" && -n "${OMNIROUTE_BASE_URL:-}" ]]; then
+                configured=true
+                reason='configured-omniroute'
+              else
+                configured=false
+                reason='omniroute-unconfigured'
+              fi
+              ;;
+            *)
+              # The integration registry checks credentials without any model ID.
+              resolution="$(python3 .github/scripts/factory_provider_registry.py credentials --source "$source")"
+              configured="$(jq -er '.configured | tostring' <<< "$resolution")"
+              reason="$(jq -er '.reason' <<< "$resolution")"
+              configure_adapter="$(jq -er '.configure_adapter | tostring' <<< "$resolution")"
+              ;;
+          esac
+          {
+            echo "deepseek_mode=$deepseek_mode"
+            echo "worker=$worker"
+            echo "source=$source"
+            echo "model=$model"
+            echo "runtime_model=$runtime_model"
+            echo "minute=$minute"
+            echo "scheduler=$scheduler"
+            echo "display=$display"
+            echo "branch_suffix=$branch_suffix"
+            echo "configure_adapter=$configure_adapter"
+            echo "configured=$configured"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$REQUESTED_MODEL" != auto && "$source" == opencode-free && "${FACTORY_GO_TOKEN_READY:-}" != true ]]; then
+            configured=false
+            reason='exact-Go-request-requires-valid-OIDC'
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          fi
+          printf 'Factory %s assigned dynamic provider slot: source=%s configured=%s\n' \
+            "$worker" "$source" "$configured"
 
       - name: Configure git identity
         env:

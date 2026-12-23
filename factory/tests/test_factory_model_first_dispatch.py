@@ -103,7 +103,6 @@ def test_fast_runner_contract_and_no_model_or_provider_fallback():
     assert 'provider: ${{ inputs.provider }}' in entry
     assert 'FACTORY_EXACT_SOURCE: ${{ inputs.provider ||' in runner
     assert 'factory_manual_model.py' in runner
-    runner += (ROOT / '.github/scripts/free-model-factory-validate-assignment.sh').read_text()
     assert 'Operator-pinned provider differs from leased worker' in runner
     assert 'FACTORY_EXACT_SOURCE' in worker
     assert 'No eligible provider slot currently has executable work' in (

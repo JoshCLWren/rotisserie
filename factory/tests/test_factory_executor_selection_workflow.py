@@ -21,8 +21,9 @@ def _dispatch_selector(workflow: str) -> str:
 
 def _lane_resolution(workflow: str) -> str:
     """Return the executor slot policy step body."""
-    assert "run: bash .github/scripts/free-model-factory-resolve-lane.sh" in workflow
-    return (ROOT / ".github/scripts/free-model-factory-resolve-lane.sh").read_text()
+    return workflow.split("- name: Resolve executor slot policy", maxsplit=1)[1].split(
+        "- name:", maxsplit=1
+    )[0]
 
 
 def test_multi_provider_entry_is_restored_while_omniroute_stays_dark() -> None:

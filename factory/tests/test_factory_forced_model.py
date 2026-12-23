@@ -135,7 +135,6 @@ def test_only_a_verified_operator_claim_marks_the_assignment_forced(
 
 def test_the_run_workflow_passes_the_verified_flag_and_records_the_bypass():
     text = (REPO_ROOT / ".github/workflows/free-model-factory-run.yml").read_text()
-    text += (ROOT / ".github/scripts/free-model-factory-validate-assignment.sh").read_text()
     assert '--operator-forced "$operator_forced"' in text
     assert "if .operator_forced == true" in text
     assert "Operator-forced model" in text
