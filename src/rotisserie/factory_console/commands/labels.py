@@ -15,10 +15,10 @@ from rotisserie.factory_console.tracker import Result
 HELP = """\
 What each factory label means, for every label or for one issue or PR.
 
-  baste labels                  the glossary: every factory label and state
-  baste labels 5963             each label on #5963 and what it means there
-  baste labels --audit          label doctor: audit labels against the store (dry run)
-  baste labels --repair         label doctor: apply the planned label changes
+  baste labels                  Show the glossary of every factory label and state.
+  baste labels 5963             Show each label on #5963 and what it means.
+  baste labels --audit          Audit labels against the store (dry run).
+  baste labels --repair         Apply the planned label changes.
 
 The item form reads the item's labels from GitHub. A label with no glossary
 entry is "not a factory label". The last line says what the labels show the

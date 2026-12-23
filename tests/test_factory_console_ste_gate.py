@@ -8,6 +8,7 @@ tools/vale/NOTICE for pins, modifications, and the tier split.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import shutil
@@ -18,6 +19,7 @@ from typing import Any
 import pytest
 
 from rotisserie.factory_console import commands
+from rotisserie.factory_console.commands import entry as entry_command
 from rotisserie.factory_console.commands import glossary as glossary_command
 from rotisserie.factory_console.service import disposition, glossary
 
@@ -30,10 +32,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # text. Findings at error level exit non-zero and fail the test: no
 # warnings-pass path exists for in-scope text. Identifiers are exempt by
 # construction: the harness replaces label tokens (factory:approved),
-# backticked code spans, and command example lines (lines that start with
-# "baste ") with plain placeholder words before Vale sees the text, so
-# names never count as prose vocabulary. The vendored style and the binary
-# pin are recorded in tools/vale/NOTICE.
+# backticked code spans before Vale sees the text, so names never count
+# as prose vocabulary. Labels command examples retain the prose after the
+# aligned command syntax. Other example lines remain outside this slice.
+# The vendored style and binary pin are recorded in tools/vale/NOTICE.
 #
 # Tier split (owner decision): Tier 1 text (procedures/runbooks, CLI help
 # and output, agent instructions, glossary/disposition) carries this hard
@@ -72,8 +74,17 @@ DISPOSITION_FIXTURES: list[list[str]] = [
 
 
 def _vale_text(text: str) -> str:
-    """Prose for the engine: identifiers and examples stripped by construction."""
-    lines = [line for line in text.splitlines() if not line.lstrip().startswith("baste ")]
+    """Remove command syntax, not the prose that explains visible labels examples."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("baste labels ") or stripped == "baste labels":
+            # Top-level and subcommand help both align the description after
+            # the syntax with two or more spaces. Do not strip that column.
+            _, *explanation = re.split(r" {2,}", stripped, maxsplit=1)
+            lines.extend(explanation)
+        elif not stripped.startswith("baste "):
+            lines.append(line)
     return _LABEL_TOKEN.sub("tag", _CODE_SPAN.sub("code", "\n".join(lines)))
 
 
@@ -87,7 +98,13 @@ def _parser_help_texts() -> dict[str, str]:
     names_action: Any = next(
         action for action in factory._actions if isinstance(action, argparse._SubParsersAction)
     )
-    texts: dict[str, str] = {}
+    stdout = io.StringIO()
+    assert entry_command.main(argparse.Namespace(factory_command=None), env={}, stdout=stdout) == 0
+    root_labels = [
+        line for line in stdout.getvalue().splitlines() if line.lstrip().startswith("baste labels ")
+    ]
+    assert len(root_labels) == 1, "expected the actual top-level labels help line"
+    texts: dict[str, str] = {"help-labels-top-level": root_labels[0]}
     for name in ("glossary", "disposition", "labels"):
         sub = names_action.choices[name]
         summary = next((act.help for act in names_action._choices_actions if act.dest == name), "")
@@ -233,3 +250,38 @@ def test_ste_gate_checks_markdown_files_with_known_gap_baseline() -> None:
         f"docs/operator.md STE findings grew to {findings} (baseline 24); "
         "rewrite the added text or record a new baseline with rollout #700"
     )
+
+
+def test_labels_corpus_covers_visible_root_help_and_four_example_explanations() -> None:
+    visible = io.StringIO()
+    assert entry_command.main(argparse.Namespace(factory_command=None), env={}, stdout=visible) == 0
+    label_lines = [
+        line.strip()
+        for line in visible.getvalue().splitlines()
+        if line.strip().startswith("baste labels ")
+    ]
+    assert len(label_lines) == 1
+    texts = _parser_help_texts()
+    assert texts["help-labels-top-level"].strip() == label_lines[0]
+    root_prose = re.split(r" {2,}", label_lines[0], maxsplit=1)[1]
+    assert _vale_text(texts["help-labels-top-level"]) == root_prose
+    examples = [
+        line.strip()
+        for line in texts["help-labels-description"].splitlines()
+        if line.strip().startswith("baste labels ")
+    ]
+    # The no-argument example starts with "baste labels" and column padding.
+    assert len(examples) == 4
+    for row in examples:
+        syntax, prose = re.split(r" {2,}", row, maxsplit=1)
+        assert _vale_text(row) == prose
+        assert syntax not in _vale_text(row)
+
+
+def test_labels_example_prose_still_fails_on_ste_violations(tmp_path: Path) -> None:
+    code, data = _run_vale(
+        tmp_path / "example",
+        {"labels.txt": "  baste labels --audit    Check the labels; report changes."},
+    )
+    assert code != 0
+    assert any(alert["Check"] == "STE.Semicolons" for alerts in data.values() for alert in alerts)

@@ -265,7 +265,7 @@ def help_text() -> str:
             "  baste db-usage      Turso rows, storage and quota this month",
             "  baste migrations    numbered-migration versions claimed on main and by open PRs",
             "  baste cache-trim    trim shared cargo target caches by age (--apply deletes)",
-            "  baste labels [N]    what each factory label means; --audit runs the label doctor",
+            "  baste labels [N]    Show label meanings. Use --audit to run the label doctor.",
             "  baste glossary [TERM]  what factory words and labels mean, in plain English",
             "  baste disposition --labels a,b / --pr N / --issue N  one plain sentence from labels",
             "  baste store selftest  test the factory store; store export backs it up",
