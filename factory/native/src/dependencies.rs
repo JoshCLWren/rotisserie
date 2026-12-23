@@ -3,64 +3,47 @@ use pyo3::prelude::*;
 use pyo3::types::PySet;
 
 patterns! {
-    INLINE = r"(?:[Dd]epends?\s+on|[Bb]locked\s+by)\s+([^\n]+)";
+    INLINE = r"(?im)^[ \t]*(?:[-*][ \t]+)?(?:depends?\s+on|blocked\s+by|after|requires|waits?\s+(?:on|for))(?:[ \t]*:[ \t]*|[ \t]+)([^\n]+)";
     HEADING = r"(?i)^(?:#{1,6}\s*)?(?:dependenc[iİı]es|depends?\s+on|blocked\s+by|prerequ[iİı]s[iİı]tes?)\s*:?\s*$";
     NUMBERED = r"^[ \t]*\d+[.)][ \t]+";
+    ISSUE_LINK = r"(?i)\[#[0-9]+\]\((https://github\.com/[a-z0-9-]+/[a-z0-9_.-]+/issues/[0-9]+)\)";
     LINK = r"\[#(\d+)\]\([^)]*\)";
-    REFERENCE = r"#(\d+)";
-    TOKEN = r"^#(\d+)$";
-    // Fenced examples are prose about syntax, never declarations.
+    REF = r"(?i)^(?:https://github\.com/([a-z0-9-]+/[a-z0-9_.-]+)/issues/|(?:([a-z0-9-]+/[a-z0-9_.-]+))?#)(\d+)";
+    SEPARATOR = r"(?i)^[ \t]*(?:,[ \t]*(?:and[ \t]+)?|&[ \t]*|\+[ \t]*|and[ \t]+|[ \t]+)";
     FENCED = r"(?ms)^[ \t]*```[^\n]*\n.*?^[ \t]*```[ \t]*$";
 }
 
 fn normalize(text: &str) -> String {
-    LINK.replace_all(text, "#${1}")
+    let qualified = ISSUE_LINK.replace_all(text, "${1}");
+    LINK.replace_all(&qualified, "#${1}")
         .replace('`', "")
         .replace("**", "")
         .replace("__", "")
 }
 
-fn inline(text: &str, output: &Bound<'_, PySet>) -> PyResult<()> {
-    for matched in INLINE.captures_iter(text) {
-        for token in normalize(&matched[1])
-            .split(is_space)
-            .filter(|s| !s.is_empty())
-        {
-            let token = token.trim_end_matches([',', '.', ';', ':']);
-            if let Some(reference) = TOKEN.captures(token) {
-                output.add(issue_int(output.py(), &reference[1])?)?;
-            } else if !(token.eq_ignore_ascii_case("and") || matches!(token, "&" | "+" | ",")) {
-                break;
-            }
+fn list(text: &str, output: &Bound<'_, PySet>, scoped: bool) -> PyResult<()> {
+    let normalized = normalize(text);
+    let mut rest = normalized.trim_start_matches(is_space);
+    while let Some(found) = REF.captures(rest) {
+        let after = &rest[found[0].len()..];
+        if after.starts_with(|c: char| !(is_space(c) || ",;&+.!?)".contains(c))) {
+            break;
         }
-    }
-    Ok(())
-}
-
-fn headings(text: &str, output: &Bound<'_, PySet>) -> PyResult<()> {
-    let mut in_heading = false;
-    // An empty line between the two characters of CRLF has the same role
-    // as an ordinary blank line in a dependency section.
-    for line in text.split([
-        '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-    ]) {
-        if in_heading {
-            let stripped = line.trim_matches(is_space);
-            if stripped.is_empty() {
-                continue;
-            }
-            let item = match stripped.as_bytes() {
-                [b'-' | b'*' | b'+', b' ' | b'\t', ..] => Some(&stripped[1..]),
-                _ => NUMBERED.find(line).map(|item| &line[item.end()..]),
-            };
-            if let Some(item) = item {
-                for reference in REFERENCE.captures_iter(&normalize(item)) {
-                    output.add(issue_int(output.py(), &reference[1])?)?;
-                }
-                continue;
-            }
+        let repo = found
+            .get(1)
+            .or_else(|| found.get(2))
+            .map(|m| m.as_str().to_ascii_lowercase());
+        let id = issue_int(output.py(), &found[3])?;
+        if scoped {
+            output.add((repo, id))?;
+        } else if repo.is_none() {
+            // These callers have only repository-local integer keys.
+            output.add(id)?;
         }
-        in_heading = HEADING.is_match(line);
+        let Some(sep) = SEPARATOR.find(after) else {
+            break;
+        };
+        rest = &after[sep.end()..];
     }
     Ok(())
 }
@@ -69,36 +52,74 @@ fn parse<'py>(
     body: &Bound<'py, PyAny>,
     read_inline: bool,
     read_headings: bool,
+    scoped: bool,
 ) -> PyResult<Bound<'py, PySet>> {
     let output = PySet::empty(body.py())?;
-    if body.is_truthy()? {
-        let body = Text::new(body)?;
-        let prose = body.erase(&FENCED);
-        if read_inline {
-            inline(&prose.utf8, &output)?;
+    if !body.is_truthy()? {
+        return Ok(output);
+    }
+    let body = Text::new(body)?;
+    let prose = body.erase(&FENCED);
+    if read_inline {
+        for matched in INLINE.captures_iter(&prose.utf8) {
+            list(&matched[1], &output, scoped)?;
         }
-        if read_headings {
-            headings(&prose.utf8, &output)?;
+    }
+    if read_headings {
+        let mut heading = false;
+        for line in prose.utf8.split([
+            '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+        ]) {
+            let trimmed = line.trim_matches(is_space);
+            if heading {
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let item = match trimmed.as_bytes() {
+                    [b'-' | b'*' | b'+', b' ' | b'\t', ..] => Some(&trimmed[1..]),
+                    _ => NUMBERED.find(line).map(|m| &line[m.end()..]),
+                };
+                if let Some(item) = item {
+                    list(
+                        item.trim_start()
+                            .trim_start_matches("[ ]")
+                            .trim_start_matches("[x]"),
+                        &output,
+                        scoped,
+                    )?;
+                    continue;
+                }
+                if REF.is_match(trimmed) {
+                    list(trimmed, &output, scoped)?;
+                    continue;
+                }
+            }
+            heading = HEADING.is_match(trimmed);
         }
     }
     Ok(output)
 }
 
 #[pyfunction]
+pub fn declared_issue_refs<'py>(body: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PySet>> {
+    parse(body, true, true, true)
+}
+
+#[pyfunction]
 pub fn parse_declared_dependencies<'py>(body: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PySet>> {
-    parse(body, true, true)
+    parse(body, true, true, false)
 }
 
 #[pyfunction]
 pub fn parse_inline_depends_on_numbers<'py>(
     body: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PySet>> {
-    parse(body, true, false)
+    parse(body, true, false, false)
 }
 
 #[pyfunction]
 pub fn parse_heading_dependency_numbers<'py>(
     body: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PySet>> {
-    parse(body, false, true)
+    parse(body, false, true, false)
 }
