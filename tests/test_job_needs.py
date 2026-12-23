@@ -25,7 +25,7 @@ TREE = {
 }
 
 
-def test_real_issue_path_shapes_and_local_postgres():
+def test_real_issue_path_shapes_and_local_postgres() -> None:
     index = PathIndex(TREE)
     for body in (
         "One migration. New migrations are `native/migrate/migrations/U<unix-seconds>__slug.sql`.",
@@ -38,7 +38,7 @@ def test_real_issue_path_shapes_and_local_postgres():
         assert needs.missing(declared("rust")) == ("postgres",)
 
 
-def test_rules_are_order_independent_and_recomputed_on_change():
+def test_rules_are_order_independent_and_recomputed_on_change() -> None:
     files = ["frontend/src/test/roll.audit.ts", "native/roll-service/src/releases.rs"]
     need = resolve(files, rules(CONFIG))
     assert need == resolve(reversed(files), reversed(rules(CONFIG)))
@@ -48,7 +48,7 @@ def test_rules_are_order_independent_and_recomputed_on_change():
         declared("postgres,docker")
 
 
-def test_no_named_files_never_refuses_and_no_tool_keyword_override():
+def test_no_named_files_never_refuses_and_no_tool_keyword_override() -> None:
     index = PathIndex(TREE)
     need = resolve(index.issue_paths("Docker Postgres rust backend. No file names."), rules(CONFIG))
     assert need.note == "Not known: names no files"
@@ -56,7 +56,7 @@ def test_no_named_files_never_refuses_and_no_tool_keyword_override():
     assert index.issue_paths("unknown/absent.sql; newfile.rs") == set()
 
 
-def test_named_folder_admits_all_checks_for_its_real_contents():
+def test_named_folder_admits_all_checks_for_its_real_contents() -> None:
     index = PathIndex(TREE)
     assert resolve(index.issue_paths("Update `frontend/src/test/`."), rules(CONFIG)).tools == (
         "node",
