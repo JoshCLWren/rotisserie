@@ -164,12 +164,17 @@ def routes(
 ) -> None:
     live = pr if pr is not None else pull(number)
     head = str((live.get("head") or {}).get("sha") or HEAD)
-    gh.routes[rf"pulls/{number}$"] = live
+    history = (
+        commits
+        if commits is not None
+        else [{"sha": head, "commit": {"message": "Implementation\n\nModel: gpt-5.2"}}]
+    )
+    gh.routes[rf"pulls/{number}$"] = {"commits": len(history), **live}
     gh.routes[rf"compare/main\.\.\.{head}"] = {"behind_by": behind} if behind is not None else {}
     gh.routes[rf"commits/{head}/check-runs"] = {"check_runs": runs or []}
     gh.routes[rf"issues/{number}/comments"] = comments or []
     gh.routes[rf"pulls/{number}/reviews"] = reviews or []
-    gh.routes[rf"pulls/{number}/commits"] = commits or []
+    gh.routes[rf"pulls/{number}/commits"] = history
     gh.routes[r"actions/runs\?head_sha"] = {"workflow_runs": []}
 
 
@@ -283,6 +288,19 @@ def test_failed_check_is_skipped_and_named(fake: FakeGitHub) -> None:
     row = one(data)
     assert row["verdict_text"] == "SKIP-checks-failed"
     assert "Lint" in row["reason"] and row["checks"]["failed"] == ["Lint"]
+
+
+def test_capped_commit_history_is_not_armable(fake: FakeGitHub) -> None:
+    fake.routes[r"graphql"] = graphql(node(41, "factory:unowned", "factory:review"))
+    commits = [
+        {"sha": f"{i:040x}", "commit": {"message": "Work\n\nModel: gpt-5.2"}} for i in range(1, 250)
+    ] + [{"sha": HEAD, "commit": {"message": "Head\n\nModel: gpt-5.2"}}]
+    pr = {**pull(41), "commits": 251}
+    routes(fake, pr=pr, runs=[check("Lint")], comments=[approval()], commits=commits)
+    code, data = run("drain")
+    assert code == 0
+    assert one(data)["verdict_text"] == "SKIP-no-approval"
+    assert writes(fake) == []
 
 
 def test_pending_checks_are_armable_because_auto_merge_waits(fake: FakeGitHub) -> None:
