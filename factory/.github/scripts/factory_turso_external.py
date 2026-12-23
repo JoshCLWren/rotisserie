@@ -17,6 +17,7 @@ from typing import Any
 
 import factory_turso_core as core
 from factory_libsql import placeholders
+from factory_turso_revoke_receipt import read_revoked_receipt
 from factory_state_ledger_core import LEASE_PREFIX, _target_key
 from factory_state_ledger_external import EXTERNAL_ACTIONS, EXTERNAL_WIP_ACTIONS, _external_request
 
@@ -452,23 +453,9 @@ def revoke_external(repo: str, operator: str, claim_id: str, *, reason: str) -> 
     event_id = f"external-revoked:{claim_id}"
     record = _claim(db, repo, claim_id)
     if record is None:
-        # Reconcile a previous successful revoke whose GitHub projection was
-        # interrupted. Its immutable event carries the old targets, never
-        # the successor's lease. Older events without that scope fail closed.
-        rows = db.read(
-            "SELECT detail FROM factory_state_events WHERE repo = :repo"
-            " AND event_type = 'external_revoked' AND event_id = :event",
-            {"repo": repo, "event": event_id},
-        )
-        detail = json.loads(rows[0]["detail"]) if rows else {}
-        if isinstance(detail.get("targets"), list) and detail["targets"]:
-            return {
-                "status": "revoked",
-                "claim_id": claim_id,
-                "targets": detail["targets"],
-                "client": detail.get("client"),
-                "actor": detail.get("actor"),
-            }
+        replay = read_revoked_receipt(db, repo, claim_id)
+        if replay is not None:
+            return replay
         return {"status": "conflict", "reason": "claim_missing_or_replaced"}
     if record.get("external") is not True:
         return {"status": "conflict", "reason": "stale_claim"}

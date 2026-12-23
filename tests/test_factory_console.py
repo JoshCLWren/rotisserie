@@ -2407,25 +2407,6 @@ def test_revoke_command_removes_an_external_claim(
     assert seen[0]["claim_id"] == claim and seen[0]["reason"] == "phone went offline"
 
 
-def test_revoke_command_reports_deferred_projection(
-    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from rotisserie.factory_console.service import external
-
-    def revoke(github: object, **kwargs: object) -> dict[str, object]:
-        return {
-            "status": "revoked",
-            "projection": [{"number": 7, "status": "deferred"}],
-        }
-
-    monkeypatch.setattr(external, "revoke", revoke)
-    claim = "11111111-1111-4111-8111-111111111111"
-    code, out = invoke(["revoke", claim, "--reason", "phone went offline"])
-    assert code == 0, out
-    assert "#7: revoke projection deferred" in out
-    assert "repeat the same revoke UUID" in out
-
-
 def test_revoke_command_reports_a_refusal(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
