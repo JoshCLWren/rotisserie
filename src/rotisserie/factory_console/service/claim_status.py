@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from typing import Literal
 
 from rotisserie.factory_console.github import JSON, GitHub, obj, string
 
@@ -26,35 +27,43 @@ def status_comment(
     *,
     expected_claim: str | None = None,
     write_allowed: Callable[[], bool] | None = None,
-) -> bool:
-    """Create or edit the one bot status comment; an identical edit writes nothing."""
+) -> Literal["written", "unchanged", "absent", "claim-mismatch", "fence-lost"]:
+    """Distinguish an exact no-op from refusing an unattributed status write."""
     body = "\n".join([STATUS_MARKER, "**Rotisserie claim status**", "", *lines])
-    pages = json.loads(
-        github.gh(
-            "api",
-            "--paginate",
-            "--slurp",
-            f"repos/{github.repo}/issues/{number}/comments?per_page=100",
+    try:
+        pages = json.loads(
+            github.gh(
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{github.repo}/issues/{number}/comments?per_page=100",
+            )
         )
-    )
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("claim status comments unreadable") from exc
+    if not isinstance(pages, list) or any(
+        not isinstance(page, list) or any(not isinstance(row, dict) for row in page)
+        for page in pages
+    ):
+        raise RuntimeError("claim status comments unreadable")
     existing = next(
-        (
-            row
-            for page in (pages if isinstance(pages, list) else [])
-            if isinstance(page, list)
-            for row in page
-            if isinstance(row, dict) and is_status(row)
-        ),
+        (row for page in pages for row in page if is_status(row)),
         None,
     )
+    if write_allowed is not None and not write_allowed():
+        return "fence-lost"
+    # A repeated revoke is already reconciled even though its terminal body
+    # no longer carries a live Claim: line. Never write it again.
+    if existing is not None and string(existing, "body") == body:
+        return "unchanged"
     if expected_claim is not None:
-        if existing is None or not any(
+        if existing is None:
+            return "absent"
+        if not any(
             line.startswith(f"Claim: `{expected_claim}`,")
             for line in string(existing, "body").splitlines()
         ):
-            return False
-    if write_allowed is not None and not write_allowed():
-        return False
+            return "claim-mismatch"
     if existing is None:
         github.gh(
             "api",
@@ -64,9 +73,7 @@ def status_comment(
             "-f",
             f"body={body}",
         )
-        return True
-    if string(existing, "body") == body:
-        return False  # the repeated handoff of one transition: zero duplicate writes
+        return "written"
     github.gh(
         "api",
         f"repos/{github.repo}/issues/comments/{existing['id']}",
@@ -75,7 +82,12 @@ def status_comment(
         "-f",
         f"body={body}",
     )
-    return True
+    return "written"
+
+
+def claim_line(claim: Mapping[str, object]) -> str:
+    """Canonical UUID attribution for every status representing a live claim."""
+    return f"Claim: `{claim.get('claim_id')}`, expires {claim.get('expires_at')}."
 
 
 def accepted(who: str, label: str, agent: str, claim: Mapping[str, object]) -> list[str]:
@@ -86,7 +98,7 @@ def accepted(who: str, label: str, agent: str, claim: Mapping[str, object]) -> l
     done = f"comment `/release {agent}` or remove `{label}`" if agent else f"remove `{label}`"
     return [
         f"Accepted: {who} holds `{facts.get('action', '')}` on this item.",
-        f"Claim: `{claim.get('claim_id')}`, expires {claim.get('expires_at')}.",
+        claim_line(claim),
         "Start now; no further go-ahead is needed.",
         "The claimant's pushes and comments on this item renew it.",
         *([f"Done means: {evidence}."] if evidence else []),

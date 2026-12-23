@@ -59,7 +59,7 @@ def project_revoked_claim(
                     continue
                 if any(isinstance(row, dict) and row.get("name") == label for row in labels):
                     labelclaims._remove(github, number, label)
-                status_comment(
+                status = status_comment(
                     github,
                     number,
                     [
@@ -69,9 +69,24 @@ def project_revoked_claim(
                     expected_claim=claim_id,
                     write_allowed=owns_fence,
                 )
-                results.append(
-                    {"number": number, "status": "projected" if owns_fence() else "deferred"}
-                )
+                if status == "claim-mismatch":
+                    results.append(
+                        {
+                            "number": number,
+                            "status": "deferred",
+                            "reason": "status does not identify revoked claim",
+                        }
+                    )
+                elif status == "fence-lost" or not owns_fence():
+                    results.append(
+                        {
+                            "number": number,
+                            "status": "deferred",
+                            "reason": "projection fence ended",
+                        }
+                    )
+                else:
+                    results.append({"number": number, "status": "projected"})
             finally:
                 store.release_operation_lease(github.repo, number, token, "revoke projection ended")
         except (GitHubError, RuntimeError) as exc:
