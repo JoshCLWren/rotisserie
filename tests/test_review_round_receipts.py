@@ -113,7 +113,7 @@ def test_unattributed_not_ready_and_output_lookalikes_do_not_satisfy_round() -> 
         f"Untrusted diagnostic:\n\n{genuine['body']}",
         START + 2,
     )
-    other = [
+    other: list[Obj] = [
         lookalike,
         embedded,
         {**genuine, "performed_via_github_app": {"slug": "some-worker"}},
