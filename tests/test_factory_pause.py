@@ -81,6 +81,8 @@ def context(github: FakeGitHub) -> tuple[Context, io.StringIO]:
 def installed(**overrides: str) -> dict[str, str]:
     states = {name: "active" for name in pause.WORKFLOWS}
     states["factory-checkpoint-reconcile.yml"] = "disabled_manually"
+    states["product-tests.yml"] = "active"
+    states["deploy.yml"] = "active"
     return {**states, **overrides}
 
 
@@ -154,3 +156,43 @@ def test_no_pause_record_shows_nothing() -> None:
     data: dict[str, Any] = {}
     show_pause(ctx, data)
     assert data == {"paused": None} and stream.getvalue() == ""
+
+
+def test_second_resume_and_resume_without_record_leave_disabled_workflows_off() -> None:
+    github = FakeGitHub(installed(**{"factory-status-pages.yml": "disabled_manually"}))
+    ctx, stream = context(github)
+    assert cmd_resume(ctx, argparse.Namespace(yes=True)).result == Result.COMPLETED
+    assert github.log == []
+    assert github.states["factory-status-pages.yml"] == "disabled_manually"
+    cmd_pause(ctx, argparse.Namespace(reason="maintenance", yes=True))
+    cmd_resume(ctx, argparse.Namespace(yes=True))
+    github.log.clear()
+    assert cmd_resume(ctx, argparse.Namespace(yes=True)).result == Result.COMPLETED
+    assert github.log == []
+    assert github.states["factory-status-pages.yml"] == "disabled_manually"
+    assert github.states["product-tests.yml"] == github.states["deploy.yml"] == "active"
+    assert "all workflow settings were left unchanged" in stream.getvalue()
+
+
+@pytest.mark.parametrize("record", ["not json", "[]", "{}", '{"disabled":["deploy.yml"]}'])
+def test_bad_restore_record_refuses_any_workflow_mutation(record: str) -> None:
+    github = FakeGitHub(installed())
+    github.variable = record
+    ctx, _ = context(github)
+    with pytest.raises(UsageError, match="FACTORY_PAUSED"):
+        cmd_pause(ctx, argparse.Namespace(reason="maintenance", yes=True))
+    with pytest.raises(UsageError, match="FACTORY_PAUSED"):
+        cmd_resume(ctx, argparse.Namespace(yes=True))
+    assert github.log == []
+    assert github.variable == record
+
+
+def test_unreadable_restore_record_refuses_both_operations() -> None:
+    github = FakeGitHub(installed())
+    github.variable_readable = False
+    ctx, _ = context(github)
+    with pytest.raises(UsageError, match="Cannot read FACTORY_PAUSED"):
+        cmd_pause(ctx, argparse.Namespace(reason="maintenance", yes=True))
+    with pytest.raises(UsageError, match="Cannot read FACTORY_PAUSED"):
+        cmd_resume(ctx, argparse.Namespace(yes=True))
+    assert github.log == []

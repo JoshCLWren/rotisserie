@@ -98,8 +98,29 @@ def _read(github: GitHub) -> dict[str, object] | None:
     try:
         data = json.loads(string(row, "value"))
     except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
+        raise GitHubError(
+            f"{VARIABLE} contains invalid JSON; refusing to change workflows"
+        ) from None
+    if not isinstance(data, dict):
+        raise GitHubError(f"{VARIABLE} is not a pause record; refusing to change workflows")
+    return data
+
+
+def _restore_record(github: GitHub) -> dict[str, object] | None:
+    """Mutators require authoritative, valid restore evidence; never infer it."""
+    try:
+        found = _read(github)
+    except GitHubError as exc:
+        raise PauseCredentialError(f"Cannot read {VARIABLE}: {exc}") from None
+    if found is not None:
+        disabled = found.get("disabled")
+        if not isinstance(disabled, list) or any(
+            not isinstance(file, str) or file not in WORKFLOWS for file in disabled
+        ):
+            raise PauseCredentialError(
+                f"{VARIABLE} has an invalid workflow list; refusing to change workflows"
+            )
+    return found
 
 
 def record(github: GitHub) -> dict[str, object] | None:
@@ -131,7 +152,7 @@ def state(github: GitHub) -> dict[str, object] | None:
 def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
     login = require_owner_login(github)
     found = workflows(github)
-    previous = record(github) or {}
+    previous = _restore_record(github) or {}
     already = _files(previous.get("disabled"))
     active = [row for row in found.values() if row.state == "active"]
     disabled = sorted({*already, *(row.file for row in active)})
@@ -163,14 +184,19 @@ def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
 
 def resume(github: GitHub) -> dict[str, object]:
     require_owner_login(github)
-    found = workflows(github)
-    previous = record(github)
+    previous = _restore_record(github)
     if previous is None:
-        targets = [row.file for row in found.values() if row.state == "disabled_manually"]
-        recorded = False
-    else:
-        targets = _files(previous.get("disabled"))
-        recorded = True
+        return {
+            "recorded": False,
+            "paused": {},
+            "turned_on": [],
+            "names": {},
+            "errors": {},
+            "status": "resumed",
+        }
+    found = workflows(github)
+    targets = sorted(set(_files(previous.get("disabled"))))
+    recorded = True
     turned_on: list[str] = []
     errors: dict[str, str] = {}
     for file in targets:
