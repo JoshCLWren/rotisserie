@@ -67,12 +67,6 @@ REPO = repository()
 OWNER_RE = re.compile(r"^factory:(?:unowned|local|[1-9][0-9]*)$")
 FIXED_WORKER_RE = re.compile(r"^(?:[6-9]|[1-9][0-9]+)$")
 HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
-SENSITIVE_ASSIGNMENT_RE = re.compile(
-    r"(?i)([\"']?[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|DATABASE_URL|REDIS_URL|POSTGRES_URL)[\"']?\s*[=:]\s*[\"']?)([^\"'\s,}]+)"
-)
-BEARER_RE = re.compile(r"(?i)(authorization\s*:\s*bearer\s+)\S+")
-GITHUB_TOKEN_RE = re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")
-API_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")
 # Accept authoritative PR-diff commands, common review inspection paths, and
 # unified-diff hunks. Workers append `gh pr diff` evidence before invoking this
 # controller; the excerpt is a 7000-char tail, so matching `diff --git` keeps
@@ -896,36 +890,14 @@ def review_eligibility(
     return _review_exclusion.allowance.noted(verdict, found.allowed_by)
 
 
-def redact_review_text(text: str) -> str:
-    """Redact common credential shapes before review output reaches GitHub."""
-    text = SENSITIVE_ASSIGNMENT_RE.sub(r"\1[REDACTED]", text)
-    text = BEARER_RE.sub(r"\1[REDACTED]", text)
-    text = GITHUB_TOKEN_RE.sub("[REDACTED_GITHUB_TOKEN]", text)
-    return API_KEY_RE.sub("[REDACTED_API_KEY]", text)
-
-
+# The module remains the sole owner of the formatting rules; keep the controller
+# API available to existing external review adapters and tests.
+redact_review_text = line_gate.redact_review_text
 AUTHORITATIVE_DIFF_EVIDENCE = _review_policy.AUTHORITATIVE_DIFF_EVIDENCE
 
 
 def semantic_review_excerpt(text: str) -> str:
-    """Keep semantic findings ahead of appended inspection proof or raw diff.
-
-    The inspection command is evidence for APPROVE, but its diff body is never
-    itself a REPAIR diagnosis. Preserve the last 7000 chars of semantic output
-    rather than letting thousands of changed lines evict the model's findings.
-    """
-    semantic, marker, evidence = text.partition(AUTHORITATIVE_DIFF_EVIDENCE)
-    # Older worker logs sometimes contain a diff without a delimiting marker.
-    semantic = re.split(r"(?m)^diff --git ", semantic, maxsplit=1)[0]
-    excerpt = redact_review_text(semantic[-7000:])
-    if marker:
-        command = re.search(
-            r"(?m)^(?:gh pr diff [0-9]+|gh api repos/[^/\s]+/[^/\s]+/pulls/[0-9]+/files)\s*$",
-            evidence,
-        )
-        if command:
-            excerpt += f"\n{AUTHORITATIVE_DIFF_EVIDENCE}\n{command.group(0).strip()}"
-    return excerpt
+    return line_gate.semantic_review_excerpt(text, marker_text=AUTHORITATIVE_DIFF_EVIDENCE)
 
 
 def trusted_review_log(path: str | None, *, worker: str) -> str:
