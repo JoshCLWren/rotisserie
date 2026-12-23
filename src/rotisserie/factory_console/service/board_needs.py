@@ -23,6 +23,8 @@ class Policy:
         return resolve(self.index.issue_paths(text), self.checks)
 
     def pull(self, pull: Obj) -> Needs:
+        if pull.get("needs_inventory_complete") is False:
+            return Needs((), (), (), inventory_complete=False)
         return resolve(
             (string(row, "path") for row in items(obj(pull.get("files")).get("nodes"))), self.checks
         )
@@ -64,46 +66,73 @@ def complete_pull_files(github: GitHub, pulls: list[Obj]) -> list[Obj]:
         "files(first:100,after:$cursor){pageInfo{hasNextPage endCursor} nodes{path}}}}}"
     )
     for pull in pulls:
-        first = obj(pull.get("files"))
-        nodes = items(first.get("nodes"))
-        page = obj(first.get("pageInfo"))
-        seen: set[str] = set()
-        while page.get("hasNextPage") is True:
-            cursor = string(page, "endCursor")
-            if not cursor or cursor in seen:
-                raise GitHubError("Job needs: pull file cursor did not advance")
-            seen.add(cursor)
-            reply = obj(
-                json.loads(
-                    github.gh(
-                        "api",
-                        "graphql",
-                        "-f",
-                        f"query={query}",
-                        "-f",
-                        f"owner={owner}",
-                        "-f",
-                        f"name={name}",
-                        "-F",
-                        f"n={pull['number']}",
-                        "-f",
-                        f"cursor={cursor}",
-                    )
+        try:
+            nodes = _complete_files(github, pull, owner, name, query)
+        except GitHubError, json.JSONDecodeError:
+            # Do not retain any partial names or disclose raw transport errors.
+            # The board is a derived view: this row alone is not executable.
+            pull["files"] = {"nodes": []}
+            pull["needs_inventory_complete"] = False
+        else:
+            pull["files"] = {"nodes": list(nodes)}
+    return pulls
+
+
+def _complete_files(github: GitHub, pull: Obj, owner: str, name: str, query: str) -> list[Obj]:
+    """Read every file at the original listed head, or reject the entire inventory."""
+    first = obj(pull.get("files"))
+    nodes = _file_nodes(first)
+    page = obj(first.get("pageInfo"))
+    expected = pull.get("changedFiles")
+    if (
+        not string(pull, "headRefOid")
+        or not isinstance(page.get("hasNextPage"), bool)
+        or not isinstance(expected, int)
+        or isinstance(expected, bool)
+    ):
+        raise GitHubError("Job needs: incomplete first pull file page")
+    seen: set[str] = set()
+    while page.get("hasNextPage") is True:
+        cursor = string(page, "endCursor")
+        if not cursor or cursor in seen:
+            raise GitHubError("Job needs: pull file cursor did not advance")
+        seen.add(cursor)
+        reply = obj(
+            json.loads(
+                github.gh(
+                    "api",
+                    "graphql",
+                    "-f",
+                    f"query={query}",
+                    "-f",
+                    f"owner={owner}",
+                    "-f",
+                    f"name={name}",
+                    "-F",
+                    f"n={pull['number']}",
+                    "-f",
+                    f"cursor={cursor}",
                 )
             )
-            following = obj(obj(obj(reply.get("data")).get("repository")).get("pullRequest"))
-            files = obj(following.get("files"))
-            page = obj(files.get("pageInfo"))
-            if (
-                not string(pull, "headRefOid")
-                or following.get("headRefOid") != pull["headRefOid"]
-                or not isinstance(files.get("nodes"), list)
-                or not isinstance(page.get("hasNextPage"), bool)
-            ):
-                raise GitHubError("Job needs: pull head changed or file page is incomplete")
-            nodes += items(files.get("nodes"))
-        expected = pull.get("changedFiles")
-        if isinstance(expected, int) and expected != len(nodes):
-            raise GitHubError("Job needs: incomplete pull file inventory")
-        pull["files"] = {"nodes": list(nodes)}
-    return pulls
+        )
+        following = obj(obj(obj(reply.get("data")).get("repository")).get("pullRequest"))
+        files = obj(following.get("files"))
+        page = obj(files.get("pageInfo"))
+        if following.get("headRefOid") != pull["headRefOid"] or not isinstance(
+            page.get("hasNextPage"), bool
+        ):
+            raise GitHubError("Job needs: pull head changed or file page is incomplete")
+        nodes += _file_nodes(files)
+    if expected != len(nodes) or len({string(node, "path") for node in nodes}) != len(nodes):
+        raise GitHubError("Job needs: incomplete pull file inventory")
+    return nodes
+
+
+def _file_nodes(files: Obj) -> list[Obj]:
+    raw = files.get("nodes")
+    if not isinstance(raw, list):
+        raise GitHubError("Job needs: missing pull file nodes")
+    nodes = items(raw)
+    if len(nodes) != len(raw) or any(not string(node, "path") for node in nodes):
+        raise GitHubError("Job needs: incomplete pull file nodes")
+    return nodes

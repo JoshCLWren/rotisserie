@@ -91,12 +91,14 @@ def test_repo_pinned_rules_for_issue_and_paginated_pull() -> None:
 def test_no_partial_inventory_after_head_change_or_short_page() -> None:
     source = Source()
     source.head = "changed"
-    with pytest.raises(GitHubError, match="head changed"):
-        board_needs.complete_pull_files(cast(GitHub, source), [_pull()])
-    source.head = "reviewed"
-    pull = {**_pull(), "changedFiles": 3}
-    with pytest.raises(GitHubError, match="incomplete pull file"):
-        board_needs.complete_pull_files(cast(GitHub, source), [pull])
+    policy = board_needs.read(cast(GitHub, source))
+    for original in (_pull(), {**_pull(), "changedFiles": 3}):
+        [result] = board_needs.complete_pull_files(cast(GitHub, source), [original])
+        needs = policy.pull(result)
+        assert not needs.inventory_complete
+        assert needs.paths == needs.checks == needs.tools == ()
+        assert "file inventory" in needs.note
+        source.head = "reviewed"
 
 
 def test_partial_repository_tree_is_not_used_as_file_inventory() -> None:
@@ -113,3 +115,25 @@ def test_invalid_check_definition_cannot_turn_required_tools_into_any() -> None:
     source.config = source.config.replace('["node", "browser"]', '["Docker"]')
     with pytest.raises(GitHubError, match="invalid .rotisserie/config.toml"):
         board_needs.read(cast(GitHub, source))
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"nodes": [{"path": "ui/billing.audit.ts"}]},
+        {"nodes": [{"path": ""}], "pageInfo": {"hasNextPage": False}},
+        {
+            "nodes": [{"path": "ui/billing.audit.ts"}, {"path": "ui/billing.audit.ts"}],
+            "pageInfo": {"hasNextPage": False},
+        },
+    ],
+)
+def test_malformed_first_page_or_duplicate_paths_are_unknown(files: dict[str, Any]) -> None:
+    source = Source()
+    github = cast(GitHub, source)
+    policy = board_needs.read(github)
+    pull = {**_pull(), "changedFiles": len(files["nodes"]), "files": files}
+    [row] = board_needs.complete_pull_files(github, [pull])
+    needs = policy.pull(row)
+    assert not needs.inventory_complete
+    assert needs.paths == needs.checks == needs.tools == ()

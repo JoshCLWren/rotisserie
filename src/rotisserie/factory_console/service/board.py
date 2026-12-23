@@ -2,7 +2,8 @@
 
 Claimability is never decided here. The work frontier that ``baste ready``
 projects is the only authority: a row is executable when that list offers it,
-the factory store was actually read, and its ownership is not contradictory.
+the factory store was actually read, its ownership is not contradictory, and
+its pull file inventory (if any) was read completely.
 Everything else on a row is a GitHub fact that explains why, and what would
 move the item forward. Nothing here claims, schedules or writes.
 """
@@ -185,6 +186,8 @@ def _next_action(row: Mapping[str, object], instruction: str) -> str:
     """The one step that would convert this row toward done."""
     if row["ownership_conflicts"]:
         return "Coordinator: resolve the ownership labels and lease before anyone claims"
+    if row.get("needs_inventory_complete") is False:
+        return "Refresh the board to verify the complete pull file inventory before claiming"
     if row["executable"]:
         return f"{row['action']}: {instruction}" if instruction else str(row["action"])
     if row["baste_ready"]:
@@ -269,8 +272,11 @@ def build(
         requirements = (
             policy.pull(pull) if pull is not None else policy.issue(issue_rows.get(number, {}))
         )
+        if not requirements.inventory_complete:
+            why_not.append(requirements.note)
         row: dict[str, object] = {
             "rank": rank,
+            "needs_inventory_complete": requirements.inventory_complete,
             "needs": list(requirements.tools),
             "needs_note": requirements.note,
             "needs_checks": list(requirements.checks),
@@ -281,7 +287,12 @@ def build(
             "url": string(offer, "url")
             or f"https://github.com/{repository}/{'pull' if kind == 'pr' else 'issues'}/{number}",
             "baste_ready": listed is not None,
-            "executable": listed is not None and store_ok and not conflicts,
+            "executable": (
+                listed is not None
+                and store_ok
+                and not conflicts
+                and requirements.inventory_complete
+            ),
             "why_not": list(dict.fromkeys(why_not)),
             "action": string(offer, "action"),
             "stage": string(offer, "stage"),

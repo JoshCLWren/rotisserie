@@ -55,6 +55,8 @@ def pull(number: int, *labels: str, **extra: Any) -> dict[str, Any]:
         "mergeable": "MERGEABLE",
         "isDraft": False,
         "reviewDecision": None,
+        "changedFiles": 0,
+        "files": {"nodes": [], "pageInfo": {"hasNextPage": False}},
         "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}},
     }
     return labelled(number, *labels, **{**facts, **extra})

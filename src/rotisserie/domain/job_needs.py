@@ -60,9 +60,12 @@ class Needs:
     paths: tuple[str, ...]
     checks: tuple[str, ...]
     tools: tuple[str, ...]
+    inventory_complete: bool = True
 
     @property
     def note(self) -> str:
+        if not self.inventory_complete:
+            return "Not known: incomplete pull file inventory"
         if not self.paths:
             return _UNKNOWN
         return "" if self.checks else "Not known: no matching check rule"
