@@ -4,9 +4,10 @@ from __future__ import annotations
 from pytest import MonkeyPatch
 import pytest
 
+from tests.review_gate_merge_support import _wire_dependency_gate
+
 from tests.review_gate_support import (
     REVIEWED_HEAD,
-    _wire_dependency_gate,
     load_review_controller,
 )
 

@@ -6,13 +6,12 @@ from pytest import MonkeyPatch
 from tests.workflow_files import adopter_view
 from tests.shell_split_support import entry_plus_modules
 
+from tests.review_gate_merge_support import MERGE_HEAD, OURS, _merge_world
+
 from tests.review_gate_support import (
-    MERGE_HEAD,
     MOVED_HEAD,
-    OURS,
     REVIEWED_HEAD,
     SCRIPTS,
-    _merge_world,
     agent_model_author_marker,
     load_review_controller,
     pr_payload,
