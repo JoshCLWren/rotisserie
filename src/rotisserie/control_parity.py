@@ -77,6 +77,11 @@ _PAUSE = (
     "operator workflow's Actions token can do neither"
 )
 CLI_ONLY: dict[str, str] = {
+    "park-plan": (
+        "preflight-only label and store snapshot for a future operator park command; "
+        "no browser mutation or durable transition is implemented. The existing labels "
+        "and leases controls show the live evidence in either control room."
+    ),
     "answer": (
         "answers claim comments as the local GitHub login from that person's own computer; "
         "the label-claim job answers them everywhere else"
