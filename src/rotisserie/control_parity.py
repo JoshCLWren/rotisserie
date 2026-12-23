@@ -77,6 +77,11 @@ _PAUSE = (
     "operator workflow's Actions token can do neither"
 )
 CLI_ONLY: dict[str, str] = {
+    "lint": (
+        "pre-filing diagnostics on a body file on the operator's computer; "
+        "a browser must not be able to request arbitrary local file reads. "
+        "The existing why control remains the filed issue's live eligibility view."
+    ),
     "answer": (
         "answers claim comments as the local GitHub login from that person's own computer; "
         "the label-claim job answers them everywhere else"
