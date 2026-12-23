@@ -449,13 +449,30 @@ def revoke_external(repo: str, operator: str, claim_id: str, *, reason: str) -> 
         raise ValueError("revoking a claim needs a one-line reason")
     _require()
     db = core.store()
+    event_id = f"external-revoked:{claim_id}"
     record = _claim(db, repo, claim_id)
     if record is None:
+        # Reconcile a previous successful revoke whose GitHub projection was
+        # interrupted. Its immutable event carries the old targets, never
+        # the successor's lease. Older events without that scope fail closed.
+        rows = db.read(
+            "SELECT detail FROM factory_state_events WHERE repo = :repo"
+            " AND event_type = 'external_revoked' AND event_id = :event",
+            {"repo": repo, "event": event_id},
+        )
+        detail = json.loads(rows[0]["detail"]) if rows else {}
+        if isinstance(detail.get("targets"), list) and detail["targets"]:
+            return {
+                "status": "revoked",
+                "claim_id": claim_id,
+                "targets": detail["targets"],
+                "client": detail.get("client"),
+                "actor": detail.get("actor"),
+            }
         return {"status": "conflict", "reason": "claim_missing_or_replaced"}
     if record.get("external") is not True:
         return {"status": "conflict", "reason": "stale_claim"}
     numbers = [int(n) for n in record["targets"]]
-    event_id = f"external-revoked:{claim_id}"
     guard = core.held_guard(_external_key(repo, claim_id), claim_id)
     statements = [
         core.event_insert(
@@ -471,6 +488,7 @@ def revoke_external(repo: str, operator: str, claim_id: str, *, reason: str) -> 
                 "target": record.get("target"),
                 "action": record.get("action"),
                 "reason": reason,
+                "targets": numbers,
             },
             subject_type="target",
             subject_number=numbers[-1] if numbers else 0,

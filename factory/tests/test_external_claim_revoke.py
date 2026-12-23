@@ -64,6 +64,20 @@ def test_revoke_removes_only_the_fenced_claim_and_logs_operator(env) -> None:
     assert detail["reason"] == "operator take-over of #8"
 
 
+def test_revoke_receipt_replays_without_removing_successor(env) -> None:
+    db, repo = env
+    token = _reserve(repo, [7, 8])["claim_id"]
+    first = ledger.revoke_external(repo, "josh", token, reason="operator takeover")
+    assert first["status"] == "revoked"
+    successor = _reserve(repo, [7, 8])["claim_id"]
+    assert successor != token
+    again = ledger.revoke_external(repo, "josh", token, reason="projection retry")
+    assert again == first
+    assert ledger.external_holder(repo, 8)["claim_id"] == successor
+    events = "SELECT count(*) AS n FROM factory_state_events WHERE repo = :r AND event_type = 'external_revoked'"
+    assert support.count(db, events, r=repo) == 1
+
+
 def test_revoke_of_missing_claim_is_a_conflict(env) -> None:
     db, repo = env
     result = ledger.revoke_external(repo, "josh", TOKEN, reason="cleanup")

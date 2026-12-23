@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from rotisserie.factory_console.github import JSON, GitHub, obj, string
 
@@ -19,7 +19,14 @@ def is_status(row: dict[str, JSON]) -> bool:
     return trusted and string(row, "body").startswith(STATUS_MARKER)
 
 
-def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
+def status_comment(
+    github: GitHub,
+    number: int,
+    lines: list[str],
+    *,
+    expected_claim: str | None = None,
+    write_allowed: Callable[[], bool] | None = None,
+) -> bool:
     """Create or edit the one bot status comment; an identical edit writes nothing."""
     body = "\n".join([STATUS_MARKER, "**Rotisserie claim status**", "", *lines])
     pages = json.loads(
@@ -40,6 +47,14 @@ def status_comment(github: GitHub, number: int, lines: list[str]) -> bool:
         ),
         None,
     )
+    if expected_claim is not None:
+        if existing is None or not any(
+            line.startswith(f"Claim: `{expected_claim}`,")
+            for line in string(existing, "body").splitlines()
+        ):
+            return False
+    if write_allowed is not None and not write_allowed():
+        return False
     if existing is None:
         github.gh(
             "api",
