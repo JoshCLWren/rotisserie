@@ -28,7 +28,7 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
-from rotisserie.factory_console.service import board_guide, pr_ready, queue_gates
+from rotisserie.factory_console.service import board_guide, board_needs, pr_ready, queue_gates
 from rotisserie.factory_console.service import ready as ready_service
 
 SNAPSHOT_FORMAT = "%Y-%m-%d %H:%M:%SZ"
@@ -39,7 +39,7 @@ _PULL_FIELDS = (
     "number title url isDraft mergeable reviewDecision headRefOid headRefName body "
     "labels(first: 100) { nodes { name } } "
     "reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } "
-    "files(first: 100) { nodes { path } }"
+    "changedFiles files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path } }"
 )
 _ISSUE_FIELDS = "number title body labels(first: 100) { nodes { name } }"
 
@@ -216,6 +216,7 @@ def build(
     issues: Sequence[Obj],
     readiness: pr_ready.ReadyReport,
     deploy: str,
+    policy: board_needs.Policy,
 ) -> Obj:
     """Pure, deterministic projection of one frontier and one set of GitHub facts."""
     offers = _entries(snapshot.get("offers"))
@@ -265,15 +266,14 @@ def build(
         if problem:
             why_not.append(problem)
         why_not += conflicts
-        if pull is not None:
-            touched = [string(node, "path") for node in items(obj(pull.get("files")).get("nodes"))]
-            needs = board_guide.needs("\n".join(touched))
-        else:
-            issue = issue_rows.get(number, {})
-            needs = board_guide.needs(f"{string(issue, 'title')}\n{string(issue, 'body')}")
+        requirements = (
+            policy.pull(pull) if pull is not None else policy.issue(issue_rows.get(number, {}))
+        )
         row: dict[str, object] = {
             "rank": rank,
-            "needs": needs,
+            "needs": list(requirements.tools),
+            "needs_note": requirements.note,
+            "needs_checks": list(requirements.checks),
             "priority": board_guide.priority(labels | issue_labels.get(linked or 0, set())),
             "target": target,
             "number": number,
@@ -334,12 +334,13 @@ def build(
                 "title": string(issue_rows[number], "title"),
                 "url": f"https://github.com/{repository}/issues/{number}",
                 "action": "implement",
-                "needs": board_guide.needs(
-                    f"{string(issue_rows[number], 'title')}\n{string(issue_rows[number], 'body')}"
-                ),
+                "needs": list(requirements.tools),
+                "needs_checks": list(requirements.checks),
+                "needs_note": requirements.note,
                 "priority": board_guide.priority(issue_labels[number]),
             }
             for number in spare
+            for requirements in (policy.issue(issue_rows[number]),)
         ),
         key=lambda row: (board_guide.urgency(str(row["priority"])), row["number"]),
     )
@@ -364,6 +365,7 @@ def build(
             conflicts[target] = found
     board: dict[str, object] = {
         "snapshot_at": _snapshot_at(snapshot),
+        "needs_tree_sha": policy.tree_sha,
         "repository": repository,
         "baste": {"ok": store_ok, "note": "" if store_ok else str(snapshot.get("authority_note"))},
         "deploy": deploy,
@@ -397,7 +399,8 @@ def read(github: GitHub, snapshot: Mapping[str, object]) -> Obj:
         return build(
             repository=github.repo,
             snapshot=snapshot,
-            pulls=pulls.result(),
+            pulls=board_needs.complete_pull_files(github, pulls.result()),
+            policy=board_needs.read(github),
             issues=issues.result(),
             readiness=readiness.result(),
             deploy=deploy.result(),

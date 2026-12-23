@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import re
@@ -19,9 +20,10 @@ from test_factory_console import (  # type: ignore[import-not-found]
 )
 
 from rotisserie import control_contract as contract
+from rotisserie.domain.job_needs import PathIndex, rules
 from rotisserie.factory_console.commands import board as board_command
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import board, board_publish, frontier, pr_ready
+from rotisserie.factory_console.service import board, board_needs, board_publish, frontier, pr_ready
 
 __all__ = ["fake"]
 
@@ -89,6 +91,20 @@ def build(
         issues=issues or [],
         readiness=pr_ready.ReadyReport(pulls=tuple(checks or [])),
         deploy="success",
+        policy=board_needs.Policy(
+            HEAD,
+            PathIndex(["frontend/src/a.tsx", "db/b.sql"]),
+            rules(
+                {
+                    "job_needs": {
+                        "checks": [
+                            {"name": "frontend", "paths": ["frontend/*"], "tools": ["node"]},
+                            {"name": "sql", "paths": ["db/*.sql"], "tools": ["postgres"]},
+                        ]
+                    }
+                }
+            ),
+        ),
     )
 
 
@@ -341,6 +357,8 @@ def github_routes(
                 if "discussion(number" in marker:
                     fake.calls.append(list(args))
                 return json.dumps({"data": {"repository": value}})
+        if list(args) == ["api", f"repos/{REPO}/git/trees/HEAD?recursive=1"]:
+            return json.dumps({"sha": HEAD, "truncated": False, "tree": []})
         if args[:2] == ["run", "list"]:
             return "[]"
         if args[:2] == ["variable", "list"]:
@@ -374,6 +392,69 @@ def scripted(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> Any:
         return sent
 
     return start
+
+
+def test_board_command_reads_pinned_adopter_rules_and_all_pull_file_pages(
+    scripted: Any, fake: FakeGitHub
+) -> None:
+    scripted(pulls=1)
+    default_answer = fake.answer
+    assert default_answer is not None
+    source = '[[job_needs.checks]]\nname="browser audit"\npaths=["ui/*.ts"]\ntools=["browser"]'
+    first = pull(
+        1,
+        changedFiles=2,
+        files={
+            "nodes": [{"path": "README.md"}],
+            "pageInfo": {"hasNextPage": True, "endCursor": "X"},
+        },
+    )
+
+    def answer(github: Any, args: Any, *, stdin: str | None = None) -> str:
+        def response(connection: str, value: object) -> str:
+            return json.dumps({"data": {"repository": {connection: value}}})
+
+        if f"repos/{REPO}/git/trees/HEAD?recursive=1" in args:
+            return json.dumps(
+                {
+                    "sha": "tree",
+                    "truncated": False,
+                    "tree": [
+                        {"type": "blob", "path": ".rotisserie/config.toml", "sha": "rule"},
+                    ],
+                }
+            )
+        if f"repos/{REPO}/git/blobs/rule" in args:
+            return json.dumps(
+                {
+                    "sha": "rule",
+                    "encoding": "base64",
+                    "content": base64.b64encode(source.encode()).decode(),
+                }
+            )
+        query = next((a for a in args if a.startswith("query=")), "")
+        if "pullRequests(first: 50" in query:
+            return response("pullRequests", {"nodes": [first], "pageInfo": {}})
+        if "cursor=X" in args:
+            return response(
+                "pullRequest",
+                {
+                    "headRefOid": HEAD,
+                    "files": {
+                        "nodes": [{"path": "ui/new.ts"}],
+                        "pageInfo": {"hasNextPage": False},
+                    },
+                },
+            )
+        return str(default_answer(github, args, stdin=stdin))
+
+    fake.answer = answer
+    code, out = invoke(["board", "--json"])
+    assert code == 0, out
+    data = json.loads(out)
+    assert data["needs_tree_sha"] == "tree"
+    assert data["queue"][0]["needs"] == ["browser"]
+    assert data["queue"][0]["needs_checks"] == ["browser audit"]
 
 
 def test_showing_the_board_writes_nothing(scripted: Any) -> None:
