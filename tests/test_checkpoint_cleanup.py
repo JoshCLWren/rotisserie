@@ -124,6 +124,48 @@ def test_partial_read_never_returns_a_partial_plan(endpoint: str) -> None:
         inventory(REPO, transport(data))
 
 
+@pytest.mark.parametrize("field", ["event", "head_branch"])
+def test_missing_worker_identity_invalidates_the_whole_preview(field: str) -> None:
+    data = fixture()
+    row = data["actions/runs/46"]
+    assert isinstance(row, dict)
+    del row[field]
+    with pytest.raises(InventoryError, match="Missing GitHub string"):
+        inventory(REPO, transport(data))
+
+
+@pytest.mark.parametrize("field", ["event", "head_branch"])
+@pytest.mark.parametrize("value", [None, "", " ", 46, [], {}])
+def test_malformed_worker_identity_invalidates_the_whole_preview(field: str, value: object) -> None:
+    data = fixture()
+    row = data["actions/runs/46"]
+    assert isinstance(row, dict)
+    row[field] = value
+    with pytest.raises(InventoryError, match="Missing GitHub string"):
+        inventory(REPO, transport(data))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("event", "pull_request"), ("head_branch", "feature")]
+)
+def test_known_nonmatching_worker_identity_retains_that_checkpoint(field: str, value: str) -> None:
+    data = fixture()
+    row = data["actions/runs/46"]
+    assert isinstance(row, dict)
+    row[field] = value
+    assert inventory(REPO, transport(data)).candidates == (Candidate(ISSUE, SHA),)
+
+
+def test_known_foreign_run_does_not_excuse_missing_identity() -> None:
+    data = fixture()
+    row = data["actions/runs/46"]
+    assert isinstance(row, dict)
+    row["head_repository"] = {"full_name": "fork/project"}
+    del row["event"]
+    with pytest.raises(InventoryError, match="Missing GitHub string"):
+        inventory(REPO, transport(data))
+
+
 def test_malformed_page_or_missing_sha_fails_closed() -> None:
     data = fixture()
     data["branches?per_page=100"] = [[], {"message": "not a page"}]
@@ -158,3 +200,21 @@ def test_baste_reports_complete_fixture_and_changes_nothing(
     result = json.loads(capsys.readouterr().out)
     assert result["counts"] == {"closed-job": 2}
     assert result["would_delete"] == [{"name": ISSUE, "sha": SHA}, {"name": PR, "sha": SHA}]
+
+
+def test_baste_refuses_any_deletion_preview_on_incomplete_worker_evidence(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    from rotisserie.baste import main
+    from rotisserie.factory_console.github import GitHub
+
+    data = fixture()
+    row = data["actions/runs/46"]
+    assert isinstance(row, dict)
+    del row["event"]
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(GitHub, "gh", lambda self, *args: transport(data)(*args))
+    assert main(["checkpoint-cleanup", "--repo", REPO, "--json"]) != 0
+    output = capsys.readouterr()
+    assert "would_delete" not in output.out
+    assert "Missing GitHub string" in output.out + output.err

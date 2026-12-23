@@ -23,7 +23,7 @@ def _object(value: object) -> dict[str, object]:
 
 
 def _str(value: object) -> str:
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value.strip():
         raise InventoryError("Missing GitHub string")
     return value
 
@@ -71,12 +71,17 @@ def inventory(repo: str, gh: Callable[..., str]) -> Plan:
         origin = _str(_object(row.get("repository")).get("full_name"))
         head = _str(_object(row.get("head_repository")).get("full_name"))
         path = _str(row.get("path")).split("@", 1)[0]
+        # Validate the complete run identity before comparing any known values.
+        # Missing evidence invalidates the whole inventory, even if another
+        # field would prove a run is foreign.
+        event = _str(row.get("event"))
+        branch = _str(row.get("head_branch"))
         if (
             origin.casefold() != repo.casefold()
             or head.casefold() != repo.casefold()
             or path != ".github/workflows/free-model-factory-entry.yml"
-            or row.get("event") != "workflow_dispatch"
-            or row.get("head_branch") != "main"
+            or event != "workflow_dispatch"
+            or branch != "main"
         ):
             return "not-a-trusted-worker-run"
         return status
