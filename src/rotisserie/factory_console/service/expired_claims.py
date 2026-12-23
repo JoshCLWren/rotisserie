@@ -1,10 +1,10 @@
-"""Expired outside claims: a claim nobody renewed for a day stops holding its item.
+"""Expired outside claims: a claim nobody renewed stops holding its item.
 
 An outside claim keeps its target after it expires, because the store cannot tell
 a slow worker from a dead one. An expired claim can never be renewed, so without
 this step it held its item, and kept its label on it, until a person revoked it.
-The hourly label doctor gives it a quiet day, then revokes it before the audit, so
-the same pass clears ``factory:claimed`` or ``agent:NAME``.
+The hourly label doctor gives it a short quiet period to finish, then revokes it
+before the audit, so the same pass clears ``factory:claimed`` or ``agent:NAME``.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import external, frontier
 from rotisserie.factory_console.service.agent_holds import OPERATOR
 
-STALE_SECONDS = 24 * 3600
-REASON = "The claim expired more than 24 hours ago and an expired claim cannot be renewed"
+STALE_SECONDS = 2 * 3600
+REASON = "The claim expired more than 2 hours ago and an expired claim cannot be renewed"
 
 
 def abandoned(leases: dict[int, dict[str, object]], now: datetime) -> dict[str, list[int]]:

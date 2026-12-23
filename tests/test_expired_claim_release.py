@@ -1,4 +1,4 @@
-"""The label doctor ends an outside claim that has been expired for a day."""
+"""The label doctor ends an outside claim that has been expired past the hold."""
 
 from __future__ import annotations
 
@@ -91,16 +91,25 @@ def test_one_pass_ends_a_dead_claim_and_clears_its_label(store: Store) -> None:
     ]
 
 
+def test_a_claim_expired_past_the_hold_is_ended(store: Store) -> None:
+    store.hold(7, "claim-7", timedelta(hours=3))
+    report = repair(claimed(7))
+    assert store.revoked == ["claim-7"]
+    assert report.to_dict()["released_claims"] == [
+        {"claim_id": "claim-7", "numbers": [7], "status": "released"}
+    ]
+
+
 @pytest.mark.parametrize(
     ("expired_for", "over"),
     [
         (timedelta(hours=-1), {}),
-        (timedelta(hours=23), {}),
+        (timedelta(hours=1), {}),
         (timedelta(days=3), {"active": True}),
         (timedelta(days=3), {"operation": "implement"}),
         (timedelta(days=3), {"expires_at": ""}),
     ],
-    ids=["live", "expired-today", "live-on-the-store-clock", "factory-worker", "unknown-expiry"],
+    ids=["live", "recently-expired", "live-on-the-store-clock", "factory-worker", "unknown-expiry"],
 )
 def test_other_claims_keep_their_item(
     store: Store, expired_for: timedelta, over: dict[str, object]
