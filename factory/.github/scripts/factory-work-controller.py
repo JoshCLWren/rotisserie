@@ -23,7 +23,7 @@ from factory_capacity_policy import (
     omniroute_enabled,
     remaining_entry_slots,
 )
-from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RETRY_LIMIT, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, FACTORY_PR_WIP_LIMIT, FACTORY_REVIEW_BACKLOG_LIMIT, FIXED_LEASE_TTL_SECONDS, LOCAL_LEASE_TTL_SECONDS, FIXED_OWNER_RE, NoDiffAttempt, NON_EXECUTABLE_ISSUES, OWNER_RE, REQUIRED_CHECK_FAILURE_STATES, STAGE_LABELS, STAGE_PRECEDENCE, Candidate, build_candidates, comment_is_trusted, completion_action_for, eligibility, explain_issue_report, external_claim_owner, provenance_lane, env_positive_int, factory_pr_wip_count, factory_review_backlog_count, is_manual_only, item_is_unowned, issue_bypasses_wip_limit, issue_explicitly_closed_by_pr, labels_of, lease_is_stale, linked_issue_from_branch, linked_issue_from_pr, order_candidates_for_worker, owner_of, parse_no_diff_attempts_from_comments, plan_distinct_assignments, pr_suppresses_issue_candidate, stage_of)
+from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RETRY_LIMIT, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, FACTORY_PR_WIP_LIMIT, FACTORY_REVIEW_BACKLOG_LIMIT, FIXED_LEASE_TTL_SECONDS, LOCAL_LEASE_TTL_SECONDS, FIXED_OWNER_RE, NoDiffAttempt, NON_EXECUTABLE_ISSUES, OWNER_RE, STAGE_LABELS, STAGE_PRECEDENCE, Candidate, build_candidates, comment_is_trusted, completion_action_for, eligibility, explain_issue_report, external_claim_owner, provenance_lane, env_positive_int, factory_pr_wip_count, factory_review_backlog_count, is_manual_only, item_is_unowned, issue_bypasses_wip_limit, issue_explicitly_closed_by_pr, labels_of, lease_is_stale, linked_issue_from_branch, linked_issue_from_pr, order_candidates_for_worker, owner_of, parse_no_diff_attempts_from_comments, plan_distinct_assignments, pr_suppresses_issue_candidate, stage_of)
 from factory_jev_shadow import apply_completion_ranking, apply_jev_ranking
 from factory_explain_report import render_explain_report
 from stale_pr_decay import StalePRGuard, list_factory_prs
@@ -50,6 +50,7 @@ import factory_item_isolation as isolation
 import factory_deps
 import factory_dispatch_holds
 import factory_ready, factory_verification_controller
+import factory_work_controller_ci
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, graphql_merge_state_reader, ready_conflict_is_live
 from factory_assignment_scope import AssignmentSkipped, assignment_skip, attest_or_skip, live_pr_stage, owned_assignment
@@ -268,39 +269,13 @@ def issue_has_open_blocker(number: int, *, live: bool = False) -> bool:
     return any(str(item.get('state') or '').lower() == 'open' for item in blockers)
 
 
-# Required CI is the scheduler's signal, not work for a model to watch.
-# A completed failure takes precedence only after all required checks settle.
-REQUIRED_CHECK_PASSING_STATES = frozenset({'SUCCESS', 'NEUTRAL', 'SKIPPED'})
-
-
 def required_checks_outcome(pr_number: int) -> str:
-    """Classify required checks on the current PR head: waiting, failed, passed.
-
-    Treat missing, unparseable and unknown evidence as waiting. Never turn a
-    partial failure into a model assignment while another required check runs.
-    The trusted CI reconciler handles green/failed transitions without models.
-    """
-    try:
-        output = run_gh(
+    return factory_work_controller_ci.required_checks_outcome(
+        lambda: run_gh(
             ['pr', 'checks', str(pr_number), '--repo', REPO, '--required', '--json', 'state'],
             check=False,
-        )
-        checks = json.loads(output) if output.strip() else None
-    except (RuntimeError, json.JSONDecodeError):
-        return 'waiting'
-    if not isinstance(checks, list) or not checks:
-        return 'waiting'
-    states: list[str] = []
-    for check in checks:
-        if not isinstance(check, dict) or not isinstance(check.get('state'), str):
-            return 'waiting'
-        states.append(check['state'].upper())
-    terminal = REQUIRED_CHECK_FAILURE_STATES | REQUIRED_CHECK_PASSING_STATES
-    if any(state not in terminal for state in states):
-        return 'waiting'
-    if any(state in REQUIRED_CHECK_FAILURE_STATES for state in states):
-        return 'failed'
-    return 'passed'
+        ),
+    )
 
 
 def required_checks_failed(pr_number: int) -> bool:
@@ -309,50 +284,12 @@ def required_checks_failed(pr_number: int) -> bool:
 
 
 def conflicted_head_without_published_ci(pr_number: int) -> bool:
-    """Verify a conflict head has no CI still running, rather than hiding running checks.
-
-    GitHub reports no required checks on a conflicted PR, and gh can emit a
-    non-JSON 'no checks reported' error, so gh pr checks alone cannot tell
-    settled CI from unknown evidence. Only the authoritative check-runs
-    endpoint for the current head can make this narrow exception safe. CI that
-    already ran (a published CI Summary) settles nothing a merge conflict
-    waits on, so only a still-running check holds the repair (#182). This
-    does not authorize merging.
-    """
-    try:
-        live = live_pr_state(pr_number)
-        head = str((live.get('head') or {}).get('sha') or '')
-        if (
-            str(live.get('state') or '').lower() != 'open'
-            or not re.fullmatch(r'[0-9a-f]{40}', head)
-            or not (
-                live.get('mergeable') is False
-                or str(live.get('mergeable_state') or '').upper() == 'DIRTY'
-            )
-        ):
-            return False
-        response = gh_json([
+    return factory_work_controller_ci.conflicted_head_without_published_ci(
+        lambda: live_pr_state(pr_number),
+        lambda head: gh_json([
             'api', f'repos/{REPO}/commits/{head}/check-runs?per_page=100',
-        ])
-    except (RuntimeError, ValueError, TypeError, KeyError):
-        return False
-    if not isinstance(response, dict):
-        return False
-    runs = response.get('check_runs')
-    total = response.get('total_count')
-    if (
-        not isinstance(runs, list)
-        or not isinstance(total, int)
-        or total != len(runs)
-        or any(not isinstance(run, dict) for run in runs)
-    ):
-        # Pagination, malformed data or an unavailable read is not evidence
-        # that required CI is absent.
-        return False
-    if any(str(run.get('status') or '').lower() != 'completed' for run in runs):
-        # A still-running head check must finish first.
-        return False
-    return True
+        ]),
+    )
 
 
 def candidate_is_live_executable(candidate: Candidate) -> bool:
