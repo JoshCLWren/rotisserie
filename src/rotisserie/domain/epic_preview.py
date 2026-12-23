@@ -19,22 +19,31 @@ class Child:
     dependencies: tuple[int, ...]
 
 
-def prose(body: str) -> str:
-    """Ignore fenced examples, including unterminated code fences."""
+def _scan(body: str) -> tuple[str, bool, bool]:
+    """Mask code without changing offsets; report open fences and fenced markers."""
     fence = ""
+    fenced_marker = False
     lines: list[str] = []
     for line in body.splitlines(keepends=True):
         match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        fenced = bool(fence) or match is not None
         if fence:
             if match and match.group(1).startswith(fence) and not match.group(2).strip():
                 fence = ""
-            lines.append("\n")
         elif match:
             fence = match.group(1)
-            lines.append("\n")
+        if fenced:
+            fenced_marker |= START in line or END in line
+        if fenced or line.expandtabs(4).startswith("    "):
+            lines.append("".join(char if char in "\r\n" else " " for char in line))
         else:
             lines.append(line)
-    return "".join(lines)
+    return "".join(lines), bool(fence), fenced_marker
+
+
+def prose(body: str) -> str:
+    """Ignore fenced and indented code examples."""
+    return _scan(body)[0]
 
 
 def render(body: str, children: list[Child]) -> str:
@@ -52,15 +61,19 @@ def render(body: str, children: list[Child]) -> str:
     lines.append(END)
     newline = "\r\n" if "\r\n" in body else "\n"
     block = newline.join(lines)
-    starts = body.count(START)
-    ends = body.count(END)
+    visible, open_fence, fenced_marker = _scan(body)
+    if open_fence:
+        raise ValueError("Unterminated code fence; no epic preview produced")
+    if fenced_marker:
+        raise ValueError("Ambiguous epic children block markers; no preview produced")
+    starts = visible.count(START)
+    ends = visible.count(END)
     if starts == ends == 0:
         separator = "" if not body else newline if body.endswith(newline) else newline * 2
         return body + separator + block + newline
-    visible = prose(body)
-    if starts != 1 or ends != 1 or visible.count(START) != 1 or visible.count(END) != 1:
+    if starts != 1 or ends != 1:
         raise ValueError("Ambiguous epic children block markers; no preview produced")
-    first, last = body.index(START), body.index(END)
+    first, last = visible.index(START), visible.index(END)
     if last <= first:
         raise ValueError("Reversed epic children block markers; no preview produced")
     # A marker embedded in prose or code is not an owned standalone fence.

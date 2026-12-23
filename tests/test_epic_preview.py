@@ -125,3 +125,56 @@ def test_fenced_examples_are_not_children_or_owned_blocks() -> None:
     assert result["children"] == []
     with pytest.raises(ValueError, match="Ambiguous"):
         render(f"```md\n{START}\n{END}\n```", [])
+
+
+def test_parent_identity_is_repository_qualified_for_standalone_links() -> None:
+    gh = FakeGitHub()
+    gh.responses["repos/owner/repo/issues?state=all&per_page=100"] = [
+        [
+            {"number": 20, "state": "open", "labels": [], "body": "Part of other/repo#9."},
+            {
+                "number": 21,
+                "state": "open",
+                "labels": [],
+                "body": "Part of https://github.com/other/repo/issues/9",
+            },
+            {"number": 22, "state": "open", "labels": [], "body": "Part of OWNER/Repo#9."},
+            {
+                "number": 23,
+                "state": "closed",
+                "labels": [],
+                "body": "Part of https://github.com/owner/repo/issues/9.",
+            },
+            {"number": 24, "state": "open", "labels": [], "body": "- Part of #9."},
+            {"number": 25, "state": "open", "labels": [], "body": "    Part of #9."},
+        ]
+    ]
+    result = preview(cast(GitHub, gh), 9)
+    children = cast(list[dict[str, object]], result["children"])
+    assert [child["number"] for child in children] == [22, 23, 24]
+    assert result["missing_sub_issues"] == [22, 23, 24]
+
+
+@pytest.mark.parametrize("fence", ["```md", "~~~text", "   ```"])
+def test_unterminated_fence_refuses_append_without_change(fence: str) -> None:
+    body = "Intro\n\n" + fence + "\nexample"
+    with pytest.raises(ValueError, match="Unterminated"):
+        render(body, [Child(2, False, "Phase A", ())])
+    assert body == "Intro\n\n" + fence + "\nexample"
+
+
+@pytest.mark.parametrize("indentation", ["    ", "\t", "  \t"])
+def test_indented_marker_examples_are_preserved_and_not_owned(indentation: str) -> None:
+    body = f"Intro\n\n{indentation}{START}\n{indentation}example\n{indentation}{END}\n"
+    children = [Child(2, False, "Phase A", ())]
+    proposed = render(body, children)
+    assert proposed.startswith(body + "\n" + START + "\n")
+    assert proposed.count(START) == proposed.count(END) == 2
+    assert render(proposed, children) == proposed
+
+
+def test_closed_fence_without_markers_allows_idempotent_append() -> None:
+    body = "Intro\n\n```md\nexample\n```"
+    proposed = render(body, [])
+    assert proposed.startswith(body + "\n\n" + START)
+    assert proposed == render(proposed, [])

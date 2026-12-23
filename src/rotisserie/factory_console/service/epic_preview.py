@@ -10,7 +10,7 @@ from typing import cast
 from _rotisserie_native import parse_declared_dependencies
 from rotisserie.domain.epic_preview import Child, prose, render
 from rotisserie.factory_console.github import GitHub, Obj
-from rotisserie.factory_console.service.handoff_receipt import links
+from rotisserie.factory_console.service.handoff_receipt import _PARTIAL_LINK, Link, links
 
 
 def _pages(github: GitHub, path: str) -> list[Obj]:
@@ -63,6 +63,19 @@ def _phase(row: Obj, body: str) -> str:
     return match.group(1).strip() if match else "Unspecified phase"
 
 
+def _local_parent(link: Link, repository: str, epic: int) -> bool:
+    if link.kind != "partial" or link.number != epic:
+        return False
+    # Link retains its normalized source line but not the repository captures.
+    # Reuse the existing standalone grammar, rather than accepting a different
+    # syntax or reducing qualified references to an issue number.
+    match = _PARTIAL_LINK.fullmatch(link.line)
+    if match is None:
+        return False
+    qualified = match.group("url_repo") or match.group("repo")
+    return qualified is None or qualified.casefold() == repository.casefold()
+
+
 def preview(github: GitHub, epic: int) -> dict[str, object]:
     route = f"repos/{github.repo}/issues"
     parent = json.loads(github.gh("api", f"{route}/{epic}"))
@@ -81,7 +94,7 @@ def preview(github: GitHub, epic: int) -> dict[str, object]:
             continue
         body = prose(_body(row))
         declared, _ = links(body)
-        if not any(link.kind == "partial" and link.number == epic for link in declared):
+        if not any(_local_parent(link, github.repo, epic) for link in declared):
             continue
         state = row.get("state")
         if state not in ("open", "closed"):
