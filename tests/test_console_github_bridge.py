@@ -22,6 +22,7 @@ from test_factory_console import (  # type: ignore[import-not-found]
     fake,
     frontier_snapshot,
     invoke,
+    live_catalog,
     offer,
 )
 
@@ -33,7 +34,7 @@ from rotisserie.factory_console.github import (
     GitHubNotFoundError,
 )
 
-__all__ = ["fake"]
+__all__ = ["fake", "live_catalog"]
 
 
 def test_reserve_via_github_runs_the_claim_workflow_and_reads_its_result(
