@@ -110,3 +110,62 @@ def test_invalid_fixture_is_refused() -> None:
             DEFECTIVE.files,
             (canary.Seed("wrong-line", "src/average.py", 900, "zero"),),
         )
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        {"filename": "src/average.py"},
+        {"filename": "src/average.py", "patch": ""},
+        {"filename": "src/average.py", "patch": "not a diff"},
+        {"filename": "src/average.py", "patch": "@@ -1,2 +1,2 @@\n-old\n+new\n"},
+        {"filename": "src/average.py", "patch": "@@ -1 +1 @@\n context\n"},
+        {"filename": "src/average.py", "patch": "@@ -1 +0,0 @@\n+wrong\n"},
+        {"filename": "", "patch": "@@ -1 +1 @@\n-old\n+new\n"},
+    ],
+)
+def test_clean_malformed_fixture_cannot_measure_reviewer_quality(file: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="synthetic diff"):
+        canary.Fixture("bad-clean", CLEAN.head, (file,))
+
+
+def test_duplicate_file_inventory_cannot_shadow_valid_patch() -> None:
+    with pytest.raises(ValueError, match="synthetic diff"):
+        canary.Fixture("duplicate", CLEAN.head, CLEAN.files + CLEAN.files)
+
+
+def test_valid_deletion_only_fixture_is_not_a_missing_patch() -> None:
+    deleted = canary.Fixture(
+        "deleted",
+        CLEAN.head,
+        ({"filename": "src/old.py", "patch": "@@ -1 +0,0 @@\n-old code\n"},),
+    )
+    result = measure(deleted, log(deleted.head))
+    assert result.status == "measured" and result.verdict == "approve"
+    assert not result.false_rejection
+
+
+def test_mutated_clean_fixture_evidence_is_inconclusive_not_reviewer_fault() -> None:
+    file = dict(CLEAN.files[0])
+    fixture = canary.Fixture("clean-mutable", CLEAN.head, (file,))
+    del file["patch"]
+    result = measure(fixture, log(fixture.head, finding("Invented issue.")))
+    assert result.status == "inconclusive" and result.verdict == "failed"
+    assert not result.false_rejection and result.unmatched_blocking == 0
+    assert "synthetic diff" in result.detail
+
+
+def test_multi_hunk_patch_with_no_newline_marker_uses_canonical_anchors() -> None:
+    patch = (
+        "@@ -1 +1 @@ first\n-old\n+new\n"
+        "@@ -10 +10 @@ last\n-old tail\n\\ No newline at end of file\n"
+        "+new tail\n\\ No newline at end of file\n"
+    )
+    fixture = canary.Fixture(
+        "two-complete-hunks",
+        CLEAN.head,
+        ({"filename": "src/average.py", "patch": patch},),
+    )
+    result = measure(fixture, log(fixture.head, finding("Invented issue.", line=10)))
+    assert result.status == "measured" and result.verdict == "repair"
+    assert result.false_rejection and result.unmatched_blocking == 1

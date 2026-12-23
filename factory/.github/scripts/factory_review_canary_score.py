@@ -15,6 +15,72 @@ from typing import Any
 
 import factory_review_findings as findings
 
+# Fixture patches use the per-file unified hunk format returned by GitHub.
+# The production validator deliberately accepts partial GitHub evidence. A
+# controlled canary must instead prove all of its fixture's hunk bodies.
+_HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?")
+_NO_NEWLINE = r"\ No newline at end of file"
+
+
+def _complete_patch(patch: str) -> bool:
+    """Require actual additions/deletions and exact old/new hunk body counts."""
+    lines = patch.splitlines()
+    i = 0
+    previous_old = previous_new = 0
+    while i < len(lines):
+        header = _HUNK.fullmatch(lines[i])
+        if header is None:
+            return False
+        old_start, new_start = int(header[1]), int(header[3])
+        old_count, new_count = int(header[2] or "1"), int(header[4] or "1")
+        if (
+            old_start < previous_old
+            or new_start < previous_new
+            or (old_count and not old_start)
+            or (new_count and not new_start)
+        ):
+            return False
+        previous_old = old_start + old_count
+        previous_new = new_start + new_count
+        i += 1
+        old = new = 0
+        changed = False
+        follows_body = False
+        while i < len(lines) and not lines[i].startswith("@@"):
+            line = lines[i]
+            i += 1
+            if line == _NO_NEWLINE and follows_body:
+                follows_body = False
+                continue
+            if not line or line[0] not in " +-":
+                return False
+            follows_body = True
+            old += line[0] in " -"
+            new += line[0] in " +"
+            changed |= line[0] in "+-"
+            if old > old_count or new > new_count:
+                return False
+        if not changed or (old, new) != (old_count, new_count):
+            return False
+    return bool(lines)
+
+
+def _validate_files(files: tuple[Mapping[str, Any], ...]) -> None:
+    seen: set[str] = set()
+    for item in files:
+        if not isinstance(item, Mapping):
+            raise ValueError("synthetic diff file must be a mapping")
+        path, patch = item.get("filename"), item.get("patch")
+        if (
+            not isinstance(path, str)
+            or not path.strip()
+            or path in seen
+            or not isinstance(patch, str)
+            or not _complete_patch(patch)
+        ):
+            raise ValueError("synthetic diff must contain unique file names and complete patches")
+        seen.add(path)
+
 
 @dataclass(frozen=True)
 class Seed:
@@ -40,8 +106,12 @@ class Fixture:
     seeds: tuple[Seed, ...] = ()
 
     def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
         if not self.name or not findings.HEAD_RE.fullmatch(self.head) or not self.files:
             raise ValueError("fixture must name synthetic head and actual diff files")
+        _validate_files(self.files)
         index = findings.diff_index(self.files)
         keys = set()
         for seed in self.seeds:
@@ -106,6 +176,12 @@ def score(
             findings.FAILED,
             detail="model identity or successfully executed review receipt unavailable",
         )
+    try:
+        # A frozen fixture can still contain mutable file mappings supplied by
+        # its caller. Invalid evidence is never measured as reviewer error.
+        fixture.validate()
+    except ValueError as exc:
+        return Score(*values, "inconclusive", findings.FAILED, detail=str(exc))
     record, error = findings.parse_record(review_log, head=fixture.head)
     review = findings.validate(record, error, fixture.files)
     verdict = findings.decide(review)
