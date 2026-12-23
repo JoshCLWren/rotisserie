@@ -89,3 +89,68 @@ def test_preview_number_cannot_hide_an_unstructured_dependency() -> None:
                 plan.Child("B", "b", "Depends on #2", ("A",)),
             )
         )
+
+
+@pytest.mark.parametrize("location", ["epic", "defaults", "child"])
+@pytest.mark.parametrize(
+    "label", ["Factory:ready", "Agent:worker", "Factory:1234", "Ralph-Status:done", "Via:local"]
+)
+def test_mixed_case_managed_labels_rejected(location: str, label: str) -> None:
+    child = plan.Child("A", "a", "", labels=(label,) if location == "child" else ())
+    value = plan.Manifest(
+        "epic",
+        "body",
+        (child,),
+        epic_labels=(label,) if location == "epic" else (),
+        defaults=plan.Defaults((label,) if location == "defaults" else ()),
+    )
+    with pytest.raises(plan.PlanError, match="ownership"):
+        plan.prepare(value)
+
+
+def test_mixed_case_priority_override_and_canonical_required_labels() -> None:
+    value = plan.Manifest(
+        "epic",
+        "body",
+        (
+            plan.Child(
+                "A",
+                "a",
+                "",
+                labels=("Ralph-Priority:HIGH", "ralph-priority:high", "Factory:UNOWNED"),
+            ),
+        ),
+        defaults=plan.Defaults(
+            (
+                "RALPH-PRIORITY:medium",
+                "RALPH-TASK",
+                "Needs design",
+                "FACTORY",
+                "Ralph-Status:Pending",
+            )
+        ),
+    )
+    rendered = plan.render(plan.prepare(value), epic_number=100, numbers={"A": 101})
+    assert rendered.children[0].labels == (
+        "Needs design",
+        "factory",
+        "factory:unowned",
+        "ralph-priority:high",
+        "ralph-status:pending",
+        "ralph-task",
+    )
+
+
+@pytest.mark.parametrize("location", ["epic", "defaults", "child"])
+def test_mixed_case_conflicting_priorities_rejected(location: str) -> None:
+    priorities = ("ralph-priority:high", "Ralph-Priority:MEDIUM")
+    child = plan.Child("A", "a", "", labels=priorities if location == "child" else ())
+    value = plan.Manifest(
+        "epic",
+        "body",
+        (child,),
+        epic_labels=priorities if location == "epic" else (),
+        defaults=plan.Defaults(priorities if location == "defaults" else ()),
+    )
+    with pytest.raises(plan.PlanError, match="multiple priority"):
+        plan.prepare(value)

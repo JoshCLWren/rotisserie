@@ -20,6 +20,8 @@ _KEY = re.compile(r"[A-Z][A-Z0-9_]*")
 _REF = re.compile(r"#([1-9][0-9]*)")
 _PLACEHOLDER = re.compile(r"\{([A-Z][A-Z0-9_]*)\}")
 _REQUIRED = frozenset({"factory", "factory:unowned", "ralph-task", "ralph-status:pending"})
+_MANAGED_PREFIXES = ("agent:", "factory:", "ralph-status:", "via:")
+_PRIORITY_PREFIX = "ralph-priority:"
 
 
 class PlanError(ValueError):
@@ -72,20 +74,29 @@ class Rendered:
     children: tuple[Record, ...]
 
 
+def _canonical_label(label: str) -> str:
+    # GitHub matches label identities case-insensitively. Fold the managed
+    # vocabulary before any policy check, while retaining custom label names.
+    folded = label.casefold()
+    if folded in _REQUIRED or folded.startswith((*_MANAGED_PREFIXES, _PRIORITY_PREFIX)):
+        return folded
+    return label
+
+
 def _labels(defaults: tuple[str, ...], specific: tuple[str, ...]) -> tuple[str, ...]:
+    defaults = tuple(_canonical_label(label) for label in defaults)
+    specific = tuple(_canonical_label(label) for label in specific)
     for supplied in (defaults, specific):
         if any(not label or label != label.strip() for label in supplied):
             raise PlanError("labels must be nonempty and trimmed")
         if any(
-            label.startswith(("agent:", "factory:", "ralph-status:", "via:"))
-            and label not in _REQUIRED
-            for label in supplied
+            label.startswith(_MANAGED_PREFIXES) and label not in _REQUIRED for label in supplied
         ):
             raise PlanError("manifest cannot assign ownership, stage, or provenance labels")
-        if sum(label.startswith("ralph-priority:") for label in set(supplied)) > 1:
+        if sum(label.startswith(_PRIORITY_PREFIX) for label in set(supplied)) > 1:
             raise PlanError("multiple priority labels")
-    if any(label.startswith("ralph-priority:") for label in specific):
-        defaults = tuple(label for label in defaults if not label.startswith("ralph-priority:"))
+    if any(label.startswith(_PRIORITY_PREFIX) for label in specific):
+        defaults = tuple(label for label in defaults if not label.startswith(_PRIORITY_PREFIX))
     return tuple(sorted(set(defaults) | set(specific)))
 
 

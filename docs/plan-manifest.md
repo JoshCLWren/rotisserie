@@ -20,8 +20,11 @@ Call `render(prepared, epic_number=..., numbers=...)` for a complete allocation.
 The same renderer is used for planned and already allocated numbers; it rejects
 missing, duplicate, nonpositive, or externally conflicting issue numbers.
 Placeholders such as `{ETAG}` and `{EPIC}` become issue references. Child
-priority overrides a default priority, and the standard new-task labels are
-included in the rendered data, not applied. Each child contains its plan key
+priority overrides a default priority. Managed label names are normalized
+case-insensitively before validation and priority selection; conflicting
+priorities and reserved stages remain invalid regardless of case. Custom
+label spelling is retained. The standard new-task labels are included in the
+rendered data, not applied. Each child contains its plan key
 marker, scoped by its generated epic relationship; a future apply implementation
 must match both, not a bare key across the entire repository.
 
