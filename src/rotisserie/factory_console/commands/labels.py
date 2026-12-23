@@ -31,7 +31,7 @@ ITEM = re.compile(r"^(?:(?:issue|pr):)?#?([1-9][0-9]*)$")
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     tags = commands.add_parser(
         "labels",
-        help="what each factory label means; --audit or --repair runs the label doctor",
+        help="show label meanings. Use --audit to report changes or --repair to apply them.",
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -47,7 +47,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         choices=("", "off", "shadow", "enforce"),
         metavar="MODE",
         help="compare owner and stage labels with the store: off, shadow (report only) or "
-        "enforce (write); without MODE, FACTORY_LABEL_PROJECTION, else off",
+        "enforce (write). Without MODE, use FACTORY_LABEL_PROJECTION. Default: off.",
     )
     tags.add_argument(
         "--backfill-stage",

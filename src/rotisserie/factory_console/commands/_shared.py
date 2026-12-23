@@ -151,7 +151,7 @@ github to run the adopter's workflow with its masked Actions secrets; the
 direct path reads a local key such as ~/.config/opencode/go-key.
 """
 VIA_HELP = (
-    "direct: use this machine's claim store connection (default); github: run the "
+    "direct: use this machine's claim store connection (default). github: run the "
     "repository's installed workflow and wait for its result (no store connection needed here)"
 )
 BILLING_OPTION: dict[str, Any] = {

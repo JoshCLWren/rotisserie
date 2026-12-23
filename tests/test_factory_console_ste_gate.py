@@ -1,4 +1,4 @@
-"""ASD-STE100 gate for ``baste glossary`` / ``baste disposition`` text.
+"""ASD-STE100 gate for glossary, disposition, and labels help text.
 
 Pinned Vale 3.32.0 + vendored vale-cli/STE style (tools/vale/). See
 test_factory_console_glossary.py for the commands under test and
@@ -88,13 +88,14 @@ def _parser_help_texts() -> dict[str, str]:
         action for action in factory._actions if isinstance(action, argparse._SubParsersAction)
     )
     texts: dict[str, str] = {}
-    for name in ("glossary", "disposition"):
+    for name in ("glossary", "disposition", "labels"):
         sub = names_action.choices[name]
         summary = next((act.help for act in names_action._choices_actions if act.dest == name), "")
         texts[f"help-{name}-summary"] = summary or ""
         texts[f"help-{name}-description"] = sub.description or ""
         for action in sub._actions:
-            if action.dest in {"term", "labels", "pr", "issue"} and action.help:
+            in_scope = name == "labels" or action.dest in {"term", "labels", "pr", "issue"}
+            if in_scope and action.help and action.help != argparse.SUPPRESS:
                 texts[f"help-{name}-{action.dest}"] = action.help
     return texts
 
