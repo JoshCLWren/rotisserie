@@ -49,7 +49,9 @@ def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evid
     if not claim or (actor, client) != (claim["actor"], claim["client"]):
         return None
     targets = claim["targets"]
-    if number not in targets or claim["target"].split(":")[-1] != str(number):
+    # The claim's immutable target list includes the linked issue of a PR.
+    # Either covered item may release the exact same named lease.
+    if number not in targets:
         return None
     released = datetime.fromisoformat(created_at)
     if released.tzinfo is None:

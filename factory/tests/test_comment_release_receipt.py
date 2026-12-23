@@ -136,3 +136,48 @@ def test_busy_evidence_pr_and_failed_verification_leave_it_retryable(tmp_path: P
             rel.publish(repo, receipt, 9, reject)
         assert rel.read(repo, 51) == receipt
         assert rel.publish(repo, receipt, 9, lambda: None) == "published"
+
+
+def test_linked_issue_can_release_the_owned_pr_and_all_covered_targets(tmp_path: Path, monkeypatch):
+    with turso_support.bound("file", tmp_path / "state.sqlite", monkeypatch) as (db, repo):
+        old = ledger.reserve_external(
+            repo,
+            "alice",
+            "agent.alpha",
+            [7, 9],
+            target="pr:9",
+            action="review-findings",
+            head="a" * 40,
+            observed_wip=0,
+            wip_limit=8,
+            offer_at=datetime.now(UTC).isoformat(),
+        )
+        assert old["status"] == "reserved"
+        db.batch(
+            [("UPDATE factory_lease SET acquired_at=unixepoch()-60 WHERE repo=:r", {"r": repo})]
+        )
+        rel = importlib.import_module("factory_turso_comment_release")
+        args = dict(
+            repo=repo,
+            actor="alice",
+            client="agent.alpha",
+            number=7,
+            comment_id=61,
+            created_at=datetime.now(UTC).isoformat(),
+            claim_id=old["claim_id"],
+            evidence="",
+            head="",
+        )
+        assert rel.begin(**{**args, "actor": "bob"}) is None
+        assert rel.begin(**{**args, "client": "agent.other"}) is None
+        assert rel.begin(**{**args, "number": 8}) is None
+        assert ledger.external_holder(repo, 7)["claim_id"] == old["claim_id"]
+        assert ledger.external_holder(repo, 9)["claim_id"] == old["claim_id"]
+        receipt = rel.begin(**args)
+        assert receipt and receipt["number"] == 7 and receipt["target"] == "pr:9"
+        assert ledger.external_holder(repo, 7) is None
+        assert ledger.external_holder(repo, 9) is None
+        successor = reserve(repo, "bob", "agent.other")
+        assert rel.begin(**args) == receipt
+        assert ledger.external_holder(repo, 7)["claim_id"] == successor["claim_id"]
+        assert ledger.external_holder(repo, 9) is None

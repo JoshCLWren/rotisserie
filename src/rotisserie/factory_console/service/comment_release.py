@@ -93,7 +93,11 @@ def answer(
             if string(obj(live.get("head")), "sha") != receipt["evidence_head"]:
                 raise ValueError("evidence PR head changed since release; not handed off")
             external._verify_and_project_handoff(
-                github, receipt, evidence, {**environment, "ROTISSERIE_DEFERRED_HANDOFF": "true"}
+                github,
+                receipt,
+                evidence,
+                {**environment, "ROTISSERIE_DEFERRED_HANDOFF": "true"},
+                expected_head=receipt["evidence_head"],
             )
 
         published = store.publish(github.repo, receipt, pr, verify)

@@ -196,6 +196,8 @@ def _verify_and_project_handoff(
     claim: dict[str, Any],
     evidence: str,
     environment: dict[str, str] | None = None,
+    *,
+    expected_head: str | None = None,
 ) -> dict[str, object] | None:
     """Validate evidence against the fenced task, then hand the PR to review.
 
@@ -218,6 +220,8 @@ def _verify_and_project_handoff(
     pr_number = int(route.split("/")[1])
     pr = obj(github.repo_api(f"pulls/{pr_number}"))
     head = string(obj(pr.get("head")), "sha")
+    if expected_head is not None and head != expected_head:
+        raise ValueError("evidence PR head changed since release; not handed off")
     if string(pr, "state") != "open" or pr.get("draft") is True or not head:
         raise ValueError("handoff PR must be open, not a draft, with an exact head")
     labels = core.labels_of(pr)
@@ -288,6 +292,8 @@ def _verify_and_project_handoff(
         raise ValueError("unsupported claimed action")
 
     def in_scope(live: dict[str, Any]) -> None:
+        if string(obj(live.get("head")), "sha") != head:
+            raise ValueError("the pull request moved during handoff; hand off its new head")
         _check_handoff_scope(github, core, claim, pr_number, live)
 
     in_scope(pr)
@@ -324,6 +330,10 @@ def _verify_and_project_handoff(
     )
     if receipt.blockers:
         raise ValueError("; ".join(receipt.blockers))
+    if expected_head is not None:
+        # CI lookup and attribution are separate remote reads. Recheck the
+        # immutable release revision again before author or stage projection.
+        in_scope(obj(github.repo_api(f"pulls/{pr_number}")))
     # Every handoff gets the bridge's trusted author records for the commits
     # it delivers; the review controller cannot attest every outside head.
     _record_authors(github, pr_number, authors, str(claim["client"]), environment or {})
