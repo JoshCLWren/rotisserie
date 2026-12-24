@@ -259,7 +259,12 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     track.add_argument("what", help="issue:N or pr:N")
     track.add_argument("--once", action="store_true", help="show the current state and exit")
     track.add_argument("--interval", type=int, default=60, help="seconds between checks (60)")
-    track.add_argument("--timeout", type=int, default=3600, help="give up after (3600; 0 never)")
+    track.add_argument(
+        "--timeout",
+        type=int,
+        default=3600,
+        help="stop after this many seconds (3600, 0 means no timeout)",
+    )
     _common(track)
 
     event = commands.add_parser(

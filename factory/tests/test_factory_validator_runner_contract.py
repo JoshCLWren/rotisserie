@@ -87,3 +87,30 @@ def test_validator_checks_actual_roster_invocation_and_body(
     monkeypatch.setattr(Path, "read_text", without_marker)
     with pytest.raises(AssertionError, match=failure):
         runpy.run_path(str(VALIDATOR), run_name="__main__")
+
+
+@pytest.mark.parametrize("missing", ["invoke", "resolve"])
+def test_validator_requires_actual_prepare_resolution(tmp_path: Path, missing: str) -> None:
+    """The counted third resolution must remain in the script the workflow invokes."""
+    factory = Path(__file__).resolve().parents[1]
+    root = tmp_path / "repo"
+    shutil.copytree(factory / ".github", root / "factory" / ".github")
+    shutil.copytree(factory.parent / ".github" / "workflows", root / ".github" / "workflows")
+    if missing == "invoke":
+        path = root / ".github/workflows/free-model-factory-run.yml"
+        text = path.read_text(encoding="utf-8")
+        old = "run: bash .github/scripts/free-model-factory-validate-assignment.sh"
+        assert old in text
+        path.write_text(text.replace(old, "run: true"), encoding="utf-8")
+    else:
+        path = root / "factory/.github/scripts/free-model-factory-validate-assignment.sh"
+        text = path.read_text(encoding="utf-8")
+        old = 'factory_worker_slots.py resolve --worker "$FACTORY_WORKER"'
+        assert old in text
+        path.write_text(text.replace(old, "removed-fixture"), encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(root / "factory" / VALIDATOR)], capture_output=True,
+        text=True, check=False, timeout=120,
+    )
+    assert completed.returncode != 0, completed.stdout
+    assert "AssertionError" in completed.stderr

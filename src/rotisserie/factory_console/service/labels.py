@@ -91,13 +91,39 @@ def open_items(github: GitHub) -> list[dict[str, Any]]:
             f"repos/{github.repo}/issues?state=open&per_page=100",
         )
     )
-    rows = [
-        row
-        for page in (pages if isinstance(pages, list) else [])
-        if isinstance(page, list)
-        for row in page
-        if isinstance(row, dict)
-    ]
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("open issue listing is missing its paginated response")
+    rows: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for page_index, page in enumerate(pages, 1):
+        if not isinstance(page, list) or (not page and page_index < len(pages)):
+            raise ValueError(f"open issue listing has malformed page {page_index}")
+        for row_index, row in enumerate(page, 1):
+            if not isinstance(row, dict):
+                raise ValueError(f"open issue listing has malformed row {page_index}:{row_index}")
+            number = row.get("number")
+            labels = row.get("labels")
+            body = row.get("body")
+            if (
+                type(number) is not int
+                or number < 1
+                or number in seen
+                or row.get("state") != "open"
+                or "body" not in row
+                or (body is not None and not isinstance(body, str))
+                or ("pull_request" in row and not isinstance(row["pull_request"], dict))
+                or not isinstance(labels, list)
+                or not all(
+                    isinstance(label, dict)
+                    and isinstance(label.get("name"), str)
+                    and bool(label["name"].strip())
+                    for label in labels
+                )
+                or len({label["name"] for label in labels}) != len(labels)
+            ):
+                raise ValueError(f"open issue listing has incomplete row {page_index}:{row_index}")
+            seen.add(number)
+            rows.append(row)
     if len(rows) >= LIST_CAP:
         raise ValueError("open issue listing reached its cap; the doctor needs a complete view")
     return rows

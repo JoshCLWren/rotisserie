@@ -34,6 +34,7 @@ def test_dispatch_and_execution_share_dynamic_slot_registry() -> None:
     runner = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
     runner += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert 'python3 "$slots" offer' in dispatcher
+    runner += (ROOT / ".github/scripts/free-model-factory-resolve-lane.sh").read_text()
     assert "factory_worker_slots.py resolve" in runner
     assert "factory_runtime_model_select.py" in runner
     assert "factory_opencode_go.py" in runner

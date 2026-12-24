@@ -389,23 +389,23 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     explain = commands.add_parser(
         "why",
         aliases=["explain"],
-        help="why the factory is or is not picking up an issue",
+        help="why the factory does or does not select an issue",
         description=(
-            "Explain, from the dispatcher's own rules, why an issue would or would not be "
-            "picked up right now. With no argument, summarize every open issue."
+            "Explain, from the dispatcher's own rules, why it selects an issue or leaves it alone "
+            "right now. With no argument, summarize every open issue."
         ),
     )
-    explain.add_argument("what", nargs="?", help="issue:N (or just N); omit for every open issue")
+    explain.add_argument("what", nargs="?", help="issue:N (or just N). Omit for every open issue")
     _via(explain)
     _common(explain)
 
     next_work = commands.add_parser(
         "next",
-        help="read the ranked work frontier for external agents (never claims work)",
+        help="read the ranked list of work for external agents (never claims work)",
         description=(
             "Inspect versioned, ranked controller candidates and all known holds. "
             "Store ownership is authoritative and unavailable lease evidence holds closed. "
-            "The result is read-only; a separate trusted claim is required before work."
+            "The result is read-only. Work requires a separate trusted claim."
         ),
     )
     _via(next_work)

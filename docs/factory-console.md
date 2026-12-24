@@ -225,7 +225,7 @@ that stays clean on `main` (do your own work in worktrees):
 ```
 
 - `rotisserie-update.timer` checks `main` every two minutes. When it moves, it
-  updates the `uv tool` install, the adopter's `.venv` and the factory overlay.
+  updates the `uv tool` install, the target repository's `.venv` and the factory overlay.
   It refuses a checkout with local edits or on another branch.
 - `rotisserie-board-live.service` answers claim comments and republishes the
   board within seconds of a change, and repairs labels (including ready
@@ -1837,8 +1837,8 @@ Controller** workflow. Full rules: [external-agent-claims.md](external-agent-cla
 
 ### Label claims from the console
 
-These commands drive the label claim controller (#191) and need no factory database connection
-connection on your machine. Each one waits for the controller's own answer:
+These commands drive the label claim controller (#191). They need no connection
+to the factory database on your machine. Each one waits for the controller's own answer:
 
 ```bash
 baste claim pr:N                # add factory:claimed, show accepted/rejected
@@ -1857,18 +1857,16 @@ baste why issue:N --via github  # eligibility plus the store holder
 
 `wait-for-work` never offers a review of a PR you authored, because GitHub
 refuses that review. `claim`, `finish` and `labels --via github` take
-`--no-wait` to start and return at once (the web UI uses that form). Any
-GitHub failure now names the request that failed (`failed_request` in
-`--json`), without field values.
+`--no-wait` to start and return at once (the web UI uses that form). Any GitHub failure now names the request that failed (`failed_request` in `--json`), without field values.
 
-Where only the reusable workflow exists (Rotisserie's own repository), the
-label claim workflow can also be dispatched directly, but only for read-only
-factory database reports (`leases`, `backoffs`, `estimate-history`, `db-usage`); factory database
-writes stay on the repository using Rotisserie caller path. Factory database claims are readable only where
-the repository holds the factory database secrets, so without them the report
-falls back to owner labels with a note.
+If only the reusable workflow exists (Rotisserie's own repository), you can also dispatch the label claim workflow directly.
+Do this only for read-only factory database reports (`leases`, `backoffs`, `estimate-history`, `db-usage`).
+Factory database writes stay on the caller path of the repository using Rotisserie.
+You can read claims from the factory database only where the repository holds the database secrets.
+Without those secrets, the report falls back to owner labels with a note.
 
-### Handing an item to an outside agent
+<a id="handing-an-item-to-an-outside-agent"></a>
+### Hand an item to an outside agent
 
 ```bash
 baste assign pr:N --agent claude                 # claim, label agent:claude, post the task
@@ -1878,25 +1876,26 @@ baste assigned                                   # who holds what, and for how l
 baste finish pr:N                                # the agent ends it; removes agent:NAME too
 ```
 
-`assign` adds the `agent:NAME` label (it creates the label when it is missing).
+`assign` adds the `agent:NAME` label (if the label does not exist, it creates it).
 That label asks for a claim in the factory database under the agent's own name, so
 factory workers stay off the item. `assign` first ends the claim of any other
-`agent:*` label on the item. Then it posts one task comment. Without
-`--task` the task follows the item's stage: review, merge-conflict, ci-repair,
+`agent:*` label on the item. Then it posts one task comment.
+
+Without `--task` the task follows the item's stage: review, merge-conflict, ci-repair,
 review-findings or implement. It adds the files main also changed (as
 `baste conflicts` shows them), the failing checks (as `baste checks` shows
 them) and the linked issue's acceptance criteria. Each task tells the agent
-to put a `Model:` line on its commits or review, and to end with
-`baste finish`. A PR at another stage (building, ready or blocked) has no
+to put a `Model:` line on its commits or review, and to end with `baste finish`. A PR at another stage (building, ready or blocked) has no
 default task, so `assign` refuses it unless you pass `--kind` or `--task`.
-With `--no-wait` (the web UI uses it) the label only asks for the claim: the task
-comment says so, and the agent starts after the factory's `Accepted` comment.
+
+With `--no-wait` (the web UI uses it) the label only asks for the claim.
+The task comment says so, and the agent starts after the factory's `Accepted` comment.
 `--no-wait` also refuses an item that has another `agent:*` label, because nobody
 waits to see that claim end.
-When the controller refuses the claim, it removes the label and `assign` posts no
-task. A `factory:claimed` claim also refuses it: run `baste finish` first.
-A repeated `assign` with the same task does not post it again. The web UI's
-Item tracker has Assign to agent and Agent holds.
+
+When the controller refuses the claim, it removes the label and `assign` posts no task. A `factory:claimed` claim also refuses it: run `baste finish` first.
+A repeated `assign` with the same task does not post it again.
+The web UI's Item tracker has Assign to agent and Agent holds.
 
 ### Resetting one model's health
 
@@ -2193,12 +2192,12 @@ baste providers audit --window 24h --min-runs 5
 baste providers audit --apply --reason "0 delivered in 7d"
 ```
 
-Without `--apply` it only reports; it prints each candidate and the total runs
-they burned. A zero-delivery provider is still eligible for work, and a free
-offer can turn hot at any time, so treat the list as a probe budget, not a kill
-list. `--apply` turns every candidate off through the same switch as
-`providers disable`, with the given `--reason`; that is a hard stop. Providers
-already turned off are counted, not re-written. Running work is not cancelled.
+Without `--apply` it only reports. It prints each candidate and the total runs
+they burned. A zero-delivery provider is still eligible for work. A free offer can turn hot at any time.
+Treat the list as a probe budget, not a kill list.
+
+`--apply` turns every candidate off through the same switch as `providers disable`, with the given `--reason`.
+That is a hard stop. It counts providers already off, without a new write. The command does not cancel active work.
 
 ### Adding a provider
 

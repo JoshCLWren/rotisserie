@@ -347,7 +347,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _common(results)
 
     health = commands.add_parser(
-        "doctor", help="is the factory itself healthy (stats, dashboard, scheduler, gates)"
+        "doctor", help="is the factory itself healthy (stats, dashboard, scheduler, policy checks)"
     )
     health.add_argument(
         "--fix",

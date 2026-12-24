@@ -129,7 +129,10 @@ def test_the_dispatcher_sweeps_and_review_selection_avoids_the_empty_verdict_mod
     assert "FACTORY_SYNC_GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN" in step
     run = (ROOT / ".github/workflows/free-model-factory-run.yml").read_text()
     prepare = run.split("id: prepare", 1)[1].split("- name:", 1)[0]
-    assert "factory_self_heal.py --repo" in prepare and "avoided-reviewers" in prepare
+    script = ".github/scripts/free-model-factory-validate-assignment.sh"
+    assert f"run: bash {script}" in prepare
+    validation = (ROOT / "factory" / script).read_text()
+    assert "factory_self_heal.py --repo" in validation and "avoided-reviewers" in validation
     overlay = (ROOT / "factory/install/overlay-paths.txt").read_text().split()
     for name in (
         "factory_self_heal.py",

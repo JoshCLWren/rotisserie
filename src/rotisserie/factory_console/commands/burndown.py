@@ -17,17 +17,19 @@ Issue burn-down ETA: how long to close the open issues at the current pace.
   baste burndown --since 24h     use another window
   baste burndown --json          one machine-readable document
 
-Closures count only when the issue's via: label names a provider and model
-that are active now: the provider is not turned off and is set up, and the
-model is not turned off with the fleet switch, excluded by the worker, paused
-or retired. Closures from inactive lanes, and closures without a via: label,
-are reported but left out of the pace. Issues opened in the window are new
-intake. Net pace is active closures minus new intake per day, projected
-straight through to zero; that is not a prediction of future intake or
-capacity. The closure-only line shows the hypothetical time to zero if no new
-issues arrived. When new issues outpace active closures, the net line says the
-backlog never reaches zero at this pace. Pull requests are not issues and are
-not counted.
+Closures count only if the issue's via: label names a provider and model that are active now.
+The provider is on and set up.
+The model is not off through the fleet switch, excluded by the worker, paused or retired.
+The report shows closures from inactive lanes and closures without a via: label.
+It excludes them from the pace.
+
+Issues opened in the window are new intake.
+Net pace is active closures minus new intake per day, projected straight through to zero.
+That is not a prediction of future intake or capacity.
+The closure-only line shows the hypothetical time to zero if no new issues arrived.
+When new issues outpace active closures, the net line says the backlog never reaches
+zero at this pace.
+Pull requests are not issues and do not count.
 """
 
 

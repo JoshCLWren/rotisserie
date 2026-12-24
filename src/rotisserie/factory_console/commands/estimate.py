@@ -209,8 +209,8 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--via",
         choices=("direct", "github"),
         default="direct",
-        help="direct: count attempts from GitHub markers (default); github: run the label "
-        "claim workflow to read exact attempts from store history, falling back to GitHub",
+        help="direct: count attempts from GitHub markers (default). github: run the label "
+        "claim workflow to read exact attempts from store history, with GitHub as fallback",
     )
     guess.add_argument(
         "--no-wait", action="store_true", help="with --via github, start the run and return"

@@ -161,14 +161,12 @@ def parse_since(value: str, now: datetime) -> datetime:
 
 
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    status = commands.add_parser("status", aliases=["who"], help="who is working on what right now")
+    status = commands.add_parser("status", aliases=["who"], help="who works on what right now")
     _common(status)
 
     cancel = commands.add_parser("cancel", help="stop the worker on an issue/PR and release it")
     cancel.add_argument("what", help="issue:N, pr:N, or a worker run ID")
-    cancel.add_argument(
-        "--no-wait", action="store_true", help="do not wait for the claim to be released"
-    )
+    cancel.add_argument("--no-wait", action="store_true", help="do not wait for claim release")
     _common(cancel)
 
 

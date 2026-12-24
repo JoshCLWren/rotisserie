@@ -67,7 +67,7 @@ class FakeGitHub:
             if route.endswith("/labels?per_page=100"):
                 return json.dumps([[{"name": n} for n in self.definitions]])
             if "/issues?state=open" in route:
-                return json.dumps([[self._row(n) for n in sorted(self.items)]])
+                return json.dumps([[{"body": "", **self._row(n)} for n in sorted(self.items)]])
             if route.endswith("/events?per_page=100"):
                 number = int(route.split("/")[4])
                 return json.dumps([self.events.get(number, [])])

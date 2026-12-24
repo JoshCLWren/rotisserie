@@ -103,7 +103,12 @@ def validate() -> None:
     selection_script = (
         ROOT / ".github/scripts/free-model-factory-select-candidate.sh"
     ).read_text(encoding="utf-8")
-    runner_with_selection = runner + selection_script
+    prepare_path = ".github/scripts/free-model-factory-validate-assignment.sh"
+    prepare_step = runner.split("id: prepare", 1)[1].split("- name:", 1)[0]
+    assert f"run: bash {prepare_path}" in prepare_step
+    preparation = (ROOT / prepare_path).read_text(encoding="utf-8")
+    runner_with_prepare = runner + preparation
+    runner_with_selection = runner_with_prepare + selection_script
     assert 'factory_worker_slots.py resolve' in runner
     assert "factory_runtime_model_select.py" in runner_with_selection
     assert "factory_published_model_catalog.py" in runner_with_selection
@@ -114,7 +119,7 @@ def validate() -> None:
     assert "factory_kilo_catalog.py" in runner_with_selection
     # Validate a manually pinned model against the worker's real provider in
     # addition to the two established resolution checks.
-    assert runner.count('factory_worker_slots.py resolve --worker "$FACTORY_WORKER"') == 3
+    assert runner_with_prepare.count('factory_worker_slots.py resolve --worker "$FACTORY_WORKER"') == 3
     assert "Operator-pinned provider differs from leased worker" in runner_with_selection
     assert "factory_manual_model.py" in runner_with_selection
     assert "Exact requested model could not be selected; no provider fallback" in (

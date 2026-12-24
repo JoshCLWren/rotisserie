@@ -147,15 +147,15 @@ def cmd_close(context: Context, arguments: argparse.Namespace) -> Outcome:
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     shut = commands.add_parser(
         "close",
-        help="close a pull request that should not be done, and the issue it delivers",
+        help="close a pull request for unwanted work and the issue it delivers",
         description=(
-            "Stop any worker holding the pull request, close it with your reason as the "
-            "comment, and close the issue it delivers as 'not planned' so intake does not "
+            "Stop any worker that holds the pull request. Close the PR with your reason as the "
+            "comment. Close the issue it delivers as 'not planned' so intake does not "
             "pick it up again."
         ),
     )
     shut.add_argument("what", nargs="+", help="pr:N (one or more)")
-    shut.add_argument("--reason", required=True, help="why; posted as the closing comment")
+    shut.add_argument("--reason", required=True, help="reason to post as the close comment")
     shut.add_argument(
         "--keep-issue", action="store_true", help="close only the pull request, not its issue"
     )
@@ -166,7 +166,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "groom",
         help="inventory the whole open backlog, then apply reviewed corrections",
         description=(
-            "inventory reads every open issue and PR with evidence for each; apply checks a "
+            "inventory reads every open issue and PR with evidence for each. apply checks a "
             "reviewed JSON plan against live state and, with --yes, performs it."
         ),
     )
@@ -182,7 +182,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="skip per-issue merged-PR lookups (faster, less evidence)",
     )
     _common(survey)
-    fix = groom_steps.add_parser("apply", help="check a reviewed plan; --yes performs it")
+    fix = groom_steps.add_parser("apply", help="check a reviewed plan. Use --yes to apply it")
     fix.add_argument("plan", help="JSON plan file (see docs/factory-console.md)")
     fix.add_argument("--yes", "-y", action="store_true", help="perform it (default: dry run)")
     fix.add_argument("--log", help="append each result (JSON lines) to this audit file")

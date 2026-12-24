@@ -262,8 +262,22 @@ def _run_controller_reconcile(controller, inventory, monkeypatch, capsys, leases
     monkeypatch.setattr(lease_store.core, "enabled", lambda: True)
     monkeypatch.setattr(
         factory_deps, "read_links", lambda repo: [factory_deps.Link(1, 2, "blocks", "factory")])
+    def batch(_self, rows):
+        statements.extend(rows)
+        # This fixture proves caller wiring, not SQL semantics. Model the
+        # successful RETURNING rows from the guarded event and delete.
+        results = []
+        for sql, params in rows:
+            if sql.startswith("INSERT OR IGNORE INTO factory_state_events"):
+                results.append([{"id": 1}])
+            elif sql.startswith("DELETE FROM factory_dep"):
+                results.append([{"src": params["src"]}])
+            else:
+                results.append([])
+        return results
+
     monkeypatch.setattr(factory_deps, "_store", lambda: type(
-        "Store", (), {"batch": lambda self, rows: statements.extend(rows)})())
+        "Store", (), {"batch": batch})())
     monkeypatch.setattr(sys, "argv", ["factory-work-controller.py", "reconcile"])
 
     assert controller.main() == 0
@@ -280,9 +294,21 @@ def test_controller_reconcile_releases_when_the_closed_fetch_shows_the_prerequis
 
     assert dependencies["released"] == 1
     assert dependencies["released_links"][0]["reason"] == "prerequisite-closed"
-    deletes = [params for sql, params in statements if sql.startswith("DELETE FROM factory_dep")]
-    assert deletes == [{"repo": controller.REPO, "src": 1, "dst": 2, "kind": "blocks"}]
-    assert any("factory_state_events" in sql for sql, _params in statements)
+    deletes = [
+        (sql, params) for sql, params in statements if sql.startswith("DELETE FROM factory_dep")
+    ]
+    assert len(deletes) == 1
+    sql, params = deletes[0]
+    assert {key: params[key] for key in ("repo", "src", "dst", "kind")} == {
+        "repo": controller.REPO, "src": 1, "dst": 2, "kind": "blocks"}
+    assert "RETURNING src" in sql and "event_id = :g_event" in sql
+    events = [
+        (sql, params) for sql, params in statements
+        if sql.startswith("INSERT OR IGNORE INTO factory_state_events")
+    ]
+    assert len(events) == 1
+    assert "factory_lease" in events[0][0]
+    assert events[0][1]["e_event_id"] == params["g_event"]
     open_fields = " ".join(calls[0])
     assert "state" in open_fields.split("--json", 1)[1]
     assert any("closed" in call for call in calls)

@@ -16,12 +16,14 @@ List claimable factory work in the exact order the dispatcher takes it.
   baste ready --via github     the same list from the read-only workflow, with store holds
   baste ready --json           one JSON document
 
-An item is ready when it is open, unowned (no factory owner or agent:NAME
-label), not parked, cooling or waiting for a split, admitted by intake, and
-no open item blocks it ("Blocked by #N" or "Depends on #N" lines, and links
-the factory stored). Each row shows the stage the item is in and the action a
-worker takes next. The list is the dispatcher's own pool; after it a worker
-still checks its role, review independence, running checks and the lease.
+A ready item is open and unowned (no factory owner or agent:NAME label).
+It is not parked, in a retry delay, or on hold for a split. Intake admits it.
+No open item blocks it ("Blocked by #N" or "Depends on #N" lines, and links
+the factory stored).
+
+Each row shows the item's stage and the worker's next action.
+The list is the dispatcher's own pool. After it a worker still checks its role,
+review independence, running checks and the lease.
 """
 
 
