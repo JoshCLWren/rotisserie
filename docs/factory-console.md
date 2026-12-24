@@ -225,7 +225,7 @@ that stays clean on `main` (do your own work in worktrees):
 ```
 
 - `rotisserie-update.timer` checks `main` every two minutes. When it moves, it
-  updates the `uv tool` install, the adopter's `.venv` and the factory overlay.
+  updates the `uv tool` install, the target repository's `.venv` and the factory overlay.
   It refuses a checkout with local edits or on another branch.
 - `rotisserie-board-live.service` answers claim comments and republishes the
   board within seconds of a change, and repairs labels (including ready
