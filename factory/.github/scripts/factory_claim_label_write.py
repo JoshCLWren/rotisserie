@@ -152,6 +152,29 @@ def readback(
     return "unknown"
 
 
+def rollback_once(
+    repo: str, number: int, target: dict[str, Any], expected_owner: str | None,
+    labels: list[str], read: Callable[[int], dict[str, Any]], fence: Callable[[], bool],
+    send: Callable[[], str],
+) -> dict[str, Any] | None:
+    """Attempt one paired rollback only while the same active claim is proved."""
+    names = exact_label_names(target, number)
+    if (names is None or expected_owner is None or target.get("state") != "open"
+            or {name for name in names if OWNER_LABEL_RE.fullmatch(name)} != {expected_owner}
+            or "body" not in target
+            or (target["body"] is not None and not isinstance(target["body"], str))
+            or agent_hold(names) or is_manual_only(target["body"]) or not fence()):
+        return None
+    # The live claim cannot provide a cross-service CAS; never replay the
+    # full-set PUT, and keep custody on any unknown acknowledgement.
+    project_once(repo, number, labels, send)
+    observed = read(number)
+    if (exact_label_names(observed, number) != set(labels) or observed.get("state") != "open"
+            or "body" not in observed or observed["body"] != target["body"] or not fence()):
+        return None
+    return observed
+
+
 def project_owner_stage(current: list[str], owner: str, stage: str | None) -> list[str]:
     """Replace only factory owner, stage and availability from the live label set.
 

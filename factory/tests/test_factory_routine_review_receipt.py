@@ -96,7 +96,7 @@ def harness(controller: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str
     monkeypatch.setattr(
         controller,
         "replace_factory_labels",
-        lambda n, o, s=None: state["labels"].append((n, o, s)) or True,
+        lambda n, o, s=None, **kw: state["labels"].append((n, o, s)) or True,
     )
     monkeypatch.setattr(controller, "time", SimpleNamespace(time=lambda: START))
 
@@ -233,8 +233,8 @@ def test_paired_decision_revalidates_after_linked_label_write(
     candidate(controller, harness, linked=4)
     replace = controller.replace_factory_labels
 
-    def drift(number, owner, stage=None):
-        result = replace(number, owner, stage)
+    def drift(number, owner, stage=None, **kwargs):
+        result = replace(number, owner, stage, **kwargs)
         if number == 4 and owner == f"factory:{WORKER}":
             harness[field] = value
         return result
@@ -286,8 +286,8 @@ def test_paired_receipt_is_not_published_after_final_head_moves(
     candidate(controller, harness, linked=4)
     replace = controller.replace_factory_labels
 
-    def drift(number, owner, stage=None):
-        result = replace(number, owner, stage)
+    def drift(number, owner, stage=None, **kwargs):
+        result = replace(number, owner, stage, **kwargs)
         if number == 5 and owner == f"factory:{WORKER}":
             harness["head"] = "b" * 40
         return result
@@ -321,6 +321,50 @@ def test_paired_newer_token_prevents_receipt_or_rollback(controller, harness, mo
     monkeypatch.setattr(controller, "worker_claim", lambda *a, **kw: ("successor-uuid", [4, 5]))
     assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
     assert harness["labels"] == [(4, f"factory:{WORKER}", None), (5, f"factory:{WORKER}", None)]
+    assert not harness["comments"] and not harness["releases"]
+
+
+@pytest.mark.parametrize("when", ["linked", "final"])
+@pytest.mark.parametrize("custody", ["successor", "unreadable"])
+def test_stale_paired_rollback_never_cleans_up_a_successor_or_unknown_claim(
+    controller, harness, monkeypatch, when, custody
+) -> None:
+    candidate(controller, harness, linked=4)
+    replace = controller.replace_factory_labels
+    live = controller.live_pr_state
+    moved = False
+
+    def worker_claim(*args, **kwargs):
+        if moved:
+            if custody == "unreadable":
+                raise RuntimeError("synthetic store outage")
+            return "successor-uuid", [4, 5]
+        return "claim-uuid", [4, 5]
+
+    def drift(number, owner, stage=None, **kwargs):
+        nonlocal moved
+        result = replace(number, owner, stage, **kwargs)
+        if when == "linked" and number == 4 and owner == f"factory:{WORKER}":
+            harness["head"] = "b" * 40
+            moved = True
+        return result
+
+    def final_drift(number):
+        nonlocal moved
+        # Final verification reads the old token first, then reads PR state.
+        if when == "final" and len(harness["labels"]) == 2:
+            harness["head"] = "b" * 40
+            moved = True
+        return live(number)
+
+    monkeypatch.setattr(controller, "replace_factory_labels", drift)
+    monkeypatch.setattr(controller, "worker_claim", worker_claim)
+    monkeypatch.setattr(controller, "live_pr_state", final_drift)
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
+    expected = [(4, f"factory:{WORKER}", None)]
+    if when == "final":
+        expected.append((5, f"factory:{WORKER}", None))
+    assert harness["labels"] == expected
     assert not harness["comments"] and not harness["releases"]
 
 

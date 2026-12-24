@@ -196,6 +196,7 @@ def replace_factory_labels(
     observed_at_epoch: int | None = None,
     related_owner_target: int | None = None,
     unstaged_pr: factory_unstaged_pr.Repair | None = None,
+    rollback_fence: Callable[[], bool] | None = None,
 ) -> bool:
     """Replace the full label set, avoiding contradictory intermediate owner states."""
     if (
@@ -208,22 +209,18 @@ def replace_factory_labels(
     if unstaged_pr is not None and not unstaged_pr.eligible(target):
         return False
     if expected_owner is not None:
-        # Stale cleanup must not overwrite a new local claim or fresh progress
-        # that arrived between the queue snapshot and the label mutation.
+        # Recheck visible ownership, including stale-cleanup races.
         if owner_of(labels_of(target)) != expected_owner:
             return False
         if str(target.get("state") or "OPEN").upper() != "OPEN":
             return False
-        # Explicit exit cleanup checks ownership but does not require staleness.
-        # Stale reclamation remains subject to the inactivity watermark.
         if inactive_before_epoch is not None:
             checked_at = int(time.time()) if observed_at_epoch is None else observed_at_epoch
             updated = last_github_update_epoch(target, now_epoch=checked_at)
             if updated is None or updated > inactive_before_epoch:
                 return False
         if related_owner_target is not None and inactive_before_epoch is not None:
-            # An issue and its canonical PR are one active local repair.
-            # Progress on either side must protect the paired owner lease.
+            # Progress on either side protects a paired local lease.
             related = target_json(related_owner_target)
             if owner_of(labels_of(related)) == expected_owner:
                 related_update = last_github_update_epoch(
@@ -231,8 +228,7 @@ def replace_factory_labels(
                 )
                 if related_update is None or related_update > inactive_before_epoch:
                     return False
-    # Shared write choke point: never add, repair, or re-apply factory labels
-    # on a manual-only hold. Leftover factory* labels stay for humans.
+    # Shared write choke point: leave manual-only holds for humans.
     if is_manual_only(target.get("body")) or agent_hold(labels_of(target)):
         print(
             f"[factory-controller] skip factory label write on #{number}: manual-only or outside agent hold",
@@ -249,6 +245,10 @@ def replace_factory_labels(
         observed = unstaged_pr.put(target, labels, send)
         if observed is None:
             return False
+        target = observed
+    elif rollback_fence is not None:
+        observed = claim_labels.rollback_once(REPO, number, target, expected_owner, labels, target_json, rollback_fence, send)
+        if observed is None: return False
         target = observed
     else:
         send()
@@ -460,20 +460,23 @@ def assign_candidate(
     if claim_token is None:
         return trace.skip(candidate.number, trace.store_conflict(REPO, worker, numbers, urgent=bool(candidate.urgent_reserve_targets)))
 
+    paired_exact = expected_head is not None and len(numbers) > 1
+    def owns_exact_claim() -> bool:
+        return worker_claim(REPO, worker, active_only=True) == (claim_token, sorted(set(numbers)))
     def release_verified_claims(claimed_numbers: list[int]) -> None:
-        """Release only labels this worker can still prove it owns."""
-        try:
-            for claimed_number in claimed_numbers:
-                try:
-                    if target_owned_by(claimed_number, owner):
-                        replace_factory_labels(claimed_number, 'factory:unowned')
-                except Exception:
-                    pass
-        finally:
+        for n in claimed_numbers:
             try:
-                release_lease(REPO, worker, claim_token, 'claim-rollback')
-            except Exception as exc:
-                print(f'[factory-controller] store claim rollback failed ({type(exc).__name__})', file=sys.stderr)
+                if target_owned_by(n, owner):
+                    if paired_exact:
+                        if not owns_exact_claim() or not replace_factory_labels(n, 'factory:unowned', expected_owner=owner, rollback_fence=owns_exact_claim):
+                            return
+                    else: replace_factory_labels(n, 'factory:unowned')
+            except Exception:
+                if paired_exact: return  # Keep bounded custody on uncertain cleanup.
+        try:
+            release_lease(REPO, worker, claim_token, 'claim-rollback')
+        except Exception as exc:
+            print(f'[factory-controller] store claim rollback failed ({type(exc).__name__})', file=sys.stderr)
     def exact_decision_is_live() -> bool:
         if expected_head is None: return False
         number = candidate.number
@@ -501,7 +504,6 @@ def assign_candidate(
             return False
         return True
     claimed: list[int] = []
-    paired_exact = expected_head is not None and len(numbers) > 1
     markers: list[tuple[int, str, dict[str, str]]] = []
     try:
         if candidate.kind == 'pr' and candidate.stage in STAGE_LABELS and not candidate_is_live_executable(candidate):
@@ -573,9 +575,7 @@ def assign_candidate(
         raise
     if paired_exact:
         try:
-            if worker_claim(REPO, worker, active_only=True) != (claim_token, sorted(set(numbers))) or not all(
-                target_owned_by(n, owner) for n in numbers
-            ):
+            if not owns_exact_claim() or not all(target_owned_by(n, owner) for n in numbers):
                 return trace.skip(candidate.number, 'paired claim no longer verified; no handoff')
             if not exact_decision_is_live():
                 release_verified_claims(claimed)
