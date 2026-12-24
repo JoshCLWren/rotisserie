@@ -100,6 +100,13 @@ def test_review_mission_is_read_only_contract_first_and_compact(tmp_path: Path) 
     assert "ACCEPTANCE-STUB" in output
     assert "src/widget.py (+3/-1)" in output
     assert "build  pass" in output
+    # Source-only: trusted green-CI receipt, no reviewer test/CI/poll/merge work.
+    assert "controller verified all required CI passed" in output
+    assert "do not run or rerun builds, tests or CI" in output
+    assert "do not query or poll check state" in output
+    assert "do not assess mergeability, rebase, or merge" in output
+    assert "controller-verified receipt; do not re-verify or poll" in output
+    assert "approval belongs to the pull request" in output
     assert "Prior review context" in output
     assert "MANDATORY FINAL ANSWER" in output
     # No review starts without an explicit lease verdict; empty labels are not one.
@@ -131,6 +138,8 @@ def test_lane_instruction_is_read_only_only_for_review(tmp_path: Path) -> None:
     repair = _run('factory_lane_instruction factory:changes-requested', tmp_path)
 
     assert "read-only" in review
+    assert "source-only" in review
+    assert "controller verified all required CI passed" in review
     assert "Do not edit repository files" in review
     assert "run focused validation" not in review
     assert "Edit only the assigned target" in repair
