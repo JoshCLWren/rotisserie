@@ -975,19 +975,9 @@ def post_review_comment(
     acceptance_marker: str | None = None,
 ) -> None:
     """Persist semantic findings and controller audit metadata."""
-    parts: list[str] = []
-    if marker:
-        parts.append(marker)
-    if acceptance_marker:
-        parts.append(acceptance_marker)
-    parts.append(f"### Factory semantic review · Factory {reviewer} · {verdict.upper()}")
-    if note:
-        parts.append(note)
-    if excerpt:
-        parts.append(
-            "<details><summary>Review output</summary>\n\n```text\n" + excerpt + "\n```\n</details>"
-        )
-    run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", "\n\n".join(parts)])
+    body = _review_lease.review_comment_body(marker=marker, reviewer=reviewer, verdict=verdict,
+                                            excerpt=excerpt, note=note, acceptance_marker=acceptance_marker)
+    run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", body])
 
 
 def formal_head_approval(pr_number: int, head: str) -> bool:
@@ -1868,6 +1858,7 @@ def return_to_review(
     marker: str | None = None,
     acceptance_marker: str | None = None,
     stage: str = "factory:review",
+    receipt_head: str | None = None,
 ) -> dict[str, Any]:
     """Record a non-authoritative result and safely release its lease."""
     try:
@@ -1877,7 +1868,8 @@ def return_to_review(
             reviewer=reviewer,
             verdict=verdict,
             excerpt=excerpt,
-            note=note,
+            note=_review_lease.blocked_note(pr=pr_number, head=receipt_head or head,
+                                            reviewer=reviewer, verdict=verdict, status=status, note=note),
             acceptance_marker=acceptance_marker,
         )
     except Exception:
@@ -1936,6 +1928,7 @@ def handle_review(
             ),
             status="stale-head",
             head=current_head,
+            receipt_head=reviewed_head,
             producer=producer,
         )
 
@@ -2326,6 +2319,7 @@ def handle_review(
             note="No approval of this head is independent of its contributors yet.",
             status="approved-not-ready",
             head=latest_head or reviewed_head,
+            receipt_head=reviewed_head,
             producer=producer,
         )
     # Park at factory:ci (semantic approval preserved) when mechanical gates
