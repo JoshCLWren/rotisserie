@@ -26,13 +26,25 @@ def head_has_formal_approval_no_findings(repo: str, pr_number: int, head: str, g
     return dispatch_review_hold(repo, pr_number, head, gh_json, reviewing=False) != ""
 
 
+def _needs_repair(repo, pr_number, gh_json) -> bool:
+    """Live PR state says there is red CI, findings, or a conflict to repair."""
+    try:
+        pull = gh_json(["api", f"repos/{repo}/pulls/{pr_number}"])
+        labels = {label.get("name") for label in pull.get("labels") or []}
+        state = str(pull.get("mergeable_state") or "").lower()
+        conflicted = pull.get("mergeable") is False or state == "dirty"
+    except (RuntimeError, AttributeError, TypeError):
+        return False
+    return conflicted or bool(labels & {"factory:ci", "factory:changes-requested"})
+
+
 def dispatch_review_hold(
     repo: str, pr_number: int, head: str, gh_json: Callable[..., object], *, reviewing: bool,
     trusted_review: Callable[[dict[str, object]], bool] | None = None,
 ) -> str:
     """Positive current-head evidence that prevents a redundant dispatch.
 
-    Approval still holds all stages as before. Changes hold only another
+    Approval holds every claim except repair of red CI, findings or a conflict. Changes hold only another
     review while the visibility controller projects the repair stage.
     """
     import factory_approval
@@ -49,6 +61,8 @@ def dispatch_review_hold(
         approved = False
     if not approved and not reviewing:
         return ""
+    if approved and not reviewing and _needs_repair(repo, pr_number, gh_json):
+        return ""  # approval survives pushes; repair work still gets through
     try:
         pages = gh_json(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr_number}/reviews?per_page=100"])
     except RuntimeError:
