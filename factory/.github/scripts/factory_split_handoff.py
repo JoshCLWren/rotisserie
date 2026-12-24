@@ -27,6 +27,20 @@ def worker_matches(identity: str, worker: str) -> bool:
     return any(identity == f"opencode-{source}-factory-{worker}" for source in _PRODUCERS)
 
 
+def release_pattern(issue: int) -> re.Pattern[str]:
+    """Any release marker for the issue; a crashed run is released with another reason."""
+    return re.compile(
+        rf"<!-- {re.escape(MARKER_PREFIX)}-factory-claim-released-v3:issue-{issue}:"
+        r"(?P<worker>[^:\s>]+):(?P<epoch>\d{10})(?::(?P<reason>[^>]*))? -->"
+    )
+
+
+def release_end(match: re.Match[str]) -> str:
+    """How the released run ended; only an exact plan handoff accepts a plan."""
+    ends = {"split-plan-handoff": "handoff", "split-plan-rejected": "rejected"}
+    return ends.get(match["reason"] or "", "released")
+
+
 def unique_release_index(claim_epochs: Sequence[int], release_epoch: int) -> int | None:
     """Only a unique still-open claim not newer than the release may end."""
     matches = [i for i, epoch in enumerate(claim_epochs) if epoch <= release_epoch]
@@ -40,7 +54,8 @@ def accepted(
 
     A model-provided plan or release message alone is not custody. Pair the
     exact controller-authored issue/worker markers with the wrapper's dated
-    plan and handoff lines from the trusted Entry job-log download. Reject
+    plan and handoff lines from the trusted Entry job-log download. Any
+    trusted release ends its claim, but only a plan handoff accepts one. Reject
     ambiguous matches instead of accepting another run's plan.
     """
     from factory_review_policy import controller_comment_bodies
@@ -50,10 +65,7 @@ def accepted(
         rf"<!-- {prefix}-factory-controller-claim-v1:issue-{issue}:{worker_re}:"
         r"(?P<epoch>\d{10})(?P<fields>[^>]*) -->"
     )
-    release = re.compile(
-        rf"<!-- {prefix}-factory-claim-released-v3:issue-{issue}:"
-        rf"(?P<identity>[^:\s>]+):(?P<epoch>\d{{10}}):split-plan-(?P<end>handoff|rejected) -->"
-    )
+    release = release_pattern(issue)
     claims: list[tuple[int, int]] = []
     current: list[int] = []
     seen: set[str] = set()
@@ -69,7 +81,7 @@ def accepted(
             else:
                 current.clear()
         elif match := release.fullmatch(first):
-            if not worker_matches(match["identity"], worker):
+            if not worker_matches(match["worker"], worker):
                 continue
             seen.add(first)
             epoch = int(match["epoch"])
@@ -77,7 +89,7 @@ def accepted(
             if index is None:
                 continue
             started = current.pop(index)
-            if match["end"] == "handoff":
+            if release_end(match) == "handoff":
                 claims.append((started, epoch))
     if not claims:
         return None

@@ -629,8 +629,8 @@ the split was requested, each split run and its result, the reason for each
 rejected plan, the runs used out of 3, and the state: waiting, retrying, held
 after 3 rejected plans, or done with its child count. A plan rejected before
 the factory recorded reasons shows "no recorded reason" and retries after 6
-hours. Both views read GitHub only and are in the control room under
-Diagnostics.
+hours. A run that stopped before it gave a plan shows "ended without a plan".
+Both views read GitHub only and are in the control room under Diagnostics.
 
 `baste parks` lists the open pull requests the loop breaker parked. Each row
 names the PR, the head the park was recorded against and the reason, read from
