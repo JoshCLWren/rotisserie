@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 
 from rotisserie.factory_console.github import JSON, GitHub, items, obj, string
-from rotisserie.factory_console.service import commentclaims, labelclaims
+from rotisserie.factory_console.service import comment_release, commentclaims, labelclaims
 
 # Older commands are left to the Actions job, which is slow but never skips one.
 WINDOW = timedelta(hours=2)
@@ -40,7 +40,7 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
 
     Outside Actions a claim is recorded for the local login. A command by anyone
     else must therefore stay with the Actions job, which knows its real author.
-    ``/release`` stays there too: only the job may hand work to the next stage. A
+    A local release frees its exact lease; only the job may hand work to the next stage. A
     claim waits for the job when a release on its item is unanswered or newer, with
     two exceptions. A release is moot when it names another agent and nobody holds the
     item. An older release by the claimant itself is replaced by its new claim, unless
@@ -63,7 +63,16 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
         commands.append((dict(row), *found, done))
     waiting = []
     for index, (row, command, name, done) in enumerate(commands):
-        if done or command == "release":
+        if done:
+            continue
+        if command == "release":
+            # A newer request under the same name intentionally supersedes its old
+            # release. Do not undo the latest request while scanning old comments.
+            if not any(
+                k == "claim" and n == name and _number(other) == _number(row)
+                for other, k, n, _ in commands[index + 1 :]
+            ) and comment_release.locally_applicable(github, _number(row), name, now):
+                waiting.append(row)
             continue
         releases = [
             (place, released, answered, other)
@@ -99,7 +108,11 @@ def answer(github: GitHub, *, now: datetime) -> list[dict[str, object]]:
             "issue": issue,
             "comment": row,
         }
-        environment = {"GITHUB_ACTOR": login, "GITHUB_REPOSITORY": github.repo}
+        environment = {
+            "GITHUB_ACTOR": login,
+            "GITHUB_REPOSITORY": github.repo,
+            "ROTISSERIE_LOCAL_ANSWER": "true",
+        }
         try:
             # An unreadable store fails here, before anything is written on the item.
             labelclaims._holder(github, number)
@@ -113,7 +126,7 @@ def answer(github: GitHub, *, now: datetime) -> list[dict[str, object]]:
 
 
 def _repair(github: GitHub, number: int, result: dict[str, object]) -> None:
-    if result.get("status") == "ignored":
+    if result.get("status") in ("ignored", "refused"):
         return
     try:
         result["doctor"] = labelclaims.doctor_after(github, number)

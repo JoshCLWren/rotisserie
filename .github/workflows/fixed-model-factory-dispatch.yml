@@ -1056,7 +1056,7 @@ jobs:
           echo "FACTORY_ROSTER_PASSED_AT=$(date +%s)" >> "$GITHUB_ENV"
           dispatch_assigned_worker() {
             local worker="$1"
-            local assignment kind reason detail attempt=1
+            local assignment kind reason detail claim_id dispatch_output status entry_run_id
 
             if ! assignment="$(python3 "$controller" assign --worker "$worker" --batch-reconciled)"; then
               echo "Factory ${worker}: controller assignment failed" >&2
@@ -1078,31 +1078,48 @@ jobs:
               issue|pr) ;;
               *)
                 echo "Factory ${worker}: unusable controller response: ${assignment:-<empty>}" >&2
-                python3 "$controller" release --worker "$worker" || true
+                # The response did not prove which claim (if any) this tick owns.
                 return 1
                 ;;
             esac
 
+            claim_id="$(jq -r '.claim_id // empty' <<< "$assignment")"
+            if [[ -z "$claim_id" ]]; then
+              echo "Factory ${worker}: assignment lacks its claim receipt; refusing dispatch" >&2
+              return 1
+            fi
             echo "Factory ${worker} assignment: ${assignment}"
-            while (( attempt <= 3 )); do
-              echo "Starting Factory ${worker} (dispatch attempt ${attempt}/3)"
-              if dispatch_output="$(gh workflow run free-model-factory-entry.yml --ref main -f worker="$worker" -f assignment="$assignment")"; then
+            echo "Starting Factory ${worker} (shared claim ${claim_id}; single dispatch)"
+            # Submit exactly one POST. A transport failure may occur after GitHub
+            # accepts it. Retrying or releasing on an unknown outcome could launch
+            # another worker against the same target. GET/status reconciliation
+            # owns recovery; the current store claim expires if no run exists.
+            dispatch_output="$(gh api --include --method POST \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/free-model-factory-entry.yml/dispatches" \
+              -f ref=main -f "inputs[worker]=$worker" -f "inputs[assignment]=$assignment" 2>/dev/null)" || true
+            # --include includes response headers. Never log them or the body.
+            status="$(sed -n '1s/^HTTP\/[^ ]* \([0-9][0-9][0-9]\).*$/\1/p' <<< "$dispatch_output")"
+            case "$status" in
+              200|201|202|204)
                 dispatched_count=$((dispatched_count + 1))
-                printf '%s\n' "$dispatch_output"
-                claim_id="$(jq -r '.claim_id // empty' <<< "$assignment" 2>/dev/null || true)"
-                entry_run_id="$(printf '%s' "$dispatch_output" | sed -n 's#.*/actions/runs/\([0-9][0-9]*\).*#\1#p' | head -n 1)"
+                entry_run_id="$(awk 'body { print } /^[[:space:]]*$/ { body=1 }' <<< "$dispatch_output" | jq -r '.workflow_run_id // empty' 2>/dev/null || true)"
                 python3 .github/scripts/factory_active_workers.py note-dispatched --worker "$worker" --claim-id "$claim_id" --run-id "$entry_run_id" || true
+                echo "Factory ${worker}: accepted shared claim ${claim_id} (HTTP ${status})"
                 return 0
-              fi
-              python3 .github/scripts/factory_active_workers.py forget || true
-              if (( attempt < 3 )); then
-                sleep $((attempt * 3))
-              fi
-              attempt=$((attempt + 1))
-            done
-
-            echo "Unable to dispatch Factory ${worker}; releasing its assignment and continuing the batch" >&2
-            python3 "$controller" release --worker "$worker" || true
+                ;;
+              400|401|403|404|422)
+                # A definite rejection of this one POST proves no Entry was queued.
+                # Release the exact original claim using the fenced abort path;
+                # never use the operator's worker-only release.
+                echo "Factory ${worker}: rejected dispatch (HTTP ${status}), releasing claim ${claim_id}" >&2
+                python3 "$controller" release --worker "$worker" --claim-id "$claim_id" \
+                  --reason "pre-session-abort-run-${GITHUB_RUN_ID}" || true
+                ;;
+              *)
+                echo "Factory ${worker}: dispatch outcome unknown (HTTP ${status:-unavailable}); preserving claim ${claim_id} for liveness reconciliation" >&2
+                python3 .github/scripts/factory_active_workers.py forget || true
+                ;;
+            esac
             return 1
           }
 
@@ -1248,7 +1265,7 @@ jobs:
           echo "unavailable_count=${unavailable_count}" >> "$GITHUB_OUTPUT"
           if (( dispatch_failures > 0 )); then
             echo "dispatch_failed=true" >> "$GITHUB_OUTPUT"
-            echo "${dispatch_failures} worker dispatch(es) failed after retries; later workers were still attempted" >&2
+            echo "${dispatch_failures} worker dispatch(es) were rejected or unconfirmed; later workers were still attempted" >&2
             exit 1
           fi
           echo "dispatch_failed=false" >> "$GITHUB_OUTPUT"

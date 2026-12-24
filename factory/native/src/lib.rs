@@ -18,6 +18,7 @@ mod text;
 
 #[pymodule]
 fn _rotisserie_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(dependencies::declared_issue_refs, module)?)?;
     module.add_function(wrap_pyfunction!(checks::summarize_log, module)?)?;
     module.add_function(wrap_pyfunction!(closing::explicit_closing_issue, module)?)?;
     module.add_function(wrap_pyfunction!(closing::nonclosing_issue_numbers, module)?)?;

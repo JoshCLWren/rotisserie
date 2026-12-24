@@ -8,8 +8,7 @@ is the claimant's "finished" signal; evidence decides between hand-off and
 release. Every write uses the Actions token, which starts no workflows, so the
 handler never re-triggers itself.
 
-``agent:NAME`` claims under its own client, so agents that share one GitHub login
-get separate claims and exactly one of them wins.
+``agent:NAME`` separates agents sharing one GitHub login.
 """
 
 from __future__ import annotations
@@ -32,6 +31,7 @@ from rotisserie.factory_console.service import external, labels
 from rotisserie.factory_console.service.claim_status import (
     STATUS_MARKER,
     accepted,
+    claim_line,
     status_comment,
 )
 
@@ -150,7 +150,6 @@ def request(
         outcome = {"status": "held", "reason": f"claim store unavailable ({type(exc).__name__})"}
     if outcome.get("status") == "reserved":
         _remove(github, number, lp.AVAILABLE, lp.REJECTED)
-        # A claim establishes ownership only; factory:override stays explicit.
         agent = label.removeprefix(lp.AGENT_PREFIX) if lp.is_agent_label(label) else ""
         status_comment(github, number, accepted(_who(actor, label), label, agent, outcome))
         return {"event": "claim", "target": target, **outcome}
@@ -201,7 +200,7 @@ def request(
     held_as = lp.claim_label(str(current.get("client") or "")) if current else None
     if current and held_as:
         holder = _who(str(current.get("actor")), held_as)
-        lines.insert(0, f"Held by {holder}, claim `{current.get('claim_id')}`.")
+        lines.insert(0, f"Held by {holder}.\n{claim_line(current)}")
     if held_as != label:
         # Otherwise another claim that shows this same label won; its label stays.
         _remove(github, number, label)
@@ -271,9 +270,8 @@ def _evidence(github: GitHub, claim: Mapping[str, object]) -> str:
     if action == "review":
         return f"https://github.com/{github.repo}/pull/{number_text}"
     head = string(obj(pr.get("head")), "sha")
-    # Only a head proven newer than the claimed head is hand-off evidence. A
-    # claim with no recorded head cannot prove one, so finishing releases it
-    # instead of looping hand-off -> refused -> label restored.
+    # Only a head proven newer than the recorded claim head is hand-off evidence.
+    # Without that head, finishing releases instead of looping refused/restored.
     if head and claim.get("head") and head != claim.get("head"):
         return f"https://github.com/{github.repo}/pull/{number_text}"
     return ""
@@ -320,6 +318,7 @@ def finish(
             number,
             [
                 f"@{actor} removed `{label}`, but @{claim.get('actor')} holds the claim.",
+                claim_line(claim),
                 "Only the claimant or the operator (`baste revoke`) can end it.",
             ],
         )
@@ -341,6 +340,7 @@ def finish(
             number,
             [
                 f"@{actor}'s claim is still held: {result.get('reason', 'unknown')}.",
+                claim_line(claim),
                 f"Fix that, then remove `{label}` again.",
             ],
         )

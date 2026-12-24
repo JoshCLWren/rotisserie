@@ -92,6 +92,7 @@ def _outside_fetcher(reviews: list[dict]) -> outside.Fetch:
             "state": "open",
             "draft": False,
             "head": {"sha": HEAD},
+            "commits": 1,
             "base": {"ref": "main"},
             "user": {"login": "acme"},
         },

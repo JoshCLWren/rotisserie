@@ -14,7 +14,14 @@ from rotisserie.factory_console.commands._shared import (
 )
 from rotisserie.factory_console.commands.settings import _variables
 from rotisserie.factory_console.context import Context, UsageError
-from rotisserie.factory_console.service import bridge, claimops, frontier, pr_why, queue
+from rotisserie.factory_console.service import (
+    bridge,
+    claimops,
+    declarations,
+    frontier,
+    pr_why,
+    queue,
+)
 from rotisserie.factory_console.service import ready as ready_service
 from rotisserie.factory_console.service.category_words import CATEGORY_WORDS
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
@@ -53,9 +60,23 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
         if isinstance((candidate := row.get("number")), int)
         and str(row.get("state") or "OPEN").upper() == "OPEN"
     }
+    body = next(
+        (str(row.get("body") or "") for row in board.issues if row.get("number") == number), ""
+    )
+    refs = declarations.declared(context.github.repo, body, number)
+    states = declarations.read_states(context.github, refs, open_numbers, {})
+    declared = {ref.display(context.github.repo): state for ref, state in states.items()}
+    links["declared"] = declared
+    unresolved = [key for key, state in declared.items() if state != "closed"]
     _show_answer(context, answer)
+    if unresolved and answer.verdict.status == "ready":
+        context.console.warn(
+            "Dispatcher reports ready; open or unverified declarations: " + ", ".join(unresolved)
+        )
     if board.claims.problem:
         context.console.warn(f"Store claims were not checked: {board.claims.problem}")
+    for name, state in declared.items():
+        context.console.line(f"  Declared dependency {name}: {state}")
     _show_links(context.console, number, links, open_numbers)
     data = answer.to_dict()
     data["ref"] = f"issue:{number}"
@@ -128,6 +149,10 @@ def _show_links(
         origin = "issue body" if link["origin"] == "body" else "factory"
         other = src if dst == number else dst
         live = other in open_numbers
+        declared = found.get("declared")
+        if dst == number and kind == "blocks" and isinstance(declared, dict):
+            if declared.get(f"#{other}") == "unknown":
+                continue  # already reported; absence from the open board is not proof of closure
         if kind == "blocks":
             if dst == number:
                 words = (

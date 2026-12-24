@@ -164,12 +164,17 @@ def routes(
 ) -> None:
     live = pr if pr is not None else pull(number)
     head = str((live.get("head") or {}).get("sha") or HEAD)
-    gh.routes[rf"pulls/{number}$"] = live
+    history = (
+        commits
+        if commits is not None
+        else [{"sha": head, "commit": {"message": "Implementation\n\nModel: gpt-5.2"}}]
+    )
+    gh.routes[rf"pulls/{number}$"] = {"commits": len(history), **live}
     gh.routes[rf"compare/main\.\.\.{head}"] = {"behind_by": behind} if behind is not None else {}
     gh.routes[rf"commits/{head}/check-runs"] = {"check_runs": runs or []}
     gh.routes[rf"issues/{number}/comments"] = comments or []
     gh.routes[rf"pulls/{number}/reviews"] = reviews or []
-    gh.routes[rf"pulls/{number}/commits"] = commits or []
+    gh.routes[rf"pulls/{number}/commits"] = history
     gh.routes[r"actions/runs\?head_sha"] = {"workflow_runs": []}
 
 

@@ -154,6 +154,23 @@ def test_closure_sibling_modules_are_staged_by_every_worker() -> None:
             assert f"{sibling} " in staging, (name, sibling)
 
 
+
+def test_strict_review_history_dependency_is_staged_by_every_worker() -> None:
+    """The trusted approval and carry imports must not fall back to PR code."""
+    dependency = ".github/scripts/factory_strict_pagination.py"
+    entries = ("factory_outside_approval", "factory_semantic_carry")
+    assert dependency in _sibling_paths(*entries)
+    workers = _staging_workers("factory_outside_approval.py")
+    assert set(workers) == {
+        "free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh",
+        "nvidia-factory-worker.sh", "omniroute-factory-worker.sh",
+    }
+    for name in workers:
+        staging = _staging_block(name)
+        assert f"{dependency} " in staging, name
+        assert staging.index(dependency) < staging.index("TRUSTED_REVIEW_CONTROLLER="), name
+
+
 def test_issue_reference_modules_are_staged_by_every_worker() -> None:
     """Acceptance/closure import shared reference modules from the trusted dir.
 
@@ -272,6 +289,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_gh_budget.py",
         ".github/scripts/factory_outside_approval.py",
         ".github/scripts/factory_semantic_carry.py",
+        ".github/scripts/factory_strict_pagination.py",
         ".github/scripts/factory_semantic_carry_rules.py",
         ".github/scripts/factory_outside_verdict.py",
         ".github/scripts/factory_issue_acceptance.py",
