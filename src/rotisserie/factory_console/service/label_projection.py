@@ -287,8 +287,14 @@ def _apply(github: GitHub, listed: Mapping[str, Any]) -> tuple[dict[str, object]
     try:
         held, stages = _facts_from_store(github.repo)
         live = dict(obj(github.repo_api(f"issues/{number}")))
-        if live.get("state") != "open":
+        if live.get("state") == "closed":
             return None, "no longer open"
+        if (
+            not doctor.complete_open_item(live)
+            or live["number"] != number
+            or ("pull_request" in live) != ("pull_request" in listed)
+        ):
+            return None, "live item is incomplete or mismatched"
         result = _project(live, held.get(number, []), stages.get(number), token)
         if not result.drift:
             return None, "already matches"
