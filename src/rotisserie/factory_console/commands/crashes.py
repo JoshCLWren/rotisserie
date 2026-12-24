@@ -19,8 +19,8 @@ Factory crashes: uncaught exceptions in factory scripts, grouped by fingerprint.
   baste crashes --since 24h         a longer window (the status page keeps 24 hours)
   baste crashes --show FINGERPRINT  the newest full traceback of one group
 
-Each factory entry point stores one row per crash: the exception, the script,
-line and function, a short scrubbed message, the run and the scrubbed traceback.
+Each factory entry point stores one row per crash. Each row contains the exception,
+script, line, function, short scrubbed message, run and scrubbed traceback.
 A fingerprint is the exception type, script, function and line. The groups come
 from the status page snapshot (every 15 minutes). A traceback is read through
 the read-only operator workflow, unless this machine holds the store.

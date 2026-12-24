@@ -26,22 +26,24 @@ FACES = {
     turning.UNKNOWN: "❔ Unknown",
 }
 HELP = """\
-Is the factory actually moving work right now? 🍗🔄 Turning, 🐢 Slowing or 🔥🔥 Burning.
+Is the factory actually moving work right now? 🍗🔄 `Turning`, 🐢 `Slowing` or 🔥🔥 `Burning`.
 
   baste turning                    one verdict, then the evidence
-  baste turning --follow           check every 5 minutes; exit on Burning or Slowing
+  baste turning --follow           check every 5 minutes. Exit on `Burning` or `Slowing`
   baste turning --follow --notify  also show a macOS notification
 
-Burning: a factory script crashed in the dispatcher or merge drain inside
---window (1h), or no worker started for longer than --idle (45m) while eligible
-work or workers exist. Slowing: --failures (3) or more control workflow runs failed in
---window (1h), or an item loops: 4 or more worker runs on it in 6h, at least
-half of them wasted, and it is still short of factory:ready. Unknown: the
-worker runs could not be read. Each verdict names its most likely reason and
-the command that digs further.
+`Burning`: a factory script crashed in the dispatcher or `factory-ready-merge-drain.yml` inside
+--window (1h). Another cause is no worker start for longer than --idle (45m) while
+eligible work or workers exist.
 
---follow prints only changes. It exits 10 on Burning and 11 on Slowing, the
-first reading included, so scripts and agents can wake on it.
+`Slowing`: --failures (3) or more control workflow runs failed in --window (1h).
+Another cause is an item loop: 4 or more worker runs on it in 6h.
+At least half of them were wasted, and the item is still short of factory:ready.
+`Unknown`: the console cannot read the worker runs.
+Each verdict names its most likely reason and the command that gives more detail.
+
+--follow prints only changes. It exits 10 on `Burning` and 11 on `Slowing`, even
+for the first reading, so scripts and agents can wake on it.
 """
 
 
@@ -52,11 +54,11 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--idle", default="45m", help="Burning after no worker start this long")
+    parser.add_argument("--idle", default="45m", help="`Burning` after no worker start this long")
     parser.add_argument("--window", default="1h", help="how far back to count control failures")
-    parser.add_argument("--failures", type=int, default=turning.FAILURES, help="Slowing at N")
+    parser.add_argument("--failures", type=int, default=turning.FAILURES, help="`Slowing` at N")
     parser.add_argument("--passes", type=int, default=turning.PASSES, help="dispatcher passes (3)")
-    parser.add_argument("--follow", action="store_true", help="keep checking; exit on an alert")
+    parser.add_argument("--follow", action="store_true", help="repeat the check. Exit on an alert")
     parser.add_argument("--every", default="5m", help="with --follow: time between checks")
     parser.add_argument("--notify", action="store_true", help="with --follow: macOS notification")
     _common(parser)
