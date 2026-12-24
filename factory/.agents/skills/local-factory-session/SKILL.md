@@ -11,8 +11,9 @@ Set up each local session once. Leave the issue and PR in the state below so
 the review fleet can pick up the work.
 
 The local factory owns authorized continuation through CI repair and actual
-independent review. It owns the merge that waits for required checks, deployment,
-and real acceptance. A ready PR or fleet handoff is not ordinary completion.
+independent review. It owns the merge. Wait for required checks before the merge.
+The local factory also owns deployment and real acceptance.
+A ready PR or fleet handoff is not ordinary completion.
 
 In Codex, use [the Crouton adapter](../crouton-factory-codex/SKILL.md) and
 [the executable review path for ACP](../../../docs/LOCAL_FACTORY_REVIEW.md).
