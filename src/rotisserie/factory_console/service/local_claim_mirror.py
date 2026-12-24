@@ -9,9 +9,10 @@ This database is separate from the authoritative coordination store.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 from rotisserie.factory_console.service.store_claims import Claims, Leases
 
@@ -82,6 +83,22 @@ class Snapshot:
     age_seconds: int | None
     stale: bool
     leases: Leases
+
+
+@dataclass(frozen=True)
+class Publication:
+    """One coalesced prefix of the local outbox and its matching display view."""
+
+    repository: str
+    through_sequence: int
+    event_count: int
+    snapshot: Snapshot
+
+
+@dataclass(frozen=True)
+class PublicationResult:
+    status: Literal["idle", "retained", "published"]
+    event_count: int
 
 
 def _check_local(connection: sqlite3.Connection) -> None:
@@ -218,16 +235,64 @@ def reconcile(
     return tuple(changes)
 
 
-def read(
+def _snapshot(
     connection: sqlite3.Connection, repository: str, *, now: int, max_age_seconds: int
 ) -> Snapshot:
-    """Read a consistent local view; missing and time-skewed views are stale."""
     if max_age_seconds < 0:
         raise ValueError("Invalid mirror age bound")
-    with _transaction(connection, write=False):
-        captured = _capture_time(connection, repository)
-        leases = _leases(connection, repository)
+    captured = _capture_time(connection, repository)
+    leases = _leases(connection, repository)
     if captured is None:
         return Snapshot(None, None, True, {})
     age = now - captured
     return Snapshot(captured, max(0, age), age < 0 or age > max_age_seconds, leases)
+
+
+def read(
+    connection: sqlite3.Connection, repository: str, *, now: int, max_age_seconds: int
+) -> Snapshot:
+    """Read a consistent local view; missing and time-skewed views are stale."""
+    with _transaction(connection, write=False):
+        return _snapshot(connection, repository, now=now, max_age_seconds=max_age_seconds)
+
+
+def publish_pending(
+    connection: sqlite3.Connection,
+    repository: str,
+    *,
+    now: int,
+    max_age_seconds: int,
+    publish: Callable[[Publication], bool],
+) -> PublicationResult:
+    """Drain one burst through an injected display-only publication transport.
+
+    A caller must serialize publications for a repository (the future live
+    process lock). Read the high-water mark and display snapshot together, then
+    release the SQLite transaction before calling the transport. Only a positive
+    publication receipt acknowledges the captured prefix; later trigger events
+    remain pending. Failures, including lost receipts or local ack errors, leave
+    the prefix for at-least-once retry. The transport must tolerate repeats and
+    preserve its existing stale-publication guard. No claim admission occurs.
+    """
+    if not repository or max_age_seconds < 0:
+        raise ValueError("Invalid mirror publication repository or age bound")
+    with _transaction(connection, write=False):
+        sequence, count = connection.execute(
+            "SELECT MAX(sequence), COUNT(*) FROM mirror_claim_outbox WHERE repository=?",
+            (repository,),
+        ).fetchone()
+        if not count:
+            return PublicationResult("idle", 0)
+        snapshot = _snapshot(connection, repository, now=now, max_age_seconds=max_age_seconds)
+        if sequence is None or snapshot.captured_at is None:
+            raise ValueError("Outbox requires a dated mirror snapshot")
+        batch = Publication(repository, int(sequence), int(count), snapshot)
+
+    if publish(batch) is not True:
+        return PublicationResult("retained", batch.event_count)
+    with _transaction(connection, write=True):
+        connection.execute(
+            "DELETE FROM mirror_claim_outbox WHERE repository=? AND sequence<=?",
+            (batch.repository, batch.through_sequence),
+        )
+    return PublicationResult("published", batch.event_count)
