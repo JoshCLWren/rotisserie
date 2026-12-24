@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -29,6 +30,31 @@ slots = _slots.slots
 sources = _slots.sources
 
 WORKFLOWS = ROOT.parent / ".github" / "workflows"
+
+
+def _invokes_roster_script(workflow: str) -> bool:
+    """Check the exact canonical workflow job and step without a YAML dependency."""
+    jobs = re.findall(r"(?ms)^jobs:\n(.*?)(?=^[^ \t#\n]|\Z)", workflow)
+    if len(jobs) != 1:
+        return False
+    dispatch = re.findall(r"(?ms)^  dispatch:\n(.*?)(?=^ {0,2}[^ \t#\n]|\Z)", jobs[0])
+    if len(dispatch) != 1:
+        return False
+    steps = re.findall(r"(?ms)^    steps:\n(.*?)(?=^ {0,4}[^ \t#\n]|\Z)", dispatch[0])
+    if len(steps) != 1:
+        return False
+    roster = re.findall(
+        r"(?ms)^      - name: Resolve and dispatch fixed workers\n"
+        r"(.*?)(?=^ {0,6}[^ \t#\n]|\Z)",
+        steps[0],
+    )
+    if len(roster) != 1:
+        return False
+    return (
+        re.findall(r"(?m)^        id:(.*)$", roster[0]) == [" dispatch_workers"]
+        and re.findall(r"(?m)^        run:(.*)$", roster[0])
+        == [" bash .github/scripts/factory-dispatch-roster-pass.sh"]
+    )
 
 
 def validate() -> None:
@@ -84,9 +110,7 @@ def validate() -> None:
     assert kept == [] and len(deferred) == 1
 
     dispatch = (WORKFLOWS / "fixed-model-factory-dispatch.yml").read_text(encoding="utf-8")
-    assert "run: bash .github/scripts/factory-dispatch-roster-pass.sh" in dispatch, (
-        "dispatcher does not invoke roster script"
-    )
+    assert _invokes_roster_script(dispatch), "dispatcher does not invoke roster script"
     dispatch += (_SCRIPTS / "factory-dispatch-roster-pass.sh").read_text(encoding="utf-8")
     runner = (WORKFLOWS / "free-model-factory-run.yml").read_text(encoding="utf-8")
     entry = (WORKFLOWS / "free-model-factory-entry.yml").read_text(encoding="utf-8")
