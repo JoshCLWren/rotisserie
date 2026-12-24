@@ -13,8 +13,10 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import factory_migration_families as migration_families
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 
 CONTENTS_LIMIT = 1000
+PR_FILES_LIMIT = 3000  # GitHub REST List pull request files cap.
 
 Fetch = Callable[[list[str]], object]
 
@@ -89,13 +91,27 @@ def _listing(fetch: Fetch, repo: str, directory: str, ref: str) -> list[str] | N
     return [str(row.get("name") or "") for row in rows if isinstance(row, dict)]
 
 
-def _rows(pages: object) -> list[dict[str, Any]]:
-    flat = (
-        [row for page in pages for row in (page if isinstance(page, list) else [page])]
-        if isinstance(pages, list)
-        else []
-    )
-    return [row for row in flat if isinstance(row, dict)]
+def _complete_files(fetch: Fetch, repo: str, pr_number: int, count: object) -> list[dict[str, Any]]:
+    """Require a complete changed-file inventory before checking version collisions."""
+    if type(count) is not int or not 0 <= count <= PR_FILES_LIMIT:
+        raise IncompleteHistory("missing or unsupported PR changed_files count")
+    resource = f"repos/{repo}/pulls/{pr_number}/files"
+    rows = strict_paged_records(lambda path: fetch(["api", path]), resource)
+    if len(rows) != count:
+        raise IncompleteHistory(f"PR declares {count} changed files but returned {len(rows)}")
+    seen: set[str] = set()
+    for row in rows:
+        path, status = row.get("filename"), row.get("status")
+        previous = row.get("previous_filename")
+        if (
+            not isinstance(path, str) or not path or path in seen
+            or not isinstance(status, str) or not status
+            or ((status == "renamed" or previous is not None)
+                and (not isinstance(previous, str) or not previous))
+        ):
+            raise IncompleteHistory("missing or duplicate changed-file path/status evidence")
+        seen.add(path)
+    return rows
 
 
 def gate(repo: str, pr_number: int, expected_head: str, fetch: Fetch) -> tuple[str, str]:
@@ -110,8 +126,10 @@ def gate(repo: str, pr_number: int, expected_head: str, fetch: Fetch) -> tuple[s
     if head != expected_head:
         return "retry", f"head moved to {head[:12]} during the migration version check"
     ref = str((pr.get("base") or {}).get("ref") or "")
-    files = f"repos/{repo}/pulls/{pr_number}/files?per_page=100"
-    rows = _rows(fetch(["api", "--paginate", "--slurp", files]))
+    try:
+        rows = _complete_files(fetch, repo, pr_number, pr.get("changed_files"))
+    except IncompleteHistory as exc:
+        return "retry", f"migration changed-file inventory unavailable: {exc}"
     changes = [change for row in rows for change in migration_families.changes(row, declared)]
     touched = {change.family for change in changes}
     base: dict[str, dict[int, str]] = {}
