@@ -118,7 +118,13 @@ def aggregate(samples: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
     # Historical measurements must pass the same validation as the published
     # current bucket. Otherwise an invalid zero creates false exhaustion and
     # low-water evidence, or an invalid nonzero splits an exhaustion episode.
-    history = [row for sample in samples for row in sanitize(sample)["installations"]]
+    history = [
+        row
+        for sample in samples
+        for row in sanitize(
+            {"observed_at": sample["observed_at"], "installations": [sample]}
+        )["installations"]
+    ]
     for bucket in ("core", "graphql", "search"):
         if bucket not in current:
             continue
