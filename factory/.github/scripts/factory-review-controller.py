@@ -26,6 +26,7 @@ from factory_review_controller_checks import (  # noqa: E402
 )
 from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_approval  # noqa: E402
+import factory_serial_review as _serial  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
 import factory_merge_authority  # noqa: E402
@@ -1183,34 +1184,12 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
         return {"pr": pr_number, "status": "retry-ci", "reason": "current head unavailable"}
 
     # Approved PRs never re-enter source review for a moved head (#886/#887).
-    # Required CI is green here; only mechanical merge eligibility remains.
     approval_state = factory_approval.formal_pr_approval(REPO, pr_number, repo_fetch)
     if approval_state and approval_state.get("approved"):
-        mechanical = mechanical_merge_gate(pr_number, head)
-        current_head = str(pr_json(pr_number).get("headRefOid") or "")
-        if current_head != head:
-            return {
-                "pr": pr_number,
-                "status": "retry-ci",
-                "head": current_head,
-                "reason": "head moved after green CI; approval stands, recheck current-head CI",
-            }
-        if mechanical["decision"] == "pass":
-            replace_factory_labels(pr_number, "factory:unowned", "factory:ready")
-            return {"pr": pr_number, "status": "ready", "head": head,
-                    "reason": "PR-level approval stands; current-head CI green"}
-        if mechanical["decision"] == "deny":
-            persist_repair_handoff(
-                pr_number=pr_number,
-                findings=str(mechanical["reason"]),
-                reviewer="controller",
-                note="Mechanical merge gates failed; approval stands, repair is mechanical.",
-            )
-            return {"pr": pr_number, "status": "changes-requested", "head": head,
-                    "reason": mechanical["reason"]}
-        return {"pr": pr_number, "status": "approved-deferred", "head": head,
-                "reason": mechanical["reason"]}
-
+        return _serial.approved_reconcile(
+            pr_number, head, mechanical_merge_gate=mechanical_merge_gate,
+            pr_json=pr_json, replace_factory_labels=replace_factory_labels,
+            persist_repair_handoff=persist_repair_handoff)
     producer = producer_worker_from_pr(
         branch=str(pr.get("headRefName") or ""), body=str(pr.get("body") or "")
     )
@@ -1786,52 +1765,13 @@ def handle_review(
     producer = producer_worker_from_pr(branch=branch, body=str(pr.get("body") or ""))
     excerpt = review_excerpt(review_log, worker=worker)
 
-    # Stale head: a verdict on a moved head decides nothing about the new
-    # head. But approval belongs to the PR (#886/#887): when the canonical
-    # PR-level state is already approved, routine maintenance moving the
-    # head never reopens source review; the PR returns to the CI stage for
-    # mechanical current-head checks. Only an unapproved PR needs review of
-    # the new head, and dispatch waits for green required CI first.
     if current_head != reviewed_head:
         approval_state = factory_approval.formal_pr_approval(REPO, pr_number, repo_fetch)
-        if approval_state and approval_state.get("approved"):
-            return return_to_review(
-                pr_number=pr_number,
-                branch=branch,
-                worker=worker,
-                reviewer=worker,
-                verdict="not-ready",
-                excerpt=excerpt,
-                note=(
-                    f"Reviewed checkout {reviewed_head} no longer matches current head "
-                    f"{current_head}. PR-level approval stands; no fresh source review. "
-                    "Current-head CI and mergeability are checked mechanically."
-                ),
-                status="approved-head-moved",
-                head=current_head,
-                receipt_head=reviewed_head,
-                producer=producer,
-                stage="factory:ci",
-            )
-        return return_to_review(
-            pr_number=pr_number,
-            branch=branch,
-            worker=worker,
-            reviewer=worker,
-            verdict="not-ready",
-            excerpt=excerpt,
-            note=(
-                f"Verdict ignored because the reviewed checkout {reviewed_head} no longer "
-                f"matches current head {current_head}. Review of the new head waits "
-                "for green required CI, then one source review."
-            ),
-            status="stale-head",
-            head=current_head,
-            receipt_head=reviewed_head,
-            producer=producer,
-            stage="factory:ci",
-        )
-
+        return _serial.stale_head(
+            pr_number=pr_number, branch=branch, worker=worker, excerpt=excerpt,
+            current_head=current_head, reviewed_head=reviewed_head,
+            producer=producer, return_to_review=return_to_review,
+            approved=bool(approval_state and approval_state.get("approved")))
     # Check for self-review first (takes precedence). The declared producer
     # authored every head of its own branch, so the producer is part of the
     # trusted contributor set for this exact head.
