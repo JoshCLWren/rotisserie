@@ -59,7 +59,7 @@ def _ready_row(row: Obj) -> str:
         str(row["rank"]),
         _item(row),
         _text(board_guide.job(str(row["action"]))),
-        _text(", ".join(_strings(row.get("needs"))) or "any"),
+        _text(", ".join(_strings(row.get("needs"))) or str(row.get("needs_note") or "Not known")),
         _text(row.get("priority") or "-"),
     )
     return "| " + " | ".join(cells) + " |"

@@ -14,8 +14,9 @@ from test_factory_console import (  # type: ignore[import-not-found]
     why_routes,
 )
 
+from rotisserie.domain.job_needs import PathIndex
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import board, pr_ready
+from rotisserie.factory_console.service import board, board_needs, pr_ready
 
 __all__ = ["fake"]
 
@@ -52,6 +53,9 @@ def test_board_starts_all_four_independent_reads(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(board, "_open_nodes", nodes)
     monkeypatch.setattr(pr_ready, "read", readiness)
     monkeypatch.setattr(board, "deploy_state", deploy)
+    monkeypatch.setattr(
+        board_needs, "read", lambda github: board_needs.Policy("tree", PathIndex([]), ())
+    )
     gh = GitHub("acme/widgets")
     assert board.read(gh, {"generated_at": "2026-01-01T00:00:00Z"})["deploy"] == "green"
 
@@ -124,6 +128,8 @@ def test_whole_direct_board_read_count_is_constant_within_a_listing_page(
 
         def read(client: GitHub, args: Any, **kwargs: Any) -> str:
             requests.append(tuple(args))
+            if "repos/acme/widgets/git/trees/HEAD?recursive=1" in args:
+                return json.dumps({"sha": "tree", "truncated": False, "tree": []})
             query = next((a for a in args if a.startswith("query=")), "")
             for key in ("pullRequests", "issues"):
                 if f"{key}(first:" in query:
