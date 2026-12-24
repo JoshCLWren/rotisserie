@@ -149,7 +149,7 @@ def test_accepted_handoff_reports_unverified_storage_and_failed_receipt() -> Non
 def test_splits_cli_shows_trusted_failed_store_receipt_as_unused_attempt() -> None:
     plans = runtime.module("factory_split_plan")
     prefix = plans.MARKER_PREFIX
-    comments = [
+    comments: list[Obj] = [
         {
             "user": BOT,
             "body": f"<!-- {prefix}-factory-controller-claim-v1:issue-5743:7:1797997816"
