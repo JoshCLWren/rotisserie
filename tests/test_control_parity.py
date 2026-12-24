@@ -18,8 +18,9 @@ from typing import Any
 import pytest
 
 from rotisserie import control_contract as contract
-from rotisserie import web_ui_assets
+from rotisserie import control_parity, web_ui_assets
 from rotisserie.control_parity import CLI_ONLY, CONTROLS
+from rotisserie.factory_console.commands import board, epic
 from rotisserie.factory_console.commands.parser import add_parser
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +82,26 @@ def subcommands(register: Callable[[Any], None] = add_parser) -> set[str]:
     for name, parser in commands.choices.items():
         primary.setdefault(id(parser), name)
     return set(primary.values())
+
+
+def test_registered_module_provides_browser_and_cli_only_metadata() -> None:
+    controls, exclusions = control_parity.collect_parity([board, epic], {}, {})
+    assert controls == {"board": ("read:board",)}
+    assert set(exclusions) == {"epic"}
+    assert exclusions["epic"] == (
+        "read-only, explicit issue-body and link preview; no browser write control"
+    )
+
+
+def test_declaration_cannot_replace_existing_exclusion() -> None:
+    with pytest.raises(ValueError, match="duplicate parity for 'board'"):
+        control_parity.collect_parity([board], {}, {"board": "already CLI only"})
+
+
+def test_module_cannot_classify_another_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(epic, "CONTROLS", {"board": ("read:board",)}, raising=False)
+    with pytest.raises(ValueError, match="does not own 'board'"):
+        control_parity.collect_parity([epic], {}, {})
 
 
 def test_a_subcommand_without_help_is_still_found() -> None:

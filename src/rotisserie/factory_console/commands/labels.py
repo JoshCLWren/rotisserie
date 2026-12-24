@@ -122,6 +122,8 @@ def _cmd_projection(context: Context, arguments: argparse.Namespace) -> Outcome:
         return Outcome(Result.COMPLETED, EXIT_OK, data)
     for row in cast(list[dict[str, object]], data["drift"]):
         console.line(f"  {row['target']}: +{row['add']} -{row['remove']}")
+    for row in cast(list[dict[str, object]], data["would_revoke"]):
+        console.warn(f"  would revoke {row['target']} claim: {row['reason']}")
     for row in cast(list[dict[str, object]], data["skipped"]):
         console.warn(f"  skipped {row['target']}: {row['reason']}")
     drifted, applied = cast(list[object], data["drift"]), cast(list[object], data["applied"])

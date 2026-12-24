@@ -248,3 +248,55 @@ def test_store_failure_receipt_discounts_only_accepted_run_and_bounds_retries(
         {**trusted_note, "body": notes[0].replace("claim-1797997816", "claim-1797997817")},
     ]:
         assert split.due(Hub([*rejected, *comments, forged]), PARENT, tries, 2, now) == (False, 3)
+
+
+def test_replayed_old_release_cannot_clear_successor_claim() -> None:
+    _, log, (new_claim, new_release) = accepted_run()
+    old_claim = {
+        **new_claim,
+        "body": new_claim["body"].replace("1797997816", "1797996816"),
+    }
+    old_release = {
+        **new_release,
+        "body": new_release["body"].replace(
+            "1797998270:split-plan-handoff", "1797997270:split-plan-rejected"
+        ),
+    }
+    comments = [old_claim, old_release, new_claim, old_release, new_release]
+    runs = plans.history(comments, PARENT)["runs"]
+    assert [(row["claim_epoch"], row["end"], row["handoff_epoch"]) for row in runs] == [
+        ("1797996816", "rejected", "1797997270"),
+        ("1797997816", "handoff", "1797998270"),
+    ]
+    found = handoffs.accepted(log, comments, PARENT, "7")
+    assert found is not None and found.claim_epoch == 1797997816
+
+
+def test_replayed_identical_claim_and_release_do_not_create_another_run() -> None:
+    _, log, (claim_row, release_row) = accepted_run()
+    comments = [claim_row, release_row, claim_row, release_row]
+    assert len(plans.history(comments, PARENT)["runs"]) == 1
+    assert handoffs.accepted(log, comments, PARENT, "7") is not None
+
+
+def test_unresolved_overlapping_claims_cannot_prove_custody() -> None:
+    _, log, (new_claim, new_release) = accepted_run()
+    old_claim = {
+        **new_claim,
+        "body": new_claim["body"].replace("1797997816", "1797996816"),
+    }
+    comments = [old_claim, new_claim, new_release]
+    assert [row["end"] for row in plans.history(comments, PARENT)["runs"]] == ["", ""]
+    assert handoffs.accepted(log, comments, PARENT, "7") is None
+
+
+def test_non_split_claim_retires_prior_unresolved_split_for_pairing() -> None:
+    _, log, (new_claim, new_release) = accepted_run()
+    old_claim = {**new_claim, "body": new_claim["body"].replace("1797997816", "1797996816")}
+    other = {**new_claim, "body": new_claim["body"].replace(
+        "1797997816", "1797997000"
+    ).replace("action=split", "action=implement")}
+    comments = [old_claim, other, new_claim, new_release]
+    found = handoffs.accepted(log, comments, PARENT, "7")
+    assert found is not None and found.claim_epoch == 1797997816
+    assert [row["end"] for row in plans.history(comments, PARENT)["runs"]] == ["", "handoff"]

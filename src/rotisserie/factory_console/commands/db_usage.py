@@ -12,15 +12,18 @@ from rotisserie.factory_console.tracker import Result
 HELP = """\
 Turso rows read and written, storage and sync this month, against the free plan.
 
-  baste db-usage                 last value the status page published
-  baste db-usage --via github    fresh read in the label claim workflow
-  baste db-usage --live          read the Turso API (trusted jobs only)
+  baste db-usage                 Show the last value from the status page.
+  baste db-usage --via github    Request a fresh read in the label claim workflow.
+  baste db-usage --live          Read the Turso API (trusted jobs only).
 
-Status is ok, warn (any allowance projected over 70%, or the factory database
-projected over the owner targets of 50M reads, 1M writes or 250 MB) or critical
-(any allowance over 90% used, or Turso reports BLOCKED). New claims pause at
-critical once the factory runs on Turso. Usage resets each calendar month; the
-exact reset hour is unverified. The Platform API token stays in GitHub.
+Status is ok, warn, or critical.
+A status of warn means the estimate for any allowance is above 70%.
+Warn also applies if the estimate exceeds an owner target: 50M reads, 1M writes or 250 MB.
+A status of critical means usage exceeds 90% of any allowance or Turso reports BLOCKED.
+
+New claims pause at critical once the factory runs on Turso.
+Usage resets each calendar month. The exact reset hour remains unknown.
+The Platform API token stays in GitHub.
 """
 
 

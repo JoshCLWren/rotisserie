@@ -12,18 +12,18 @@ Which numbered-migration versions main and the open factory PRs claim, and what 
 
   baste migrations
 
-Run this before choosing a version for a new migration. The view reads the
-adopter's [[migrations]] families from .rotisserie/config.toml on the
-default branch (the Alembic default when none are declared), each family's
-versions on that branch, and the migration files every open factory PR
-adds. A version claimed on the default branch or by another PR is flagged
-as a collision, with the next free version for new work and a renumber
-target for each colliding PR (the lowest-numbered claimant keeps a
-contended version that is free on the default branch). Families that
-mint unique timestamp versions (for example refinery
-``U<epoch>__slug.sql``) should never collide; this view is how a worker
-verifies that up front. Read-only: a PR whose files cannot be read is
-named in place instead of failing the view.
+Run this before you choose a version for a new migration.
+The view reads migration families from `.rotisserie/config.toml` on the default branch.
+It uses Alembic unless that file declares `[[migrations]]` families.
+It reads the versions for each family on that branch and the files each open factory PR adds.
+
+It reports a collision for a version that the default branch or another PR claims.
+It gives the next free version for new work and a renumber target for each PR with a collision.
+
+The lowest-numbered claimant keeps a contended version if the default branch does not claim it.
+Unique timestamp versions such as refinery `U<epoch>__slug.sql` must not collide.
+Use this view to check them first.
+The view is read-only. It names a PR if its files are unavailable and continues the check.
 """
 
 

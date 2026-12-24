@@ -413,50 +413,6 @@ def test_the_command_is_off_by_default_and_reads_nothing(monkeypatch: pytest.Mon
     assert code != 0 and "on their own" in out
 
 
-def test_the_older_outside_claim_on_a_linked_pair_is_released(store: Any) -> None:
-    ledger = importlib.import_module("factory_state_ledger")
-    core = turso_core()
-
-    def reserve(actor: str, client: str, number: int, target: str) -> str:
-        claim = ledger.reserve_external(
-            REPO,
-            actor,
-            client,
-            [number],
-            target=target,
-            action="review",
-            head=None,
-            observed_wip=0,
-            wip_limit=8,
-            offer_at="2026-11-22T00:00:00+00:00",
-        )
-        assert claim["status"] == "reserved"
-        return str(claim["claim_id"])
-
-    older = reserve("alice", "agent.old", 1, "issue:1")
-    newer = reserve("bob", "agent.new", 2, "pr:2")
-    core.store().batch(
-        [
-            (
-                "UPDATE factory_lease SET acquired_at = 100 WHERE claim_id = :claim",
-                {"claim": older},
-            ),
-            (
-                "UPDATE factory_lease SET acquired_at = 200 WHERE claim_id = :claim",
-                {"claim": newer},
-            ),
-        ]
-    )
-    github = FakeGitHub({1: ["factory", "agent:old"], 2: ["factory", "agent:new"]})
-    github.items[2].update({"body": "Closes #1", "pull_request": {}})
-
-    report = run(github, "enforce")
-
-    assert report["resolved"] == [{"target": "issue:1", "status": "revoked", "reason": ""}]
-    assert ledger.external_holder(REPO, 1) is None
-    assert ledger.external_holder(REPO, 2) is not None
-
-
 def test_projection_with_a_number_reads_only_that_item(
     store: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

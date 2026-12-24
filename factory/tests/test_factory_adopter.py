@@ -157,3 +157,12 @@ def test_invalid_reserved_issues_fail_loudly(monkeypatch: pytest.MonkeyPatch, tm
     monkeypatch.setenv("ROTISSERIE_CONFIG", str(write_config(tmp_path, f"[issues]\nreserved = {value}\n")))
     with pytest.raises(factory_adopter.AdopterConfigError):
         factory_adopter.reserved_issues()
+
+
+@pytest.mark.parametrize("value", ['""', '"   "', 'false', '42', '"x\\ny"'])
+def test_invalid_attempted_deploy_job_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+) -> None:
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(write_config(tmp_path, f"[deploy]\nattempted_job = {value}\n")))
+    with pytest.raises(factory_adopter.AdopterConfigError, match="attempted_job"):
+        factory_adopter.attempted_deploy_job()

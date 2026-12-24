@@ -12,11 +12,11 @@ from rotisserie.factory_console.ui import local_time
 ATTEMPTS_HELP = """\
 The PRs the factory closed as failed attempts, and what each issue did next.
 
-The self-heal sweep closes a parked PR as a failed attempt, keeps its branch
-and puts its issue back in the queue. For each closed PR this shows the linked
-issue (found as the factory finds it: branch, closing keyword, checkpoint
-branch or "Part of" line) and what happened next: a later PR merged it, an
-open PR works on it, it was split, it closed, or it waits at its stage label.
+The automatic repair process closes a parked PR as a failed attempt.
+It keeps the branch and puts its issue back in the queue.
+For each closed PR, this command finds the issue by the same rules as the factory.
+It checks the branch, closing keyword, checkpoint branch, or "Part of" line.
+It shows a later merge, an open PR, a split, a closed issue, or the current stage label.
 """
 
 SPLITS_HELP = """\

@@ -193,3 +193,18 @@ def test_retained_worktree_ref_reflog_without_ref_keeps_worktree(repos: tuple[Pa
     path.unlink()
     path.parent.rmdir()
     assert inspect(repo).state == "keep"
+
+
+def test_replaced_path_cannot_prove_original_history_safe(repos: tuple[Path, Path]) -> None:
+    repo, worktree = repos
+    orphan = commit(worktree, "unique to original worktree")
+    git(worktree, "reset", "--hard", "main")
+    assert inspect(repo).preserve == (orphan,)
+    worktree.rename(worktree.with_name("displaced"))
+    other = worktree.with_name("other")
+    git(repo, "clone", "--no-local", str(repo), str(other))
+    git(other, "worktree", "add", "--detach", str(worktree))
+    assert git(worktree, "rev-parse", "HEAD") == git(repo, "rev-parse", "HEAD")
+    finding = inspect(repo)
+    assert finding.state == "keep"
+    assert finding.reasons == ("worktree-identity-mismatch",)

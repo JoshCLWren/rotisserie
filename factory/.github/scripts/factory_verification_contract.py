@@ -16,6 +16,7 @@ from typing import Any
 
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
+from factory_strict_pagination import IncompleteHistory, PAGE_SIZE, strict_paged_records
 from factory_verification_evidence import (
     Observation, PriorDelivery, VerificationContext, verification_criteria,
 )
@@ -209,29 +210,36 @@ def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:
     stamp = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
     if not isinstance(when, str) or not stamp.fullmatch(when):
         return False
+    # The short terminal page alone cannot prove completeness when a later
+    # repair has been silently omitted. Bind it to the PR's comment count.
+    # Preserve the existing ten-page verification limit (a full tenth page
+    # used to be an explicit hold, not proof of the end of history).
+    count = row.get("comments")
+    if type(count) is not int or not 0 <= count < 10 * PAGE_SIZE:
+        raise ContractError("prior review history count missing or exceeds verification limit")
+    try:
+        history = strict_paged_records(api, f"issues/{pr}/comments", limit=10)
+    except IncompleteHistory as exc:
+        raise ContractError(f"prior review history unavailable: {exc}") from exc
+    if len(history) != count:
+        raise ContractError(f"prior review history count mismatch: expected {count}, read {len(history)}")
     rows = []
-    # Do not download an unbounded PR history or accept a partial history.
-    for page_number in range(1, 11):
-        page = api(f"issues/{pr}/comments?per_page=100&page={page_number}")
-        if not isinstance(page, list) or len(page) > 100:
-            raise ContractError("prior review history unavailable")
-        for comment in page:
-            if not isinstance(comment, dict):
-                raise ContractError("invalid prior review history")
-            if not policy.trusted_comment_bodies([comment]):
-                continue
-            created, updated = comment.get("created_at"), comment.get("updated_at")
-            if not all(isinstance(v, str) and stamp.fullmatch(v) for v in (created, updated)):
-                raise ContractError("prior review timestamp unavailable")
-            if created > when:
-                continue
-            if not created <= updated <= when:
-                raise ContractError("pre-merge review history was edited or is inconsistent")
-            rows.append(comment)
-        if len(page) < 100:
-            break
-    else:
-        raise ContractError("prior review history exceeds verification limit")
+    seen: set[int] = set()
+    for comment in history:
+        ident = comment.get("id")
+        if not _positive_id(ident) or ident in seen or not isinstance(comment.get("body"), str):
+            raise ContractError("invalid or duplicate prior review record")
+        seen.add(ident)
+        if not policy.trusted_comment_bodies([comment]):
+            continue
+        created, updated = comment.get("created_at"), comment.get("updated_at")
+        if not all(isinstance(v, str) and stamp.fullmatch(v) for v in (created, updated)):
+            raise ContractError("prior review timestamp unavailable")
+        if created > when:
+            continue
+        if not created <= updated <= when:
+            raise ContractError("pre-merge review history was edited or is inconsistent")
+        rows.append(comment)
     trusted, models = policy.trusted_comment_bodies(rows), policy.controller_comment_bodies(rows)
     # Review order matters. A newer exact-head repair/terminal verdict invalidates
     # earlier approvals. Do not treat a later edit as historical authorization.

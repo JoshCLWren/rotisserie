@@ -23,9 +23,18 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from time import time
 from types import ModuleType
+from typing import cast
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.github import GitHub, Obj, items, label_names, obj, string
+from rotisserie.factory_console.github import (
+    GitHub,
+    GitHubError,
+    Obj,
+    items,
+    label_names,
+    obj,
+    string,
+)
 from rotisserie.factory_console.service import review_rounds
 
 BLOCKED = "factory:blocked"
@@ -141,6 +150,19 @@ def comment_records(github: GitHub, number: int) -> list[Obj]:
     return _pages(github, f"issues/{number}/comments")
 
 
+def _inspection_records(github: GitHub, number: int) -> list[Obj]:
+    """Inspect review rounds only when the entire comment history is known."""
+    pager = runtime.module("factory_strict_pagination")
+    try:
+        return cast(
+            list[Obj], pager.strict_paged_records(github.repo_api, f"issues/{number}/comments")
+        )
+    except pager.IncompleteHistory as exc:
+        if isinstance(exc.__cause__, GitHubError):
+            raise exc.__cause__ from None
+        raise GitHubError(f"Cannot inspect review receipts for PR #{number}: {exc}") from exc
+
+
 def _block_note(records: Sequence[Obj], policy: ModuleType, *, pr: int) -> tuple[str, str]:
     """``(note, head)`` of the most recent controller note that blocked this PR.
 
@@ -172,7 +194,7 @@ def inspect(
     """Explain the review gate for one PR from (optionally pre-fetched) GitHub state."""
     policy = _policy()
     raw = pull if pull is not None else obj(github.repo_api(f"pulls/{number}"))
-    rows = list(records) if records is not None else comment_records(github, number)
+    rows = list(records) if records is not None else _inspection_records(github, number)
     head = string(obj(raw.get("head")), "sha")
     labels = label_names(raw)
     # The factory's own stage rule, so every stage (and precedence) matches it.

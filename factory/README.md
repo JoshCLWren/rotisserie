@@ -65,10 +65,18 @@ reserved = []         # issues the factory never claims and never closes
 [checks]
 fast = ""             # replaces the built-in pre-push fast checks
 
+[deploy]
+attempted_job = "Publish widgets"   # exact Actions job display name, not the workflow name
+
 [dashboard]
 auth_url = ""         # https sign-in service for the hosted dashboard;
                       # empty keeps the dashboard read-only
 ```
+
+Deployment recovery uses `[deploy] attempted_job` to recognize a run that reached
+the deployment job and to locate its two required successful smoke steps. Omit
+it to keep the original `Migrate Neon and deploy exact main SHA` job name.
+This setting does not select or dispatch a workflow.
 
 ## Comment markers
 

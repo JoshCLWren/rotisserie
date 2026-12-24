@@ -381,7 +381,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--force-slot",
         dest="force",
         action="store_true",
-        help="override every factory limit; see 'Override' below",
+        help="override every factory limit. See 'Override' below",
     )
     run.add_argument(
         "--slot", type=int, help="use worker number N for this provider (implies --force)"
@@ -390,7 +390,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     run.add_argument(
         "--exact",
         action="store_true",
-        help="fail if MODEL is unavailable instead of using another model from the provider",
+        help="fail if MODEL is unavailable. Do not use another model from the provider",
     )
     run.add_argument(
         "--action",
@@ -414,7 +414,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     wait.add_argument(
         "--follow",
         action="store_true",
-        help="keep watching until the worker finishes and the PR is checked",
+        help="watch until the worker finishes and the check of the PR completes",
     )
     run.add_argument("--yes", "-y", action="store_true", help="skip the confirmation question")
     _common(run)
