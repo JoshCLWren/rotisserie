@@ -3,8 +3,13 @@
 import importlib
 
 import pytest
-from test_label_projection import REPO, FakeGitHub, run, turso_core  # type: ignore[import-not-found]
-from test_label_projection import store as store  # type: ignore[import-not-found]
+from test_label_projection import (  # type: ignore[import-not-found]
+    REPO,
+    FakeGitHub,
+    run,
+    turso_core,
+)
+from test_label_projection import store as store
 
 
 @pytest.mark.usefixtures("store")
