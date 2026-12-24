@@ -44,8 +44,12 @@ class Incident:
     labeled: bool | None = None
 
     @property
-    def active(self) -> bool:
-        return self.issue_state != "closed" and self.labeled is not False
+    def active(self) -> bool | None:
+        if self.issue_state == "closed" or self.labeled is False:
+            return False
+        if self.issue_state == "open" and self.labeled is True:
+            return True
+        return None
 
     def to_dict(self) -> dict[str, object]:
         return {
