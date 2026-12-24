@@ -16,71 +16,31 @@ from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, obj
 from rotisserie.factory_console.service import external
 from rotisserie.factory_console.service import labels as doctor
+from rotisserie.factory_console.service.projection_pairs import linked_claim_conflicts
 
 MODE_ENV = "FACTORY_LABEL_PROJECTION"
 MODES = ("off", "shadow", "enforce")
 LEASE_HOLDER = "label-projection"
-PAIR_REASON = "one claim covers an issue and its pull request"
-
-
-def _target_row(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    return next(
-        (
-            row
-            for row in rows
-            if row.get("kind") == "target" and (row.get("external") or row.get("active"))
-        ),
-        None,
-    )
 
 
 def resolve_linked_claims(
     github: GitHub, items: list[dict[str, Any]], held: dict[int, list[dict[str, Any]]]
 ) -> list[dict[str, object]]:
-    """Release the older of two outside claims on one issue/PR pair.
-
-    The policy is one claim per pair (the issue claim covers its pull request),
-    so two different outside owners cannot both be right. The newest lease
-    wins and the older one is revoked with a reason; a worker lease is left to
-    its own controller, which ends it when the attempt ends.
-    """
     released: list[dict[str, object]] = []
-    for item in items:
-        if "pull_request" not in item:
-            continue
-        number = int(item["number"])
-        linked = runtime.linked_issue(item)
-        if linked is None or linked == number:
-            continue
-        pair = [
-            (number, _target_row(held.get(number) or [])),
-            (linked, _target_row(held.get(linked) or [])),
-        ]
-        if any(row is None or not row.get("external") for _, row in pair):
-            continue
-        (first, left), (second, right) = pair
-        assert left is not None and right is not None
-        if left.get("claim_id") == right.get("claim_id"):
-            continue
-        if str(left.get("client") or "") == str(right.get("client") or ""):
-            continue  # the same owner holds both sides
-        older, newer = sorted(
-            [(number, left), (linked, right)],
-            key=lambda entry: (int(entry[1].get("acquired_at") or 0), entry[0]),
-        )
+    for number, _, claim_id, reason in linked_claim_conflicts(items, held):
         try:
             result = external.ledger().revoke_external(
                 github.repo,
                 LEASE_HOLDER,
-                str(older[1]["claim_id"]),
-                reason=f"{PAIR_REASON}: #{newer[0]} is the newer claim",
+                claim_id,
+                reason=reason,
             )
         except (RuntimeError, ValueError) as exc:
-            released.append({"target": f"issue:{older[0]}", "status": "failed", "reason": str(exc)})
+            released.append({"target": f"issue:{number}", "status": "failed", "reason": str(exc)})
             continue
         released.append(
             {
-                "target": f"issue:{older[0]}",
+                "target": f"issue:{number}",
                 "status": str(result.get("status") or ""),
                 "reason": str(result.get("reason") or ""),
             }
@@ -229,6 +189,7 @@ def reconcile(
     drift: list[dict[str, object]] = []
     held_back: list[dict[str, object]] = []
     resolved: list[dict[str, object]] = []
+    would_revoke: list[dict[str, str]] = []
     report: dict[str, object] = {
         "repository": github.repo,
         "projection": mode,
@@ -237,11 +198,17 @@ def reconcile(
         "applied": applied,
         "skipped": skipped,
         "resolved": resolved,
+        "would_revoke": would_revoke,
     }
     if mode == "off":
         return report
     rows = items if items is not None else doctor.open_items(github)
     held, stages = _facts_from_store(github.repo)
+    if mode == "shadow":
+        would_revoke.extend(
+            {"target": f"{kind}:{number}", "reason": reason}
+            for number, kind, _, reason in linked_claim_conflicts(rows, held)
+        )
     if mode == "enforce":
         resolved += resolve_linked_claims(github, rows, held)
         if any(row.get("status") == "revoked" for row in resolved):
