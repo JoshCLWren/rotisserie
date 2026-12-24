@@ -2193,12 +2193,12 @@ baste providers audit --window 24h --min-runs 5
 baste providers audit --apply --reason "0 delivered in 7d"
 ```
 
-Without `--apply` it only reports; it prints each candidate and the total runs
-they burned. A zero-delivery provider is still eligible for work, and a free
-offer can turn hot at any time, so treat the list as a probe budget, not a kill
-list. `--apply` turns every candidate off through the same switch as
-`providers disable`, with the given `--reason`; that is a hard stop. Providers
-already turned off are counted, not re-written. Running work is not cancelled.
+Without `--apply` it only reports. It prints each candidate and the total runs
+they burned. A zero-delivery provider is still eligible for work. A free offer can turn hot at any time.
+Treat the list as a probe budget, not a kill list.
+
+`--apply` turns every candidate off through the same switch as `providers disable`, with the given `--reason`.
+That is a hard stop. It counts providers already off, without a new write. The command does not cancel active work.
 
 ### Adding a provider
 
