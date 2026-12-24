@@ -189,7 +189,10 @@ def backfill(github: GitHub, items: list[dict[str, Any]] | None = None) -> list[
             item.get("state") != "open"
             or not isinstance(labels, list)
             or not all(
-                isinstance(label, dict) and isinstance(label.get("name"), str) for label in labels
+                isinstance(label, dict)
+                and isinstance(label.get("name"), str)
+                and bool(label["name"].strip())
+                for label in labels
             )
             or "body" not in item
             or (body is not None and not isinstance(body, str))
@@ -197,9 +200,10 @@ def backfill(github: GitHub, items: list[dict[str, Any]] | None = None) -> list[
             continue
         names = _names(item)
         if (
-            not domain.managed(names)
+            len(names) != len(labels)
+            or not domain.managed(names)
             or domain.DONE in names
-            or names & domain.STAGE_BLOCKERS
+            or names & core.BLOCKED_LABELS
             or core.eligibility.is_manual_only(body)
         ):
             continue

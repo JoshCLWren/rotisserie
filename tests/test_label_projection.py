@@ -196,6 +196,30 @@ def test_backfill_skips_ambiguous_or_ineligible_observations(store: Any) -> None
     assert github.writes == []
 
 
+@pytest.mark.parametrize(
+    "bad_labels",
+    [
+        ["factory", ""],
+        ["factory", "   "],
+        ["factory", "factory:ready", "factory:ready"],
+        ["factory", "factory"],
+        ["factory", "wontfix"],
+        ["factory", "invalid"],
+        ["factory", "duplicate"],
+    ],
+)
+def test_backfill_retains_inferred_stage_for_invalid_label_observation(
+    store: Any, bad_labels: list[str]
+) -> None:
+    stage = runtime.module("factory_turso_stage")
+    github = FakeGitHub({1: ["factory", "factory:review"]})
+    assert service.backfill(github, github.listed()) == [1]  # type: ignore[arg-type]
+    github.items[1]["labels"] = [{"name": name} for name in bad_labels]
+    assert service.backfill(github, github.listed()) == []  # type: ignore[arg-type]
+    assert stage.read_projection_facts(REPO)[1] == {1: ("factory:review", "inferred")}
+    assert github.writes == []
+
+
 def test_backfill_does_not_write_when_store_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     github = FakeGitHub({1: ["factory", "factory:review"]})
     monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
