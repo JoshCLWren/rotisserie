@@ -436,8 +436,9 @@ Tests never open a real store (#904). In a pytest process, and in the processes
 it starts, `factory_libsql` raises `RealStoreRefused` for any server that is not
 on this machine at port 32768 or higher, and for any store file outside the
 system temporary directory. No setting turns this off. A local `sqld` of the
-operator listens on a fixed lower port, so tests cannot reach it either. This also
-refuses the pytest run of `baste store selftest` against a hosted database.
+operator listens on a fixed lower port, so tests cannot reach it either. No
+workflow or command runs tests against a hosted database. `baste schema` checks
+the store's tables without running tests.
 
 New factory claims pause while live Turso usage is critical:
 `claims_paused` reads the Platform API (`factory_turso_usage.from_env`)

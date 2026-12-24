@@ -67,11 +67,16 @@ such change must be called out here and in its release notes.
   `origin/main` is available. The sole code-scoped exception remains the
   non-shipped `prototype/` tree.
 
+### Removed
+
+- `baste store selftest`, the `factory-turso-selftest.yml` workflow and its
+  Diagnostics button. They ran tests against the hosted store. Re-running the
+  installer removes the adopter's caller. `baste schema` checks the store.
+
 ### Fixed
 
 - Tests cannot open a real factory store: under pytest the store refuses remote
   servers, fixed local ports and files outside the temporary directory.
-  `baste store selftest` against a hosted database is refused for the same reason.
 - The dispatcher's per-source cap stage no longer crashes with an uncaught
   `JSONDecodeError` when an upstream stage dies without printing its worker
   array (for example a store timeout in `factory_state_operations.py rank`).
@@ -485,12 +490,9 @@ such change must be called out here and in its release notes.
   the standard library only. The `factory_turso_*` modules carry every ledger
   and operations function with the Neon names. Each write is one batch in one
   transaction, with its authorizing checks inside the statement; no
-  transaction spans a GitHub call. `baste store selftest` runs the
-  coordination test matrix against the hosted database through the new
-  `factory-turso-selftest.yml` workflow, and `baste store export --out FILE` saves a
-  portable SQLite backup through `factory-state-export.yml`. Both have
-  controls on the Diagnostics page. Adopters re-run the installer to add the
-  two callers. The cutover is #257.
+  transaction spans a GitHub call. `baste store export --out FILE` saves a
+  portable SQLite backup through `factory-state-export.yml`, with a control on
+  the Diagnostics page. Adopters re-run the installer to add the caller. The cutover is #257.
 - `rotisserie factory estimate issue:N --via github` counts attempts from exact
   Neon history (#238). The label claim workflow's new `estimate-history` mode
   runs one bounded, read-only query over `public.factory_state_events` and

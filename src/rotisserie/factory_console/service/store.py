@@ -1,15 +1,13 @@
-"""Run the factory store's trusted workflows (self-test, backup export) and read their results.
+"""Run the factory store's trusted workflows (backup export, migration) and read their results.
 
 The libSQL store's credentials live only in the adopter's Actions secrets, so
-this machine never connects to it. ``selftest`` starts the adopter's
-``factory-turso-selftest.yml``, which runs the coordination test matrix against
-the hosted database in a throwaway namespace and publishes a JSON summary.
-``export`` starts ``factory-state-export.yml``, which copies the store into a
-SQLite file, encrypts it with the adopter's ``FACTORY_EXPORT_KEY`` secret and
-publishes it with a JSON summary; ``download`` saves the file here and decrypts
-it with the same key from this machine's ``FACTORY_EXPORT_KEY``. ``migrate``
-starts ``factory-store-migrate.yml``, which copies the Neon state into the
-store (or, as a dry run, only counts it) and publishes a JSON summary of counts.
+this machine never connects to it. ``export`` starts
+``factory-state-export.yml``, which copies the store into a SQLite file,
+encrypts it with the adopter's ``FACTORY_EXPORT_KEY`` secret and publishes it
+with a JSON summary; ``download`` saves the file here and decrypts it with the
+same key from this machine's ``FACTORY_EXPORT_KEY``. ``migrate`` starts
+``factory-store-migrate.yml``, which copies the Neon state into the store (or,
+as a dry run, only counts it) and publishes a JSON summary of counts.
 """
 
 from __future__ import annotations
@@ -24,12 +22,10 @@ from rotisserie.factory_console.service import bridge
 from rotisserie.factory_console.tracker import Clock
 
 WORKFLOWS = {
-    "selftest": "factory-turso-selftest.yml",
     "export": "factory-state-export.yml",
     "migrate": "factory-store-migrate.yml",
 }
 SUMMARIES = {
-    "selftest": "factory-turso-selftest-{run_id}",
     "export": "factory-state-export-summary-{run_id}",
     "migrate": "factory-store-migrate-{run_id}",
 }
@@ -43,23 +39,19 @@ SQLITE_HEADER = b"SQLite format 3\x00"
 
 def _mode(mode: str) -> str:
     if mode not in WORKFLOWS:
-        raise ValueError("mode is selftest, export or migrate")
+        raise ValueError("mode is export or migrate")
     return mode
 
 
-def _inputs(mode: str, *, measure: bool, dry_run: bool) -> dict[str, str]:
+def _inputs(mode: str, *, dry_run: bool) -> dict[str, str]:
     """Workflow inputs; a migration always names ``dry_run``, so nothing relies on a default."""
-    if _mode(mode) == "selftest":
-        return {"measure": "true"} if measure else {}
-    if mode == "migrate":
+    if _mode(mode) == "migrate":
         return {"dry_run": "true" if dry_run else "false"}
     return {}
 
 
-def start(
-    github: GitHub, mode: str, *, measure: bool = False, dry_run: bool = True
-) -> dict[str, object]:
-    inputs = _inputs(mode, measure=measure, dry_run=dry_run)
+def start(github: GitHub, mode: str, *, dry_run: bool = True) -> dict[str, object]:
+    inputs = _inputs(mode, dry_run=dry_run)
     run_id, url = bridge._start(github, WORKFLOWS[mode], inputs)
     return {"status": "started", "mode": mode, "bridge": {"run_id": run_id, "url": url}}
 
@@ -69,11 +61,10 @@ def run(
     clock: Clock,
     mode: str,
     *,
-    measure: bool = False,
     dry_run: bool = True,
     started: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    inputs = _inputs(mode, measure=measure, dry_run=dry_run)
+    inputs = _inputs(mode, dry_run=dry_run)
     result = bridge.run(
         github,
         clock,
