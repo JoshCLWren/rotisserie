@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 from collections.abc import Sequence
+from datetime import datetime
 
 from factory_strict_pagination import strict_paged_records
 
@@ -239,6 +240,19 @@ def formal_approved_at_head(
     )
 
 
+def _valid_review_timestamp(stamp: object) -> bool:
+    """GitHub's canonical second-resolution UTC timestamp, with a valid calendar date."""
+    if not isinstance(stamp, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp
+    ):
+        return False
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        return False
+    return True
+
+
 def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:
     """Formal approval via a REST ``fetch(path)`` reader; fails closed."""
     try:
@@ -259,7 +273,10 @@ def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:
                     "APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"
                 }
                 or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
-                or (state != "PENDING" and (not isinstance(stamp, str) or not stamp))
+                or (
+                    not (state == "PENDING" and stamp is None)
+                    and not _valid_review_timestamp(stamp)
+                )
             ):
                 return False
             seen.add(review_id)

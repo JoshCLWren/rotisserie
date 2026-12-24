@@ -364,3 +364,25 @@ def test_formal_rest_reader_accepts_pending_review_without_submission_time() -> 
     pending = {**review("PENDING"), "id": 101, "submitted_at": None}
     fetch = _formal_history_fetch([_full_formal_page(), [pending]])
     assert factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+@pytest.mark.parametrize(
+    "stamp", [" ", "0", "2026-02-30T01:00:00Z", "2026-01-01T25:00:00Z"]
+)
+def test_formal_rest_reader_refuses_invalid_veto_timestamp(stamp: str) -> None:
+    approval = {**review(), "id": 1}
+    veto = {**review("CHANGES_REQUESTED", at=stamp), "id": 2}
+    fetch = _formal_history_fetch([[approval, veto]])
+    assert not factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+def test_formal_rest_reader_ranks_valid_utc_submission_times() -> None:
+    approval = {**review(at="2026-12-19T00:00:00Z"), "id": 1}
+    veto = {**review("CHANGES_REQUESTED", at="2026-12-19T01:00:00Z"), "id": 2}
+    renewed = {**review(at="2026-12-19T02:00:00Z"), "id": 3}
+    assert not factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([[veto, approval]])
+    )
+    assert factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([[veto, renewed, approval]])
+    )
