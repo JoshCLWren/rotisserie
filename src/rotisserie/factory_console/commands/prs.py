@@ -263,8 +263,8 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "prs",
         help="why the factory's open pull requests are still open",
         description=(
-            "Read every open factory pull request once: its blocker from the factory's own "
-            "labels, the acceptance-gate reason at its current head, and the window's opened "
+            "Read every open factory pull request once. Show its blocker from the factory's own "
+            "labels and the acceptance check reason at its current head. Show the window's opened "
             "and merged counts. Read-only."
         ),
     )
@@ -274,9 +274,10 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     parser.add_argument(
         "--ready",
         action="store_true",
-        help="classify every open PR by merge readiness instead: base main, not draft, "
-        "mergeable, and every check on its head passed including CI Summary; counts "
-        "the rest as pending, failed, conflicting, draft or stacked. Read-only.",
+        help="classify every open PR by merge readiness instead. A ready PR has base main. "
+        "It is not a draft, is mergeable, and has a pass for every check on its head, including "
+        "CI Summary. Count the rest as `pending`, `failed`, `conflicting`, `draft` or `stacked`. "
+        "Read-only.",
     )
     _common(parser)
 
@@ -295,9 +296,9 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )  # fmt: skip
     gate.add_argument(
         "--requeue", action="store_true",
-        help="move PRs the retired review gate blocked back to review for another model",
+        help="move PRs the retired review check blocked back to review for another model",
     )  # fmt: skip
-    gate.add_argument("--yes", action="store_true", help="requeue without asking")
+    gate.add_argument("--yes", action="store_true", help="requeue without a confirmation prompt")
     _common(gate)
 
 
