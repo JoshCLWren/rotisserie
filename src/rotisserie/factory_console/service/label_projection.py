@@ -27,7 +27,7 @@ def resolve_linked_claims(
     github: GitHub, items: list[dict[str, Any]], held: dict[int, list[dict[str, Any]]]
 ) -> list[dict[str, object]]:
     released: list[dict[str, object]] = []
-    for number, _, claim_id, reason in linked_claim_conflicts(items, held):
+    for number, kind, claim_id, reason in linked_claim_conflicts(items, held):
         try:
             result = external.ledger().revoke_external(
                 github.repo,
@@ -36,11 +36,11 @@ def resolve_linked_claims(
                 reason=reason,
             )
         except (RuntimeError, ValueError) as exc:
-            released.append({"target": f"issue:{number}", "status": "failed", "reason": str(exc)})
+            released.append({"target": f"{kind}:{number}", "status": "failed", "reason": str(exc)})
             continue
         released.append(
             {
-                "target": f"issue:{number}",
+                "target": f"{kind}:{number}",
                 "status": str(result.get("status") or ""),
                 "reason": str(result.get("reason") or ""),
             }

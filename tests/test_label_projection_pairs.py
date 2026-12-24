@@ -13,7 +13,11 @@ from test_label_projection import store as store
 
 
 @pytest.mark.usefixtures("store")
-def test_shadow_previews_the_same_older_claim_enforce_releases() -> None:
+@pytest.mark.parametrize("older_number", [1, 2])
+@pytest.mark.parametrize("fails", [False, True])
+def test_shadow_previews_the_same_older_claim_enforce_releases(
+    older_number: int, fails: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ledger = importlib.import_module("factory_state_ledger")
     core = turso_core()
 
@@ -35,6 +39,10 @@ def test_shadow_previews_the_same_older_claim_enforce_releases() -> None:
 
     older = reserve("alice", "agent.old", 1, "issue:1")
     newer = reserve("bob", "agent.new", 2, "pr:2")
+    if older_number == 2:
+        older, newer = newer, older
+    newer_number = 3 - older_number
+    older_target = "issue:1" if older_number == 1 else "pr:2"
     core.store().batch(
         [
             (
@@ -50,19 +58,33 @@ def test_shadow_previews_the_same_older_claim_enforce_releases() -> None:
     github = FakeGitHub({1: ["factory", "agent:old"], 2: ["factory", "agent:new"]})
     github.items[2].update({"body": "Closes #1", "pull_request": {}})
 
+    reason = f"one claim covers an issue and its pull request: #{newer_number} is the newer claim"
     shadow = run(github, "shadow")
     assert shadow["would_revoke"] == [
         {
-            "target": "issue:1",
-            "reason": "one claim covers an issue and its pull request: #2 is the newer claim",
+            "target": older_target,
+            "reason": reason,
         }
     ]
     assert shadow["resolved"] == [] and github.writes == []
-    assert ledger.external_holder(REPO, 1)["claim_id"] == older
-    assert ledger.external_holder(REPO, 2)["claim_id"] == newer
+    assert ledger.external_holder(REPO, older_number)["claim_id"] == older
+    assert ledger.external_holder(REPO, newer_number)["claim_id"] == newer
+
+    if fails:
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("test revoke refusal")
+
+        monkeypatch.setattr(ledger, "revoke_external", refuse)
 
     report = run(github, "enforce")
 
-    assert report["resolved"] == [{"target": "issue:1", "status": "revoked", "reason": ""}]
-    assert ledger.external_holder(REPO, 1) is None
-    assert ledger.external_holder(REPO, 2) is not None
+    assert ledger.external_holder(REPO, newer_number)["claim_id"] == newer
+    if fails:
+        assert report["resolved"] == [
+            {"target": older_target, "status": "failed", "reason": "test revoke refusal"}
+        ]
+        assert ledger.external_holder(REPO, older_number)["claim_id"] == older
+    else:
+        assert report["resolved"] == [{"target": older_target, "status": "revoked", "reason": ""}]
+        assert ledger.external_holder(REPO, older_number) is None
