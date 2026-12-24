@@ -156,9 +156,7 @@ def test_issue_same_labels_unchanged(controller, harness) -> None:
         pr("factory", "factory:unowned", "factory:parked"),
         pr("factory", "factory:local"),
         pr("factory", "factory:42"),
-        pr("factory", "factory:claimed"),
         pr("factory:unowned"),
-        pr("bug"),
         pr("factory", "factory:unowned", "needs-human"),
         pr("factory", "factory:unowned", "factory:migration-wait"),
         pr("factory", "factory:unowned", "factory:cooling"),
@@ -194,7 +192,6 @@ def test_store_protects_live_claims_and_existing_stage(controller, harness, key,
 @pytest.mark.parametrize(
     "fresh",
     [
-        pr("factory", "factory:claimed"),
         pr("factory", "factory:unowned", "factory:review"),
         pr("factory", "factory:unowned", draft=True),
         pr("factory", "factory:unowned", state="closed"),
@@ -396,3 +393,86 @@ def test_actual_disposable_store_operation_fences_both_targets(
             else:
                 assert row and row["operation"] == "unstaged-pr-review"
         assert factory_turso_stage.read_projection_facts(repo)[1] == {}
+
+
+@pytest.mark.parametrize(
+    ("initial", "expected"),
+    [
+        (("factory", "factory:42", "factory:unowned"), {"factory", "factory:42"}),
+        (("factory", "factory:local", "factory:unowned"), {"factory", "factory:local"}),
+        (
+            ("factory", "factory:42", "ralph-status:done"),
+            {"factory", "factory:unowned", "ralph-status:done"},
+        ),
+    ],
+)
+def test_stageless_owner_contradictions_retain_existing_normalization(
+    controller, harness, initial, expected, monkeypatch
+) -> None:
+    # Exercise the real existing writer as a trusted dispatcher, even under hosted CI.
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(controller, "dispatcher_identity_verified", lambda: True)
+    harness["live"] = pr(*initial)
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == [21]
+    assert [set(labels) for labels in harness["writes"]] == [expected]
+    # The legacy normalization must not acquire an operation lease or invent a review stage.
+    assert not harness["leases"] and not harness["released"]
+
+
+def test_refused_new_projection_does_not_fall_back_to_ordinary_repair(controller, harness) -> None:
+    # This is also an old in-progress/unowned contradiction: the refused
+    # new projection must not bypass its own fence through ordinary repair.
+    harness["live"] = pr("factory", "factory:unowned", "ralph-status:in-progress")
+    harness["leased"] = {21}
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert not harness["writes"]
+
+
+def test_stageless_competing_active_owners_are_not_guessed(controller, harness) -> None:
+    harness["live"] = pr("factory", "factory:42", "factory:43", "factory:unowned")
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert not harness["writes"] and not harness["leases"]
+
+
+def test_stageless_external_claim_keeps_its_existing_ownership(controller, harness) -> None:
+    harness["live"] = pr("factory", "factory:unowned", "factory:claimed", "via:chatgpt/astra")
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == [21]
+    assert [set(labels) for labels in harness["writes"]] == [
+        {"factory", "factory:claimed", "via:chatgpt/astra"}
+    ]
+    assert not harness["leases"] and not harness["released"]
+
+
+@pytest.mark.parametrize("initial", [(), ("via:chatgpt/astra",), ("bug",)])
+def test_existing_enrollment_precedes_new_review_routing(controller, harness, initial) -> None:
+    harness["live"] = pr(*initial)
+    expected = set(initial) | {"factory", "factory:unowned"}
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == [21]
+    assert [set(labels) for labels in harness["writes"]] == [expected]
+    assert not harness["leases"] and not harness["released"]
+    # Only the next pass now sees an enrolled, eligible factory PR.
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == [21]
+    assert set(harness["writes"][-1]) == expected | {"factory:review"}
+    assert harness["released"] == [21]
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert len(harness["writes"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("initial", "expected"),
+    [
+        (("factory", "factory:claimed"), {"factory", "factory:unowned"}),
+        (
+            ("factory", "factory:unowned", "ralph-status:in-progress", "needs-human"),
+            {"factory", "factory:unowned", "ralph-status:pending", "needs-human"},
+        ),
+    ],
+)
+def test_existing_held_normalizations_never_apply_new_review_stage(
+    controller, harness, initial, expected
+) -> None:
+    # Preserve the exact old writer output, not a new review/claim operation.
+    harness["live"] = pr(*initial)
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == [21]
+    assert [set(labels) for labels in harness["writes"]] == [expected]
+    assert not harness["leases"] and not harness["released"]

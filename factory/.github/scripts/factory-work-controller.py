@@ -756,11 +756,7 @@ def reconcile_contradictory_labels(
     issues: list[dict[str, Any]] | None=None,
     prs: list[dict[str, Any]] | None=None,
 ) -> list[int]:
-    """Repair contradictory states and route eligible stage-less PRs to review.
-
-    Backlog issues may have no stage; unowned building and done labels retain
-    their existing normalization, and blocked items without a lease stay held.
-    """
+    """Repair contradictory states and route eligible stage-less PRs, not backlog issues, to review."""
     issue_items = list_issues() if issues is None else issues
     pr_items = [pr for pr in (list_prs() if prs is None else prs)
                 if factory_unstaged_pr.inventory_labels(pr) is not None]
@@ -777,13 +773,14 @@ def reconcile_contradictory_labels(
         owner = external_claim_owner(current_labels) or owner_of(current_labels)
         current_stage = stage_of(current_labels)
         number = int(item['number'])
-        if number in pr_numbers and current_stage is None:
-            if factory_unstaged_pr.eligible(item) and factory_crash.item(
+        if number in pr_numbers and current_stage is None and factory_unstaged_pr.eligible(item):
+            if factory_crash.item(
                 f'unstaged PR #{number}', factory_unstaged_pr.repair, REPO, number,
                 target_json, live_pr_state, replace_factory_labels, GH_TIMEOUT_SECONDS,
             ) is True:
                 repaired.append(number)
-            continue
+            continue  # Never bypass a refused fenced projection via ordinary repair.
+        # All other rows retain the existing enrollment and contradiction normalization.
         # Operator holds such as ralph-status:blocked with no live factory:NN
         # lease must not be rewritten to factory:unowned + factory:blocked.
         if current_labels & BLOCKED_LABELS and (owner is None or owner == 'factory:unowned'):
