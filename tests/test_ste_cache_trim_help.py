@@ -21,10 +21,12 @@ def _parser() -> tuple[
 def _help_corpus() -> dict[str, str]:
     _, commands = _parser()
     parser = commands.choices["cache-trim"]
+    summary = next(
+        action.help for action in commands._choices_actions if action.dest == "cache-trim"
+    )
+    assert summary
     corpus = {
-        "cache-trim-summary.txt": next(
-            action.help for action in commands._choices_actions if action.dest == "cache-trim"
-        ),
+        "cache-trim-summary.txt": summary,
         "cache-trim-description.txt": parser.description or "",
     }
     for action in parser._actions:
