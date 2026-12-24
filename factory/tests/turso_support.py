@@ -3,7 +3,9 @@
 Every test runs against a plain SQLite file. It also runs against a libSQL
 server when ``FACTORY_TEST_LIBSQL_URL`` names one (a local ``sqld`` here, the
 hosted Turso database in the self-test workflow), with an optional token in
-``FACTORY_TEST_LIBSQL_TOKEN_FILE``. Each test writes only rows of its own
+``FACTORY_TEST_LIBSQL_TOKEN_FILE``. The store refuses any server a test does not
+own (#904), so the local ``sqld`` must listen on a port of 32768 or higher and a
+hosted database is refused. Each test writes only rows of its own
 synthetic repository and deletes them afterwards.
 """
 

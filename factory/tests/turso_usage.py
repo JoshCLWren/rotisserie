@@ -1,6 +1,6 @@
 """Measure libSQL rows read and written per factory job against a production-sized store.
 
-Run: ``FACTORY_TEST_LIBSQL_URL=http://127.0.0.1:8080 python -m tests.turso_usage`` from
+Run: ``FACTORY_TEST_LIBSQL_URL=http://127.0.0.1:38080 python -m tests.turso_usage`` from
 ``factory/``. It seeds one synthetic repository to the Nov 24 production size
 (21k events, 811 model health rows, 840 metrics rows), replays each job type,
 prints rows per job from the server's own counters, projects a month and

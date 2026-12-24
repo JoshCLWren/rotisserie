@@ -432,6 +432,13 @@ in the file `FACTORY_TURSO_TOKEN_FILE`, or `FACTORY_STATE_SQLITE` for a local
 file. `FACTORY_STATE_REQUIRED=true` makes an unconfigured factory database fatal; each
 reusable workflow sets it whenever the repository using Rotisserie passes the factory database URL.
 
+Tests never open a real store (#904). In a pytest process, and in the processes
+it starts, `factory_libsql` raises `RealStoreRefused` for any server that is not
+on this machine at port 32768 or higher, and for any store file outside the
+system temporary directory. No setting turns this off. A local `sqld` of the
+operator listens on a fixed lower port, so tests cannot reach it either. This also
+refuses the pytest run of `baste store selftest` against a hosted database.
+
 New factory claims pause while live Turso usage is critical:
 `claims_paused` reads the Platform API (`factory_turso_usage.from_env`)
 at claim time, and `acquire_lease` and `acquire_slot` raise
