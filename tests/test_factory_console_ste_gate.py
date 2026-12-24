@@ -207,13 +207,11 @@ def test_ste_gate_rejects_each_violation_kind(tmp_path: Path, text: str, check: 
     assert check in checks, f"expected {check} in findings, got {sorted(checks)}"
 
 
-def test_ste_gate_checks_markdown_files_with_known_gap_baseline() -> None:
-    """Vale checks .md files directly; operator.md is Tier 1, not yet rewritten.
+def test_ste_gate_checks_operator_markdown_with_zero_findings() -> None:
+    """Vale checks .md files directly; operator.md is Tier 1 hard corpus.
 
-    Baseline recorded 2026-12-19 with the pinned gate: 24 findings
-    (7 IngForms, 7 Semicolons, 4 Avoid, 3 SentenceLength, 2 Passive,
-    1 ParagraphLength). The count must not grow. Rollout #700 burns it
-    to zero, then this file joins the hard corpus above.
+    The known-gap baseline was 24 findings on 2026-12-19. Rollout #700
+    rewrote the file to zero, so any finding now fails the gate.
     """
     proc = subprocess.run(
         [
@@ -225,10 +223,7 @@ def test_ste_gate_checks_markdown_files_with_known_gap_baseline() -> None:
         capture_output=True,
         check=False,
     )
-    assert proc.returncode in (0, 1), f"vale failed to run: {proc.stderr.decode()[:200]}"
+    assert proc.returncode == 0, f"vale failed to run: {proc.stderr.decode()[:200]}"
     data: dict[str, list[dict[str, Any]]] = json.loads(proc.stdout) if proc.stdout.strip() else {}
-    findings = sum(len(alerts) for alerts in data.values())
-    assert findings <= 24, (
-        f"docs/operator.md STE findings grew to {findings} (baseline 24); "
-        "rewrite the added text or record a new baseline with rollout #700"
-    )
+    findings = _finding_lines(data)
+    assert findings == [], "STE violations in docs/operator.md:\n" + "\n".join(findings)
