@@ -16,8 +16,8 @@ Send free workers to one issue until it is fixed.
   baste incident stop issue:N        end it
 
 While an incident's issue is open, its issue and PRs rank ahead of every other
-item (owner picks included), its issue skips intake limits, and new intake of
-other issues pauses. Running work is not cancelled. The next dispatcher tick
+item (owner picks included). During the incident, its issue skips intake limits.
+New intake of other issues pauses. Running work is not canceled. The next dispatcher tick
 obeys a change without a deploy. When the issue closes, normal intake resumes
 and the dispatcher closes the incident's leftover PRs as superseded.
 """
