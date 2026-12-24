@@ -248,13 +248,13 @@ def cmd_ci_stats(context: Context, arguments: argparse.Namespace) -> Outcome:
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     controller_runs = commands.add_parser(
         "runs",
-        help="workflow runs in this repo since a time; with issue:N/pr:N, that item's "
+        help="workflow runs in this repo since a time. With issue:N/pr:N, show that item's "
         "label-claim controller runs",
         description=(
             "With issue:N or pr:N: recent label-claim controller runs for that item, "
             "with their results. With no item: repository-wide workflow runs created "
             "since --since, newest first — status or conclusion, event, branch and "
-            "head, and duration for finished runs. This is a list view only; "
+            "head, and duration for finished runs. This is a list view only. "
             "'checks' says why a run's jobs failed."
         ),
     )
@@ -262,7 +262,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "what",
         nargs="?",
         default=None,
-        help="issue:N or pr:N for label-claim controller runs; omit for workflow runs",
+        help="issue:N or pr:N for label-claim controller runs. Omit for workflow runs",
     )
     controller_runs.add_argument(
         "--since",
@@ -283,7 +283,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--limit",
         type=int,
         default=None,
-        help="runs to show (per-item 5; workflow runs 20; max 100)",
+        help="runs to show (per-item 5, workflow runs 20, max 100)",
     )
     _common(controller_runs)
 
@@ -292,15 +292,15 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="CI timing statistics over recent successful runs (read-only)",
         description=(
             "Median and p90 wall time, queue to first job, critical-path execution, "
-            "residual ready-gaps and runner-minutes over the newest successful "
-            "first-attempt runs of one workflow (50 by default, max 100) — the "
-            "numbers behind the 10-minute CI target. --event/--branch narrow the "
-            "sample before every figure is computed, so PR-head runs can be "
-            "measured separately from push-to-main runs. A per-job breakdown "
-            "ranks the longest jobs by median duration. Critical path uses jobs-API "
-            "needs edges when present; the API returns none today, so it is the "
-            "longest single job. Read-only: runs whose jobs are missing are "
-            "excluded from decomposition and counted, never fabricated."
+            "residual ready-gaps and runner-minutes. The sample uses the newest successful "
+            "first-attempt runs of one workflow (50 by default, max 100). These numbers support "
+            "the 10-minute CI target. --event/--branch narrow the sample before the command "
+            "computes each figure. Use these filters to measure PR-head runs separately from "
+            "push-to-main runs.\n\n"
+            "A per-job breakdown ranks the longest jobs by median duration. Critical path uses "
+            "jobs-API needs edges when present. The API returns none today, so it is the longest "
+            "single job. Read-only: the command omits runs that lack jobs from decomposition. "
+            "It counts those runs. It never fabricates them."
         ),
     )
     stats.add_argument(
@@ -325,14 +325,14 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         action="append",
         default=None,
         metavar="NAME",
-        help="only runs of this GitHub event, e.g. pull_request (repeatable; default all events)",
+        help="only runs of this GitHub event, e.g. pull_request (repeatable, default all events)",
     )
     stats.add_argument(
         "--branch",
         action="append",
         default=None,
         metavar="NAME",
-        help="only runs whose head branch is this, e.g. main (repeatable; default all branches)",
+        help="only runs whose head branch is this, e.g. main (repeatable, default all branches)",
     )
     _common(stats)
 
