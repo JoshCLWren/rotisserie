@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from factory_adopter import repository
+from factory_dispatch_caps import DispatchInputError, parse_workers
 from factory_state_operations_backoff import (  # noqa: F401
     MODEL_COOLDOWNS,
     MODEL_RETRY_CLASSES,
@@ -197,13 +198,23 @@ def main() -> int:
     elif args.command == "export-candidate-health":
         print(_compact(export_candidate_health(args.repo)))
     elif args.command == "filter":
-        workers = [str(w) for w in json.load(sys.stdin)]
+        try:
+            workers = parse_workers(sys.stdin.read())
+        except DispatchInputError as error:
+            # Empty or non-JSON stdin means the upstream pipe stage failed
+            # before printing its array; name that instead of a JSON crash.
+            print(f"[factory-operations] filter: {error}", file=sys.stderr)
+            return 1
         kept, denied = filter_workers(args.repo, workers)
         for reason in denied:
             print(f"[factory-operations] {reason}", file=sys.stderr)
         print(json.dumps(kept, separators=(",", ":")))
     elif args.command == "rank":
-        workers = [str(w) for w in json.load(sys.stdin)]
+        try:
+            workers = parse_workers(sys.stdin.read())
+        except DispatchInputError as error:
+            print(f"[factory-operations] rank: {error}", file=sys.stderr)
+            return 1
         print(json.dumps(rank_workers(args.repo, workers), separators=(",", ":")))
     elif args.command == "stats":
         print(json.dumps(stats(args.repo), default=str))

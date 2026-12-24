@@ -6,10 +6,12 @@ transaction), so no transaction ever stays open across a network call, a
 GitHub call or a model session. Callers make every authorizing check part of
 the write statements themselves (compare-and-swap), never a prior read.
 
-Errors fail closed. Only recognized write contention is retried, with bounded
-jittered backoff. A response lost after the request was sent raises
-``StoreAmbiguous``: the caller reconciles by its claim or event identity.
-Quota exhaustion (``BLOCKED``) raises ``StoreBlocked`` and is never retried.
+Errors fail closed. Recognized write contention and transient read loss are
+retried with bounded jittered backoff; a write that times out is never
+retried, because its outcome is ambiguous: a response lost after the request
+was sent raises ``StoreAmbiguous``, and the caller reconciles by its claim or
+event identity. Quota exhaustion (``BLOCKED``) raises ``StoreBlocked`` and is
+never retried.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ TOKEN_FILE_ENV = "FACTORY_TURSO_TOKEN_FILE"
 FILE_ENV = "FACTORY_STATE_SQLITE"
 TIMEOUT_SECONDS = 10.0
 RETRIES = 6
+READ_RETRIES = 3
 Params = Mapping[str, Any]
 Statement = tuple[str, Params]
 Row = dict[str, Any]
@@ -125,8 +128,20 @@ class Store:
         return self.reads([(sql, params or {})])[0]
 
     def reads(self, statements: Sequence[Statement]) -> list[list[Row]]:
-        """Several reads in one request, each its own autocommit statement."""
-        return self._retry(lambda: self._send_reads(statements))
+        """Several reads in one request, each its own autocommit statement.
+
+        A transient read loss (timeout, dropped connection) is retried a
+        bounded number of times: a read has no side effects, so a retry never
+        guesses. Writes and ambiguous results are never retried here.
+        """
+        for attempt in range(READ_RETRIES):
+            try:
+                return self._retry(lambda: self._send_reads(statements))
+            except StoreUnavailable:
+                if attempt == READ_RETRIES - 1:
+                    raise
+                time.sleep(random.uniform(0.05, 0.25 * 2**attempt))
+        raise StoreUnavailable("read retries exhausted")
 
     def batch(self, statements: Sequence[Statement]) -> list[list[Row]]:
         """All statements in one write transaction: every one commits or none does."""
