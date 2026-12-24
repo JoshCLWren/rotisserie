@@ -41,6 +41,11 @@ os.environ["FACTORY_GH_RATE_LIMIT_DELAY"] = "0"
 # guard's own tests build an explicit Guard instead.
 os.environ["FACTORY_GH_BUDGET_GUARD"] = "0"
 
+# An operator shell may export the live factory store. The suite would write its
+# fake leases and crashes there, so a test may only use a store it binds itself.
+for _name in ("FACTORY_TURSO_URL", "FACTORY_TURSO_TOKEN_FILE", "FACTORY_STATE_SQLITE"):
+    os.environ.pop(_name, None)
+
 # The suite has no outside-agent claim store. Say so explicitly: inside
 # Actions, an unset setting makes claim-gated controller steps hold closed.
 # Tests of that rule set or clear it themselves.

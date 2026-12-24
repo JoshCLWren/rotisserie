@@ -168,3 +168,16 @@ def test_review_mission_uses_only_trusted_policy_scripts() -> None:
     # Read-only: no edit, commit, push, or label command in the mission builder.
     for forbidden in ("git commit", "git push", "gh api --method PUT", "gh pr edit"):
         assert forbidden not in source
+
+
+def test_reviewer_is_told_why_the_required_check_is_absent(tmp_path: Path) -> None:
+    trusted = _trusted_dir(tmp_path)
+    (trusted / "factory_quick_checks.py").write_text(
+        "import sys\nprint('PICKED-NOTE', *sys.argv[1:])\n", encoding="utf-8"
+    )
+    acceptance = "factory_issue_acceptance_mission() { :; }\n"
+    mission = f'{acceptance}factory_review_mission_text 42 "{HEAD}"'
+    no_checks = _gh_stub().replace("printf '%s\\n' 'build  pass  1m'", ":")
+
+    assert "PICKED-NOTE review-note --pr 42" in _run(no_checks + mission, tmp_path)
+    assert "PICKED-NOTE" not in _run(_gh_stub() + mission, tmp_path)

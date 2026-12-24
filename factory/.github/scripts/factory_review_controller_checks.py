@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Literal, TypedDict
 
+from factory_quick_checks import FULL_CHECK, QUICK_CHECK, full_run_missing
+
 PASSING_CHECK_STATES = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 RETRY_CHECK_STATES = {
     "ACTION_REQUIRED",
@@ -27,6 +29,10 @@ NO_REQUIRED_CHECKS_RE = re.compile(r"no checks reported|no required checks", re.
 NO_REQUIRED_CHECKS_REASON = (
     "no required checks reported at this head; merge is blocked until CI runs and passes"
 )
+
+FULL_RUN_ABSENT_REASON = f"{QUICK_CHECK} ran but {FULL_CHECK} has not"
+# Only these waits can mean "the picked checks ran, the full run is still owed".
+FULL_RUN_OWED_REASONS = frozenset({NO_REQUIRED_CHECKS_REASON, FULL_RUN_ABSENT_REASON})
 
 GateDecision = Literal["pass", "retry", "deny"]
 
@@ -95,6 +101,7 @@ def interpret_reported_checks(checks: object | None, *, advisory: set[str]) -> G
         return gate_result("retry", "reported checks could not be determined")
     failing: set[str] = set()
     waiting: set[str] = set()
+    names: set[str] = set()
     for check in checks:
         if not isinstance(check, dict):
             return gate_result("retry", "reported check payload contained an invalid row")
@@ -102,6 +109,7 @@ def interpret_reported_checks(checks: object | None, *, advisory: set[str]) -> G
         state = str(check.get("state") or "").upper()
         if not name or not state:
             return gate_result("retry", "reported check row was missing its name or state")
+        names.add(name)
         if name in advisory or state in PASSING_CHECK_STATES:
             continue
         if state in FAILING_CHECK_STATES:
@@ -112,4 +120,7 @@ def interpret_reported_checks(checks: object | None, *, advisory: set[str]) -> G
         return gate_result("deny", f"checks failed at this head: {', '.join(sorted(failing))}")
     if waiting:
         return gate_result("retry", f"checks are not terminal: {', '.join(sorted(waiting))}")
+    if full_run_missing(names):
+        # Another required check may be green while only the picked tests ran.
+        return gate_result("retry", FULL_RUN_ABSENT_REASON)
     return gate_result("pass", "all reported checks are successful")

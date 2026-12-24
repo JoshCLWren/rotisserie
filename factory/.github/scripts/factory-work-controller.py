@@ -49,7 +49,7 @@ import factory_duplicate_pr_selection as duplicate_prs
 import factory_item_isolation as isolation
 import factory_deps
 import factory_dispatch_holds
-import factory_ready, factory_verification_controller
+import factory_quick_checks, factory_ready, factory_verification_controller
 import factory_work_controller_ci
 import factory_unstaged_pr
 import factory_issue_intake_guard
@@ -280,7 +280,7 @@ def required_checks_outcome(pr_number: int) -> str:
         lambda: run_gh(
             ['pr', 'checks', str(pr_number), '--repo', REPO, '--required', '--json', 'state'],
             check=False,
-        ),
+        ), lambda: factory_quick_checks.review_ready_head(lambda path: gh_json(['api', f'repos/{REPO}/{path}']), pr_number) is not None,
     )
 
 
