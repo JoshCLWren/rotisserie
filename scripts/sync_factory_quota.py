@@ -121,9 +121,9 @@ def aggregate(samples: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
     history = [
         row
         for sample in samples
-        for row in sanitize(
-            {"observed_at": sample["observed_at"], "installations": [sample]}
-        )["installations"]
+        for row in sanitize({"observed_at": sample["observed_at"], "installations": [sample]})[
+            "installations"
+        ]
     ]
     for bucket in ("core", "graphql", "search"):
         if bucket not in current:
