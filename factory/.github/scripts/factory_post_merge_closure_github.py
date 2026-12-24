@@ -267,7 +267,6 @@ def _close_issue(issue_number: int) -> None:
     )
 
 
-
 def _closed_by_pr(issue_number: int, info: Mapping[str, str]) -> bool:
     """Only repair keyword closure caused by this PR, never later/manual closure."""
     events = json.loads(_run_gh(
@@ -307,30 +306,12 @@ def _has_dependency_block_marker(issue_number: int, pr_number: int) -> bool:
         return False
 
 def _unreadable_dependency_warning_marker(pr_number: int, issue_number: int) -> str:
-    """Build the stable dedupe marker for one unreadable-dependency warning.
-
-    Args:
-        pr_number: The merged pull request whose dependency state was unreadable.
-        issue_number: The delivered issue being kept unratified.
-
-    Returns:
-        An HTML comment marker unique to this PR and issue.
-    """
-    return (
-        f"<!-- {UNREADABLE_WARNING_MARKER}:pr-{pr_number}:issue-{issue_number} -->"
-    )
+    """Build the stable dedupe marker for one unreadable-dependency warning."""
+    return f"<!-- {UNREADABLE_WARNING_MARKER}:pr-{pr_number}:issue-{issue_number} -->"
 
 
 def _has_unreadable_dependency_warning(issue_number: int, pr_number: int) -> bool:
-    """Return whether the issue already carries this PR's unreadable warning.
-
-    Args:
-        issue_number: The issue whose comments are searched.
-        pr_number: The merged pull request that would post the warning.
-
-    Returns:
-        True when the exact warning marker was already published.
-    """
+    """Return whether the issue already carries this PR's unreadable warning."""
     try:
         prefix = f"{UNREADABLE_WARNING_MARKER}:pr-{pr_number}:issue-{issue_number}"
         return any(prefix in body for body in _issue_comment_bodies(issue_number))
