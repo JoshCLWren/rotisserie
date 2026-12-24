@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import time
+from pathlib import Path
 
 import factory_failed_handoff_receipts as receipts
 import factory_turso_events as events
 import factory_turso_leases as leases
 import factory_work_policy as policy
 import pytest
+import yaml
 from factory_work_policy_base import MARKER_PREFIX
 
 from tests import turso_support as support
+from tests.workflow_files import own_steps
 
 
 @pytest.fixture
@@ -223,3 +228,40 @@ def test_trusted_cleanup_reads_exact_completed_attempt_and_never_uses_wrong_job(
             f"repos/{repo}/actions/runs/123/attempts/2/jobs?per_page=100",
             f"repos/{repo}/actions/jobs/456/logs",
         ]
+
+
+def test_post_session_failed_receipt_prevents_release(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load(
+        (root.parent / ".github/workflows/free-model-factory-run.yml").read_text()
+    )
+    release = own_steps(workflow["jobs"]["release_post_session_lease"])[3]
+    scripts = tmp_path / ".github/scripts"
+    scripts.mkdir(parents=True)
+    for name in ("factory_worker_slots.py", "factory_provider_registry.py"):
+        (scripts / name).write_text((root / ".github/scripts" / name).read_text())
+    (scripts / "factory_failed_handoff_receipts.py").write_text("raise SystemExit(42)\n")
+    (scripts / "factory-work-controller.py").write_text("raise SystemExit(99)\n")
+    import factory_worker_slots
+
+    worker = sorted(slot.worker for slot in factory_worker_slots.slots())[0]
+    dsn = tmp_path / "restricted-dsn"
+    dsn.write_text("test-only-connection")
+    result = subprocess.run(
+        ["bash", "-c", release["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "FACTORY_WORKER": worker,
+            "GITHUB_RUN_ID": "43455638659",
+            "RUNNER_TEMP": str(tmp_path),
+            "FACTORY_TURSO_TOKEN_FILE": str(dsn),
+            "FACTORY_ASSIGNMENT": '{"kind":"issue","claim_id":"test-claim"}',
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 42
+    assert result.stdout == ""
+    assert not (tmp_path / "review-release.json").exists()

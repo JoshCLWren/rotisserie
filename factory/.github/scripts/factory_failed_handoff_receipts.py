@@ -75,6 +75,18 @@ def read(repo: str, cutoff: int) -> list[dict[str, Any]]:
     )
 
 
+def attempts_with_durable(
+    comments: Any, repo: str, now_epoch: int, reset_seconds: int, *, include: bool = True
+) -> Any:
+    """Parse comment attempts merged with durable receipts (controller seam)."""
+    from factory_work_policy import parse_no_diff_attempts_from_comments
+
+    durable = read(repo, now_epoch - reset_seconds) if include else ()
+    return parse_no_diff_attempts_from_comments(
+        comments, now_epoch=now_epoch, durable_failures=durable
+    )
+
+
 def record_for_log(repo: str, worker: str, claim: str, run: str, number: int, log: str) -> None:
     """Count only an exact completed worker's attributable, no-progress issue handoff."""
     line = (
@@ -116,10 +128,10 @@ def record_for_log(repo: str, worker: str, claim: str, run: str, number: int, lo
 
 def main() -> None:
     """Read the exact run attempt, then inspect the completed factory job before release."""
-    repo, run, attempt, worker = (
-        os.environ[name]
-        for name in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "FACTORY_WORKER")
-    )
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run = os.environ["GITHUB_RUN_ID"]
+    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    worker = os.environ["FACTORY_WORKER"]
     assignment = json.loads(os.environ["FACTORY_ASSIGNMENT"])
     if assignment.get("kind") != "issue":
         return
@@ -156,4 +168,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    __import__("factory_crash").install()
     main()
