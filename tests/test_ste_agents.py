@@ -6,7 +6,11 @@ import json
 import subprocess
 from pathlib import Path
 
-from tests.test_factory_console_ste_gate import VALE_CONFIG, _finding_lines, _vale_binary
+from test_factory_console_ste_gate import (  # type: ignore[import-not-found]
+    VALE_CONFIG,
+    _finding_lines,
+    _vale_binary,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,3 +44,17 @@ def test_agents_md_keeps_the_safety_rules() -> None:
     assert "Never push directly to another repository" in words
     assert "Human-only checks are representable." in words
     assert "No one can bypass a human-only check in silence." in words
+
+
+def test_agents_md_keeps_every_condition_of_done() -> None:
+    """Each condition stays a requirement, not a separate statement."""
+    section = (ROOT / "AGENTS.md").read_text().split("## Definition of done", 1)[1]
+    assert "A change is done only when all of these are true:" in section
+    conditions = [line for line in section.splitlines() if line.startswith("- ")]
+    assert conditions == [
+        "- The issue contract is fully implemented.",
+        "- Relevant tests pass.",
+        "- Documentation reflects the new boundary.",
+        "- The change adds no unsafe workflow capability.",
+        "- The result is committed and pushed when the user requested repository changes.",
+    ]

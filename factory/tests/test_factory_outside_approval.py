@@ -58,6 +58,7 @@ def fetcher(
             "state": "open",
             "draft": False,
             "head": {"sha": head},
+            "commits": 1,
             "base": {"ref": "main"},
         },
         f"pulls/{PR}/reviews": reviews or [],
@@ -88,6 +89,113 @@ def test_a_verdict_approve_at_the_head_by_an_independent_model_authorizes() -> N
     assert found.approved, found.reason
     assert found.model == "Sonnet 5.5 (claude-sonnet-5-5)"
     assert found.url.endswith("#issuecomment-9")
+
+
+
+@pytest.mark.parametrize("endpoint", [f"pulls/{PR}/reviews", f"issues/{PR}/comments", f"pulls/{PR}/commits"])
+@pytest.mark.parametrize("bad_page", [None, {"message": "unreadable"}, "", ["not an object"]])
+def test_incomplete_history_cannot_authorize(endpoint: str, bad_page: object) -> None:
+    approval = verdict("approve")
+    read = fetcher(comments=[approval])
+
+    def broken(path: str) -> object:
+        if path == f"{endpoint}?per_page=100&page=1":
+            # A valid initial approval can still hide later changes or an author.
+            return ([approval] if endpoint.endswith("/comments") else []) + [
+                {} for _ in range(99 if endpoint.endswith("/comments") else 100)
+            ]
+        if path == f"{endpoint}?per_page=100&page=2":
+            return bad_page
+        return read(path)
+
+    result = outside.evaluate(broken, PR, owner="acme")
+    assert not result.approved
+    assert "history" in result.reason
+
+
+
+@pytest.mark.parametrize("formal", [False, True])
+@pytest.mark.parametrize("reported, accepted", [(250, True), (251, False), (249, False), (None, False)])
+def test_pr_commit_collection_must_match_authoritative_exact_head_count(formal, reported, accepted):
+    approval = review("APPROVED", SONNET, login="RotisserieOven")
+    read = fetcher(reviews=[approval] if formal else [], comments=[] if formal else [verdict("approve")])
+    rows = [
+        {"sha": f"{i:040x}", "commit": {"message": "work\n\nModel: gpt-5.5"}}
+        for i in range(1, 250)
+    ] + [{"sha": HEAD, "commit": {"message": "head\n\nModel: gpt-5.5"}}]
+
+    def capped(path: str) -> object:
+        if path == f"pulls/{PR}":
+            return {**read(path), "commits": reported, "user": OWNER}
+        if path.startswith(f"pulls/{PR}/commits?"):
+            page = int(path.rsplit("=", 1)[1])
+            return rows[(page - 1) * 100 : page * 100]
+        return read(path)
+
+    result = outside.evaluate(capped, PR, owner="acme")
+    assert result.approved is accepted, result.reason
+    if not accepted:
+        assert "history incomplete" in result.reason
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "missing-head", "malformed-sha", "missing-message"])
+def test_pr_commit_count_cannot_substitute_for_valid_revision_evidence(bad):
+    from factory_strict_pagination import IncompleteHistory, strict_pr_commits
+
+    rows = [
+        {"sha": OLD, "commit": {"message": "previous"}},
+        {"sha": HEAD, "commit": {"message": "current"}},
+    ]
+    if bad == "duplicate":
+        rows[0]["sha"] = HEAD
+    elif bad == "missing-head":
+        rows[1]["sha"] = "c" * 40
+    elif bad == "malformed-sha":
+        rows[0]["sha"] = "not-a-sha"
+    elif bad == "missing-message":
+        rows[0]["commit"] = {}
+    with pytest.raises(IncompleteHistory):
+        strict_pr_commits(
+            lambda _path: rows, PR, head=HEAD,
+            pull={"head": {"sha": HEAD}, "commits": 2},
+        )
+
+
+def test_approval_after_full_page_observes_later_veto() -> None:
+    read = fetcher(comments=[verdict("approve")])
+
+    def complete(path: str) -> object:
+        if path == f"pulls/{PR}/reviews?per_page=100&page=1":
+            return [{}] * 100
+        if path == f"pulls/{PR}/reviews?per_page=100&page=2":
+            return [review("CHANGES_REQUESTED", "Fix it", login="other")]
+        return read(path)
+
+    result = outside.evaluate(complete, PR, owner="acme")
+    assert not result.approved and "changes" in result.reason
+
+
+def test_sweep_preserves_existing_query_and_rejects_incomplete_inventory(monkeypatch: MonkeyPatch) -> None:
+    from factory_strict_pagination import IncompleteHistory
+
+    called: list[str] = []
+
+    def fetch(path: str) -> object:
+        called.append(path)
+        if path.endswith("page=1"):
+            return [{"number": n, "labels": [{"name": "factory"}]} for n in range(100)]
+        return None
+
+    # No mutation can precede completion of the inventory read.
+    def fail_promote(*args: object, **kwargs: object) -> dict[str, object]:
+        pytest.fail("partial inventory reached promotion")
+    monkeypatch.setattr(outside, "promote", fail_promote)
+    with pytest.raises(IncompleteHistory):
+        outside.sweep("acme/widgets", fetch)
+    assert called == [
+        "pulls?state=open&sort=created&direction=asc&per_page=100&page=1",
+        "pulls?state=open&sort=created&direction=asc&per_page=100&page=2",
+    ]
 
 
 def test_a_formal_approved_review_with_a_model_line_authorizes() -> None:

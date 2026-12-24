@@ -8,6 +8,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from tests.test_factory_wake_dispatch import _step_script
+
 FACTORY = Path(__file__).resolve().parents[1]
 
 
@@ -16,21 +18,22 @@ def _write_executable(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-def _wake_lifecycle_harness(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
+def _wake_lifecycle_harness(
+    tmp_path: Path, title: str = "Factory dispatch · pr:42"
+) -> tuple[dict[str, str], Path, Path]:
     """Stateful gh stub: the runs API applies the helper's own --jq filter
     (via the real jq) to the fixture runs; a dispatch queues a new run."""
     runs_file = tmp_path / "runs.json"
     calls = tmp_path / "calls"
     real_jq = shutil.which("jq")
     assert real_jq, "jq is required to evaluate the helper's --jq filter"
-    title = "Factory dispatch · pr:42"
     _write_executable(
         tmp_path / "gh",
         "#!/usr/bin/env bash\n"
         f'printf "%s\\n" "$*" >> "{calls}"\n'
         'if [[ "$1 $2" == "workflow run" ]]; then\n'
         f'  {real_jq} --arg t "{title}" '
-        f"'.workflow_runs += [{{\"status\":\"queued\",\"display_title\":$t}}]' "
+        f'\'.workflow_runs += [{{"status":"queued","display_title":$t}}]\' '
         f'"{runs_file}" > "{runs_file}.tmp" && mv "{runs_file}.tmp" "{runs_file}"\n'
         "  exit 0\nfi\n"
         'expr=""; prev=""\n'
@@ -59,7 +62,7 @@ def test_wake_during_in_progress_pass_schedules_exactly_one_follow_up(tmp_path: 
     def fire() -> str:
         script = (
             "source .github/scripts/factory-wake-dispatch.sh\n"
-            'if factory_wake_pending_for fixed-model-factory-dispatch.yml '
+            "if factory_wake_pending_for fixed-model-factory-dispatch.yml "
             '"Factory dispatch · pr:42" "PR #42"; then echo SUPPRESSED; '
             "else factory_wake_dispatch gh workflow run fixed-model-factory-dispatch.yml "
             "--repo acme/widgets --ref main -f target=pr:42 -f action=advance "
@@ -124,3 +127,38 @@ def test_wake_during_in_progress_pass_schedules_exactly_one_follow_up(tmp_path: 
     assert dispatches() == 0
 
 
+def test_issue_event_after_dispatch_started_gets_one_follow_up(tmp_path: Path) -> None:
+    title = "Factory dispatch · issue:42"
+    env, runs_file, calls = _wake_lifecycle_harness(tmp_path, title)
+    script = _step_script("factory-issue-wakeup.yml", "wake")
+
+    def fire() -> None:
+        result = subprocess.run(
+            ["bash", "-c", script],
+            cwd=FACTORY,
+            env={**env, "ISSUE_NUMBER": "42"},
+            text=True,
+            capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr
+
+    def dispatches() -> int:
+        return sum(line.startswith("workflow run ") for line in calls.read_text().splitlines())
+
+    runs_file.write_text(
+        json.dumps(
+            {
+                "workflow_runs": [
+                    {"display_title": title, "status": "in_progress"},
+                    {"display_title": "Factory dispatch · issue:43", "status": "queued"},
+                ]
+            }
+        )
+    )
+    fire()
+    assert dispatches() == 1
+    fire()
+    assert dispatches() == 1  # same issue now has both an in-progress and queued pass
+    runs_file.write_text("invalid runs response")
+    fire()
+    assert dispatches() == 2  # unreadable state cannot suppress the only wake

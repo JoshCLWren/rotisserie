@@ -50,7 +50,7 @@ at a Rotisserie ref.
 Values that are specific to a user repository belong in that repository's
 `.rotisserie/config.toml`, repository variables, or caller inputs, never in a
 reusable workflow or in `factory/`.
-Run the factory suite in Docker (`scripts/test-in-docker`. See Tests).
+Run the factory suite in Docker with `scripts/test-in-docker`. See Tests.
 
 Factory coordination state lives in a libSQL (Turso) store on the free plan
 (`factory/docs/FACTORY_STATE_STORE.md`). Only trusted controller jobs get the
@@ -177,7 +177,10 @@ For every change:
 
 ## Definition of done
 
-A change is done when its issue contract is fully implemented. Relevant tests
-pass. Documentation reflects the new boundary. No unsafe workflow capability
-was introduced. The result is committed and pushed when the user requested
-repository changes.
+A change is done only when all of these are true:
+
+- The issue contract is fully implemented.
+- Relevant tests pass.
+- Documentation reflects the new boundary.
+- The change adds no unsafe workflow capability.
+- The result is committed and pushed when the user requested repository changes.

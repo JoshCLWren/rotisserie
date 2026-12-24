@@ -94,7 +94,7 @@ def demote_ready(repo: str, stages: Mapping[int, str]) -> list[int]:
     return [int(rows[0]["number"]) for rows in results if rows]
 
 
-def backfill_inferred(repo: str, stages: Mapping[int, str]) -> list[int]:
+def backfill_inferred(repo: str, stages: Mapping[int, str | None]) -> list[int]:
     """Copy label stages in one batch; returns the numbers written or refreshed."""
     for number, stage in stages.items():
         _check(number, stage)
