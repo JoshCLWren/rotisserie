@@ -90,3 +90,54 @@ def test_ready_merge_drain_no_longer_accepts_or_passes_jev_secret() -> None:
     for directory in (REUSABLE, CALLERS):
         path = directory / "factory-ready-merge-drain.yml"
         assert "OPENROUTER_JEV_API_KEY" not in path.read_text(encoding="utf-8"), path
+
+
+def test_thread_phase_retains_fail_closed_head_and_pagination_decisions() -> None:
+    ctl = controller_module()
+    stale = _thread("human-reviewer")
+    stale["comments"]["nodes"][0]["commit"]["oid"] = "b" * 40
+    incomplete = _thread("human-reviewer")
+    incomplete["comments"]["pageInfo"]["hasNextPage"] = True
+    missing_head = _thread("human-reviewer")
+    missing_head["comments"]["nodes"][0]["commit"] = {}
+    cases = [
+        (None, False, "retry", "review thread payload was unavailable"),
+        ([], True, "retry", "review thread pagination was incomplete"),
+        (["bad"], False, "retry", "review thread payload contained an invalid row"),
+        ([incomplete], False, "retry", "review thread comments were only partially inspected"),
+        ([missing_head], False, "retry", "review thread comment lacked a commit SHA"),
+        ([stale], False, "pass", "no current-head review thread blockers"),
+        (
+            [_thread("human-reviewer")], False, "deny", "current head has an unresolved review thread"
+        ),
+        ([_thread("coderabbitai[bot]")], False, "pass", "no current-head review thread blockers"),
+    ]
+    for nodes, has_next, decision, reason in cases:
+        expected = {"decision": decision, "reason": reason}
+        assert ctl.interpret_review_threads(nodes, head=HEAD, has_next_page=has_next) == expected
+        assert ctl.line_gate.interpret_review_threads(
+            nodes,
+            head=HEAD,
+            has_next_page=has_next,
+            gate_result=ctl.gate_result,
+            advisory_review_thread=ctl.advisory_review_thread,
+        ) == expected
+
+
+def test_rest_prefilter_preserves_paginated_shape_and_missing_head_decisions() -> None:
+    ctl = controller_module()
+    stale = {"user": {"login": "human-reviewer"}, "commit_id": "b" * 40}
+    bot = {"user": {"login": "coderabbitai[bot]"}, "commit_id": HEAD}
+    current = {"user": {"login": "human-reviewer"}, "commit_id": HEAD}
+    missing = {"user": {"login": "human-reviewer"}}
+    passed = {"decision": "pass", "reason": "no current-head review thread blockers"}
+    for pages, expected in [
+        ([], passed), ([[stale], [bot]], passed), ([[stale], [current]], None), ([[missing]], None)
+    ]:
+        assert ctl.review_thread_query_required(pages, head=HEAD) == expected
+        assert ctl.line_gate.review_thread_query_required(
+            pages,
+            head=HEAD,
+            gate_result=ctl.gate_result,
+            flatten_pages=ctl.flatten_pages,
+        ) == expected
