@@ -9,18 +9,18 @@ from rotisserie.factory_console.service import backoffs, bridge
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 
 MODEL_HELP = """\
-Clear one model's health bench and backoff rows, and nothing else.
+Clear one model's health bench and retry-delay rows, and nothing else.
 
   baste health reset nvidia/moonshotai/kimi-k3.1-pro --via github
   baste health reset MODEL --source nvidia --via github
 
-MODEL is the model ID as 'baste backoffs' shows it, or the source/model form
+MODEL is the model ID as `baste backoffs` shows it, or the source/model form
 that run titles print. It deletes the model's factory_model_health rows and
-its model backoff rows (for every source, or only --source), and lists each
+its model retry-delay rows (for every source, or only --source), and lists each
 row it deleted. Worker, provider and pool cooldowns stay, retired (HTTP 410)
 records stay, and other models are untouched. The repository's reset marker
 stays too, so a new failure of this model can still count its recent history.
-'backoffs reset --quota-only' is the repository-wide reset.
+`backoffs reset --quota-only` is the repository-wide reset.
 """
 
 
@@ -78,14 +78,16 @@ def cmd_health(context: Context, arguments: argparse.Namespace) -> Outcome:
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     health = commands.add_parser(
         "health",
-        help="clear one model's health bench and backoffs (health reset MODEL)",
+        help="clear one model's health bench and retry delays (health reset MODEL)",
         description=MODEL_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     health.add_argument("action", choices=("reset",), help="reset")
-    health.add_argument("model", help="the exact model ID, as 'baste backoffs' shows it")
+    health.add_argument("model", help="the exact model ID, as `baste backoffs` shows it")
     health.add_argument("--source", default="", help="only this provider source")
-    health.add_argument("--yes", "-y", action="store_true", help="reset without asking")
+    health.add_argument(
+        "--yes", "-y", action="store_true", help="reset without a confirmation prompt"
+    )
     health.add_argument(
         "--via",
         choices=("direct", "github"),

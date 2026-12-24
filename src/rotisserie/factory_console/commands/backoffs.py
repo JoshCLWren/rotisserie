@@ -11,26 +11,27 @@ from rotisserie.factory_console.tracker import EXIT_CODES, Result
 from rotisserie.factory_console.ui import duration, local_time
 
 HELP = """\
-What keeps each provider's models from running, and when they retry.
+Why each provider's models cannot run, and when they retry.
 
   baste backoffs --via github              list, per provider
   baste backoffs reset --quota-only --via github
 
-The list shows three kinds of wait per provider: model health cooldowns,
-backoffs of a model's own failures (task failures capped at 30 minutes,
-faults at 2 hours, unavailable models at 6 hours), and quota, throttle
-or credit cooldowns with where their reset time came from (header, key
-endpoint, refusal text, or the provider's policy default). Each health and
-Fibonacci row names the run that wrote it and the error it saw. "Kept hot"
-rows are models whose good track record shortened a work-failure cooldown.
-Next retry shows the exact stored time relative to now and in local time.
-Availability rows with no duration say unknown and name the basis; a
-free-tier refusal without a header never gets an invented wait.
+The list shows three kinds of wait per provider.
+First, model health waits. Second, retry delays for a model's own failures.
+Task failures have a 30-minute cap, faults a 2-hour cap, and unavailable models a 6-hour cap.
+Third, quota, throttle or credit waits. The list names the source of their reset
+time (header, key endpoint, refusal text, or the provider's policy default).
 
-reset --quota-only clears the backoffs that quota and throttle refusals wrote
-before they stopped growing streaks, and caps the other streaks at one day. It
-keeps real-failure streaks. Both run through the repository's trusted workflows;
-this machine never connects to the factory store.
+Each health and Fibonacci row names the run that wrote it and the error it saw.
+"Kept hot" rows are models whose good track record shortened a work-failure delay.
+Next retry shows the exact stored time relative to now and in local time.
+Availability rows with no duration say unknown and name the basis.
+A free-tier refusal without a header never gets a guessed wait.
+
+reset --quota-only clears the retry-delay rows that quota and throttle refusals
+wrote before those refusals stopped increasing streaks. It caps the other streaks at one day.
+It keeps real-failure streaks. Both run through the repository's trusted workflows.
+This machine never connects to the factory store.
 """
 
 
@@ -43,7 +44,9 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     parser.add_argument("action", nargs="?", choices=("reset",), help="reset --quota-only")
     parser.add_argument("--quota-only", action="store_true", help="with reset: quota rows only")
-    parser.add_argument("--yes", "-y", action="store_true", help="reset without asking")
+    parser.add_argument(
+        "--yes", "-y", action="store_true", help="reset without a confirmation prompt"
+    )
     parser.add_argument(
         "--via",
         choices=("direct", "github"),
