@@ -22,7 +22,7 @@ Factory scorecard: leading indicators of collisions and stalls, in one table.
 
 This is not a delivery report. Success is collisions that never happened, so it
 tracks the early signals that predict them. Every number states its window and
-its method; a metric that cannot be read is "unknown", never zero.
+its method. If the console cannot read a metric, it reports "unknown", never zero.
 
 Metrics, over factory pull requests merged in the window unless said otherwise:
 
@@ -42,31 +42,29 @@ Metrics, over factory pull requests merged in the window unless said otherwise:
   4. Re-merge rounds per PR (median / worst)
      Merge commits on each sampled PR's final head: two or more parents and a
      message starting "Merge ". A factory branch only merges its base, so each
-     one is a main sync. The newest 12 merged PRs are sampled; the worst row
-     names its PR.
+     one is a main sync. The sample uses the newest 12 merged PRs. The worst row names its PR.
 
   5. Approvals invalidated by a no-op sync
-     Trusted exact-head approval markers are compared with the final head. A PR
+     Trusted approval markers for a specific head SHA are compared with the final head. A PR
      counts when an approved head is an ancestor and every commit after it is a
      main-sync merge. This is a proxy: a sync can still carry a fix from main.
 
   6. Collision repairs per merged change
      Entries onto the factory:merge-conflict label in each sampled PR's
-     timeline, per sampled PR and in total. This is a proxy: it counts routing
+     timeline, per sampled PR and in total. This is a proxy: it counts entries
      into conflict repair, not proof the repair succeeded.
 
   7. Dispatcher crashes (fingerprints / occurrences)
      The existing crash groups, recounted over the window and grouped by
-     fingerprint; dispatcher groups lead and other scripts stay in the total.
+     fingerprint. Dispatcher groups lead and other scripts stay in the total.
 
   8. Quota exhaustion events
      Unknown until the rate-limit lane lands an explicit quota-exhaustion
-     state. Throttles are not counted as exhaustions, because that would be a
-     guess.
+     state. The metric does not count throttles as exhaustions. Such a count is a guess.
 
-Reads are bounded: one closed-PR listing, one oldest-first read for open
-items, the already-published crash groups, and one batched GraphQL read for the
-newest 12 sampled PRs (commits, comments and label timeline). If GraphQL is
+The console uses bounded reads. It reads one closed-PR listing, one oldest-first read
+for open items, and the already-published crash groups. It makes one batched GraphQL
+read for the newest 12 sampled PRs (commits, comments and label timeline). If GraphQL is
 unavailable, three REST reads per sampled PR replace it. When the REST quota
 left to this credential cannot pay for them, the depth sample shrinks and says
 so.
@@ -80,7 +78,9 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--since", default="24h", help="window for merged changes (24h; 7d works)")
+    parser.add_argument(
+        "--since", default="24h", help="window for merged changes (24h default, also accepts 7d)"
+    )
     _common(parser)
 
 
