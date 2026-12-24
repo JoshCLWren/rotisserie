@@ -154,10 +154,22 @@ def test_authorization_failure_remains_visible_and_is_not_assumed_applied(scenar
 def test_dispatcher_entrypoint_names_affected_candidate_without_crashing(scenario, monkeypatch, capsys):
     s, c = scenario, scenario.c
     s.state.mode = "absent"
+    head = "a" * 40
+    s.candidate = c.Candidate(
+        "pr", PR, 2, 3, "2026-08-16T12:00:00Z", linked_issue=ISSUE, stage="factory:review"
+    )
+    # Keep the routine exact-head/action gate real before reaching the ambiguous PUT.
+    s.remote[PR]["labels"].append({"name": "factory:review"})
+    monkeypatch.setattr(
+        c, "live_pr_state", lambda n: {
+            "head": {"sha": head}, "mergeable": True, "mergeable_state": "CLEAN",
+            "labels": s.remote[n]["labels"],
+        },
+    )
     monkeypatch.setattr(c, "worker_skip_reason", lambda w: None)
     monkeypatch.setattr(c, "is_authorized_fixed_worker", lambda w: True)
     monkeypatch.setattr(c, "list_issues", lambda: [])
-    monkeypatch.setattr(c, "list_prs", lambda: [])
+    monkeypatch.setattr(c, "list_prs", lambda: [{"number": PR, "headRefOid": head}])
     monkeypatch.setattr(c.factory_dispatch_holds, "stamp", lambda repo, prs, issues: prs)
     monkeypatch.setattr(c.factory_issue_intake_guard, "request_splits_gh", lambda *_: None)
     monkeypatch.setattr(c, "load_no_diff_attempt_records", lambda: [])
@@ -168,7 +180,7 @@ def test_dispatcher_entrypoint_names_affected_candidate_without_crashing(scenari
     assert c.main() == 0
     response = json.loads(capsys.readouterr().out)
     assert response["kind"] == "none" and "claim labels #17: absent" in response["detail"]
-    assert len(s.writes) == 1 and s.claim() is None
+    assert len(s.writes) == 1 and s.claim() is None and not s.records
 
 
 def test_new_owner_seen_inside_writer_is_never_overwritten(scenario, monkeypatch):
