@@ -21,6 +21,9 @@ os.environ["ROTISSERIE_CONFIG"] = str(REFERENCE_ADOPTER)
 os.environ["GITHUB_REPOSITORY"] = "acme/widgets"
 # Worker entry points export the prefix before sourcing helpers; tests that
 # run one extracted shell function rely on the same export.
+# The shell points these at the live factory store; no test may reach it.
+for _name in ("FACTORY_TURSO_URL", "FACTORY_TURSO_TOKEN_FILE", "FACTORY_STATE_SQLITE"):
+    os.environ.pop(_name, None)
 os.environ.pop("FACTORY_MARKER_PREFIX", None)
 import factory_adopter  # noqa: E402
 
