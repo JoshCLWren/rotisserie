@@ -45,13 +45,14 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     ok = commands.add_parser(
         "approve",
         help="record an outside approval at a PR's current head",
-        description="Post the owner-account approval comment the merge gate accepts; the reviewer "
-        "model must differ from the head author (GitHub rejects a formal self-approval).",
+        description="Post the owner-account approval comment that meets the merge requirement. "
+        "The reviewer model must differ from the head author. "
+        "GitHub rejects a formal self-approval.",
     )
     ok.add_argument("what", help="pr:N")
     ok.add_argument("--model", required=True, help="reviewer model id")
-    ok.add_argument("--note", default="", help="review note; the head SHA is added")
-    ok.add_argument("--dry-run", action="store_true", help="print without posting")
+    ok.add_argument("--note", default="", help="review note. The command adds the head SHA")
+    ok.add_argument("--dry-run", action="store_true", help="print without a comment")
     _common(ok)
 
 

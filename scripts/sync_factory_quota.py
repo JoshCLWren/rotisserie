@@ -115,25 +115,37 @@ def aggregate(samples: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
         raise ValueError("No validated quota buckets; refusing publication")
     current = result["installations"][0]
     current["observed_at"] = utc(latest["observed_at"]).isoformat()
+    # Historical measurements must pass the same validation as the published
+    # current bucket. Otherwise an invalid zero creates false exhaustion and
+    # low-water evidence, or an invalid nonzero splits an exhaustion episode.
+    history = [
+        row
+        for sample in samples
+        for row in sanitize({"observed_at": sample["observed_at"], "installations": [sample]})[
+            "installations"
+        ]
+    ]
     for bucket in ("core", "graphql", "search"):
         if bucket not in current:
             continue
-        values = [s.get("resources", {}).get(bucket, {}).get("remaining") for s in samples]
+        values = [row.get(bucket, {}).get("remaining") for row in history]
         valid = [v for v in values if type(v) is int and 0 <= v <= current[bucket]["limit"]]
         if valid:
             current[bucket]["low_water_24h"] = min(valid)
     # Count observed transitions into exhaustion, not total zero-valued samples.
     exhausted = False
     incidents = 0
-    for sample in samples:
-        remaining = sample.get("resources", {}).get("core", {}).get("remaining")
+    observed_core = False
+    for row in history:
+        remaining = row.get("core", {}).get("remaining")
         if type(remaining) is not int:
             continue
+        observed_core = True
         is_exhausted = remaining == 0
         if is_exhausted and not exhausted:
             incidents += 1
         exhausted = is_exhausted
-    result["exhaustion_incidents_24h"] = incidents
+    result["exhaustion_incidents_24h"] = incidents if observed_core else None
     # Endpoint attribution and other credential pools are not measured yet.
     result["top_consumers"] = None
     return result

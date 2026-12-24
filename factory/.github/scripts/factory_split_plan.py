@@ -295,11 +295,9 @@ def rejected_reason(body: str) -> str | None:
 
 
 def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any]:
-    """The split record on a parent issue, from trusted factory comments only.
+    """Read trusted split requests, runs, rejection reasons and the done checklist.
 
-    Requests come from the intake guard, runs from the controller's split
-    claims and the worker's release markers, reasons from ``rejected_note`` and
-    the result from the sweep's split-done checklist.
+    A non-split claim retires earlier unresolved claims from release pairing.
     """
     import factory_review_policy as policy
     from factory_issue_intake_guard import MARKER as REQUEST_MARKER
@@ -319,6 +317,8 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
     found: dict[str, Any] = {
         "requested_at": "", "requests": 0, "runs": [], "done_at": "", "children": 0
     }
+    seen: set[str] = set()
+    boundary: dict[str, int] = {}
     for comment in comments:
         if not policy.controller_comment_bodies([comment]):
             continue
@@ -327,18 +327,32 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
             found["requests"] += 1
             found["requested_at"] = found["requested_at"] or at
         first = body.partition("\n")[0]
+        if first in seen:
+            continue
         if match := claim.fullmatch(first):
+            seen.add(first)
             if "action=split" in match["fields"].split(":"):
                 found["runs"].append(
                     {"worker": match["worker"], "started_at": at, "end": "",
                      "reason": "", "claim_epoch": match["epoch"]}
                 )
+            else:
+                boundary[match["worker"]] = len(found["runs"])
         if match := release.fullmatch(first):
-            for run in reversed(found["runs"]):
-                if not run["end"] and handoffs.worker_matches(match["worker"], run["worker"]):
-                    run["end"], run["ended_at"] = match["end"], at
-                    run["handoff_epoch"] = match["epoch"]
-                    break
+            seen.add(first)
+            open_runs = [
+                run
+                for i, run in enumerate(found["runs"])
+                if i >= boundary.get(run["worker"], 0) and not run["end"]
+                and handoffs.worker_matches(match["worker"], run["worker"])
+            ]
+            index = handoffs.unique_release_index(
+                [int(run["claim_epoch"]) for run in open_runs], int(match["epoch"])
+            )
+            if index is not None:
+                run = open_runs[index]
+                run["end"], run["ended_at"] = match["end"], at
+                run["handoff_epoch"] = match["epoch"]
         if receipt := handoffs.failed_receipt(body, parent):
             for run in reversed(found["runs"]):
                 if (

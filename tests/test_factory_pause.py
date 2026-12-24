@@ -322,3 +322,19 @@ def test_unreadable_restore_record_refuses_both_operations() -> None:
     with pytest.raises(UsageError, match="Cannot read FACTORY_PAUSED"):
         cmd_resume(ctx, argparse.Namespace(yes=True))
     assert github.log == []
+
+
+@pytest.mark.parametrize("state", ["active", "disabled_manually"])
+def test_event_driven_board_caller_pauses_and_restores_only_if_active(state: str) -> None:
+    board = "rotisserie-board.yml"
+    github = FakeGitHub({board: state, "product-tests.yml": "active", "deploy.yml": "active"})
+    result = pause.pause(github, reason="drain", now=NOW)
+    assert result["status"] == "paused"
+    assert github.states[board] == "disabled_manually"
+    assert result["disabled"] == ([board] if state == "active" else [])
+    assert (f"disable {board}" in github.log) == (state == "active")
+    pause.resume(github)
+    assert github.states[board] == state
+    assert (f"enable {board}" in github.log) == (state == "active")
+    assert all(github.states[name] == "active" for name in ("product-tests.yml", "deploy.yml"))
+    assert not any("product-tests.yml" in call or "deploy.yml" in call for call in github.log)

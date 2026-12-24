@@ -82,6 +82,17 @@ def marker_prefix(slug: str | None = None) -> str:
     return prefix
 
 
+def attempted_deploy_job() -> str:
+    """Exact Actions job display name used to identify deployment evidence."""
+    section = load_config().get("deploy", {})
+    if not isinstance(section, dict):
+        raise AdopterConfigError("expected [deploy] to be a table")
+    name = section.get("attempted_job", "Migrate Neon and deploy exact main SHA")
+    if not isinstance(name, str) or not name.strip() or "\n" in name or "\r" in name:
+        raise AdopterConfigError("expected [deploy] attempted_job to be a nonempty single-line string")
+    return name
+
+
 def reserved_issues() -> frozenset[int]:
     """Issue numbers the factory never claims and never closes ([issues] reserved)."""
     raw = (load_config().get("issues") or {}).get("reserved", [])

@@ -32,6 +32,7 @@ WORKFLOWS = {
     "fixed-model-runtime-observer.yml": "runtime observer",
     "factory-check-projection.yml": "check projection",
     "factory-status-pages.yml": "status pages",
+    "rotisserie-board.yml": "factory board",
 }
 CREDENTIALS = (
     "Pausing needs your own GitHub CLI login with the workflow scope "

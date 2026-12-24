@@ -519,7 +519,7 @@ def assign_candidate(
             if candidate.kind == 'pr' and number == candidate.number:
                 try: ah = str((live_pr_state(number).get('head') or {}).get('sha') or '')
                 except (RuntimeError, KeyError, TypeError): ah = ''
-                if ah and __import__('factory_approval_guards').head_has_formal_approval_no_findings(REPO, number, ah, gh_json): print(f'[factory-controller] skipping PR #{number}: formal APPROVE with no findings at {ah[:12]}', file=sys.stderr); release_verified_claims(claimed); return False  # 7448
+                if ah and (hold := __import__('factory_approval_guards').dispatch_review_hold(REPO, number, ah, gh_json, reviewing=candidate.stage == 'factory:review' and not candidate.conflicted, trusted_review=comment_is_trusted)): release_verified_claims(claimed); return trace.skip(number, f'{hold} at {ah[:12]}')  # 707/7448
             if expected_head is not None and number == candidate.number and not exact_decision_is_live():
                 release_verified_claims(claimed)
                 return False

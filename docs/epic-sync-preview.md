@@ -15,14 +15,14 @@ label, or a `## Phase NAME` / `## Phase` heading followed by a name.
 Task states and declared dependencies are displayed in phase and issue-number
 order.
 
-The result contains the proposed parent body, whether it would change, and
+The result contains the proposed parent body, the `body_changed` flag, and
 missing sub-issue links. Links outside the declared child set are reported,
 not removed. Cross-repository links do not count as local children. Existing
 prose and task lists outside the exact `<!-- baste-epic-children -->` and
 `<!-- /baste-epic-children -->` block remain untouched. Duplicate, reversed,
 or malformed markers and incomplete reads fail closed.
 
-This is the preview slice of #732. Applying the edit, creating sub-issue
-links, and automatic refresh after plan apply or child closure are not
-implemented. No workflow, adopter configuration, issue or child link changes
-are performed by this command.
+This is the preview slice of #732. The command does not apply the edit. It
+does not create sub-issue links. It does not refresh the list after plan
+apply or child closure. This command changes no workflow, no user
+configuration, no issue, and no child link.

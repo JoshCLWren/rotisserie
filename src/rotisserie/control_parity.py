@@ -1,14 +1,20 @@
 """Which control-room control serves each ``baste`` command.
 
 ``tests/test_control_parity.py`` reads the CLI parser and fails unless every
-subcommand is listed here once: mapped to reads and writes of the shared
+primary subcommand is classified once: mapped to reads and writes of the shared
 contract (served by both the local web UI and the hosted control room), or
-listed in ``CLI_ONLY`` with the reason it has no browser control.
+listed in ``CLI_ONLY`` with the reason it has no browser control. New command
+modules declare ``CONTROLS`` or ``CLI_ONLY`` beside their ``COMMANDS``.
 """
 
 from __future__ import annotations
 
-CONTROLS: dict[str, tuple[str, ...]] = {
+from collections.abc import Iterable, Mapping
+from types import ModuleType
+
+from rotisserie.factory_console.commands import _registry
+
+_LEGACY_CONTROLS: dict[str, tuple[str, ...]] = {
     "run": ("write:run",),
     "watch": ("read:watch",),
     "status": ("read:status",),
@@ -27,7 +33,6 @@ CONTROLS: dict[str, tuple[str, ...]] = {
     "prioritize": ("write:prioritize",),
     "why": ("read:why",),
     "ready": ("read:ready",),
-    "board": ("read:board",),
     "claim": ("write:claim",),
     "finish": ("write:finish",),
     "runs": ("read:runs",),
@@ -76,13 +81,7 @@ _PAUSE = (
     "variable, which needs the owner's own gh login with the workflow scope; the "
     "operator workflow's Actions token can do neither"
 )
-CLI_ONLY: dict[str, str] = {
-    "lint": (
-        "pre-filing diagnostics on a body file on the operator's computer; "
-        "a browser must not be able to request arbitrary local file reads. "
-        "The existing why control remains the filed issue's live eligibility view."
-    ),
-    "checkpoint-cleanup": "read-only checkpoint inventory for handoff to repository maintainers",
+_LEGACY_CLI_ONLY: dict[str, str] = {
     "answer": (
         "answers claim comments as the local GitHub login from that person's own computer; "
         "the label-claim job answers them everywhere else"
@@ -94,18 +93,12 @@ CLI_ONLY: dict[str, str] = {
         "publishes store history inside the label claim workflow; only trusted Actions "
         "may run it, and Exact estimate (store) starts that workflow"
     ),
-    "epic": "read-only, explicit issue-body and link preview; no browser write control",
     "cache-trim": "deletes files on the operator's own disk; the hosted control room never may",
     "use": "saves this machine's default repository; each control room serves one repository",
     "glossary": (
         "static reference text: it prints fixed plain-English definitions and reads no "
         "live factory state, so there is nothing for a control room to fetch; live "
         "label data is already under the labels control in both control rooms"
-    ),
-    "park-plan": (
-        "preflight-only label and store snapshot for a future operator park command; "
-        "no browser mutation or durable transition is implemented. The existing labels "
-        "and leases controls show the live evidence in either control room."
     ),
     "disposition": (
         "one-sentence summary of one item's labels (or of labels typed on the command "
@@ -121,11 +114,6 @@ CLI_ONLY: dict[str, str] = {
         "local maintenance: trial-merges main into approved branches in a temporary "
         "clone and --execute pushes to those branches with the operator's own git "
         "credentials, which the hosted control room does not have or may not do"
-    ),
-    "re-age": (
-        "moves a pull request to a new one and closes the old one under a store lease, "
-        "which the hosted control room cannot take; the scheduled stale check already "
-        "does it without an operator"
     ),
     "drain": (
         "batch arming over every open PR: it rewrites labels and attaches auto-merge "
@@ -151,3 +139,27 @@ CLI_ONLY: dict[str, str] = {
         "which a single browser control cannot hold"
     ),
 }
+
+
+def collect_parity(
+    modules: Iterable[ModuleType],
+    legacy_controls: Mapping[str, tuple[str, ...]],
+    legacy_cli_only: Mapping[str, str],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, str]]:
+    """Collect co-located declarations without overriding other command owners."""
+    controls, cli_only = dict(legacy_controls), dict(legacy_cli_only)
+    for module in modules:
+        owned = {command.name for command in module.COMMANDS}
+        exposed: dict[str, tuple[str, ...]] = getattr(module, "CONTROLS", {})
+        excluded: dict[str, str] = getattr(module, "CLI_ONLY", {})
+        for name in exposed.keys() | excluded.keys():
+            if name not in owned:
+                raise ValueError(f"{module.__name__} does not own {name!r}")
+            if name in controls or name in cli_only or (name in exposed and name in excluded):
+                raise ValueError(f"duplicate parity for {name!r} in {module.__name__}")
+        controls.update(exposed)
+        cli_only.update(excluded)
+    return controls, cli_only
+
+
+CONTROLS, CLI_ONLY = collect_parity(_registry.command_modules(), _LEGACY_CONTROLS, _LEGACY_CLI_ONLY)

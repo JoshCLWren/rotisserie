@@ -7,7 +7,8 @@ check below fires on one of them within minutes.
 GitHub calls per pass: ``turning.gather`` (its own reads), the worker run list
 for ``FAILURE_WINDOW`` plus 3 reads per failed run (at most ``FAILURE_LIMIT``
 runs), 1 for startup failures, and 3 more: open pulls, issue comments since
-``VERDICT_WINDOW``, and the most recently updated closed pulls.
+``VERDICT_WINDOW``, and the most recently updated closed pulls. The split
+check reads held parents and bounded comment pages, then one store query.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from rotisserie.factory_console.github import GitHub, Obj, integer, items, string
-from rotisserie.factory_console.service import failures, startup_failures, turning
+from rotisserie.factory_console.service import failures, split_alerts, startup_failures, turning
 from rotisserie.factory_console.service.alerts_model import Alert as Alert
 from rotisserie.factory_console.tracker import Clock
 
@@ -112,6 +113,7 @@ def check(github: GitHub, *, clock: Clock) -> list[Alert]:
     )
     closed = items(github.repo_api("pulls?state=closed&sort=updated&direction=desc&per_page=50"))
     found.extend(startup_failures.check(github, now))
+    found.extend(split_alerts.check(github, now))
     for extra in (verdict_alert(waiting, comments), merge_alert(waiting, closed, now)):
         if extra:
             found.append(extra)
@@ -131,14 +133,16 @@ def changes(previous: dict[str, Alert], current: Sequence[Alert]) -> list[tuple[
 
 
 def carry_over(previous: dict[str, Alert], current: Sequence[Alert]) -> list[Alert]:
-    """While the startup_failure read is unavailable, last pass's startup failures stand.
-
-    A failed read says nothing about the runs, so a follow pass must neither clear those
-    alerts nor announce them again once the read recovers.
-    """
-    if startup_failures.UNAVAILABLE_KEY not in {alert.key for alert in current}:
-        return list(current)
-    held = {k: a for k, a in previous.items() if k.startswith(startup_failures.KEY_PREFIX)}
-    held.pop(startup_failures.UNAVAILABLE_KEY, None)
+    """Keep earlier alerts when their check cannot establish current state."""
     kept = {alert.key for alert in current}
-    return list(current) + [a for k, a in held.items() if k not in kept]
+    held: list[Alert] = []
+    for check in (startup_failures, split_alerts):
+        if check.UNAVAILABLE_KEY in kept:
+            held.extend(
+                alert
+                for key, alert in previous.items()
+                if key.startswith(check.KEY_PREFIX)
+                and key not in kept
+                and key != check.UNAVAILABLE_KEY
+            )
+    return list(current) + held

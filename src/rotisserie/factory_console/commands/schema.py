@@ -13,17 +13,21 @@ from rotisserie.factory_console.ui import Console, local_time
 HELP = """\
 Show the factory store's schema: each expected table and index, and the last upgrade.
 
-  baste schema --via github            read it through the read-only workflow
-  baste schema --apply --via github    run the idempotent schema now
+  baste schema --via github            Read it through the read-only workflow.
+  baste schema --apply --via github    Run the idempotent schema now.
 
-The status lists each table and index the shipped SQLite schema creates and
-whether the store holds it, the stored schema version against this code's
-version, and the last upgrade attempt with its result and error. Every trusted
-job upgrades the schema when the stored version is behind; --apply runs every
-schema statement now, which also restores an object that is missing at the
-current version. Each statement is IF NOT EXISTS, so nothing existing changes.
-The read uses the read-only store token and --apply the label claim
-workflow's write token; this machine never connects to the store.
+The status lists each table and index that the shipped SQLite schema creates.
+It shows if the store holds each object.
+It compares the stored schema version to this code's version.
+It also shows the last upgrade attempt with its result and error.
+
+Every trusted job upgrades the schema when the stored version is behind.
+--apply runs every schema statement now. This also restores absent objects at the current version.
+Each statement uses IF NOT EXISTS, so nothing existing changes.
+
+The read uses the read-only store token.
+--apply uses the write token of the label claim workflow.
+This computer never connects to the store.
 """
 
 

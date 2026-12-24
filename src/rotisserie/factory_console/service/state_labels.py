@@ -34,7 +34,9 @@ def parked(github: GitHub, *, now: datetime, pulls: Sequence[Obj]) -> dict[int, 
     """Open PR number -> whether ``factory:parked`` belongs on it now."""
     rule = runtime.module("factory_state_labels")
     try:
-        incident_issues = incident.active_issues(github)
+        incident_issues = incident_work(github)
+        if incident_issues is None:
+            return None
         found = loops.parked(
             github, now=now, pulls=pulls, limit=SEARCH_LIMIT, incident_issues=incident_issues
         )
@@ -173,7 +175,10 @@ def desired(
 def incident_work(github: GitHub) -> frozenset[int] | None:
     """Issues of the active incidents; None when the read fails (labels stay as they are)."""
     try:
-        return frozenset(item.issue for item in incident.read(github) if item.active)
+        rows = incident.read(github)
+        if any(item.active is None for item in rows):
+            return None
+        return frozenset(item.issue for item in rows if item.active)
     except GitHubRateLimitError:
         raise
     except Exception:  # noqa: BLE001 - an unread incident list changes no label

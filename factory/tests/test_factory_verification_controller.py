@@ -61,6 +61,7 @@ class GitHub:
              "body": policy.reviewer_model_marker(
                  pr=PR, head=pr_head, reviewer_model="provider-alt-model", reviewer_agent="31")},
         ]
+        self.pr_comment_limit: int | None = None
         self.row = {"number": ISSUE, "state": "open", "body": body(),
                     "labels": [{"name": n} for n in ("factory", f"factory:{worker}", "factory:building")]}
         self.comments: list[dict] = []
@@ -82,11 +83,12 @@ class GitHub:
             return [[{"head": {"ref": "factory/17-5955-existing"}, "body": "Part of #5955."}]] if self.successor else [[]]
         if path == f"pulls/{PR}":
             return {"number": PR, "merged": True, "merge_commit_sha": self.merge, "merged_at": "2026-01-02T00:00:00Z",
-                    "head": {"sha": self.pr_head, "ref": self.pr_ref},
+                    "head": {"sha": self.pr_head, "ref": self.pr_ref}, "comments": len(self.pr_comments),
                     "base": {"ref": "main", "repo": {"full_name": self.repo}}}
         if path.startswith(f"issues/{PR}/comments"):
             page = int(path.split("&page=")[1])
-            return self.pr_comments[(page - 1) * 100:page * 100]
+            visible = self.pr_comments[:self.pr_comment_limit][(page - 1) * 100:page * 100]
+            return [{"id": i, **comment} for i, comment in enumerate(visible, (page - 1) * 100 + 1)]
         if path == f"commits/{self.pr_head}":
             return {"sha": self.pr_head, "parents": [{"sha": git("rev-parse", self.pr_head + "^")}],
                     "commit": {"message": git("log", "-1", "--format=%B", self.pr_head)}}
@@ -424,7 +426,8 @@ class _Replay:
     def __call__(self, path: str):
         if path.startswith(f"issues/{PR}/comments"):
             page = int(path.split("&page=")[1])
-            return self.comments[(page - 1) * 100:page * 100]
+            visible = self.comments[(page - 1) * 100:page * 100]
+            return [{"id": i, **comment} for i, comment in enumerate(visible, (page - 1) * 100 + 1)]
         if path == f"commits/{REPLAY_HEAD}":
             return {"sha": REPLAY_HEAD, "parents": [{"sha": REPLAY_OLD}],
                     "commit": {"message": "work"}}
@@ -447,7 +450,7 @@ def _replay_bodies(*, reviewer_model: str = "provider-alt-model", approval: bool
 
 
 def _authorized(comments: list[dict]) -> bool:
-    return checks._authorized_head(_Replay(comments), REPLAY_ROW, PR, REPLAY_HEAD)
+    return checks._authorized_head(_Replay(comments), REPLAY_ROW | {"comments": len(comments)}, PR, REPLAY_HEAD)
 
 
 def test_unattributable_head_with_recorded_approval_authorizes_replay() -> None:
@@ -468,3 +471,29 @@ def test_resolved_head_self_review_still_fails_replay() -> None:
 def test_unresolved_head_without_approval_still_fails_replay() -> None:
     assert not _authorized(_replay_bodies(approval=False))
     assert not _authorized(_replay_bodies(approval=False, contributor=True))
+
+
+def test_short_history_must_not_hide_premerge_repair_or_close_child(env):
+    _, _, host, _ = env
+    host.pr_comments.append(host.review | {"body": policy.review_marker(
+        pr=PR, head=host.pr_head, reviewer="31", producer="17", verdict="repair")})
+    # The PR resource still declares the full count; the comments response
+    # silently ends one entry early, hiding the later repair veto.
+    host.pr_comment_limit = len(host.pr_comments) - 1
+    result = execute(env, assign(env))
+    assert result["status"] == "capability-blocked", result
+    assert dependent_blocked(host) and host.close_calls == 0
+
+
+@pytest.mark.parametrize("defect", ["duplicate-id", "missing-body", "missing-count"])
+def test_replay_requires_complete_record_evidence(defect):
+    comments = _replay_bodies()
+    row = REPLAY_ROW | {"comments": len(comments)}
+    if defect == "duplicate-id":
+        comments[-1]["id"] = 1
+    elif defect == "missing-body":
+        del comments[-1]["body"]
+    else:
+        del row["comments"]
+    with pytest.raises(checks.ContractError):
+        checks._authorized_head(_Replay(comments), row, PR, REPLAY_HEAD)

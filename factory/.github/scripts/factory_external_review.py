@@ -83,10 +83,56 @@ def record_summary(
         and re.search(rf"\b{re.escape(head)}\b", str(comment.get("body") or ""), re.IGNORECASE)
     ]
     marker_prefix = ctrl._review_policy.MARKER_PREFIX
-    summary = verdicts.latest([], summaries, head=head, owner=owner, marker_prefix=marker_prefix)
+    reviews = [
+        row for row in strict_paged_records(ctrl.repo_fetch, f"pulls/{pr_number}/reviews")
+        if (row.get("user") or {}).get("login") == actor and verdicts.owner_authored(row, owner)
+        and row.get("commit_id") == head
+        and row.get("state") in {"COMMENTED", "APPROVED", "CHANGES_REQUESTED"}
+        and datetime.fromisoformat(row["submitted_at"]) >= offered
+    ]
+    comment_reviews = [row for row in reviews if row["state"] == "COMMENTED"]
+    kwargs = {"head": head, "owner": owner, "marker_prefix": marker_prefix}
+    review_summary = verdicts.latest(comment_reviews, [], **kwargs)
+    issue_summary = verdicts.latest([], summaries, **kwargs)
+    if (
+        review_summary and issue_summary and review_summary["at"] == issue_summary["at"]
+        and review_summary["verdict"] != issue_summary["verdict"]
+    ):
+        raise ValueError("review and issue summaries have ambiguous order")
+    summary = verdicts.latest(comment_reviews, summaries, **kwargs)
+    formal = max(
+        (row for row in reviews if row["state"] != "COMMENTED"),
+        key=lambda row: (datetime.fromisoformat(row["submitted_at"]), int(row["id"])),
+        default=None,
+    )
+    if formal is not None:
+        formal_time = datetime.fromisoformat(formal["submitted_at"])
+        summary_time = datetime.fromisoformat(summary["at"]) if summary else None
+        if summary_time == formal_time:
+            raise ValueError("formal review and summary have ambiguous order")
+        if summary_time is None or formal_time > summary_time:
+            if "#" in evidence and evidence != formal.get("html_url"):
+                raise ValueError("the evidence is not the claimant's latest decisive review")
+            permitted = (
+                {"factory:review", "factory:ci"} if formal["state"] == "APPROVED"
+                else {"factory:review", "factory:changes-requested"}
+            )
+            if stage not in permitted:
+                raise ValueError("the PR stage does not match the verified review")
+            return record(
+                pr_number=pr_number, head=head, actor=actor, review=formal, environment=environment,
+            )
+        # Summary evidence may route a newer finding to repair, never erase
+        # a native change request by turning a later written yes into approval.
+        if formal["state"] == "CHANGES_REQUESTED" and summary and summary["verdict"] == "approve":
+            raise ValueError("a summary approval cannot override a formal change request")
     if not summary or ("#" in evidence and evidence != summary["url"]):
         raise ValueError("no current exact-head review summary by the claimant")
 
+    if summary["verdict"] == "approve" and any(
+        row.get("html_url") == summary["url"] for row in comment_reviews
+    ):
+        raise ValueError("a COMMENTED review is not formal approval evidence")
     body = summary["body"]
     model = declared_model(body, ctrl._review_policy)
     if not (approvals.substantive(model) or approvals.tool_identity(model)):

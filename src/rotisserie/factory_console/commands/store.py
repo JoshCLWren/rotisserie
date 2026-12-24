@@ -13,22 +13,26 @@ from rotisserie.factory_console.tracker import EXIT_CODES, Result
 HELP = """\
 Check, back up and fill the factory's libSQL (Turso) store through trusted workflows.
 
-  baste store selftest            run the coordination test matrix
-  baste store selftest --measure  also measure rows read and written
+  baste store selftest            Run the coordination test matrix.
+  baste store selftest --measure  Also measure rows read and written.
   baste store export --out f.sqlite
   baste store export --run ID --out f.sqlite
-  baste store migrate --dry-run   count what the Neon copy would move; write nothing
-  baste store migrate             copy the Neon state into the store, then count it back
+  baste store migrate --dry-run   Count the Neon copy rows. Write nothing.
+  baste store migrate             Copy the Neon state into the store, then count it back.
 
-selftest runs the same race, lease, retry and backup tests used locally
-against the hosted database, in a throwaway namespace that it deletes. export
-copies the whole store into a SQLite file and uploads it encrypted with the
-FACTORY_EXPORT_KEY secret; --out decrypts it here with FACTORY_EXPORT_KEY set
-to the same key. migrate copies every Neon row family the store keeps and
-refuses to report success unless each copied row is found in the store; a dry
-run also reports the projection key count, the provider budget rows that hold
-a setting and every Neon table's row count. All run in the repository's
-Actions with its secrets; this machine never connects to Neon or the store.
+selftest runs the same race, lease, retry and backup tests as the local suite.
+It uses a disposable namespace in the hosted database and deletes that namespace.
+export copies the whole store into a SQLite file.
+It uses the FACTORY_EXPORT_KEY secret to encrypt the upload.
+--out decrypts the file here if FACTORY_EXPORT_KEY has the same key.
+
+migrate copies every Neon row family that the store keeps.
+It reports success only if it finds each copied row in the store.
+
+A dry run also reports the projection key count.
+It reports the provider budget rows that hold a setting and every Neon table's row count.
+All modes run in the repository's Actions with its secrets.
+This computer never connects to Neon or the store.
 """
 
 

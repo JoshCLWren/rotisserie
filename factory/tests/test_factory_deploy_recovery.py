@@ -156,13 +156,13 @@ def test_success_needs_both_real_smokes(recovery: ModuleType) -> None:
     """A successful recovery requires both real production smoke probes."""
     run = failed_run()
     run["conclusion"] = "success"
-    run["jobs"] = [{"name": recovery.DEPLOY_JOB_NAME, "conclusion": "skipped"}]
+    run["jobs"] = [{"name": "Migrate Neon and deploy exact main SHA", "conclusion": "skipped"}]
     assert not recovery.successful_smokes(run)
-    run["jobs"] = [{"name": recovery.DEPLOY_JOB_NAME, "conclusion": "success", "steps": []}]
+    run["jobs"] = [{"name": "Migrate Neon and deploy exact main SHA", "conclusion": "success", "steps": []}]
     assert not recovery.successful_smokes(run)
     run["jobs"] = [
         {
-            "name": recovery.DEPLOY_JOB_NAME,
+            "name": "Migrate Neon and deploy exact main SHA",
             "conclusion": "success",
             "steps": [{"name": name, "conclusion": "success"} for name in recovery.SMOKES],
         }
@@ -178,7 +178,7 @@ def test_green_attempt_closes_only_managed_incidents(
     run["conclusion"] = "success"
     run["jobs"] = [
         {
-            "name": recovery.DEPLOY_JOB_NAME,
+            "name": "Migrate Neon and deploy exact main SHA",
             "conclusion": "success",
             "steps": [{"name": name, "conclusion": "success"} for name in recovery.SMOKES],
         }
@@ -205,7 +205,7 @@ def test_recovered_incident_keeps_active_worker_lease(
     run["conclusion"] = "success"
     run["jobs"] = [
         {
-            "name": recovery.DEPLOY_JOB_NAME,
+            "name": "Migrate Neon and deploy exact main SHA",
             "conclusion": "success",
             "steps": [{"name": name, "conclusion": "success"} for name in recovery.SMOKES],
         }
@@ -328,3 +328,29 @@ def test_unverifiable_deploy_job_list_cannot_invent_attempt(
     assert recovery.latest_attempted_deploy_run(
         {"workflow_runs": [run]}, jobs_loader=lambda _: None,
     ) is None
+
+
+def test_adopter_job_name_is_not_workflow_title_or_another_adopters_job(
+    recovery: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from factory_adopter import load_config
+
+    config = tmp_path / "config.toml"
+    config.write_text('[deploy]\nattempted_job = "Publish widgets"\n')
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(config))
+    load_config.cache_clear()
+    try:
+        run = failed_run()
+        run["name"] = "Release widget builds"
+        passed = [{"name": name, "conclusion": "success"} for name in recovery.SMOKES]
+        for wrong_job in ("Migrate Neon and deploy exact main SHA", "Release widget builds"):
+            run["jobs"] = [{"name": wrong_job, "conclusion": "success", "steps": passed}]
+            assert recovery.latest_attempted_deploy_run({"workflow_runs": [run]}) is None
+            assert not recovery.successful_smokes(run)
+        run["jobs"] = [{"name": "Publish widgets", "conclusion": "success", "steps": passed[:1]}]
+        assert recovery.latest_attempted_deploy_run({"workflow_runs": [run]}) == run
+        assert not recovery.successful_smokes(run)
+        run["jobs"] = [{"name": "Publish widgets", "conclusion": "success", "steps": passed}]
+        assert recovery.successful_smokes(run)
+    finally:
+        load_config.cache_clear()

@@ -182,3 +182,10 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("lint", cmd_lint),)
+CLI_ONLY = {
+    "lint": (
+        "pre-filing diagnostics on a body file on the operator's computer; "
+        "a browser must not be able to request arbitrary local file reads. "
+        "The existing why control remains the filed issue's live eligibility view."
+    ),
+}

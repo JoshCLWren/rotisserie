@@ -37,3 +37,6 @@ def cmd_epic(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("epic", cmd_epic),)
+CLI_ONLY = {
+    "epic": "read-only, explicit issue-body and link preview; no browser write control",
+}

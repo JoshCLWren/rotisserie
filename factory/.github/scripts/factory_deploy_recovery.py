@@ -11,9 +11,8 @@ import tempfile
 from pathlib import Path
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from factory_adopter import MARKER_PREFIX
+from factory_adopter import MARKER_PREFIX, attempted_deploy_job
 
-DEPLOY_JOB_NAME = "Migrate Neon and deploy exact main SHA"
 RED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 
 
@@ -38,6 +37,7 @@ def latest_attempted_deploy_run(
     jobs_loader: object = None,
 ) -> Mapping[str, object] | None:
     """Return the newest completed deployment run that reached the deploy job."""
+    job_name = attempted_deploy_job()
     pages = payload if isinstance(payload, list) else [payload]
     runs: list[Mapping[str, object]] = []
     for page in pages:
@@ -58,7 +58,7 @@ def latest_attempted_deploy_run(
             # Without job evidence we cannot prove this run attempted deploy.
             # Preserve existing incidents and retry on the next scheduled pass.
             return None
-        if any(job.get("name") == DEPLOY_JOB_NAME for job in mappings(jobs)):
+        if any(job.get("name") == job_name for job in mappings(jobs)):
             return run
     return None
 
@@ -159,8 +159,9 @@ def merged_repair(failed: Mapping[str, object], repository: str) -> int | None:
 
 def successful_smokes(run: Mapping[str, object]) -> bool:
     """Require actual successful migration/deploy and both post-deploy probes."""
+    job_name = attempted_deploy_job()
     for job in mappings(run.get("jobs") or []):
-        if job.get("name") != DEPLOY_JOB_NAME or job.get("conclusion") != "success":
+        if job.get("name") != job_name or job.get("conclusion") != "success":
             continue
         passed = {
             str(step.get("name"))

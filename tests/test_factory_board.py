@@ -34,7 +34,14 @@ def snapshot(
 ) -> dict[str, object]:
     return {
         "generated_at": at.isoformat(),
-        "offers": [{**entry, "ready": entry["status"] == "candidate"} for entry in offers],
+        "offers": [
+            {
+                "head_sha": HEAD if str(entry["target"]).startswith("pr:") else None,
+                **entry,
+                "ready": entry["status"] == "candidate",
+            }
+            for entry in offers
+        ],
         "holds": list(holds),
         "store_checked": store,
         "authoritative_claim_available": store,
@@ -119,6 +126,7 @@ def test_executable_rows_are_the_baste_ready_rows_in_its_order() -> None:
             offer("pr:2", "ci-repair", held=True),
         ),
         pulls=[pull(2), pull(9), pull(11)],
+        issues=[labelled(4)],
     )
 
     assert [row["target"] for row in data["queue"] if row["executable"]] == ["pr:9", "issue:4"]
@@ -132,7 +140,7 @@ def test_a_direct_read_keeps_the_offer_details() -> None:
     entry = {**offer("issue:4", "implement"), "ready": True, "instruction": "Do the work"}
     direct = {**snapshot(), "offers": (entry,)}
 
-    row = rows(build(direct))["issue:4"]
+    row = rows(build(direct, issues=[labelled(4)]))["issue:4"]
 
     assert row["title"] == "Work on issue:4"
     assert row["next_action"] == "implement: Do the work"
@@ -446,3 +454,35 @@ def test_an_unconfirmed_update_is_a_failure(scripted: Any) -> None:
 
     assert code != 0 and "did not confirm" in out
     assert len(sent) == 1 and "Board published" not in out
+
+
+@pytest.mark.parametrize(
+    ("target", "offered", "live", "reason"),
+    [
+        ("pr:9", HEAD, "b" * 40, "changed"),
+        ("pr:9", None, HEAD, "unverified"),
+        ("pr:9", HEAD, "", "unverified"),
+        ("pr:9", HEAD, None, "open"),
+        ("issue:4", None, None, "open"),
+    ],
+)
+def test_ready_offer_requires_the_same_open_target(
+    target: str, offered: str | None, live: str | None, reason: str
+) -> None:
+    action = "review" if target.startswith("pr:") else "implement"
+    data = build(
+        snapshot({**offer(target, action), "head_sha": offered}, offer("issue:8", "implement")),
+        pulls=[] if live is None else [pull(9, headRefOid=live)],
+        issues=[labelled(8)],
+        checks=[checked(9)],
+    )
+    row = rows(data)[target]
+    assert row["baste_ready"] and row["rank"] == 1
+    assert not row["executable"]
+    assert any(reason in why for why in row["why_not"])
+    assert "refresh" in row["next_action"].lower()
+    assert rows(data)["issue:8"]["executable"]
+    assert data["metrics"]["executable"] == 1
+    if live == "b" * 40:
+        assert row["head_sha"] == live and row["ci"] == "unverified"
+        assert row["readiness"] != "ready"
