@@ -72,10 +72,8 @@ def _store(github: GitHub, probe: Store) -> tuple[Finding, bool]:
     try:
         status = probe(github)
     except Exception as exc:  # noqa: BLE001 - any probe failure means it cannot be used
-        return (
-            Finding(STORE, "fail", f"configured but not answerable: {exc}", "baste store selftest"),
-            True,
-        )
+        problem = f"configured but not answerable: {exc}"
+        return Finding(STORE, "fail", problem, "baste schema --via github"), True
     if status is None:
         return Finding(STORE, "warn", STORE_UNCONFIGURED), False
     return Finding(STORE, "ok", f"configured and answerable ({status})"), False

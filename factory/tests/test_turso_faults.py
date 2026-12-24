@@ -1,8 +1,7 @@
 """Faults on the libSQL store: unavailable, quota BLOCKED, lost responses, contention, rollback.
 
 Server cases use a local fault proxy in front of a real libSQL server, so they
-run only when ``FACTORY_TEST_LIBSQL_URL`` names a local server. The hosted
-self-test cannot induce these faults on Turso Cloud and skips them.
+run only when ``FACTORY_TEST_LIBSQL_URL`` names a local server.
 """
 
 from __future__ import annotations

@@ -86,7 +86,7 @@ def test_remaining_help_passes_ste(tmp_path: Path) -> None:
         "refresh": 3,
         "schema": 2,
         "allow-self-review": 1,
-        "store": 4,
+        "store": 2,
     }
     for name, count in examples.items():
         assert sum(key.startswith(f"{name}-example-") for key in corpus) == count

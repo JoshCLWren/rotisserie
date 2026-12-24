@@ -19,8 +19,10 @@ from pathlib import Path
 CALLERS = Path(__file__).resolve().parent / "callers"
 DEFAULT_SOURCE = "JoshCLWren/rotisserie"
 DEFAULT_REF = "main"
-# Installed by earlier Rotisserie versions; the reusable workflows replace them.
-RETIRED = frozenset({"free-model-factory-run.yml", "factory-completion-drain.yml"})
+# Installed by earlier Rotisserie versions: replaced by reusable workflows, or removed.
+RETIRED = frozenset(
+    {"free-model-factory-run.yml", "factory-completion-drain.yml", "factory-turso-selftest.yml"}
+)
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
 SOURCE_RE = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+\Z")

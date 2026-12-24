@@ -200,8 +200,8 @@ def write_command(data: Mapping[str, Any]) -> list[str]:
         return ["schema", "--apply", "--via", "github"]
     if name == "backoffs_reset":
         return ["backoffs", "reset", "--quota-only", "--yes", "--via", "github"]
-    if name in ("store_selftest", "store_export"):
-        return ["store", name.removeprefix("store_"), "--no-wait"]
+    if name == "store_export":
+        return ["store", "export", "--no-wait"]
     if name == "assign":
         return _assign(data)
     if name == "health_reset":
