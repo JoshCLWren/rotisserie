@@ -1311,7 +1311,7 @@ def ready_pool(issues: list[dict[str, Any]], prs: list[dict[str, Any]], attempt_
     intake = (rotisserie_issue_intake(issues, prs, operator_force=True) if operator_force else rotisserie_issue_intake(issues, prs)) if target is None or target[0] == 'issue' else None
     # Retry cooldown and the loop breaker also hold automatic wakeups; only a forced run skips them.
     holds = factory_dispatch_holds.reader(REPO, prs, attempts=attempt_records) if not operator_force else None
-    return factory_ready.pool(issues, prs, attempt_records=attempt_records, external_wip=external_wip, intake=intake, links=factory_deps.stored(REPO), holds=holds, kinds=kinds, operator_force=operator_force, intake_holds=target is None, rank=build_candidates)
+    return factory_ready.pool(issues, prs, attempt_records=attempt_records, external_wip=external_wip, intake=intake, links=factory_deps.stored(REPO), holds=holds, kinds=kinds, operator_force=operator_force, intake_holds=target is None, rank=build_candidates, repository=REPO)
 
 
 def ready_inputs() -> tuple[list[dict[str, Any]], list[dict[str, Any]], factory_ready.Ready]:
@@ -2053,7 +2053,7 @@ def explain_issue(
         prs=pr_rows,
         no_diff_attempts=counts,
         intake=rotisserie_issue_intake(issue_rows, pr_rows), external_wip=external_wip_count(REPO) if ledger_enabled() else 0,
-        open_blocker=issue_has_open_blocker(number) if include_dynamic_gates else None,
+        open_blocker=issue_has_open_blocker(number) if include_dynamic_gates else None, repository=REPO,
     )
 
 
@@ -2606,7 +2606,7 @@ def main() -> int:
         try:
             rows = [*list_issues(), *closed_issue_rows(REPO, gh_json)] if ledger_enabled() else []  # leases read inside reconcile, after snapshot; later claim races (#364 PR)
             hydrate(REPO, 'issue', [r for r in rows if str(r.get('state') or 'OPEN').upper() == 'OPEN'], [int(r['number']) for r in rows if 'factory:blocked' in labels_of(r)])  # blocked rows skip inventory hydration; hydrate OPEN rows only so closed rows never enter the snapshot (#364 PR)
-            links, blocked = (factory_deps.reconcile(REPO, rows, leased_numbers=leased_issue_numbers(REPO)) if ledger_enabled() else {}), (claim_labels.reconcile_blocked_labels(REPO, list_issues(), factory_deps.graph(rows, factory_deps.read_links(REPO)), refresh=refresh_discovery_after_label_change) if ledger_enabled() else {'released': [], 'applied': []})
+            links, blocked = (factory_deps.reconcile(REPO, rows, leased_numbers=leased_issue_numbers(REPO)) if ledger_enabled() else {}), (claim_labels.reconcile_blocked_labels(REPO, list_issues(), factory_deps.graph(rows, factory_deps.read_links(REPO), repository=REPO), refresh=refresh_discovery_after_label_change) if ledger_enabled() else {'released': [], 'applied': []})
         except factory_gh_budget.GitHubBudgetRefused:
             raise  # a budget refusal is the pass's state, never a dependency error
         except Exception as exc:

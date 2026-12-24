@@ -130,3 +130,15 @@ disposable snapshots. Tracking refs can retire only after the source completes,
 no live owner/hold remains and every changed path's bytes and mode (including
 deletions) are proven incorporated. Closed or unintegrated work is retained;
 ordinary subsequent commits and moved refs are preserved.
+
+### Preview the closed-job retention rule
+
+Run `baste checkpoint-cleanup --repo OWNER/REPO --dry-run` for a read-only
+inventory. It reports counts by reason and each candidate ref with its exact
+commit. A candidate must be a recognized writer checkpoint, its issue or PR
+must be closed (merged PRs count), no open PR may use that branch, and the
+named trusted same-repository worker run must have completed. The command
+refuses incomplete inventory instead of printing a partial plan. Neither the
+command nor this change deletes branches or schedules cleanup. A preview is
+not authority to delete later: any future deletion must recheck eligibility
+and be conditional on the observed SHA.

@@ -132,7 +132,7 @@ def test_dispatch_step_emits_dispatched_count_and_dispatch_failed_outputs() -> N
     assert 'echo "dispatched_count=${dispatched_count}" >> "$GITHUB_OUTPUT"' in dispatch_step
     assert 'echo "dispatch_failed=false" >> "$GITHUB_OUTPUT"' in dispatch_step
     assert 'echo "dispatch_failed=true" >> "$GITHUB_OUTPUT"' in dispatch_step
-    assert 'echo "${dispatch_failures} worker dispatch(es) failed after retries' in dispatch_step
+    assert 'echo "${dispatch_failures} worker dispatch(es) were rejected or unconfirmed' in dispatch_step
 
 
 def test_capacity_exhausted_early_exit_is_trustworthy_zero() -> None:

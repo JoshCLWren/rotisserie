@@ -45,7 +45,7 @@ def reserve_external(
     target: str,
     action: str,
     head: str | None,
-    ttl: int = 1800,
+    ttl: int = 3600,
     observed_wip: int,
     wip_limit: int,
     offer_at: str,
@@ -267,7 +267,7 @@ def external_lease_action(
     *,
     operation: str,
     evidence: str = "",
-    ttl: int = 1800,
+    ttl: int = 3600,
     verify: Callable[[dict[str, Any]], None] | None = None,
     evidence_target: int | None = None,
 ) -> dict[str, Any]:

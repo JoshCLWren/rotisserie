@@ -82,6 +82,7 @@ CLI_ONLY: dict[str, str] = {
         "a browser must not be able to request arbitrary local file reads. "
         "The existing why control remains the filed issue's live eligibility view."
     ),
+    "checkpoint-cleanup": "read-only checkpoint inventory for handoff to repository maintainers",
     "answer": (
         "answers claim comments as the local GitHub login from that person's own computer; "
         "the label-claim job answers them everywhere else"
@@ -93,6 +94,7 @@ CLI_ONLY: dict[str, str] = {
         "publishes store history inside the label claim workflow; only trusted Actions "
         "may run it, and Exact estimate (store) starts that workflow"
     ),
+    "epic": "read-only, explicit issue-body and link preview; no browser write control",
     "cache-trim": "deletes files on the operator's own disk; the hosted control room never may",
     "use": "saves this machine's default repository; each control room serves one repository",
     "glossary": (

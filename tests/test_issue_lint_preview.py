@@ -144,3 +144,33 @@ def test_untrusted_priority_config_cannot_report_eligibility(
     result = json.loads(out)
     assert "warnings" not in result and "static_eligible" not in result
     assert "configuration" in result["error"]
+
+
+@pytest.mark.parametrize(
+    ("reference", "expected"),
+    [
+        ("[#12](https://github.com/Acme/Widgets/issues/12)", [12]),
+        ("[#12](https://github.com/acme/other/issues/12#issuecomment-42)", []),
+        ("#12", [12]),
+    ],
+)
+def test_lint_projects_dependencies_into_selected_repository(
+    fake: FakeGitHub, reference: str, expected: list[int]
+) -> None:
+    _config(fake, "acme/widgets", "remote:urgent")
+    fake.routes["issues/9$"] = {
+        "number": 9,
+        "state": "open",
+        "body": f"Depends on {reference}",
+        "labels": [{"name": "factory:unowned"}, {"name": "remote:urgent"}],
+    }
+    fake.routes["issues/12$"] = {"number": 12, "state": "open"}
+    code, out = invoke(["lint", "issue:9", "--json"])
+    assert code == 0, out
+    report = json.loads(out)
+    assert report["dependencies"] == [{"issue": n, "state": "open"} for n in expected]
+    assert report["static_eligible"] is (not expected)
+    assert report["reasons"] == (
+        ["unresolved dependencies: #12"] if expected else ["eligible: no static exclusion applies"]
+    )
+    assert any("issues/12" in arg for call in fake.calls for arg in call) is bool(expected)

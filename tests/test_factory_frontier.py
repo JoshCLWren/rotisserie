@@ -254,7 +254,8 @@ def test_capture_passes_repository_capacity_to_shared_policy(
         def owner_of(self, labels: set[str]) -> str:
             return "factory:unowned"
 
-        def parse_declared_dependencies(self, body: str) -> set[int]:
+        def parse_declared_dependencies(self, body: str, repository: str) -> set[int]:
+            assert repository == REPO
             return set()
 
         def declared_incidents(self, variables: object) -> dict[int, int]:

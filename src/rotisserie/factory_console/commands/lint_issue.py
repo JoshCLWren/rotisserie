@@ -95,7 +95,7 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
         state = "open"
     work = runtime.module("factory_work_policy")
     policy = runtime.module("factory_eligibility")
-    dependencies = sorted(policy.parse_declared_dependencies(body))
+    dependencies = sorted(policy.parse_declared_dependencies(body, repository=context.github.repo))
     parents = list(groom._numbers(groom.PART_OF, body, not_self=number))
     closing = policy.explicit_closing_issue(body)
     warnings = []
@@ -127,7 +127,12 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
     if not work.priority_rank(labels, config=config):
         warnings.append("Missing recognized priority label.")
     verdict = policy.explain_issue_eligibility(
-        number=number, state=state, labels=labels, body=body, open_numbers=unresolved
+        number=number,
+        state=state,
+        labels=labels,
+        body=body,
+        open_numbers=unresolved,
+        repository=context.github.repo,
     )
     console = context.console
     console.line(f"Priority configuration revision: {revision}")

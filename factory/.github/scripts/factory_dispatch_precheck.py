@@ -41,7 +41,7 @@ TARGET_RE = re.compile(r"^(issue|pr):([1-9][0-9]*)$")
 Fetch = Callable[[int], Mapping[str, Any]]
 
 
-def decide(target: str, fetch: Fetch) -> tuple[bool, str]:
+def decide(target: str, fetch: Fetch, repository: str | None = None) -> tuple[bool, str]:
     """Return whether the locked dispatch should run, and why.
 
     Args:
@@ -65,7 +65,7 @@ def decide(target: str, fetch: Fetch) -> tuple[bool, str]:
         return True, f"{kind}:{number} is open"
     if policy.is_acceptance_parent(body):
         return False, f"issue:{number} is an acceptance parent"
-    for blocker in sorted(policy.parse_declared_dependencies(body) - {number}):
+    for blocker in sorted(policy.parse_declared_dependencies(body, repository) - {number}):
         found = fetch(blocker)
         # Only an open issue holds work; an open PR or a closed issue does not.
         if "pull_request" not in found and str(found.get("state") or "").lower() == "open":
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     args = parser.parse_args(argv)
     try:
-        run, reason = decide(args.target, github_fetch(args.repo))
+        run, reason = decide(args.target, github_fetch(args.repo), args.repo)
     except Exception as exc:  # noqa: BLE001 - any read failure must fail open
         run, reason = True, f"precheck could not read the target ({type(exc).__name__}); the dispatcher decides"
     verdict = "true" if run else "false"
