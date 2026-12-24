@@ -8,7 +8,13 @@ import pytest
 from test_factory_console import FakeGitHub, invoke  # type: ignore[import-not-found]
 
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import label_projection, labels
+from rotisserie.factory_console.service import (
+    agent_holds,
+    expired_claims,
+    frontier,
+    label_projection,
+    labels,
+)
 
 
 def row(number: int = 1, **fields: Any) -> dict[str, Any]:
@@ -65,15 +71,15 @@ def test_mutating_label_commands_refuse_incomplete_inventory(
     gh = FakeGitHub()
     gh.routes[r"/issues\?state=open&per_page=100$"] = payload
     monkeypatch.setattr(GitHub, "_run", lambda _self, args, **_kwargs: gh(_self, args))
-    monkeypatch.setattr(labels.frontier, "_active_leases", lambda *_args: ({}, ""))
+    monkeypatch.setattr(frontier, "_active_leases", lambda *_args: ({}, ""))
     writes: list[str] = []
 
     def forbidden(*_args: Any, **_kwargs: Any) -> Any:
         writes.append("attempted mutation or planned from partial inventory")
         raise RuntimeError("test sentinel: unexpected phase")
 
-    monkeypatch.setattr(labels.agent_holds, "release", forbidden)
-    monkeypatch.setattr(labels.expired_claims, "release", forbidden)
+    monkeypatch.setattr(agent_holds, "release", forbidden)
+    monkeypatch.setattr(expired_claims, "release", forbidden)
     monkeypatch.setattr(label_projection, "_stage_store", forbidden)
     monkeypatch.setattr(label_projection, "_facts_from_store", forbidden)
     code, output = invoke(["labels", *command, "--json"])
