@@ -237,6 +237,8 @@ def _summary_claim(fake, monkeypatch, *, comment=None, earlier_author="gpt-5.2")
     original = fake.repo_fetch
 
     def fetch(path):
+        if path.startswith("pulls/4/reviews?"):
+            return []
         if path.startswith("issues/4/comments?"):
             return [{**row, **(comment or {})}]
         if path == "pulls/4":
@@ -290,7 +292,7 @@ def test_summary_must_be_current_and_by_the_claimant(ctrl, monkeypatch, comment,
 
 
 
-@pytest.mark.parametrize("resource", ["issues/4/comments", "pulls/4/commits"])
+@pytest.mark.parametrize("resource", ["issues/4/comments", "pulls/4/commits", "pulls/4/reviews"])
 def test_summary_incomplete_history_cannot_record_or_release(ctrl, monkeypatch, resource):
     from factory_strict_pagination import IncompleteHistory
 
@@ -300,7 +302,7 @@ def test_summary_incomplete_history_cannot_record_or_release(ctrl, monkeypatch, 
 
     def incomplete(path):
         if path == f"{resource}?per_page=100&page=1":
-            return [*read(path), *([{}] * 99)]
+            return (read(path) + [{}] * 100)[:100]
         if path == f"{resource}?per_page=100&page=2":
             return None
         return read(path)
@@ -378,3 +380,91 @@ def test_projected_approval_still_requires_canonical_approval_and_acceptance(ctr
     assert fe.record_summary(**args)["next"] == "factory:ready"
     assert len(fake.posted) == 3
     assert fake.labels == []
+
+
+REVIEW_URL = "https://github.com/acme/widgets/pull/4#pullrequestreview-456"
+
+
+def _commented_review(fake, monkeypatch, *, state="COMMENTED", **fields):
+    args = _summary_claim(fake, monkeypatch, comment={"body": "discussion only"})
+    read = fake.repo_fetch
+    row = {
+        "id": 456, "state": state, "commit_id": HEAD, "user": {"login": "acme"},
+        "body": "One finding.\nModel: claude-opus-5-5\nVerdict: changes-requested",
+        "submitted_at": "2026-12-19T13:20:00Z", "html_url": REVIEW_URL, **fields,
+    }
+    monkeypatch.setattr(
+        fake, "repo_fetch", lambda p: [row] if p.startswith("pulls/4/reviews?") else read(p)
+    )
+    return {**args, "evidence": REVIEW_URL}
+
+
+@pytest.mark.parametrize("url", [REVIEW_URL, REVIEW_URL.split("#")[0]])
+def test_commit_bound_comment_review_hands_off_repair(ctrl, monkeypatch, url):
+    fake = ctrl("gpt-5.2")
+    args = _commented_review(fake, monkeypatch)
+    assert fe.record_summary(**{**args, "evidence": url})["verdict"] == "repair"
+    assert len(fake.repairs) == 1 and not fake.posted
+
+
+@pytest.mark.parametrize("fields", [
+    {"commit_id": OLDER}, {"submitted_at": "2026-12-19T12:59:59Z"},
+    {"user": {"login": "other"}}, {"state": "DISMISSED"},
+    {"user": {"login": "acme", "type": "Bot"}},
+    {"body": "Model: claude-opus-5-5\nVerdict: approve"},
+])
+def test_invalid_comment_review_never_mints_trusted_approval(ctrl, monkeypatch, fields):
+    fake = ctrl("gpt-5.2")
+    args = _commented_review(fake, monkeypatch, **fields)
+    with pytest.raises(ValueError):
+        fe.record_summary(**args)
+    assert not fake.repairs and not fake.posted
+
+@pytest.mark.parametrize("other_time", ["13:10:00", "13:20:00", "13:30:00"])
+@pytest.mark.parametrize("source", ["formal", "issue"])
+def test_competing_receipts_cannot_resurrect_an_older_comment(
+    ctrl, monkeypatch, other_time, source
+):
+    fake = ctrl("gpt-5.2")
+    args = _commented_review(fake, monkeypatch)
+    read = fake.repo_fetch
+
+    def fetch(path):
+        rows = read(path)
+        stamp = f"2026-12-19T{other_time}Z"
+        if source == "formal" and path.startswith("pulls/4/reviews?"):
+            return rows + [{**rows[0], "id": 457, "state": "APPROVED",
+                            "submitted_at": stamp, "html_url": REVIEW_URL + "7"}]
+        if source == "issue" and path.startswith("issues/4/comments?"):
+            return [{**rows[0], "created_at": stamp,
+                     "body": f"{HEAD}\nModel: claude-opus-5-5\nVerdict: approve"}]
+        return rows
+
+    monkeypatch.setattr(fake, "repo_fetch", fetch)
+    if other_time < "13:20:00":
+        assert fe.record_summary(**args)["verdict"] == "repair"
+        assert len(fake.repairs) == 1
+    else:
+        with pytest.raises(ValueError, match="ambiguous order|latest decisive|no current exact"):
+            fe.record_summary(**args)
+        assert not fake.repairs
+    assert not fake.posted
+
+def test_summary_approval_cannot_override_formal_request_changes(ctrl, monkeypatch):
+    fake = ctrl("gpt-5.2")
+    args = _summary_claim(
+        fake, monkeypatch,
+        comment={"body": f"{HEAD}\nModel: claude-opus-5-5\nVerdict: approve"},
+    )
+    read = fake.repo_fetch
+
+    def fetch(path):
+        if path.startswith("pulls/4/reviews?"):
+            return [{"id": 101, "state": "CHANGES_REQUESTED", "commit_id": HEAD,
+                     "submitted_at": "2026-12-19T13:01:00Z", "user": {"login": "acme"}}]
+        return read(path)
+
+    monkeypatch.setattr(fake, "repo_fetch", fetch)
+    with pytest.raises(ValueError, match="cannot override a formal change request"):
+        fe.record_summary(**args)
+    assert not fake.repairs and not fake.posted
