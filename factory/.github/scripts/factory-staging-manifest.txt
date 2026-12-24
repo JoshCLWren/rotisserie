@@ -11,6 +11,8 @@ review .github/scripts/factory_acceptance_criteria.py
 review .github/scripts/factory_acceptance_escalation.py
 review .github/scripts/factory_adopter.py
 review .github/scripts/factory_approval.py
+review .github/scripts/factory_approval_evidence.py
+review .github/scripts/factory_approval_policy.py
 review .github/scripts/factory_crash.py
 review .github/scripts/factory_deploy_dispatch.py
 review .github/scripts/factory_duplicate_context.py
@@ -22,6 +24,7 @@ review .github/scripts/factory_main_health.py
 review .github/scripts/factory_main_health_policy.py
 review .github/scripts/factory_merge_authority.py
 review .github/scripts/factory_merge_guard.py
+review .github/scripts/factory_merge_independence.py
 review .github/scripts/factory_merge_linkage.py
 review .github/scripts/factory_migration_families.py
 review .github/scripts/factory_migration_versions.py
@@ -41,6 +44,7 @@ review .github/scripts/factory_review_blockers.py
 review .github/scripts/factory_review_controller_checks.py
 review .github/scripts/factory_review_exclusion.py
 review .github/scripts/factory_review_findings.py
+review .github/scripts/factory_review_history.py
 review .github/scripts/factory_review_lease.py
 review .github/scripts/factory_review_line_gate.py
 review .github/scripts/factory_review_policy.py
