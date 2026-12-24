@@ -32,14 +32,19 @@ DIRECTORY = "native/migrate/migrations"
 class FakeGitHub:
     def __init__(self, files: list[dict[str, Any]], base: list[str] | None, head: str = HEAD):
         self.files, self.base, self.head, self.calls = files, base, head, []
+        self.count: object = len(files)
+        self.pages: list[object] = [files[i:i+100] for i in range(0, len(files), 100)]
 
     def __call__(self, args: list[str]) -> object:
         path = args[-1]
         self.calls.append(path)
         if path == f"repos/{REPO}/pulls/7":
-            return {"head": {"sha": self.head}, "base": {"ref": "main"}}
+            return {"head": {"sha": self.head}, "base": {"ref": "main"}, "changed_files": self.count}
         if path.startswith(f"repos/{REPO}/pulls/7/files"):
-            return [self.files]
+            if "--slurp" in args:  # Exercise the old reader against the same transport.
+                return self.pages
+            page = int(path.rsplit("&page=", 1)[1])
+            return self.pages[page - 1] if page <= len(self.pages) else []
         if path == f"repos/{REPO}/contents/{DIRECTORY}?ref=main":
             if self.base is None:
                 raise RuntimeError("gh api failed (1): HTTP 404: Not Found")
@@ -216,8 +221,8 @@ def test_the_check_runs_from_each_trusted_review_stage_alone(tmp_path: Path, wor
     )
     code = (
         "import json, factory_migration_versions as v\n"
-        f"pr = {{'head': {{'sha': {HEAD!r}}}, 'base': {{'ref': 'main'}}}}\n"
-        f"files = [[{{'filename': '{DIRECTORY}/V9__b.sql', 'status': 'added'}}]]\n"
+        f"pr = {{'head': {{'sha': {HEAD!r}}}, 'base': {{'ref': 'main'}}, 'changed_files': 1}}\n"
+        f"files = [{{'filename': '{DIRECTORY}/V9__b.sql', 'status': 'added'}}]\n"
         "base = [{'name': 'V9__a.sql'}]\n"
         "fetch = lambda a: pr if a[-1].endswith('/7') else files if '/files' in a[-1] else base\n"
         f"print(json.dumps(v.merge_gate('o/r', 7, {HEAD!r}, fetch)))"
@@ -236,3 +241,45 @@ def test_the_increasing_option_is_validated() -> None:
         families.families({"migrations": [{**REFINERY, "increasing": "yes"}]})
     with pytest.raises(factory_adopter.AdopterConfigError):
         families.families({"migrations": [{"family": "a", "directory": "a/", "increasing": True}]})
+
+
+@pytest.mark.parametrize("second", [None, {}, [], [None], [{"status": "added"}]])
+def test_incomplete_later_file_page_cannot_hide_a_migration_conflict(declare, second) -> None:
+    declare(REFINERY)
+    harmless = [{"filename": f"src/file{i}.py", "status": "modified"} for i in range(100)]
+    collision = added("V9__other.sql")
+    github = FakeGitHub([*harmless, collision], ["V9__existing.sql"])
+    github.pages = [harmless, second]
+    result = run(github)
+    assert result["decision"] == "retry", result
+    assert not any("/contents/" in call for call in github.calls)
+
+
+def test_complete_later_migration_page_is_checked(declare) -> None:
+    declare(REFINERY)
+    harmless = [{"filename": f"src/file{i}.py", "status": "modified"} for i in range(100)]
+    github = FakeGitHub([*harmless, added("V9__other.sql")], ["V9__existing.sql"])
+    assert run(github)["decision"] == "deny"
+    assert any("page=2" in call for call in github.calls)
+
+
+@pytest.mark.parametrize("count", [None, True, -1, 3001])
+def test_missing_or_unprovable_file_count_holds_merge(declare, count) -> None:
+    declare(REFINERY)
+    github = FakeGitHub([], [])
+    github.count = count
+    assert run(github)["decision"] == "retry"
+    assert not any("/files" in call for call in github.calls)
+
+
+def test_duplicate_paths_cannot_substitute_for_missing_files(declare) -> None:
+    declare(REFINERY)
+    row = {"filename": "src/same.py", "status": "modified"}
+    github = FakeGitHub([row, row], [])
+    assert run(github)["decision"] == "retry"
+
+
+def test_rename_missing_old_filename_cannot_hide_migration_removal(declare) -> None:
+    declare(REFINERY)
+    github = FakeGitHub([{"filename": "src/moved.sql", "status": "renamed"}], [])
+    assert run(github)["decision"] == "retry"
