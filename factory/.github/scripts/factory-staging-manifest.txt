@@ -53,6 +53,7 @@ review .github/scripts/factory_self_heal_rules.py
 review .github/scripts/factory_self_review_allowance.py
 review .github/scripts/factory_semantic_carry.py
 review .github/scripts/factory_semantic_carry_rules.py
+review .github/scripts/factory_serial_review.py
 review .github/scripts/factory_strict_pagination.py
 review .github/scripts/factory_verification_contract.py
 review .github/scripts/factory_verification_evidence.py

@@ -217,6 +217,7 @@ def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
         assert ".github/scripts/factory_review_history.py" in staged, name
         assert ".github/scripts/factory_merge_authority.py" in staged, name
         assert ".github/scripts/factory_merge_independence.py" in staged, name
+        assert ".github/scripts/factory_serial_review.py" in staged, name
 
 
 def test_review_check_gate_sibling_is_staged_by_every_worker() -> None:

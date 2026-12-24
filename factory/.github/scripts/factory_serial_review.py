@@ -1,0 +1,119 @@
+"""Serial CI, source review, merge eligibility helpers (#887).
+
+Split out of factory-review-controller.py, which may only shrink
+(file-size ratchet). The controller passes its own callables in so
+tests can monkeypatch them on the controller module.
+
+Approval belongs to the PR (#886): once independently approved, a
+moved head never reopens source review. Required CI green plus
+mechanical merge gates decide eligibility. An unapproved PR whose
+head moved waits in the CI stage; review dispatch follows green CI.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+
+def approved_reconcile(
+    pr_number: int,
+    head: str,
+    *,
+    mechanical_merge_gate: Callable[[int, str], dict[str, Any]],
+    pr_json: Callable[[int], dict[str, Any]],
+    replace_factory_labels: Callable[[int, str, str], Any],
+    persist_repair_handoff: Callable[..., Any],
+) -> dict[str, Any]:
+    """Merge eligibility for an approved PR with green required CI."""
+    mechanical = mechanical_merge_gate(pr_number, head)
+    current_head = str(pr_json(pr_number).get("headRefOid") or "")
+    if current_head != head:
+        return {
+            "pr": pr_number,
+            "status": "retry-ci",
+            "head": current_head,
+            "reason": "head moved after green CI; approval stands, "
+            "recheck current-head CI",
+        }
+    if mechanical["decision"] == "pass":
+        replace_factory_labels(pr_number, "factory:unowned", "factory:ready")
+        return {
+            "pr": pr_number,
+            "status": "ready",
+            "head": head,
+            "reason": "PR-level approval stands; current-head CI green",
+        }
+    if mechanical["decision"] == "deny":
+        persist_repair_handoff(
+            pr_number=pr_number,
+            findings=str(mechanical["reason"]),
+            reviewer="controller",
+            note="Mechanical merge gates failed; approval stands, "
+            "repair is mechanical.",
+        )
+        return {
+            "pr": pr_number,
+            "status": "changes-requested",
+            "head": head,
+            "reason": mechanical["reason"],
+        }
+    return {
+        "pr": pr_number,
+        "status": "approved-deferred",
+        "head": head,
+        "reason": mechanical["reason"],
+    }
+
+
+def stale_head(
+    *,
+    pr_number: int,
+    branch: str,
+    worker: str,
+    excerpt: str,
+    current_head: str,
+    reviewed_head: str,
+    producer: str | None,
+    approved: bool,
+    return_to_review: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    """A verdict on a moved head decides nothing about the new head.
+
+    Approved PRs return to the CI stage for mechanical checks only.
+    Unapproved PRs also wait in the CI stage: review of the new head
+    is dispatched only after required CI passes.
+    """
+    common = {
+        "pr_number": pr_number,
+        "branch": branch,
+        "worker": worker,
+        "reviewer": worker,
+        "excerpt": excerpt,
+        "head": current_head,
+        "receipt_head": reviewed_head,
+        "producer": producer,
+        "stage": "factory:ci",
+    }
+    if approved:
+        return return_to_review(
+            **common,
+            verdict="not-ready",
+            note=(
+                f"Reviewed checkout {reviewed_head} no longer matches "
+                f"current head {current_head}. PR-level approval stands; "
+                "no fresh source review. Current-head CI and "
+                "mergeability are checked mechanically."
+            ),
+            status="approved-head-moved",
+        )
+    return return_to_review(
+        **common,
+        verdict="not-ready",
+        note=(
+            f"Verdict ignored because the reviewed checkout "
+            f"{reviewed_head} no longer matches current head "
+            f"{current_head}. Review of the new head waits for green "
+            "required CI, then one source review."
+        ),
+        status="stale-head",
+    )

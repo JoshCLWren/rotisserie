@@ -437,5 +437,7 @@ def test_controller_refuses_verdict_when_head_moved_during_review(
     )
     assert result["status"] == "stale-head"
     assert result["head"] == MOVED_HEAD
-    assert transitions[-1]["pr_stage"] == "factory:review"
+    # Serial sequence (#887): review of the new head waits for green
+    # required CI in the CI stage before any reviewer is dispatched.
+    assert transitions[-1]["pr_stage"] == "factory:ci"
     assert not any("close" in arg for command in commands for arg in command)
