@@ -83,6 +83,21 @@ def test_read_timeout_always_raises_after_bounded_retries() -> None:
     assert store.read_calls == libsql.READ_RETRIES
 
 
+def test_read_contention_is_still_retried() -> None:
+    """A read that meets a held lock waits its turn, as it did before #809."""
+
+    class BusyOnce(TimingOutStore):
+        def _send_reads(self, statements: Sequence[libsql.Statement]) -> list[list[libsql.Row]]:
+            self.read_calls += 1
+            if self.read_calls == 1:
+                raise libsql.StoreContention("database is locked")
+            return [[] for _ in statements]
+
+    store = BusyOnce()
+    assert store.read("SELECT 1 AS x") == []
+    assert store.read_calls == 2
+
+
 def test_budget_usage_read_timeout_once_then_succeeds() -> None:
     """The issue's exact path: ``budget_usage`` survives one lost read response."""
     store = TimingOutStore(fail_reads=1)

@@ -136,7 +136,7 @@ class Store:
         """
         for attempt in range(READ_RETRIES):
             try:
-                return self._send_reads(statements)
+                return self._retry(lambda: self._send_reads(statements))
             except StoreUnavailable:
                 if attempt == READ_RETRIES - 1:
                     raise
