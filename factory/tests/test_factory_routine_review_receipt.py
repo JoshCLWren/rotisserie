@@ -91,6 +91,9 @@ def harness(controller: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str
     monkeypatch.setattr(controller, "acquire_lease", acquire)
     monkeypatch.setattr(controller, "release_lease", lambda *a: state["releases"].append(a))
     monkeypatch.setattr(
+        controller, "worker_claim", lambda *a, **kw: ("claim-uuid", state["claims"][-1][2])
+    )
+    monkeypatch.setattr(
         controller,
         "replace_factory_labels",
         lambda n, o, s=None: state["labels"].append((n, o, s)) or True,
@@ -210,6 +213,115 @@ def test_changed_live_head_or_action_refuses_routine_claim(
     assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
     assert not harness["labels"] and not harness["comments"]
     assert harness["releases"] == [(controller.REPO, WORKER, "claim-uuid", "claim-rollback")]
+
+
+@pytest.mark.parametrize(("field", "value"), [("head", "b" * 40), ("stage", "factory:ci")])
+def test_paired_stale_decision_writes_no_labels_or_markers(
+    controller, harness, field, value
+) -> None:
+    candidate(controller, harness, linked=4)
+    harness[field] = value
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
+    assert not harness["labels"] and not harness["comments"]
+    assert harness["releases"] == [(controller.REPO, WORKER, "claim-uuid", "claim-rollback")]
+
+
+@pytest.mark.parametrize(("field", "value"), [("head", "b" * 40), ("stage", "factory:ci")])
+def test_paired_decision_revalidates_after_linked_label_write(
+    controller, harness, monkeypatch, field, value
+) -> None:
+    candidate(controller, harness, linked=4)
+    replace = controller.replace_factory_labels
+
+    def drift(number, owner, stage=None):
+        result = replace(number, owner, stage)
+        if number == 4 and owner == f"factory:{WORKER}":
+            harness[field] = value
+        return result
+
+    monkeypatch.setattr(controller, "replace_factory_labels", drift)
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
+    assert harness["labels"] == [(4, f"factory:{WORKER}", None), (4, "factory:unowned", None)]
+    assert not harness["comments"]
+    assert harness["releases"] == [(controller.REPO, WORKER, "claim-uuid", "claim-rollback")]
+
+
+@pytest.mark.parametrize("outcome", ["absent", "unknown"])
+def test_paired_ambiguous_second_write_keeps_lease_without_marker(
+    controller, harness, monkeypatch, outcome
+) -> None:
+    candidate(controller, harness, linked=4)
+    replace = controller.replace_factory_labels
+
+    def ambiguous(number, owner, stage=None):
+        if number == 5:
+            raise controller.claim_labels.UncertainClaimPut(number, owner, {owner})
+        return replace(number, owner, stage)
+
+    monkeypatch.setattr(controller, "replace_factory_labels", ambiguous)
+    monkeypatch.setattr(controller.claim_labels, "readback", lambda *args: outcome)
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
+    assert harness["labels"] == [(4, f"factory:{WORKER}", None)]
+    assert not harness["comments"] and not harness["releases"]
+
+
+def test_paired_markers_wait_for_both_verified_label_writes(
+    controller, harness, monkeypatch
+) -> None:
+    item = candidate(controller, harness, linked=4)
+    comment = controller.run_gh
+
+    def confirmed_comment(args, **kwargs):
+        assert harness["labels"] == [(4, f"factory:{WORKER}", None), (5, f"factory:{WORKER}", None)]
+        return comment(args, **kwargs)
+
+    monkeypatch.setattr(controller, "run_gh", confirmed_comment)
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) == item
+    assert len(harness["comments"]) == 2
+
+
+def test_paired_receipt_is_not_published_after_final_head_moves(
+    controller, harness, monkeypatch
+) -> None:
+    candidate(controller, harness, linked=4)
+    replace = controller.replace_factory_labels
+
+    def drift(number, owner, stage=None):
+        result = replace(number, owner, stage)
+        if number == 5 and owner == f"factory:{WORKER}":
+            harness["head"] = "b" * 40
+        return result
+
+    monkeypatch.setattr(controller, "replace_factory_labels", drift)
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
+    assert harness["labels"] == [
+        (4, f"factory:{WORKER}", None),
+        (5, f"factory:{WORKER}", None),
+        (4, "factory:unowned", None),
+        (5, "factory:unowned", None),
+    ]
+    assert not harness["comments"]
+    assert harness["releases"] == [(controller.REPO, WORKER, "claim-uuid", "claim-rollback")]
+
+
+def test_paired_receipt_failure_retains_bounded_custody(controller, harness, monkeypatch) -> None:
+    candidate(controller, harness, linked=4)
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("synthetic receipt outage")
+
+    monkeypatch.setattr(controller, "run_gh", unavailable)
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
+    assert harness["labels"] == [(4, f"factory:{WORKER}", None), (5, f"factory:{WORKER}", None)]
+    assert not harness["comments"] and not harness["releases"]
+
+
+def test_paired_newer_token_prevents_receipt_or_rollback(controller, harness, monkeypatch) -> None:
+    candidate(controller, harness, linked=4)
+    monkeypatch.setattr(controller, "worker_claim", lambda *a, **kw: ("successor-uuid", [4, 5]))
+    assert controller.assign_from_pool(WORKER, batch_reconciled=True) is None
+    assert harness["labels"] == [(4, f"factory:{WORKER}", None), (5, f"factory:{WORKER}", None)]
+    assert not harness["comments"] and not harness["releases"]
 
 
 def test_unverified_ranked_head_is_not_fabricated(controller, harness) -> None:

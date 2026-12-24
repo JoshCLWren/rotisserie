@@ -424,11 +424,7 @@ def assign_candidate(
     expected_head: str | None = None,
     source: str | None = None,
 ) -> bool:
-    """Claim a candidate and linked issue, excluding simultaneous unowned/active ownership.
-
-    Validate action and expected head against the live PR before label writes.
-    Record the decision source on the durable lease marker.
-    """
+    """Claim candidate and linked issue; validate exact decisions before writes."""
     if os.environ.get('GITHUB_ACTIONS', '').strip().lower() == 'true' and not dispatcher_identity_verified():
         return trace.skip(candidate.number, 'dispatcher workflow identity not verified')
     owner = f'factory:{worker}'
@@ -443,19 +439,14 @@ def assign_candidate(
     for number in numbers:
         if not target_still_unowned(number):
             return trace.skip(candidate.number, f'#{number} is owned or blocked on GitHub')
-    # The ranked snapshot may have been taken before a CI run started. Do not
-    # allocate a store lease to a PR that is currently waiting on CI.
     if candidate.kind == 'pr' and candidate.stage in STAGE_LABELS:
         if not candidate_is_live_executable(candidate):
             return trace.skip(candidate.number, 'waiting on CI or ready')
     if candidate.kind == 'issue' and issue_has_open_blocker(candidate.number, live=True):
-        # A fresh dependency was added after ranking; never convert an
-        # advisory store cache hit into a blocked GitHub lease mutation.
         return trace.skip(candidate.number, 'open dependency blocker')
     if worker_has_active_lease(worker):
         return trace.skip(candidate.number, f'Factory {worker} already owns a GitHub target')
 
-    # Fence the target and any urgent overflow in the same transaction.
     try:
         claim_token = acquire_lease(
             REPO, worker, numbers, FIXED_LEASE_TTL_SECONDS,
@@ -479,23 +470,47 @@ def assign_candidate(
                 except Exception:
                     pass
         finally:
-            # A failed GitHub write must not strand the store claim.
             try:
                 release_lease(REPO, worker, claim_token, 'claim-rollback')
             except Exception as exc:
                 print(f'[factory-controller] store claim rollback failed ({type(exc).__name__})', file=sys.stderr)
-    claimed: list[int] = []
-    try:
-        # Close the race between the first check and the store reservation.
-        # A newly queued CI run must release the reservation before labels,
-        # comments, or model execution are written to GitHub.
-        if candidate.kind == 'pr' and candidate.stage in STAGE_LABELS:
-            if not candidate_is_live_executable(candidate):
-                release_verified_claims(claimed)
+    def exact_decision_is_live() -> bool:
+        if expected_head is None: return False
+        number = candidate.number
+        try:
+            live = live_pr_state(number)
+            live_head = str((live.get('head') or {}).get('sha') or '')
+            live_labels = {label['name'] for label in live.get('labels', []) if isinstance(label, dict) and label.get('name')}
+            live_conflicted = (live.get('mergeable') is False or str(live.get('mergeable_state') or '').upper() == 'DIRTY')
+            live_action = completion_action_for(stage_of(live_labels), live_conflicted)
+        except (RuntimeError, KeyError, TypeError):
+            return False
+        if live_head != expected_head:
+            print(f'[factory-controller] {source or "Jev"} stale exact head for PR #{number} '
+                  f'(expected {expected_head[:12]}, live {live_head[:12] or "unknown"}); '
+                  'discarding recommendation', file=sys.stderr)
+            return False
+        expected_action = action
+        if source == 'manual':
+            expected_action = completion_action_for(candidate.stage, candidate.conflicted)
+            if action == 'ci-repair' and not required_checks_failed(number):
                 return False
+        if expected_action is not None and live_action != expected_action:
+            print(f'[factory-controller] Expected action {expected_action} no longer matches '
+                  f'PR #{number} live state ({live_action}); discarding recommendation', file=sys.stderr)
+            return False
+        return True
+    claimed: list[int] = []
+    paired_exact = expected_head is not None and len(numbers) > 1
+    markers: list[tuple[int, str, dict[str, str]]] = []
+    try:
+        if candidate.kind == 'pr' and candidate.stage in STAGE_LABELS and not candidate_is_live_executable(candidate):
+            release_verified_claims(claimed)
+            return False
+        if paired_exact and not exact_decision_is_live():
+            release_verified_claims(claimed)
+            return False
         for number in numbers:
-            # Revalidate immediately before the first lease mutation so a stale
-            # idle snapshot cannot create a second lease.
             if not target_still_unowned(number):
                 release_verified_claims(claimed)
                 return False
@@ -503,39 +518,9 @@ def assign_candidate(
                 try: ah = str((live_pr_state(number).get('head') or {}).get('sha') or '')
                 except (RuntimeError, KeyError, TypeError): ah = ''
                 if ah and __import__('factory_approval_guards').head_has_formal_approval_no_findings(REPO, number, ah, gh_json): print(f'[factory-controller] skipping PR #{number}: formal APPROVE with no findings at {ah[:12]}', file=sys.stderr); release_verified_claims(claimed); return False  # 7448
-            if expected_head is not None and number == candidate.number:
-                try:
-                    live = live_pr_state(number)
-                    live_head = str((live.get('head') or {}).get('sha') or '')
-                    live_labels = {label['name'] for label in live.get('labels', []) if isinstance(label, dict) and label.get('name')}
-                    live_conflicted = (live.get('mergeable') is False or str(live.get('mergeable_state') or '').upper() == 'DIRTY')
-                    live_action = completion_action_for(stage_of(live_labels), live_conflicted)
-                except (RuntimeError, KeyError, TypeError):
-                    release_verified_claims(claimed)
-                    return False
-                if live_head != expected_head:
-                    print(
-                        f'[factory-controller] {source or "Jev"} stale exact head for PR #{number} '
-                        f'(expected {expected_head[:12]}, live {live_head[:12] or "unknown"}); '
-                        'discarding recommendation',
-                        file=sys.stderr,
-                    )
-                    release_verified_claims(claimed)
-                    return False
-                expected_action = action
-                if source == 'manual':
-                    expected_action = completion_action_for(candidate.stage, candidate.conflicted)
-                    if action == 'ci-repair' and not required_checks_failed(number):
-                        release_verified_claims(claimed)
-                        return False
-                if expected_action is not None and live_action != expected_action:
-                    print(
-                        f'[factory-controller] Expected action {expected_action} no longer matches '
-                        f'PR #{number} live state ({live_action}); discarding recommendation',
-                        file=sys.stderr,
-                    )
-                    release_verified_claims(claimed)
-                    return False
+            if expected_head is not None and number == candidate.number and not exact_decision_is_live():
+                release_verified_claims(claimed)
+                return False
             if candidate.kind == 'issue':
                 stage = 'factory:building'
                 kind = 'issue'
@@ -556,8 +541,7 @@ def assign_candidate(
                 if outcome != 'applied':
                     if outcome == 'absent' and not claimed:
                         release_verified_claims([])
-                    # Unknown ownership or a partially projected pair: keep the bounded
-                    # lease for reconciliation. No cleanup write, model handoff or replay.
+                    # Keep bounded custody on an ambiguous partial pair; never replay.
                     return trace.skip(candidate.number, f'claim labels #{number}: {outcome}; no handoff')
                 refresh_discovery_after_label_change(number, {
                     'labels': [{'name': name} for name in sorted(exc.expected)],
@@ -574,10 +558,12 @@ def assign_candidate(
                     lease_kwargs = {'action': action, 'source': source or 'jev'}
                     if expected_head:
                         lease_kwargs['head'] = expected_head
-                # Routine provenance belongs only to the selected PR, not its paired issue.
                 elif source and source != 'deterministic':
                     lease_kwargs = {'source': source}
-                record_controller_lease_activity(number, worker, kind, **lease_kwargs)
+                if paired_exact:
+                    markers.append((number, kind, lease_kwargs))
+                else:
+                    record_controller_lease_activity(number, worker, kind, **lease_kwargs)
             except Exception:
                 release_verified_claims([*claimed, number])
                 return False
@@ -585,6 +571,19 @@ def assign_candidate(
     except Exception:
         release_verified_claims(claimed)
         raise
+    if paired_exact:
+        try:
+            if worker_claim(REPO, worker, active_only=True) != (claim_token, sorted(set(numbers))) or not all(
+                target_owned_by(n, owner) for n in numbers
+            ):
+                return trace.skip(candidate.number, 'paired claim no longer verified; no handoff')
+            if not exact_decision_is_live():
+                release_verified_claims(claimed)
+                return False
+            for number, kind, lease_kwargs in markers:
+                record_controller_lease_activity(number, worker, kind, **lease_kwargs)
+        except Exception:
+            return trace.skip(candidate.number, 'paired claim receipt unconfirmed; no handoff')
     return True
 
 
