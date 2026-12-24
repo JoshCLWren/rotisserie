@@ -81,6 +81,29 @@ def _relevant(lp: ModuleType, labels: set[str], offered: bool) -> bool:
     )
 
 
+def complete_open_item(row: Mapping[str, Any]) -> bool:
+    """Validate the issue-compatible row shape before any label mutation."""
+    number = row.get("number")
+    labels = row.get("labels")
+    body = row.get("body")
+    return (
+        type(number) is int
+        and number > 0
+        and row.get("state") == "open"
+        and "body" in row
+        and (body is None or isinstance(body, str))
+        and ("pull_request" not in row or isinstance(row["pull_request"], dict))
+        and isinstance(labels, list)
+        and all(
+            isinstance(label, dict)
+            and isinstance(label.get("name"), str)
+            and bool(label["name"].strip())
+            for label in labels
+        )
+        and len({label["name"] for label in labels}) == len(labels)
+    )
+
+
 def open_items(github: GitHub) -> list[dict[str, Any]]:
     """Every open issue and PR in one paginated read (the issues endpoint lists both)."""
     pages = json.loads(
@@ -102,25 +125,7 @@ def open_items(github: GitHub) -> list[dict[str, Any]]:
             if not isinstance(row, dict):
                 raise ValueError(f"open issue listing has malformed row {page_index}:{row_index}")
             number = row.get("number")
-            labels = row.get("labels")
-            body = row.get("body")
-            if (
-                type(number) is not int
-                or number < 1
-                or number in seen
-                or row.get("state") != "open"
-                or "body" not in row
-                or (body is not None and not isinstance(body, str))
-                or ("pull_request" in row and not isinstance(row["pull_request"], dict))
-                or not isinstance(labels, list)
-                or not all(
-                    isinstance(label, dict)
-                    and isinstance(label.get("name"), str)
-                    and bool(label["name"].strip())
-                    for label in labels
-                )
-                or len({label["name"] for label in labels}) != len(labels)
-            ):
+            if not complete_open_item(row) or number in seen:
                 raise ValueError(f"open issue listing has incomplete row {page_index}:{row_index}")
             seen.add(number)
             rows.append(row)

@@ -236,6 +236,50 @@ def test_the_enforce_fence_is_released_after_the_write(store: Any) -> None:
     assert importlib.import_module("factory_turso_leases").target_lease(REPO, 1) is None
 
 
+@pytest.mark.parametrize(
+    "bad_fields",
+    [
+        {"labels": [{"name": "factory"}, {"name": "factory:9"}, {}]},
+        {"labels": [{"name": "factory"}, {"name": "factory:9"}, {"name": ""}]},
+        {"labels": [{"name": "factory"}, {"name": "factory:9"}, {"name": "factory:9"}]},
+        {"body": 9},
+        {"number": 2},
+        {"pull_request": {}},
+        {"pull_request": None},
+        {"state": "unknown"},
+    ],
+)
+def test_bad_live_reread_never_replaces_labels(
+    monkeypatch: pytest.MonkeyPatch, bad_fields: dict[str, Any]
+) -> None:
+    github = FakeGitHub({1: ["factory", "factory:9", "human"]})
+    listed = github.listed()[0]
+    github.items[1].update(bad_fields)
+    released: list[str] = []
+
+    class Ledger:
+        @staticmethod
+        def acquire_operation_lease(repo: str, holder: str, number: int) -> str:
+            return "test-operation"
+
+        @staticmethod
+        def release_operation_lease(repo: str, number: int, token: str, reason: str) -> None:
+            released.append(token)
+
+    original_module = runtime.module
+    monkeypatch.setattr(
+        runtime,
+        "module",
+        lambda name: Ledger if name == "factory_state_ledger" else original_module(name),
+    )
+    monkeypatch.setattr(service, "_facts_from_store", lambda repo: ({}, {}))
+    written, reason = service._apply(github, listed)  # type: ignore[arg-type]
+    assert written is None
+    assert "incomplete or mismatched" in reason
+    assert github.writes == []
+    assert released == ["test-operation"]
+
+
 def test_the_write_is_planned_from_the_live_labels(store: Any) -> None:
     github = FakeGitHub({1: ["factory", "factory:9"]})
     listed = github.listed()
