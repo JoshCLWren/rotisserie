@@ -89,3 +89,10 @@ def cmd_re_age(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("re-age", cmd_re_age),)
+CLI_ONLY = {
+    "re-age": (
+        "moves a pull request to a new one and closes the old one under a store lease, "
+        "which the hosted control room cannot take; the scheduled stale check already "
+        "does it without an operator"
+    ),
+}
