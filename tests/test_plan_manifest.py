@@ -91,6 +91,39 @@ def test_preview_number_cannot_hide_an_unstructured_dependency() -> None:
         )
 
 
+@pytest.mark.parametrize("location", ["epic", "footer", "child"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This is blocked by #9 for now.",
+        "Ship it after #9 lands.",
+        "Depends on acme/widgets#9",
+        "Depends on https://github.com/acme/widgets/issues/9",
+        "## Dependencies\n\n- #9",
+    ],
+)
+def test_authored_dependency_wording_is_refused(location: str, text: str) -> None:
+    value = plan.Manifest(
+        "epic",
+        text if location == "epic" else "body",
+        (plan.Child("A", "a", text if location == "child" else ""),),
+        defaults=plan.Defaults(footer=text if location == "footer" else ""),
+    )
+    with pytest.raises(plan.PlanError, match="undeclared dependency"):
+        plan.prepare(value)
+
+
+def test_dependency_split_across_body_and_footer_is_refused() -> None:
+    value = plan.Manifest(
+        "epic",
+        "body",
+        (plan.Child("A", "a", "This is blocked by"),),
+        defaults=plan.Defaults(footer="#9 is the reason."),
+    )
+    with pytest.raises(plan.PlanError, match="undeclared dependency in rendered body"):
+        plan.prepare(value)
+
+
 @pytest.mark.parametrize("location", ["epic", "defaults", "child"])
 @pytest.mark.parametrize(
     "label", ["Factory:ready", "Agent:worker", "Factory:1234", "Ralph-Status:done", "Via:local"]

@@ -13,8 +13,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 
-from _rotisserie_native import parse_declared_dependencies
-from rotisserie.factory_console.service.groom import DEPENDS, PART_OF
+from _rotisserie_native import declared_issue_refs, parse_declared_dependencies
+from rotisserie.factory_console.service.groom import PART_OF
 
 _KEY = re.compile(r"[A-Z][A-Z0-9_]*")
 _REF = re.compile(r"#([1-9][0-9]*)")
@@ -22,6 +22,12 @@ _PLACEHOLDER = re.compile(r"\{([A-Z][A-Z0-9_]*)\}")
 _REQUIRED = frozenset({"factory", "factory:unowned", "ralph-task", "ralph-status:pending"})
 _MANAGED_PREFIXES = ("agent:", "factory:", "ralph-status:", "via:")
 _PRIORITY_PREFIX = "ralph-priority:"
+# The shared parser reads declaration lines only. A manifest also refuses
+# dependency wording inside a sentence: structured input is its only source.
+_PROSE_DEPENDENCY = re.compile(
+    r"\b(?:depends on|blocked by|after|requires|waits? (?:on|for))\s*:?\s*#(\d+)",
+    re.IGNORECASE,
+)
 
 
 class PlanError(ValueError):
@@ -171,12 +177,18 @@ def _resolve(value: str, numbers: Mapping[str, int]) -> str:
     return result
 
 
+def _dependency_refs(text: str) -> set[tuple[str | None, int]]:
+    """Every dependency the text declares or words, with its repository if named."""
+    prose = {(None, int(value)) for value in _PROSE_DEPENDENCY.findall(text)}
+    return declared_issue_refs(text) | prose
+
+
 def _authored_body(key: str, value: str, numbers: Mapping[str, int]) -> str:
     rendered = _resolve(value, numbers)
     # Declarations are structured input only. Reject even duplicates: a
     # literal dependency matching a fictional preview ID could otherwise
     # appear valid now and become invalid after real allocation.
-    if parse_declared_dependencies(rendered) or DEPENDS.findall(rendered):
+    if _dependency_refs(rendered):
         raise PlanError(f"{key}: undeclared dependency in authored body")
     if PART_OF.findall(rendered):
         raise PlanError(f"{key}: parent/reference declarations belong in manifest metadata")
@@ -188,10 +200,10 @@ def _join(*parts: str) -> str:
 
 
 def _assert_dependencies(key: str, body: str, expected: tuple[int, ...]) -> None:
-    # Check both the scheduler's anchored parser and grooming's broader parser.
-    # A dependency in prose/footer must not silently alter the declared graph.
-    groomed = {int(value) for value in DEPENDS.findall(body)}
-    if parse_declared_dependencies(body) != set(expected) or groomed != set(expected):
+    # Check both the scheduler's local-number view and the repository-qualified
+    # view grooming reads. Joined parts must not alter the declared graph.
+    local: set[tuple[str | None, int]] = {(None, number) for number in expected}
+    if parse_declared_dependencies(body) != set(expected) or _dependency_refs(body) != local:
         raise PlanError(f"{key}: undeclared dependency in rendered body")
 
 

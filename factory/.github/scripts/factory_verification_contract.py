@@ -141,39 +141,66 @@ def literal_check(item: dict[str, Any], head: str) -> tuple[str, str, str]:
     )
 
 
+def _positive_id(value: object) -> bool:
+    return type(value) is int and value > 0
+
+
+def _complete_inventory(result: Any, field: str) -> list[Mapping[str, Any]] | None:
+    """An absent, partial or malformed page cannot establish the latest evidence."""
+    if not isinstance(result, Mapping):
+        return None
+    total, rows = result.get("total_count"), result.get(field)
+    if (type(total) is not int or not isinstance(rows, list)
+            or not 0 <= total <= 100 or len(rows) != total):
+        return None
+    if any(not isinstance(row, Mapping) or not _positive_id(row.get("id")) for row in rows):
+        return None
+    if len({row["id"] for row in rows}) != total:
+        return None
+    return rows
+
+
 def ci_check(api: Any, repo: str, item: dict[str, Any], head: str) -> tuple[str, str, str]:
-    """Only the actual named job in a same-repository main push workflow counts."""
+    """Only the actual named job in the latest same-repository main push attempt counts."""
     workflow = item["workflow"]
     result = api(
         f"actions/workflows/{workflow}/runs?head_sha={head}&branch=main&event=push&per_page=100"
     )
-    if (not isinstance(result, Mapping) or not isinstance(result.get("workflow_runs"), list)
-            or result.get("total_count", 0) > 100):
-        return "unavailable", "ci", "workflow runs unreadable"
-    runs = [
-        row for row in result["workflow_runs"] if isinstance(row, Mapping)
-        and row.get("head_sha") == head and row.get("head_branch") == "main"
-        and row.get("event") == "push" and row.get("path") == f".github/workflows/{workflow}"
-        and (row.get("head_repository") or {}).get("full_name") == repo
-        and type(row.get("id")) is int
-    ]
+    runs = _complete_inventory(result, "workflow_runs")
+    if runs is None or any(
+        row.get("head_sha") != head or row.get("head_branch") != "main"
+        or row.get("event") != "push" or row.get("path") != f".github/workflows/{workflow}"
+        or not isinstance(row.get("head_repository"), Mapping)
+        or row["head_repository"].get("full_name") != repo
+        or not _positive_id(row.get("run_attempt"))
+        or not isinstance(row.get("status"), str)
+        for row in (runs or [])
+    ):
+        return "unavailable", "ci", "workflow runs unreadable or not bound to exact main"
     if not runs:
         return "unavailable", "ci", "no exact-main workflow run"
     run = max(runs, key=lambda row: row["id"])
     if run.get("status") != "completed":
         return "unavailable", "ci", "exact-main workflow is not finished"
-    jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")
-    if (not isinstance(jobs, Mapping) or not isinstance(jobs.get("jobs"), list)
-            or jobs.get("total_count", 0) > 100):
-        return "unavailable", "ci", "workflow jobs unreadable"
-    matching = [job for job in jobs["jobs"] if isinstance(job, Mapping)
-                and job.get("name") == item["job"] and job.get("head_sha") == head]
+    jobs = _complete_inventory(api(f"actions/runs/{run['id']}/jobs?per_page=100"), "jobs")
+    if jobs is None or any(
+        not _positive_id(job.get("run_id")) or not _positive_id(job.get("run_attempt"))
+        or job.get("run_id") != run["id"] or job.get("run_attempt") != run["run_attempt"]
+        or job.get("head_sha") != head or not isinstance(job.get("name"), str)
+        or not isinstance(job.get("status"), str)
+        for job in (jobs or [])
+    ):
+        return "unavailable", "ci", "workflow jobs unreadable or not bound to exact attempt"
+    matching = [job for job in jobs if job["name"] == item["job"]]
     if len(matching) != 1 or matching[0].get("status") != "completed":
         return "unavailable", "ci", "missing, unfinished or conflicting exact job"
     job = matching[0]
     conclusion = job.get("conclusion")
     status = "pass" if conclusion == "success" else "fail" if conclusion == "failure" else "unavailable"
-    return status, "ci", f"Actions run {run['id']} job {job.get('id')} ({item['job']}): {conclusion}"
+    return status, "ci", (
+        f"Actions run {run['id']} job {job['id']} (attempt {run['run_attempt']}, "
+        f"{item['job']}): {conclusion}"
+    )
 
 
 def _authorized_head(api: Any, row: dict[str, Any], pr: int, head: str) -> bool:

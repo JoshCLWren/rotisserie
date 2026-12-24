@@ -13,8 +13,10 @@ authored Markdown: the renderer creates them.
 Call `prepare(manifest)` before obtaining any remote issue numbers.
 Preparation checks duplicate and reserved keys, unresolved placeholders,
 cycles (with names), conflicting priority labels, and ownership metadata.
-It validates the rendered dependency graph against both the factory and groom
-parsers using fictional numbers; those numbers are never sent to GitHub.
+It validates the rendered dependency graph with the shared dependency parser
+that the factory and `baste groom` use, using fictional numbers; those numbers
+are never sent to GitHub. It also refuses dependency wording inside a sentence
+of authored text, such as "blocked by #9".
 
 Call `render(prepared, epic_number=..., numbers=...)` for a complete allocation.
 The same renderer is used for planned and already allocated numbers; it rejects

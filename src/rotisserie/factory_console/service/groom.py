@@ -45,6 +45,7 @@ from rotisserie.factory_console.github import (
     obj,
     string,
 )
+from rotisserie.factory_console.service import declarations
 
 PAGE = 100
 MAX_PAGES = 50  # 5,000 items: beyond this the inventory refuses rather than truncates
@@ -64,10 +65,6 @@ DISPOSITIONS = (
 
 CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE)
 PART_OF = re.compile(r"\b(?:part of|implements|refs?)\s*:?\s+#(\d+)", re.IGNORECASE)
-DEPENDS = re.compile(
-    r"\b(?:depends on|blocked by|after|requires|waits? (?:on|for))\s*:?\s*#(\d+)",
-    re.IGNORECASE,
-)
 OWNER = re.compile(r"^factory:(\d+|local)$")
 # Words that put an issue about the factory runtime itself, not the product.
 RUNTIME_WORDS = re.compile(
@@ -103,7 +100,7 @@ class Item:
     head: str = ""  # PR head SHA
     linked: tuple[int, ...] = ()  # issues a PR closes or is part of
     implemented_by: tuple[int, ...] = ()  # open PRs that close or are part of this issue
-    depends_on: tuple[int, ...] = ()
+    depends_on: tuple[int | str, ...] = ()
     disposition: str = "active"
     signals: list[Signal] = field(default_factory=list)
 
@@ -291,10 +288,16 @@ def inventory(github: GitHub, *, timelines: bool = True) -> Inventory:
                 )
             )
     by_number = {item.number: item for item in issues}
+    dep_cache: dict[declarations.Reference, str] = {}
     for item in issues:
         item.implemented_by = tuple(implementing.get(item.number, ()))
-        item.depends_on = _numbers(DEPENDS, item.body, not_self=item.number)
-        _classify_issue(item, github, open_numbers, states, merged.get(item.number, ()))
+        deps = declarations.declared(github.repo, item.body, item.number)
+        item.depends_on = tuple(
+            ref.number if ref.repository == github.repo.lower() else ref.display(github.repo)
+            for ref in deps
+        )
+        evidence = declarations.read_states(github, deps, open_numbers, dep_cache)
+        _classify_issue(item, github.repo, evidence, merged.get(item.number, ()))
     for first, second, score in similar_pairs(issues):
         for one, other in ((first, second), (second, first)):
             by_number[one].signals.append(
@@ -307,9 +310,8 @@ def inventory(github: GitHub, *, timelines: bool = True) -> Inventory:
 
 def _classify_issue(
     item: Item,
-    github: GitHub,
-    open_numbers: set[int],
-    states: dict[int, str],
+    repo: str,
+    evidence: dict[declarations.Reference, str],
     merged: tuple[int, ...],
 ) -> None:
     text = f"{item.title}\n{item.body}"
@@ -332,22 +334,18 @@ def _classify_issue(
                 merged,
             )
         )
-    closed_deps = [
-        n
-        for n in item.depends_on
-        if n not in open_numbers and _state(github, n, states) == "closed"
-    ]
-    if closed_deps:
+    closed = [ref for ref, state in evidence.items() if state == "closed"]
+    if closed:
         item.signals.append(
             Signal(
                 "closed-dependency",
                 "declares a dependency on closed "
-                + ", ".join(f"#{n}" for n in closed_deps)
+                + ", ".join(ref.display(repo) for ref in closed)
                 + "; the hold may be stale",
-                tuple(closed_deps),
+                tuple(ref.number for ref in closed if ref.repository == repo.lower()),
             )
         )
-    if "blocked" in item.labels and item.depends_on and len(closed_deps) == len(item.depends_on):
+    if "blocked" in item.labels and evidence and len(closed) == len(evidence):
         item.signals.append(
             Signal("stale-block", "labeled blocked, but every declared dependency is closed")
         )

@@ -14,8 +14,9 @@ from test_factory_console import (  # type: ignore[import-not-found]
     why_routes,
 )
 
+from rotisserie.domain.job_needs import PathIndex
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import board, pr_ready
+from rotisserie.factory_console.service import board, board_needs, pr_ready
 
 __all__ = ["fake"]
 
@@ -34,12 +35,19 @@ def test_queue_reads_all_candidate_dependencies_in_one_call(fake: FakeGitHub, co
     assert not any("dependencies/blocked_by" in str(a) for a in fake.calls)
 
 
-def test_board_starts_all_four_independent_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    barrier = Barrier(4, timeout=5)
+def test_board_overlaps_all_five_independent_read_chains(monkeypatch: pytest.MonkeyPatch) -> None:
+    barrier = Barrier(5, timeout=5)
 
-    def nodes(*args: Any) -> list[Any]:
+    def nodes(github: GitHub, connection: str, fields: str) -> list[Any]:
+        if connection == "pullRequests":
+            # Completion depends on this listing, but not on the other reads.
+            return []
         barrier.wait()
         return []
+
+    def complete_files(github: GitHub, pulls: list[Any]) -> list[Any]:
+        barrier.wait()
+        return pulls
 
     def readiness(*args: Any) -> pr_ready.ReadyReport:
         barrier.wait()
@@ -49,11 +57,19 @@ def test_board_starts_all_four_independent_reads(monkeypatch: pytest.MonkeyPatch
         barrier.wait()
         return "green"
 
+    def policy(*args: Any) -> board_needs.Policy:
+        barrier.wait()
+        return board_needs.Policy("tree", PathIndex([]), ())
+
     monkeypatch.setattr(board, "_open_nodes", nodes)
+    monkeypatch.setattr(board_needs, "complete_pull_files", complete_files)
     monkeypatch.setattr(pr_ready, "read", readiness)
     monkeypatch.setattr(board, "deploy_state", deploy)
+    monkeypatch.setattr(board_needs, "read", policy)
     gh = GitHub("acme/widgets")
-    assert board.read(gh, {"generated_at": "2026-01-01T00:00:00Z"})["deploy"] == "green"
+    result = board.read(gh, {"generated_at": "2026-01-01T00:00:00Z"})
+    assert result["deploy"] == "green"
+    assert result["needs_tree_sha"] == "tree"
 
 
 def test_why_reports_a_live_github_dependency_blocker(fake: FakeGitHub) -> None:
@@ -124,6 +140,8 @@ def test_whole_direct_board_read_count_is_constant_within_a_listing_page(
 
         def read(client: GitHub, args: Any, **kwargs: Any) -> str:
             requests.append(tuple(args))
+            if "repos/acme/widgets/git/trees/HEAD?recursive=1" in args:
+                return json.dumps({"sha": "tree", "truncated": False, "tree": []})
             query = next((a for a in args if a.startswith("query=")), "")
             for key in ("pullRequests", "issues"):
                 if f"{key}(first:" in query:

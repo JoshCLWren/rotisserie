@@ -96,11 +96,12 @@ class GitHub:
             return {"total_count": 1, "workflow_runs": [{
                 "id": 101, "head_sha": self.head, "head_branch": "main", "event": "push",
                 "path": ".github/workflows/ci.yml", "head_repository": {"full_name": self.repo},
-                "status": "completed",
+                "status": "completed", "run_attempt": 1,
             }]}
         if path == "actions/runs/101/jobs?per_page=100":
             return {"total_count": 1, "jobs": [{"id": 102, "name": "Focused Vitest",
-                    "head_sha": self.head, "status": "completed", "conclusion": self.job_conclusion}]}
+                    "head_sha": self.head, "run_id": 101, "run_attempt": 1,
+                    "status": "completed", "conclusion": self.job_conclusion}]}
         if path.startswith(f"issues/{ISSUE}/comments"):
             if payload:
                 self.comments.append({"user": {"login": "github-actions[bot]"}, **payload})

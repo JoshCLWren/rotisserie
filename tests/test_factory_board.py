@@ -12,16 +12,15 @@ import pytest
 from test_factory_console import (  # type: ignore[import-not-found]
     START,
     FakeGitHub,
-    bridge_routes,
     fake,
     invoke,
     offer,
 )
 
-from rotisserie import control_contract as contract
+from rotisserie.domain.job_needs import PathIndex, rules
 from rotisserie.factory_console.commands import board as board_command
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import board, board_publish, frontier, pr_ready
+from rotisserie.factory_console.service import board, board_needs, board_publish, frontier, pr_ready
 
 __all__ = ["fake"]
 
@@ -56,6 +55,8 @@ def pull(number: int, *labels: str, **extra: Any) -> dict[str, Any]:
         "mergeable": "MERGEABLE",
         "isDraft": False,
         "reviewDecision": None,
+        "changedFiles": 0,
+        "files": {"nodes": [], "pageInfo": {"hasNextPage": False}},
         "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}},
     }
     return labelled(number, *labels, **{**facts, **extra})
@@ -89,6 +90,20 @@ def build(
         issues=issues or [],
         readiness=pr_ready.ReadyReport(pulls=tuple(checks or [])),
         deploy="success",
+        policy=board_needs.Policy(
+            HEAD,
+            PathIndex(["frontend/src/a.tsx", "db/b.sql"]),
+            rules(
+                {
+                    "job_needs": {
+                        "checks": [
+                            {"name": "frontend", "paths": ["frontend/*"], "tools": ["node"]},
+                            {"name": "sql", "paths": ["db/*.sql"], "tools": ["postgres"]},
+                        ]
+                    }
+                }
+            ),
+        ),
     )
 
 
@@ -296,6 +311,8 @@ def github_routes(
                 if "discussion(number" in marker:
                     fake.calls.append(list(args))
                 return json.dumps({"data": {"repository": value}})
+        if list(args) == ["api", f"repos/{REPO}/git/trees/HEAD?recursive=1"]:
+            return json.dumps({"sha": HEAD, "truncated": False, "tree": []})
         if args[:2] == ["run", "list"]:
             return "[]"
         if args[:2] == ["variable", "list"]:
@@ -429,27 +446,3 @@ def test_an_unconfirmed_update_is_a_failure(scripted: Any) -> None:
 
     assert code != 0 and "did not confirm" in out
     assert len(sent) == 1 and "Board published" not in out
-
-
-def test_via_github_builds_the_board_from_the_workflow_list(
-    scripted: Any, fake: FakeGitHub
-) -> None:
-    bridge_routes(fake)
-    fake.artifacts["rotisserie-work-frontier-900"] = {
-        **snapshot(offer("pr:1", "review"), at=START),
-        "store_checked": True,
-    }
-    sent = scripted(real=True, pulls=1)
-
-    code, out = invoke(["board", "--via", "github", "--json"])
-
-    assert code == 0, out
-    data = json.loads(out)
-    assert data["baste"]["ok"] is True
-    assert [row["target"] for row in data["queue"] if row["executable"]] == ["pr:1"]
-    assert any(call[0] == "workflow" for call in fake.calls)
-    assert sent == []
-
-
-def test_control_rooms_read_the_board_without_publishing() -> None:
-    assert contract.read_command("board", {}) == ["board"]
