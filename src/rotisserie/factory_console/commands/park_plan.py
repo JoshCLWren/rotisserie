@@ -45,3 +45,10 @@ def cmd_park_plan(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("park-plan", cmd_park_plan),)
+CLI_ONLY = {
+    "park-plan": (
+        "preflight-only label and store snapshot for a future operator park command; "
+        "no browser mutation or durable transition is implemented. The existing labels "
+        "and leases controls show the live evidence in either control room."
+    ),
+}

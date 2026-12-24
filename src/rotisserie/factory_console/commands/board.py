@@ -109,3 +109,6 @@ def _show(context: Context, data: Obj) -> None:
 
 
 COMMANDS = (Command("board", cmd_board),)
+CONTROLS = {
+    "board": ("read:board",),
+}
