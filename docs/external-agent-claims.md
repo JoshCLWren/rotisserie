@@ -82,7 +82,7 @@ Review:
 - Review is source-only. The controller verified all required CI passed before assigning the review; take that as a trusted fact. Do not run or rerun tests or CI, query or poll check state, edit code, assess mergeability, rebase, or merge. Those belong to the coordinator.
 - Approve only when every acceptance criterion is met in the source and no blocking findings remain. Name the reviewed head SHA you actually inspected. Do not recheck whether the head moved or CI is still green before the verdict; approval belongs to the PR and routine branch maintenance does not reopen the review.
 
-Issue without a PR: check that nobody already opened an implementation PR. Implement on a new branch and open a PR with "Closes #N" (or "Refs #N" for incidents). Describe the change, regression coverage, verification done, and remaining limitations.
+Issue without a PR: check that nobody already opened an implementation PR. Implement on a new branch and open a PR with "Closes #N" for completed issue work (or "Refs #N" for incidents). For a bounded incomplete slice, put `Part of #N` and `Claim: <accepted UUID>` on separate lines; use the exact accepted issue, a new non-draft same-repository PR created after the offer, and never put closing keywords in its title, body or commits. Describe the change, regression coverage, verification done, and remaining limitations.
 
 4. Engineering standards
 - Keep changes focused and proportional. Fix the underlying problem rather than adding workarounds, flags or abstraction.
@@ -283,7 +283,7 @@ At publication the handoff rereads GitHub and returns a receipt:
 - the current head must equal the head observed at accept (a moved head names
   both SHAs and blocks);
 - issue linkage must be standalone: `Closes #N` for full closure, `Part of #N`
-  for partial scope. Linkage embedded in prose does not count;
+  for partial scope, with a standalone `Claim: <accepted UUID>` line. Partial evidence must be one newly created same-repository PR for the claimant, with no other linkage or closing keywords in the title, body or commits. The controller verifies it before publishing to independent review; the issue stays open. Linkage embedded in prose does not count;
 - the factory stage and any `via:` provenance label must be present and
   truthful, and each delivered commit's `Model:` trailer is compared with the
   declared model identity when one is known;
@@ -388,7 +388,7 @@ needed. The installed `rotisserie-label-claim.yml` workflow answers.
    item renew the claim. Commits need one `Model: <exact model id>` trailer
    each.
 4. **Finish.** For `implement`, open a non-draft PR whose body says
-   `Closes #N`; that is the evidence and it hands off at once. For a repair,
+   `Closes #N` for complete work, or `Part of #N` and `Claim: <accepted UUID>` on separate lines for a partial delivery. A partial delivery leaves the issue open; the same claim fence and independent review apply. For a repair,
    push the fix. For a review, submit it (see the review evidence above). Then
    remove `factory:claimed`. The controller hands off on evidence or clears
    the claim without evidence, and dispatches the factory's next step.

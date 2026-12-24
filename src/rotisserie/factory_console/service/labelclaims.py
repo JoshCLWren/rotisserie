@@ -13,7 +13,6 @@ handler never re-triggers itself.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from types import ModuleType
 from typing import Any
@@ -243,29 +242,9 @@ def _evidence(github: GitHub, claim: Mapping[str, object]) -> str:
     action = str(claim.get("action"))
     kind, number_text = str(claim.get("target")).split(":")
     if action == "implement":
-        core = runtime.module("factory_work_policy")
-        rows = json.loads(
-            github.gh(
-                "pr",
-                "list",
-                "--repo",
-                github.repo,
-                "--state",
-                "open",
-                "--author",
-                str(claim.get("actor")),
-                "--json",
-                "number,isDraft,body,title,headRefName",
-            )
-        )
-        for row in rows if isinstance(rows, list) else []:
-            if (
-                isinstance(row, dict)
-                and not row.get("isDraft")
-                and core.issue_explicitly_closed_by_pr(row) == int(number_text)
-            ):
-                return f"https://github.com/{github.repo}/pull/{row['number']}"
-        return ""
+        from rotisserie.factory_console.service.partial_discovery import discover
+
+        return discover(github, claim).url
     pr = obj(github.repo_api(f"pulls/{number_text}"))
     if action == "review":
         return f"https://github.com/{github.repo}/pull/{number_text}"
@@ -416,6 +395,9 @@ def renew(github: GitHub, number: int, environment: dict[str, str]) -> dict[str,
 
 
 def _linked_issue(pr: Mapping[str, Any]) -> int | None:
+    from rotisserie.factory_console.service import partial_handoff
+
+    body = str(pr.get("body") or "")
     linked = runtime.module("factory_work_policy").issue_explicitly_closed_by_pr(
         {
             "number": pr.get("number"),
@@ -424,6 +406,8 @@ def _linked_issue(pr: Mapping[str, Any]) -> int | None:
             "headRefName": string(obj(pr.get("head")), "ref"),
         }
     )
+    if linked is None and partial_handoff.has_partial(body):
+        return partial_handoff.local_target(body)
     return None if linked is None else int(linked)
 
 
@@ -433,7 +417,10 @@ def _linked_claim(github: GitHub, number: int, actor: str) -> dict[str, object] 
     if string(obj(pr.get("user")), "login") != actor:
         return None
     linked = _linked_issue(pr)
-    return None if linked is None else _held_by(github, linked, actor)
+    from rotisserie.factory_console.service import partial_handoff
+
+    claim = None if linked is None else _held_by(github, linked, actor)
+    return claim if claim and partial_handoff.proves(github, claim, pr) else None
 
 
 def _linked_issue_claim(github: GitHub, pr: Mapping[str, Any], actor: str) -> int | None:
@@ -445,7 +432,13 @@ def _linked_issue_claim(github: GitHub, pr: Mapping[str, Any], actor: str) -> in
     # be working on the pull request it just opened.
     if not claim or claim.get("client") != _lp().LABEL_CLIENT:
         return None
-    return linked if claim.get("action") == "implement" else None
+    from rotisserie.factory_console.service import partial_handoff
+
+    return (
+        linked
+        if claim.get("action") == "implement" and partial_handoff.proves(github, claim, dict(pr))
+        else None
+    )
 
 
 def handle(

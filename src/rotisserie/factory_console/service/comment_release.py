@@ -8,7 +8,12 @@ from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import JSON, GitHub, obj, string
-from rotisserie.factory_console.service import external, labelclaims
+from rotisserie.factory_console.service import (
+    external,
+    labelclaims,
+    partial_discovery,
+    partial_handoff,
+)
 from rotisserie.factory_console.service.claim_status import status_comment
 
 
@@ -62,9 +67,20 @@ def answer(
     if receipt is None:
         old = labelclaims._holder(github, number)
         if old and old.get("actor") == actor and old.get("client") == client:
-            evidence = labelclaims._evidence(github, old)
+            metadata = ""
+            if old.get("action") == "implement":
+                selected = partial_discovery.discover(github, old)
+                evidence, metadata = selected.url, selected.metadata
+            else:
+                selected = partial_discovery.Evidence(labelclaims._evidence(github, old))
+                evidence = selected.url
             pr = int(evidence.rsplit("/", 1)[-1]) if evidence else 0
-            head = string(obj(obj(github.repo_api(f"pulls/{pr}")).get("head")), "sha") if pr else ""
+            live = obj(github.repo_api(f"pulls/{pr}")) if pr else {}
+            head = string(obj(live.get("head")), "sha")
+            if metadata and (
+                head != selected.head or partial_handoff.metadata_digest(live) != metadata
+            ):
+                raise ValueError("partial handoff evidence changed during release selection")
             receipt = store.begin(
                 repo=github.repo,
                 actor=actor,
@@ -75,6 +91,7 @@ def answer(
                 claim_id=old["claim_id"],
                 evidence=evidence,
                 head=head,
+                metadata=metadata,
             )
         if receipt is None:
             reason = "no matching unexpired claim predates the release"
@@ -92,12 +109,17 @@ def answer(
             live = obj(github.repo_api(f"pulls/{pr}"))
             if string(obj(live.get("head")), "sha") != receipt["evidence_head"]:
                 raise ValueError("evidence PR head changed since release; not handed off")
+            if receipt.get("evidence_metadata") and (
+                partial_handoff.metadata_digest(live) != receipt["evidence_metadata"]
+            ):
+                raise ValueError("partial handoff metadata changed since release")
             external._verify_and_project_handoff(
                 github,
                 receipt,
                 evidence,
                 {**environment, "ROTISSERIE_DEFERRED_HANDOFF": "true"},
                 expected_head=receipt["evidence_head"],
+                expected_metadata=receipt.get("evidence_metadata") or None,
             )
 
         published = store.publish(github.repo, receipt, pr, verify)

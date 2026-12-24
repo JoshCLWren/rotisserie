@@ -47,15 +47,17 @@ def test_release_is_fenced_and_replay_does_not_end_successor(tmp_path: Path, mon
             claim_id=old["claim_id"],
             evidence="https://github.com/" + repo + "/pull/9",
             head="a" * 40,
+            metadata="b" * 64,
         )
         assert rel.begin(**{**args, "actor": "wrong"}) is None
         assert rel.begin(**{**args, "client": "agent.other"}) is None
         assert ledger.external_holder(repo, 7)["claim_id"] == old["claim_id"]
         row = rel.begin(**args)
         assert row["claim_id"] == old["claim_id"]
+        assert row["evidence_metadata"] == "b" * 64
         assert ledger.external_holder(repo, 7) is None
         new = reserve(repo)
-        assert rel.begin(**args) == row
+        assert rel.begin(**{**args, "metadata": "c" * 64}) == row
         calls = []
         assert rel.publish(repo, row, 9, lambda: calls.append(1)) == "published"
         assert rel.publish(repo, row, 9, lambda: calls.append(2)) == "already-published"

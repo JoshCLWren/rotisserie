@@ -16,7 +16,9 @@ CLAIM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 EVIDENCE_REQUIRED = {
     "implement": (
         "Open a non-draft pull request in this repository whose body says 'Closes #N' "
-        "for the claimed issue, then hand off that pull request's URL"
+        "for the claimed issue, or for incomplete work use one standalone Part of #N "
+        "and Claim: <accepted UUID> lines (no closing keywords, including commits). "
+        "A partial handoff leaves the issue open. Hand off the pull request's URL"
     ),
     "review-findings": (
         "Push commits resolving the review findings to this pull request's branch, "
