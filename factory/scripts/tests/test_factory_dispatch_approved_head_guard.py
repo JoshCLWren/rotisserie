@@ -28,9 +28,9 @@ def test_dispatch_assign_candidate_skips_formal_approved_head_no_findings() -> N
     # Reuses existing approval-reading helper (no parallel approval parser).
     assert 'factory_approval.formal_head_approval(repo, pr_number, head, _fetch)' in GUARDS
     assert 'def head_has_formal_approval_no_findings(' in GUARDS
-    assert "__import__('factory_approval_guards').head_has_formal_approval_no_findings(REPO, number, ah, gh_json)" in SRC
-    assert "skipping PR #{number}: formal APPROVE with no findings" in SRC
-    assert 'if not approved:' in GUARDS  # unapproved head => no skip
+    assert "__import__('factory_approval_guards').dispatch_review_hold(REPO, number, ah, gh_json, reviewing=candidate.stage == 'factory:review' and not candidate.conflicted, trusted_review=comment_is_trusted)" in SRC
+    assert "return trace.skip(number, f'{hold} at {ah[:12]}')" in SRC
+    assert 'if not approved and not reviewing:' in GUARDS  # repair remains eligible without approval
 
 
 def test_worker_claim_unowned_pr_skips_formal_approved_head_no_findings() -> None:
@@ -69,5 +69,29 @@ def test_simulated_double_claim_dispatch_guard_behavior() -> None:
         assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, other, gh_json_no_blocks) is False
         # Approved but blocking current-head CHANGES_REQUESTED => do not skip.
         assert guards.head_has_formal_approval_no_findings('acme/widgets', 42, head, gh_json_blocked) is False
+    finally:
+        factory_approval.formal_head_approval = original
+
+
+def test_dispatch_dedupes_current_head_changes_only_while_reviewing() -> None:
+    """A review submitted before visibility labels update must not launch a second reviewer."""
+    guards = _load_guards()
+    import factory_approval
+
+    head, old = 'a' * 40, 'b' * 40
+    original = factory_approval.formal_head_approval
+    factory_approval.formal_head_approval = lambda *_: False
+    try:
+        def reads(commit, author='RotisserieOven', app=None):
+            return lambda _args: [[{'user': {'login': author}, 'state': 'CHANGES_REQUESTED', 'commit_id': commit, 'performed_via_github_app': app}]]
+
+        def trusted(review):
+            return review.get('performed_via_github_app') is None
+
+        assert guards.dispatch_review_hold('acme/widgets', 42, head, reads(head), reviewing=True, trusted_review=trusted) == 'current head has CHANGES_REQUESTED; waiting for repair-stage projection'
+        assert guards.dispatch_review_hold('acme/widgets', 42, head, reads(head), reviewing=False) == ''
+        assert guards.dispatch_review_hold('acme/widgets', 42, head, reads(old), reviewing=True, trusted_review=trusted) == ''
+        assert guards.dispatch_review_hold('acme/widgets', 42, head, reads(head, 'coderabbitai[bot]'), reviewing=True, trusted_review=trusted) == ''
+        assert guards.dispatch_review_hold('acme/widgets', 42, head, reads(head, app={'slug': 'worker-app'}), reviewing=True, trusted_review=trusted) == ''
     finally:
         factory_approval.formal_head_approval = original
