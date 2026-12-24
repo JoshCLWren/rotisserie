@@ -659,8 +659,8 @@ with `--via github`, which runs it in the repository using Rotisserie's trusted 
 the factory database connection lives.
 
 `baste alerts [--follow MINUTES]` checks factory health in one pass and
-reads GitHub only. It raises an alert when the same worker error repeats 3 or
-more times in 20 minutes, when `baste turning` says Slowing or Burning (but
+reads GitHub and, for old accepted split plans, the configured factory store.
+It raises an alert when the same worker error repeats 3 or more times in 20 minutes, when `baste turning` says Slowing or Burning (but
 not Slowing whose only cause is looping items, which the loop breaker parks by
 itself), when no review verdict was recorded in 90 minutes, or when no PR merged
 in 150 minutes, both while PRs wait in review or ready. The drought limits allow
@@ -671,9 +671,12 @@ time and the latest run URL; the error text is only on that run page in the web
 UI, and the cause is usually a workflow file error or a GitHub Actions policy or
 platform change. If that read fails the alert is `check-unavailable` (exit 4)
 and `--follow` keeps the earlier startup-failure alerts rather than clearing
-them. It exits 0 with no alert and 4 with
-alerts. `--follow` re-checks every 10 minutes (or MINUTES) and prints a line
-only when an alert starts or clears. It is in the control room under
+them. A held parent with a trusted split handoff at least one hour old and
+no matching durable plan event raises `missing-split-plan`. An unavailable
+store, failed read or incomplete bounded inventory raises `check-unavailable`,
+not a missing-plan claim; the follow mode preserves earlier alerts. It exits
+0 with no alert and 4 with alerts. `--follow` re-checks every 10 minutes (or
+MINUTES) and prints a line only when an alert starts or clears. It is in the control room under
 Diagnostics.
 
 ## Closing work that should not be done

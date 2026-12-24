@@ -27,6 +27,12 @@ def worker_matches(identity: str, worker: str) -> bool:
     return any(identity == f"opencode-{source}-factory-{worker}" for source in _PRODUCERS)
 
 
+def unique_release_index(claim_epochs: Sequence[int], release_epoch: int) -> int | None:
+    """Only a unique still-open claim not newer than the release may end."""
+    matches = [i for i, epoch in enumerate(claim_epochs) if epoch <= release_epoch]
+    return matches[0] if len(matches) == 1 else None
+
+
 def accepted(
     log: str, comments: Sequence[Mapping[str, Any]], issue: int, worker: str
 ) -> Accepted | None:
@@ -49,19 +55,30 @@ def accepted(
         rf"(?P<identity>[^:\s>]+):(?P<epoch>\d{{10}}):split-plan-(?P<end>handoff|rejected) -->"
     )
     claims: list[tuple[int, int]] = []
-    current: int | None = None
+    current: list[int] = []
+    seen: set[str] = set()
     for body in controller_comment_bodies(comments):
         first = body.partition("\n")[0]
+        if first in seen:
+            continue
         if match := claim.fullmatch(first):
+            seen.add(first)
             fields = match["fields"].split(":")
-            current = int(match["epoch"]) if "action=split" in fields else None
+            if "action=split" in fields:
+                current.append(int(match["epoch"]))
+            else:
+                current.clear()
         elif match := release.fullmatch(first):
             if not worker_matches(match["identity"], worker):
                 continue
+            seen.add(first)
             epoch = int(match["epoch"])
-            if current is not None and current <= epoch and match["end"] == "handoff":
-                claims.append((current, epoch))
-            current = None
+            index = unique_release_index(current, epoch)
+            if index is None:
+                continue
+            started = current.pop(index)
+            if match["end"] == "handoff":
+                claims.append((started, epoch))
     if not claims:
         return None
 
