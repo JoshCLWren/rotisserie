@@ -7,6 +7,9 @@ import os
 import subprocess
 from collections.abc import Mapping
 
+import factory_crash
+import factory_gh_budget
+from factory_adopter import MARKER_PREFIX
 from factory_partial_reconciliation import owns_issue
 from factory_post_merge_closure_policy import (
     CLOSED_STATE,
@@ -14,9 +17,7 @@ from factory_post_merge_closure_policy import (
     UNREADABLE_WARNING_MARKER,
     eligibility,
 )
-from factory_adopter import MARKER_PREFIX
-import factory_crash
-import factory_gh_budget
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 
 
 def _run_gh(*args: str) -> str:
@@ -352,20 +353,26 @@ def _native_open_blockers(issue_number: int) -> list[int]:
             item is malformed, so callers fail closed instead of treating
             unknown state as permission.
     """
-    raw = _run_gh(
-        "api",
-        f"repos/{_repo_slug()}/issues/{issue_number}/dependencies/blocked_by?per_page=100",
-    )
-    payload = json.loads(raw)
-    if not isinstance(payload, list):
-        raise RuntimeError(f"native blocked-by payload for #{issue_number} was not an array")
+    resource = f"repos/{_repo_slug()}/issues/{issue_number}/dependencies/blocked_by"
+    try:
+        payload = strict_paged_records(lambda path: json.loads(_run_gh("api", path)), resource)
+    except IncompleteHistory as exc:
+        raise RuntimeError(f"native blocked-by history for #{issue_number} is incomplete") from exc
     open_numbers: list[int] = []
+    seen: set[int] = set()
     for item in payload:
-        if not isinstance(item, dict) or not isinstance(item.get("number"), int):
+        number = item.get("number")
+        state = item.get("state")
+        if (
+            type(number) is not int
+            or number <= 0
+            or number in seen
+            or state not in ("open", "closed")
+        ):
             raise RuntimeError(f"native blocked-by item for #{issue_number} was malformed")
-        # Native issue payloads report ``open``/``closed`` in lowercase.
-        if str(item.get("state", "")).lower() != "closed":
-            open_numbers.append(item["number"])
+        seen.add(number)
+        if state == "open":
+            open_numbers.append(number)
     return open_numbers
 
 
