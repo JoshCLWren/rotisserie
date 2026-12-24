@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from rotisserie.factory_console.service import local_claim_mirror as mirror
+from rotisserie.factory_console.service import local_mirror_backup as backups
 from rotisserie.factory_console.service.local_mirror_backup import backup
 from rotisserie.factory_console.service.store_claims import Claims
 
@@ -102,3 +103,57 @@ def test_duplicate_timestamp_and_symlink_directory_are_refused(tmp_path: Path) -
         with pytest.raises(ValueError):
             backup(db, alias, timestamp=101, keep=1)
         assert list(directory.iterdir()) == [original]
+
+
+@pytest.mark.parametrize("row_factory", [None, sqlite3.Row])
+def test_source_row_factories(tmp_path: Path, row_factory: type[sqlite3.Row] | None) -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        db.row_factory = row_factory
+        path = backup(db, tmp_path, timestamp=100, keep=1)
+        assert path.is_file()
+
+
+def test_lookalike_sqlite_prefix_nonmirror_refused(tmp_path: Path) -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        db.execute("CREATE TABLE sqliteNotes (secret TEXT)")
+        with pytest.raises(ValueError):
+            backup(db, tmp_path, timestamp=100, keep=1)
+        assert list(tmp_path.iterdir()) == []
+
+
+def test_marked_backup_with_lookalike_table_is_not_pruned(tmp_path: Path) -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        old = backup(db, tmp_path, timestamp=100, keep=1)
+        with sqlite3.connect(old) as damaged:
+            damaged.execute("CREATE TABLE sqliteNotes (secret TEXT)")
+        with pytest.raises(ValueError):
+            backup(db, tmp_path, timestamp=101, keep=1)
+        assert list(tmp_path.iterdir()) == [old]
+
+
+def test_replaced_directory_during_publication_does_not_touch_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "backups"
+    directory.mkdir()
+    moved = tmp_path / "moved"
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        original = backup(db, directory, timestamp=100, keep=1)
+        publish = backups._publish
+
+        def replaced(staging: Path, descriptor: int, name: str) -> None:
+            directory.rename(moved)
+            directory.mkdir()
+            (directory / original.name).write_text("never delete")
+            publish(staging, descriptor, name)
+
+        monkeypatch.setattr(backups, "_publish", replaced)
+        with pytest.raises(ValueError, match="directory changed"):
+            backup(db, directory, timestamp=101, keep=1)
+        assert (directory / original.name).read_text() == "never delete"
+        assert list(directory.iterdir()) == [directory / original.name]
+        assert (moved / original.name).exists()
