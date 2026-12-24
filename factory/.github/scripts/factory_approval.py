@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Exact-head approval recognition for the factory merge guard.
+"""Approval recognition for the factory merge guard.
+
+Merge authorization is a durable PR-level verdict (issue #886): the latest
+applicable trusted formal review decides the PR's review state, and an
+approval survives rebase, main sync, conflict repair, and CI repair. Only a
+later explicit trusted rejection (CHANGES_REQUESTED or DISMISSED) reopens
+review. The state retains the original reviewed SHA; it never claims a later
+head was reviewed. Current-head CI, mergeability, and exact-head merge
+fencing remain mechanical merge-gate facts, evaluated elsewhere.
+
+Exact-head semantic evidence below is retained as review evidence only.
 
 Approval at a head is the union of three proofs:
 
@@ -17,10 +27,11 @@ impossible); the semantic path recognizes exactly those comments and fails
 closed on anything ambiguous. Only trusted commenters count (workflow bot
 or owner/member/collaborator, never an untrusted App) on every path.
 
-Merge authorization uses only the formal path below: a GitHub ``APPROVED``
-review by the designated formal reviewer (``FACTORY_FORMAL_REVIEWER``, default
-``RotisserieOven``) whose ``commit_id`` is the exact current head. Labels
-never count as approval evidence.
+Merge authorization uses only the formal PR-level path below: the latest
+applicable GitHub review by the designated formal reviewer
+(``FACTORY_FORMAL_REVIEWER``, default ``RotisserieOven``), whatever head it
+reviewed. Labels never count as approval evidence, and COMMENTED reviews
+never elevate to approval.
 """
 
 from __future__ import annotations
@@ -203,10 +214,82 @@ def formal_approval(
     return review
 
 
+def _reviewer_pair(body: object) -> dict[str, str | None]:
+    """Provider/model pair named by a review body's Model line, if any."""
+    models = _MODEL_LINE.findall(str(body or ""))
+    if not models:
+        return {"provider": None, "model": None}
+    raw = models[-1].split("(", 1)[0].strip()
+    provider, sep, model = raw.rpartition("/")
+    return {
+        "provider": provider.strip().lower() or None if sep else None,
+        "model": (model if sep else raw).strip().lower() or None,
+    }
+
+
+def pr_level_review_state(
+    reviews: object,
+    *,
+    author_login: str | None = None,
+    reviewer: str | None = None,
+    contributor_models: Sequence[str] = (),
+) -> dict[str, object] | None:
+    """Canonical PR-level independent review state, or None if unproven.
+
+    The latest applicable trusted formal review decides: APPROVED approves
+    the PR durably across later head changes; a later CHANGES_REQUESTED or
+    DISMISSED reopens review; a subsequent APPROVED restores approval.
+    COMMENTED and PENDING reviews are evidence only and never decide.
+    The reviewer must not be the PR author. When the approving review names
+    a model that matches a contributing author's model, independence is not
+    proven and the state fails closed; an unnamed model is assumed distinct
+    (owner call, Dec 24: do not belabor provenance). The returned state
+    names the original reviewed SHA, never the current head.
+    """
+    author = (author_login or "").strip().lower()
+    expected = (reviewer or formal_reviewer()).lower()
+    if not author or author == expected or author == "null":
+        return None
+    deciding: list[tuple[str, int, dict]] = []
+    for row in reviews if isinstance(reviews, list) else []:
+        if not isinstance(row, dict):
+            return None
+        login = str((row.get("user") or {}).get("login") or "").lower()
+        state = str(row.get("state") or "").upper()
+        if login != expected or state not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            continue
+        stamp = str(row.get("submitted_at") or "")
+        review_id = row.get("id")
+        deciding.append((stamp, review_id if type(review_id) is int else 0, row))
+    if not deciding:
+        return None
+    stamp, _rid, review = max(deciding, key=lambda item: (item[0], item[1]))
+    state = str(review.get("state") or "").upper()
+    pair = _reviewer_pair(review.get("body"))
+    contributors = {_model_key(model) for model in contributor_models if model}
+    if state == "APPROVED" and pair["model"] and _model_key(pair["model"]) in contributors:
+        return None
+    return {
+        "status": "approved" if state == "APPROVED" else "changes_requested",
+        "approved": state == "APPROVED",
+        "reviewer": expected,
+        "review_id": review.get("id") if type(review.get("id")) is int else None,
+        "reviewed_sha": str(review.get("commit_id") or "") or None,
+        "submitted_at": stamp or None,
+        "provider": pair["provider"],
+        "model": pair["model"],
+    }
+
+
 def formal_approved_at_head(
     repo: str, pr: int, head: str, *, reviewer: str | None = None, gh=_gh
 ) -> bool:
-    """True when the formal reviewer APPROVED this exact head on GitHub."""
+    """True when the PR-level formal review state is approved.
+
+    ``head`` is retained for caller compatibility; approval belongs to the
+    PR, not the head, so a prior reviewed SHA still approves after routine
+    maintenance moved the head.
+    """
     try:
         out = gh(
             [
@@ -214,7 +297,7 @@ def formal_approved_at_head(
                 "--paginate",
                 f"repos/{repo}/pulls/{pr}/reviews?per_page=100",
                 "--jq",
-                ".[] | {login: .user.login, state, commit_id, submitted_at}",
+                ".[] | {id, login: .user.login, state, commit_id, submitted_at, body}",
             ]
         )
         reviews = [
@@ -223,6 +306,8 @@ def formal_approved_at_head(
                 "state": row.get("state"),
                 "commit_id": row.get("commit_id"),
                 "submitted_at": row.get("submitted_at"),
+                "id": row.get("id"),
+                "body": row.get("body"),
             }
             for line in out.splitlines()
             if line.strip()
@@ -234,12 +319,10 @@ def formal_approved_at_head(
         ).strip()
     except _READ_ERRORS:
         return False
-    return (
-        formal_approval(
-            reviews, head=head, reviewer=reviewer, author_login=author or None
-        )
-        is not None
+    state = pr_level_review_state(
+        reviews, reviewer=reviewer, author_login=author or None
     )
+    return bool(state and state["approved"])
 
 
 def _valid_review_timestamp(stamp: object) -> bool:
@@ -255,8 +338,12 @@ def _valid_review_timestamp(stamp: object) -> bool:
     return True
 
 
-def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:
-    """Formal approval via a REST ``fetch(path)`` reader; fails closed."""
+def _strict_review_history(pr: int, fetch) -> tuple[list[dict], str] | None:
+    """Complete validated review history plus PR author, or None.
+
+    Malformed, truncated, or duplicate-identity history fails closed:
+    approval is never derived from partial evidence.
+    """
     try:
         rows = strict_paged_records(fetch, f"pulls/{pr}/reviews")
         seen: set[int] = set()
@@ -280,21 +367,54 @@ def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:
                     and not _valid_review_timestamp(stamp)
                 )
             ):
-                return False
+                return None
             seen.add(review_id)
         pull = fetch(f"pulls/{pr}")
         author = str(((pull or {}).get("user") or {}).get("login") or "")
     except Exception:  # noqa: BLE001 - unreadable reviews never approve
-        return False
-    return formal_approval(rows, head=head, author_login=author or None) is not None
+        return None
+    return rows, author
+
+
+def formal_pr_approval(
+    repo: str,
+    pr: int,
+    fetch,
+    *,
+    contributor_models: Sequence[str] = (),
+) -> dict[str, object] | None:
+    """Canonical PR-level review state via a REST ``fetch(path)`` reader.
+
+    This is the state #887's controller/dispatch integration consumes.
+    Returns None when history is incomplete or independence is unproven;
+    a returned state with ``approved`` False is an explicit later rejection.
+    """
+    history = _strict_review_history(pr, fetch)
+    if history is None:
+        return None
+    rows, author = history
+    return pr_level_review_state(
+        rows, author_login=author or None, contributor_models=contributor_models
+    )
+
+
+def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:
+    """PR-level formal approval via a REST reader; fails closed.
+
+    ``head`` is retained for caller compatibility and recorded by callers
+    as the merge revision; it does not need to equal the reviewed SHA.
+    """
+    state = formal_pr_approval(repo, pr, fetch)
+    return bool(state and state["approved"])
 
 
 def strip_stale_approved(repo: str, rows: list[dict], gh=_gh) -> dict[str, object]:
     """Remove ``factory:approved`` where no formal approval backs it.
 
     ``rows`` are open-PR dicts (number/head_sha/labels/head_ref). The label
-    is legacy visibility only; when the formal reviewer's APPROVED review is
-    not on the exact current head it is stripped so the false signal dies.
+    is legacy visibility only; when the PR-level formal review state is not
+    approved it is stripped so the false signal dies. Approval on a prior
+    reviewed SHA keeps it: routine maintenance does not clear approval.
     """
     stripped: list[dict[str, object]] = []
     kept: list[dict[str, object]] = []

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Single exact-head merge authority for factory pull requests.
+"""Single merge authority for factory pull requests.
 
 Semantic review, issue acceptance, ownership claims, holds, and mechanical
 gates are evaluated together here. Promotion labels, the merge drain, the
 canonical merge route and the auto-merge guard consume this decision instead of
 re-deriving approval from labels or review markers.
 
-Approval itself is formal only: the designated formal reviewer's APPROVED
-review on the exact head is required. Semantic markers and outside verdicts
-remain review evidence (and can waive acceptance via the outside-approval
-reader), but they never authorize a merge on their own, and no label does.
+Approval itself is formal and PR-level (issue #886): the latest applicable
+trusted formal review decides, and approval survives rebase, main sync,
+conflict repair, and CI repair until an explicit later rejection reopens
+review. Semantic markers and outside verdicts remain review evidence, but
+they never authorize a merge on their own, and no label does. Mechanical
+gates stay current-head facts: fresh green required CI, mergeability,
+up-to-date base, and exact-head merge fencing at the merge revision, which
+is reported separately from the original reviewed SHA.
 """
 
 from __future__ import annotations
@@ -145,7 +149,7 @@ def evaluate(
             controller.REPO,
             pr_number,
             head=head,
-            fetch=controller.repo_fetch,
+            fetch=getattr(controller, "repo_fetch", None),
         )
     result: dict[str, Any] = {
         "authorized": False,
@@ -156,31 +160,59 @@ def evaluate(
         "approvers": sorted(approvers),
         "cross_model_review": cross_model,
     }
-    # Formal approval is the only merge-approval signal: labels and semantic
-    # markers are evidence, never authorization. The designated formal
-    # reviewer's APPROVED review on this exact head (reviewer != PR author,
-    # enforced by the controller reader) must be present before any merge.
-    formal_fn = getattr(controller, "formal_head_approval", None)
-    formal = bool(formal_fn(pr_number, head)) if callable(formal_fn) else False
+    # Formal PR-level approval is the only merge-approval signal: labels and
+    # semantic markers are evidence, never authorization. Approval belongs
+    # to the PR, not the head: a prior reviewed SHA still approves after
+    # routine maintenance, and only an explicit later rejection reopens
+    # review. Prefer the controller's canonical state reader; derive it
+    # from complete review history when the controller exposes a fetch.
+    approval_state: dict[str, Any] | None = None
+    state_fn = getattr(controller, "pr_level_approval", None)
+    if callable(state_fn):
+        found = state_fn(pr_number)
+        approval_state = dict(found) if isinstance(found, Mapping) else None
+    elif callable(getattr(controller, "repo_fetch", None)):
+        import factory_approval
+
+        approval_state = factory_approval.formal_pr_approval(
+            controller.REPO,
+            pr_number,
+            controller.repo_fetch,
+            contributor_models=sorted(contributors),
+        )
+    if approval_state is not None:
+        formal = bool(approval_state.get("approved"))
+    else:
+        formal_fn = getattr(controller, "formal_head_approval", None)
+        formal = bool(formal_fn(pr_number, head)) if callable(formal_fn) else False
     result["formal_approval"] = formal
+    if approval_state is not None:
+        # Receipts distinguish the reviewed revision from the merge revision.
+        result["approval_state"] = {**approval_state, "merge_sha": head}
     if not formal:
+        rejected = bool(approval_state) and not approval_state.get("approved")
         result.update(
             {
                 "decision": "deny",
                 "reason": (
-                    "no formal reviewer APPROVED review on the exact head "
+                    "latest formal review rejected this PR; review is reopened"
+                    if rejected
+                    else "no formal reviewer APPROVED review for this PR "
                     "(labels and semantic markers never grant approval)"
                 ),
                 "_early": "unauthorized",
             }
         )
         return result
-    if not semantic and not outside_approval:
+    if approval_state is None and not semantic and not outside_approval:
+        # A bare formal-approval boolean (no derived PR-level state from
+        # complete history) does not waive the semantic/outside evidence
+        # gate. A derived approved state does: it is the durable verdict.
         result.update(
             {
                 "decision": "deny",
                 "reason": getattr(review_gate, "reason", "")
-                or "no authorized exact-head approval",
+                or "no authorized approval evidence",
                 "_early": "unauthorized",
             }
         )
