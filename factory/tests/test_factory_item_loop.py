@@ -255,8 +255,45 @@ def test_a_factory_authored_pr_is_still_parked() -> None:
     assert hub.writes[0][0] == "issues/5766/comments"
 
 
+@pytest.mark.parametrize(
+    ("history", "expected_kind"),
+    [
+        (None, rules.LOOP_PARKED),
+        ({}, rules.PARK_RETRY),
+        ({5766: 1}, rules.LOOP_PARKED),
+    ],
+    ids=["unreadable-history", "known-zero-retries", "prior-retry"],
+)
+def test_loop_salvage_requires_known_retry_history(
+    monkeypatch: pytest.MonkeyPatch,
+    history: dict[int, int] | None,
+    expected_kind: str,
+) -> None:
+    def read_history(_repo: str) -> dict[str, Any]:
+        if history is None:
+            raise RuntimeError("retry history unavailable")
+        return {"retries": history}
+
+    monkeypatch.setattr(loops.retry, "evidence", read_history)
+    monkeypatch.setattr(loops.retry, "linked_issue", lambda _pull: 42)
+    monkeypatch.setattr(loops.retry, "issue_row", lambda *_args: {"state": "open"})
+    monkeypatch.setattr(loops.retry, "real_diff", lambda *_args: (2, 40))
+    monkeypatch.setenv("FACTORY_JEV_SELECTIVE_BUDGET_CENTS", "0")
+    monkeypatch.delenv("OPENROUTER_JEV_API_KEY", raising=False)
+
+    store = Store()
+    hub, found = sweep(store, pull(5766))
+
+    assert [row["kind"] for row in found] == [expected_kind]
+    assert [event["kind"] for event in store.events] == [expected_kind]
+    assert any(path == "issues/5766/labels" for path, _ in hub.writes) == (
+        expected_kind == rules.PARK_RETRY
+    )
+
+
 def test_a_loop_disposition_repairs_without_parking(monkeypatch: pytest.MonkeyPatch) -> None:
     store = Store()
+    monkeypatch.setattr(loops.retry, "evidence", lambda _repo: {"retries": {}})
     monkeypatch.setattr(
         loops.disposition,
         "choose",
@@ -275,6 +312,7 @@ def test_a_loop_disposition_repairs_without_parking(monkeypatch: pytest.MonkeyPa
 def test_a_loop_disposition_never_closes_directly(monkeypatch: pytest.MonkeyPatch) -> None:
     """A requeue disposition parks: only the park-retry sweep may close."""
     store = Store()
+    monkeypatch.setattr(loops.retry, "evidence", lambda _repo: {"retries": {}})
     monkeypatch.setattr(
         loops.disposition,
         "choose",
