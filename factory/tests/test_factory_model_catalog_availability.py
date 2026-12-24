@@ -109,5 +109,8 @@ def test_model_rotation_is_bound_to_trusted_fleet_admission() -> None:
     assert '--exclusions-file "$RUNNER_TEMP/factory-trusted-model-exclusions.json"' in selector
     assert "--blocked-provider" in selector
     workflow = adopter_view(WORKFLOW.name)
-    assert "export-fleet-failover-sources" in workflow
+    prepare = workflow.split("id: prepare", 1)[1].split("- name:", 1)[0]
+    path = ".github/scripts/free-model-factory-validate-assignment.sh"
+    assert f"run: bash {path}" in prepare
+    assert "export-fleet-failover-sources" in (ROOT / path).read_text()
     assert "FACTORY_FLEET_SOURCES: ${{ needs.validate_assignment.outputs.fleet_sources }}" in workflow
