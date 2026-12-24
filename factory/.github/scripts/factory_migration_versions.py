@@ -86,7 +86,22 @@ def _listing(fetch: Fetch, repo: str, directory: str, ref: str) -> list[str] | N
         raise
     if not isinstance(rows, list) or len(rows) >= CONTENTS_LIMIT:
         return None
-    return [str(row.get("name") or "") for row in rows if isinstance(row, dict)]
+    names: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        name = row.get("name") if isinstance(row, dict) else None
+        if (
+            not isinstance(name, str)
+            or not name
+            or name in {".", ".."}
+            or "/" in name
+            or "\x00" in name
+            or name in seen
+        ):
+            return None
+        names.append(name)
+        seen.add(name)
+    return names
 
 
 def _rows(pages: object) -> list[dict[str, Any]]:
