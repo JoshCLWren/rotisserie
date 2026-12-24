@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 from pytest import MonkeyPatch
-from tests.shell_split_support import primitives_text, script_text
+from tests.shell_split_support import primitives_text, staged_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -230,9 +230,7 @@ def test_every_worker_stages_the_review_lease_module() -> None:
         "nvidia-factory-worker.sh",
         "omniroute-factory-worker.sh",
     ):
-        content = script_text(SCRIPTS / name)
-        staging = content.split("stage_trusted_review_controller() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        assert "factory_review_lease.py" in staging, name
+        assert ".github/scripts/factory_review_lease.py" in staged_paths(
+            SCRIPTS / name
+        ), name
 
