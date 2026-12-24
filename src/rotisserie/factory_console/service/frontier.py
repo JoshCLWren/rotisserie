@@ -327,12 +327,10 @@ def _ranked_pool(
     variables: Mapping[str, str],
     now: datetime,
     refused: dict[str, tuple[object, ...]] | None = None,
-    *,
-    history: bool = True,
 ) -> tuple[Any, list[Any] | None, ready_service.StoreInputs]:
     """The dispatcher's pool over one board; ``ready`` and ``why`` both read it."""
     core = runtime.module("factory_work_policy")
-    attempts = _retry_history(github, core, now) if history else []
+    attempts = _retry_history(github, core, now)
     # Imported before the store overlay joins the path, so the pool is this console's.
     ready_pool = runtime.module("factory_ready").pool
     with ready_service.store_inputs(github.repo, board.issues, board.prs) as store:
@@ -366,11 +364,10 @@ def _with_hold(verdict: queue.Verdict, hold: str | None) -> queue.Verdict:
 def why_queue(github: GitHub, *, now: datetime, variables: Mapping[str, str]) -> queue.QueueSummary:
     """Every open issue's verdict, holding what ``ready`` holds.
 
-    The summary skips the paginated retry-history read: retry counts never hold
-    an issue (#90), and ``why N`` and ``ready`` report an unreadable history.
+    Read the same rolling failure history once for the entire queue, not per issue.
     """
     summary = queue.summarize_queue(github, now=int(now.timestamp()), variables=variables)
-    found, _, _ = _ranked_pool(github, summary.board, variables, now, history=False)
+    found, _, _ = _ranked_pool(github, summary.board, variables, now)
     entries = tuple(
         replace(entry, verdict=_with_hold(entry.verdict, found.held.get(f"issue:{entry.issue}")))
         for entry in summary.entries

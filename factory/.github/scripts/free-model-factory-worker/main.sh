@@ -174,11 +174,21 @@ if [[ "$MODE" == 'issue' ]]; then
   elif (( transient_failure == 1 )); then
     log "issue #${NUMBER} produced no changes because the model was interrupted; releasing the lease"
     release_target "$NUMBER" 'factory:building' 'transient-model-interruption' 'issue'
-    record_agent_failure_outcome "$agent_status"
   elif (( agent_status != 0 )); then
-    log "issue #${NUMBER} agent failed without persisted changes; releasing the lease"
-    release_target "$NUMBER" 'factory:building' 'agent-failed-handoff' 'issue'
-    record_agent_failure_outcome "$agent_status"
+    # The trusted loop already recorded the terminal class, including any
+    # exhausted failover or failure to persist its exact attempt. Do not
+    # reclassify from agent output, or charge infrastructure to the issue.
+    failure_class="$(cut -f1 "$TERMINAL_OUTCOME_FILE" 2>/dev/null || true)"
+    case "$failure_class" in
+      work_failure|unknown_failure) release_reason=agent-failed-handoff ;;
+      provider_quota|provider_throttle|provider_failure|model_unavailable|model_retired_410|model_policy_violation|environment_failure|control_plane_failure|agent_timeout)
+        release_reason=non-attributable-failure-handoff ;;
+      *)
+        record_terminal_outcome control_plane_failure 'missing or invalid recorded terminal failure class'
+        release_reason=non-attributable-failure-handoff ;;
+    esac
+    log "issue #${NUMBER} agent failed without persisted changes; releasing the lease ($release_reason)"
+    release_target "$NUMBER" 'factory:building' "$release_reason" 'issue'
   else
     log "issue #${NUMBER} produced no persisted change; releasing the lease for another worker/model attempt"
     release_target "$NUMBER" 'factory:building' 'no-persisted-change-handoff' 'issue'

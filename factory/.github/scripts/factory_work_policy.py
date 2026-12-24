@@ -160,6 +160,8 @@ def parse_no_diff_attempts_from_comments(
             ):
                 continue
             reason = match.group('reason')
+            if reason == 'agent-failed-handoff' and match.group('kind') != 'issue':
+                continue
             transient = reason in TRANSIENT_REVIEW_FAILURE_REASONS
             if transient and match.group('kind') != 'pr':
                 continue
