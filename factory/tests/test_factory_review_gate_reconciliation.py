@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pytest import MonkeyPatch
 from tests.workflow_files import adopter_view
-from tests.shell_split_support import script_text
+from tests.shell_split_support import staged_paths
 
 from tests.review_gate_support import (
     MOVED_HEAD,
@@ -131,11 +131,10 @@ def test_part_of_reference_never_selects_a_merge_closure_target() -> None:
 )
 def test_trusted_review_controller_stages_roster_and_pinned_tsv(worker_script: str) -> None:
     """All worker paths stage code and roster from main before checkout."""
-    script = script_text(SCRIPTS / worker_script)
-    stage = script.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
-    assert 'cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"' in stage
-    assert 'cp .github/scripts/factory_provider_registry.py "$trusted_dir/factory_provider_registry.py"' in stage
-    assert 'cp .github/free-model-factories.tsv' not in stage
+    staged = staged_paths(SCRIPTS / worker_script)
+    assert ".github/scripts/factory_worker_slots.py" in staged
+    assert ".github/scripts/factory_provider_registry.py" in staged
+    assert ".github/free-model-factories.tsv" not in staged
 
 
 def test_model_author_marker_uses_invoked_runtime_model_not_branch_inventory(

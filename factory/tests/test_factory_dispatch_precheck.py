@@ -126,3 +126,46 @@ def test_workflow_runs_the_precheck_outside_the_lock_and_fails_open() -> None:
     assert "!cancelled()" in dispatch["if"]
     assert "needs.precheck.outputs.run != 'false'" in dispatch["if"]
     assert jobs["chain_rescue"]["needs"] == "dispatch"
+
+
+def _owned(owner: str, updated: str, *, is_pr: bool = False) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "state": "open",
+        "body": "Plain work.",
+        "labels": [{"name": "factory"}, {"name": owner}],
+        "updated_at": updated,
+    }
+    if is_pr:
+        item["pull_request"] = {"url": "x"}
+    return item
+
+
+def test_fresh_owner_coalesces_duplicate_wakeup() -> None:
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 24, 18, 0, tzinfo=UTC)
+    for owner in ("factory:123456", "factory:local", "agent:muse-707"):
+        run, reason = precheck.decide(
+            "issue:5", fetcher({5: _owned(owner, "2026-12-24T17:30:00Z")}), now=now
+        )
+        assert run is False
+        assert owner in reason and "duplicate wakeup coalesced" in reason
+    run, _ = precheck.decide(
+        "pr:7", fetcher({7: _owned("factory:123456", "2026-12-24T17:59:00Z", is_pr=True)}),
+        now=now,
+    )
+    assert run is False
+
+
+def test_stale_or_unowned_target_still_runs_for_pool_reconcile() -> None:
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 24, 18, 0, tzinfo=UTC)
+    stale = _owned("factory:123456", "2026-12-24T10:00:00Z")
+    assert precheck.decide("issue:5", fetcher({5: stale}), now=now)[0] is True
+    no_time = _owned("factory:123456", "")
+    assert precheck.decide("issue:5", fetcher({5: no_time}), now=now)[0] is True
+    unowned = _owned("factory:unowned", "2026-12-24T17:59:00Z")
+    assert precheck.decide("issue:5", fetcher({5: unowned}), now=now)[0] is True
+    claimed = _owned("factory:claimed", "2026-12-24T17:59:00Z")
+    assert precheck.decide("issue:5", fetcher({5: claimed}), now=now)[0] is True

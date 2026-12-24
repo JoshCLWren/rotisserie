@@ -454,9 +454,10 @@ def _authorized(comments: list[dict]) -> bool:
 
 
 def test_unattributable_head_with_recorded_approval_authorizes_replay() -> None:
-    """Owner ruling 2026-12-15 (repair on #573): unresolved author passes the
-    source check; acceptance still needs the recorded approval evidence."""
-    assert _authorized(_replay_bodies(reviewer_model="provider-author-model"))
+    """Unknown head author assumed distinct (owner call 2026-12-24): a distinct
+    recorded approval authorizes; the known earlier contributor does not (#890)."""
+    assert _authorized(_replay_bodies())
+    assert not _authorized(_replay_bodies(reviewer_model="provider-author-model"))
 
 
 def test_unrecorded_worker_head_with_recorded_approval_authorizes_replay() -> None:

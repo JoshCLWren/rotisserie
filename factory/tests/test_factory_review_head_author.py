@@ -1,4 +1,4 @@
-"""Owner rule (2026-11-24): only the current head's author model may not review it."""
+"""Owner rule (2026-12-24, #890): no known contributor pair may review the PR."""
 
 from __future__ import annotations
 
@@ -36,12 +36,16 @@ def history() -> list[str]:
 
 
 @pytest.mark.parametrize("earlier", [A, B])
-def test_gate_accepts_an_earlier_head_author(earlier: str) -> None:
+def test_gate_rejects_an_earlier_head_author(earlier: str) -> None:
     verdict = policy.evaluate_review_eligibility(
         [*history(), reviewed(earlier)], pr=PR, head=HEAD, approvers={"17"}
     )
-    assert verdict.eligible and verdict.status == "eligible"
-    assert verdict.author_models == ("opencode-go+hy4-flash-free",)
+    assert not verdict.eligible and verdict.status == "self-review"
+    assert verdict.author_models == (
+        "mistral+devstral-2",
+        "opencode-go+hy4-flash-free",
+        "zai+glm-4.6",
+    )
 
 
 def test_gate_rejects_the_current_head_author() -> None:
@@ -53,15 +57,17 @@ def test_gate_rejects_the_current_head_author() -> None:
     assert "authored the current head" in verdict.reason
 
 
-def test_head_without_an_author_record_counts_any_recorded_approval() -> None:
-    """No author evidence for the head is a warning only (owner ruling
-    2026-12-15): no model is proven the author, so any recorded approval
-    counts by reviewer attestation, and the author stays honestly unknown."""
+def test_head_without_an_author_record_still_excludes_known_contributors() -> None:
+    """Head author unknown is assumed distinct (owner call 2026-12-24), but
+    known earlier contributors stay excluded; a distinct reviewer counts."""
     comments = [author(A, FIRST, "40"), author(B, SECOND, "41"), reviewed(A)]
     verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
-    assert verdict.eligible and verdict.status == "eligible"
-    assert verdict.author_models == () and verdict.author_unresolved
-    assert "unresolved" in verdict.reason and "human" not in verdict.reason
+    assert not verdict.eligible and verdict.status == "self-review"
+    assert verdict.author_unresolved
+    distinct = policy.evaluate_review_eligibility(
+        [*comments[:2], reviewed(C)], pr=PR, head=HEAD, approvers={"17"}
+    )
+    assert distinct.eligible and distinct.author_unresolved
 
 
 def test_head_without_author_record_or_approval_is_no_approval_not_blocked() -> None:
@@ -71,10 +77,12 @@ def test_head_without_author_record_or_approval_is_no_approval_not_blocked() -> 
     assert verdict.author_unresolved and "No approval" in verdict.reason
 
 
-def test_human_head_excludes_no_model() -> None:
+def test_human_head_still_excludes_known_contributors() -> None:
     human = policy.agent_model_author_marker(pr=PR, head=HEAD, model="human", agent="interactive-o")
     comments = [author(A, FIRST), human, reviewed(A)]
-    assert policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD).eligible
+    assert policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD).status == "self-review"
+    distinct = [author(A, FIRST), human, reviewed(B)]
+    assert policy.evaluate_review_eligibility(distinct, pr=PR, head=HEAD).eligible
 
 
 def test_conflicting_head_markers_exclude_every_named_model() -> None:
@@ -88,8 +96,7 @@ def test_conflicting_head_markers_exclude_every_named_model() -> None:
 
 
 def test_worker_push_without_a_model_carries_every_recorded_author_for_audit() -> None:
-    """The record layer still names every known author (audit/selection);
-    eligibility treats the unresolved model as excluding nobody (below)."""
+    """The record layer names every known author; all of them are excluded."""
     pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
     comments = [author(A, FIRST), author(B, SECOND), pushed]
     assert policy.head_author_record(comments, pr=PR, heads=(HEAD,)) == (
@@ -99,15 +106,18 @@ def test_worker_push_without_a_model_carries_every_recorded_author_for_audit() -
     )
 
 
-def test_unrecorded_worker_head_counts_any_recorded_approval() -> None:
-    """Contributor recorded, model unresolved (repair on #573): any recorded
-    approval counts, even by a model recorded on an earlier head."""
+def test_unrecorded_worker_head_excludes_known_contributors() -> None:
+    """Head model unresolved is assumed distinct, but a known earlier
+    contributor cannot approve; a distinct recorded reviewer can."""
     pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
     comments = [author(A, FIRST), author(B, SECOND), pushed, reviewed(A)]
     verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
-    assert verdict.eligible and verdict.status == "eligible"
-    assert verdict.author_unresolved and verdict.author_models == ()
-    assert "unresolved" in verdict.reason
+    assert not verdict.eligible and verdict.status == "self-review"
+    assert verdict.author_unresolved
+    distinct = policy.evaluate_review_eligibility(
+        [*comments[:3], reviewed(C)], pr=PR, head=HEAD, approvers={"17"}
+    )
+    assert distinct.eligible and distinct.author_unresolved
 
 
 def test_unrecorded_worker_head_without_approval_is_no_approval_not_blocked() -> None:
@@ -161,15 +171,15 @@ def guard_authors(
     return json.loads(capsys.readouterr().out)
 
 
-def test_guard_excludes_only_the_head_author(
+def test_guard_excludes_every_contributor(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     hub = Hub(history(), {HEAD: commit(HEAD, SECOND)})
     excluded = guard_authors(monkeypatch, capsys, hub)
-    assert excluded == ["opencode-go+hy4-flash-free"]
+    assert excluded == ["mistral+devstral-2", "opencode-go+hy4-flash-free", "zai+glm-4.6"]
     for earlier in (A, B):
         assert (
-            guard.main(["check", "--authors-json", json.dumps(excluded), "--model", earlier]) == 1
+            guard.main(["check", "--authors-json", json.dumps(excluded), "--model", earlier]) == 0
         )
     assert guard.main(["check", "--authors-json", json.dumps(excluded), "--model", C]) == 0
     assert "authored the current head" in capsys.readouterr().out
@@ -201,7 +211,7 @@ def test_guard_reads_the_head_commit_model_trailer(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     hub = Hub([author(A, FIRST)], {HEAD: commit(HEAD, FIRST, message="fix\n\nModel: gpt-5.2")})
-    assert guard_authors(monkeypatch, capsys, hub) == ["gpt-5.2"]
+    assert guard_authors(monkeypatch, capsys, hub) == ["gpt-5.2", "zai+glm-4.6"]
 
 
 def test_guard_carries_the_author_through_a_clean_sync(
@@ -214,7 +224,10 @@ def test_guard_carries_the_author_through_a_clean_sync(
         f"compare/{SECOND}...{SYNC}": {"files": [{"filename": "from_main.py"}]},
         f"compare/{MAIN}...{SYNC}": {"files": [{"filename": "pr_only.py"}]},
     }
-    assert guard_authors(monkeypatch, capsys, hub) == ["opencode-go+hy4-flash-free"]
+    assert guard_authors(monkeypatch, capsys, hub) == [
+        "opencode-go+hy4-flash-free",
+        "zai+glm-4.6",
+    ]
 
 
 def test_guard_conflict_resolving_merge_without_evidence_excludes_recorded_authors(

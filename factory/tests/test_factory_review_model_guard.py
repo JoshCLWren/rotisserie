@@ -1,4 +1,4 @@
-"""Owner review policy: the model that authored the current head must not approve it."""
+"""Owner review policy (#890): no known contributor pair may approve the PR."""
 
 from __future__ import annotations
 
@@ -57,18 +57,21 @@ def _review(model: str, agent: str = "17", head: str = HEAD) -> str:
     return policy.reviewer_model_marker(pr=7, head=head, reviewer_model=model, reviewer_agent=agent)
 
 
-def test_head_author_is_excluded_and_another_model_counts() -> None:
+def test_every_contributor_is_excluded_and_a_distinct_model_counts() -> None:
     comments = [
         _author("zai/glm-4.6", head=OLD_HEAD, agent="40"),
         _author("opencode-go/hy4-flash-free", agent="43"),
         _review("zen/hy4-flash", agent="17"),
     ]
     assert policy.evaluate_review_eligibility(comments, pr=7, head=HEAD).status == "self-review"
+    # The earlier contributor is excluded too (#890).
     comments.append(_review("zai/glm-4.6", agent="18"))
+    assert policy.evaluate_review_eligibility(comments, pr=7, head=HEAD).status == "self-review"
+    comments.append(_review("anthropic/claude-sonnet-5", agent="19"))
     verdict = policy.evaluate_review_eligibility(comments, pr=7, head=HEAD)
     assert verdict.eligible
-    assert verdict.qualifying == ("zai+glm-4.6",)
-    assert verdict.self_reviews == ("zen+hy4-flash",)
+    assert verdict.qualifying == ("anthropic+claude-sonnet-5",)
+    assert verdict.self_reviews == ("zai+glm-4.6", "zen+hy4-flash")
 
 
 def test_human_and_unattributable_heads_may_be_reviewed_by_any_model() -> None:

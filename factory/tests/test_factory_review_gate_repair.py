@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pytest import MonkeyPatch
 from tests.workflow_files import adopter_view
-from tests.shell_split_support import entry_plus_modules
+from tests.shell_split_support import entry_plus_modules, staged_paths
 
 from tests.review_gate_support import (
     MOVED_HEAD,
@@ -21,7 +21,7 @@ from tests.review_gate_support import (
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 
 def test_stale_reject_cannot_close_new_head(monkeypatch: MonkeyPatch) -> None:
-    """A REJECT verdict is also scoped to the exact checkout the model inspected."""
+    """A stale REJECT cannot close the new head; it waits in CI stage (#887)."""
     module = load_review_controller()
     moved = pr_payload(worker="17", head=MOVED_HEAD, branch_worker="43")
     transitions, _posted, commands = wire_controller(monkeypatch, module, [moved], include_diff_inspection=True)
@@ -33,7 +33,7 @@ def test_stale_reject_cannot_close_new_head(monkeypatch: MonkeyPatch) -> None:
         review_log="/tmp/model.log",
     )
     assert result["status"] == "stale-head"
-    assert transitions[-1]["pr_stage"] == "factory:review"
+    assert transitions[-1]["pr_stage"] == "factory:ci"
     assert ["pr", "close", "1390", "--repo", module.REPO] not in commands
 
 
@@ -208,8 +208,10 @@ def test_worker_stages_trusted_controller_and_submits_exact_reviewed_head() -> N
     """The reviewed branch cannot replace the controller or forge which head was inspected."""
     source = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "stage_trusted_review_controller" in source
-    assert 'cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"' in source
-    assert 'cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"' in source
+    staged = staged_paths(SCRIPTS / "free-model-factory-worker.sh")
+    assert ".github/scripts/factory-review-controller.py" in staged
+    assert ".github/scripts/factory_review_policy.py" in staged
+    assert ".github/scripts/factory_model_trailer.py" in staged
     assert 'python3 "$TRUSTED_REVIEW_CONTROLLER" review' in source
     assert '--reviewed-head "$EXPECTED_HEAD"' in source
     assert '--verdict "$verdict"' in source

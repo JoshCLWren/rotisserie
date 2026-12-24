@@ -299,12 +299,8 @@ def conflicted_head_without_published_ci(pr_number: int) -> bool:
 
 
 def candidate_is_live_executable(candidate: Candidate) -> bool:
-    """Return whether a ranked candidate can use a model *now*.
-
-    CI-in-progress suppresses every PR stage, including repair and conflict
-    work. A verified merge conflict *without published required CI* must be
-    repairable before CI can run. Review, lease and merge gates stay intact.
-    """
+    """Whether a ranked candidate can use a model now. CI in progress
+    suppresses PR stages; a conflict without published CI stays repairable."""
     if candidate.kind == 'issue':
         return not issue_has_open_blocker(candidate.number)
     target = target_json(candidate.number)
@@ -312,10 +308,12 @@ def candidate_is_live_executable(candidate: Candidate) -> bool:
     if 'factory:ready' in labels and not ready_conflict_is_live(candidate, live_pr_state):
         return False
     outcome = required_checks_outcome(candidate.number)
+    # Serial (#887): review only after required CI passes; conflict is repair.
+    if candidate.stage == 'factory:review' and not candidate.conflicted:
+        return outcome == 'passed'
     if outcome == 'waiting':
-        if not candidate.conflicted or 'factory:ci' in labels:
-            return False
-        return conflicted_head_without_published_ci(candidate.number)
+        return (candidate.conflicted and 'factory:ci' not in labels
+                and conflicted_head_without_published_ci(candidate.number))
     if 'factory:ci' in labels:
         return outcome == 'failed'
     return True
