@@ -7,6 +7,9 @@ import os
 import subprocess
 from collections.abc import Mapping
 
+import factory_crash
+import factory_gh_budget
+from factory_adopter import MARKER_PREFIX
 from factory_partial_reconciliation import owns_issue
 from factory_post_merge_closure_policy import (
     CLOSED_STATE,
@@ -14,9 +17,7 @@ from factory_post_merge_closure_policy import (
     UNREADABLE_WARNING_MARKER,
     eligibility,
 )
-from factory_adopter import MARKER_PREFIX
-import factory_crash
-import factory_gh_budget
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 
 
 def _run_gh(*args: str) -> str:
@@ -266,7 +267,6 @@ def _close_issue(issue_number: int) -> None:
     )
 
 
-
 def _closed_by_pr(issue_number: int, info: Mapping[str, str]) -> bool:
     """Only repair keyword closure caused by this PR, never later/manual closure."""
     events = json.loads(_run_gh(
@@ -306,30 +306,12 @@ def _has_dependency_block_marker(issue_number: int, pr_number: int) -> bool:
         return False
 
 def _unreadable_dependency_warning_marker(pr_number: int, issue_number: int) -> str:
-    """Build the stable dedupe marker for one unreadable-dependency warning.
-
-    Args:
-        pr_number: The merged pull request whose dependency state was unreadable.
-        issue_number: The delivered issue being kept unratified.
-
-    Returns:
-        An HTML comment marker unique to this PR and issue.
-    """
-    return (
-        f"<!-- {UNREADABLE_WARNING_MARKER}:pr-{pr_number}:issue-{issue_number} -->"
-    )
+    """Build the stable dedupe marker for one unreadable-dependency warning."""
+    return f"<!-- {UNREADABLE_WARNING_MARKER}:pr-{pr_number}:issue-{issue_number} -->"
 
 
 def _has_unreadable_dependency_warning(issue_number: int, pr_number: int) -> bool:
-    """Return whether the issue already carries this PR's unreadable warning.
-
-    Args:
-        issue_number: The issue whose comments are searched.
-        pr_number: The merged pull request that would post the warning.
-
-    Returns:
-        True when the exact warning marker was already published.
-    """
+    """Return whether the issue already carries this PR's unreadable warning."""
     try:
         prefix = f"{UNREADABLE_WARNING_MARKER}:pr-{pr_number}:issue-{issue_number}"
         return any(prefix in body for body in _issue_comment_bodies(issue_number))
@@ -352,20 +334,26 @@ def _native_open_blockers(issue_number: int) -> list[int]:
             item is malformed, so callers fail closed instead of treating
             unknown state as permission.
     """
-    raw = _run_gh(
-        "api",
-        f"repos/{_repo_slug()}/issues/{issue_number}/dependencies/blocked_by?per_page=100",
-    )
-    payload = json.loads(raw)
-    if not isinstance(payload, list):
-        raise RuntimeError(f"native blocked-by payload for #{issue_number} was not an array")
+    resource = f"repos/{_repo_slug()}/issues/{issue_number}/dependencies/blocked_by"
+    try:
+        payload = strict_paged_records(lambda path: json.loads(_run_gh("api", path)), resource)
+    except IncompleteHistory as exc:
+        raise RuntimeError(f"native blocked-by history for #{issue_number} is incomplete") from exc
     open_numbers: list[int] = []
+    seen: set[int] = set()
     for item in payload:
-        if not isinstance(item, dict) or not isinstance(item.get("number"), int):
+        number = item.get("number")
+        state = item.get("state")
+        if (
+            type(number) is not int
+            or number <= 0
+            or number in seen
+            or state not in ("open", "closed")
+        ):
             raise RuntimeError(f"native blocked-by item for #{issue_number} was malformed")
-        # Native issue payloads report ``open``/``closed`` in lowercase.
-        if str(item.get("state", "")).lower() != "closed":
-            open_numbers.append(item["number"])
+        seen.add(number)
+        if state == "open":
+            open_numbers.append(number)
     return open_numbers
 
 
