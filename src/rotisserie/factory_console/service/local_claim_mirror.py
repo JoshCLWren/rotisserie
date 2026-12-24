@@ -16,13 +16,23 @@ from typing import Literal
 
 from rotisserie.factory_console.service.store_claims import Claims, Leases
 
-_LOCAL_TABLES = {"mirror_claim_snapshot", "mirror_target_lease", "mirror_claim_outbox"}
+_LOCAL_TABLES = {
+    "mirror_claim_snapshot",
+    "mirror_target_lease",
+    "mirror_claim_outbox",
+    "mirror_publication",
+}
 _FIELDS = ("claim_id", "worker", "operation", "expires_at", "active", "wip")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS mirror_claim_snapshot (
     repository TEXT PRIMARY KEY,
     captured_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mirror_publication (
+    repository TEXT PRIMARY KEY,
+    captured_at INTEGER NOT NULL,
+    stale INTEGER NOT NULL CHECK (stale IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS mirror_target_lease (
     repository TEXT NOT NULL,
@@ -90,7 +100,7 @@ class Publication:
     """One coalesced prefix of the local outbox and its matching display view."""
 
     repository: str
-    through_sequence: int
+    through_sequence: int  # Zero when only display freshness changed.
     event_count: int
     snapshot: Snapshot
 
@@ -235,6 +245,11 @@ def reconcile(
     return tuple(changes)
 
 
+def _age(captured: int, now: int, max_age_seconds: int) -> tuple[int, bool]:
+    age = now - captured
+    return max(0, age), not 0 <= age <= max_age_seconds
+
+
 def _snapshot(
     connection: sqlite3.Connection, repository: str, *, now: int, max_age_seconds: int
 ) -> Snapshot:
@@ -244,8 +259,8 @@ def _snapshot(
     leases = _leases(connection, repository)
     if captured is None:
         return Snapshot(None, None, True, {})
-    age = now - captured
-    return Snapshot(captured, max(0, age), age < 0 or age > max_age_seconds, leases)
+    age, stale = _age(captured, now, max_age_seconds)
+    return Snapshot(captured, age, stale, leases)
 
 
 def read(
@@ -270,7 +285,9 @@ def publish_pending(
     process lock). Read the high-water mark and display snapshot together, then
     release the SQLite transaction before calling the transport. Only a positive
     publication receipt acknowledges the captured prefix; later trigger events
-    remain pending. Failures, including lost receipts or local ack errors, leave
+    remain pending. A changed capture or stale boundary is published even without
+    a lease event; an unchanging stale display is not republished on every poll.
+    Failures, including lost receipts or local ack errors, leave
     the prefix for at-least-once retry. The transport must tolerate repeats and
     preserve its existing stale-publication guard. No claim admission occurs.
     """
@@ -281,12 +298,19 @@ def publish_pending(
             "SELECT MAX(sequence), COUNT(*) FROM mirror_claim_outbox WHERE repository=?",
             (repository,),
         ).fetchone()
-        if not count:
+        captured = _capture_time(connection, repository)
+        if captured is None:
+            if count:
+                raise ValueError("Outbox requires a dated mirror snapshot")
             return PublicationResult("idle", 0)
-        snapshot = _snapshot(connection, repository, now=now, max_age_seconds=max_age_seconds)
-        if sequence is None or snapshot.captured_at is None:
-            raise ValueError("Outbox requires a dated mirror snapshot")
-        batch = Publication(repository, int(sequence), int(count), snapshot)
+        age, stale = _age(captured, now, max_age_seconds)
+        acknowledged = connection.execute(
+            "SELECT captured_at, stale FROM mirror_publication WHERE repository=?", (repository,)
+        ).fetchone()
+        if not count and acknowledged == (captured, stale):
+            return PublicationResult("idle", 0)
+        snapshot = Snapshot(captured, age, stale, _leases(connection, repository))
+        batch = Publication(repository, int(sequence or 0), int(count), snapshot)
 
     if publish(batch) is not True:
         return PublicationResult("retained", batch.event_count)
@@ -294,5 +318,11 @@ def publish_pending(
         connection.execute(
             "DELETE FROM mirror_claim_outbox WHERE repository=? AND sequence<=?",
             (batch.repository, batch.through_sequence),
+        )
+        connection.execute(
+            """INSERT INTO mirror_publication(repository, captured_at, stale) VALUES (?, ?, ?)
+               ON CONFLICT(repository) DO UPDATE SET captured_at=excluded.captured_at,
+                                                     stale=excluded.stale""",
+            (repository, captured, stale),
         )
     return PublicationResult("published", batch.event_count)
