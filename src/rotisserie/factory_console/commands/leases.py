@@ -87,8 +87,8 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         action="store_true",
         help=(
             "print one explicit LEASE_VERDICT line (clear, held-by-<holder>, or "
-            "unavailable-with-evidence-<reason>) instead of the lease table; "
-            "empty owner labels are never proof of no lease"
+            "unavailable-with-evidence-<reason>) instead of the lease table. "
+            "Empty owner labels are never proof of no lease"
         ),
     )
     _via(holds)
