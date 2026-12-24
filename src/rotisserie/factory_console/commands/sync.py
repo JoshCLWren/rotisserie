@@ -122,11 +122,12 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "sync",
         help="merge main into factory PRs, only while no worker holds them",
         description=(
-            "Merge the default branch into each pull request with GitHub's update-branch, "
-            "refusing when its head moved (so a worker's push is never overwritten) and while "
-            "a worker holds it. Store leases decide ownership where the store is configured; "
-            "otherwise owner labels do, and the output says the store was not consulted. A PR that "
-            "conflicts with main is reported and left to merge-conflict work."
+            "Merge the default branch into each pull request with GitHub's update-branch. "
+            "Refuse if its head moved, so do not overwrite a worker's push. "
+            "Refuse while a worker holds it. "
+            "Store leases decide ownership if the repository uses the store. "
+            "Otherwise use owner labels and report that the command did not consult the store. "
+            "Report PRs with conflicts against main and leave them for merge-conflict work."
         ),
     )
     syncer.add_argument("what", nargs="*", help="pr:N (one or more)")
@@ -143,12 +144,15 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--now",
         action="store_true",
         help=(
-            "without the store, sync right away on owner labels instead of queueing for the "
-            "scheduler's leased sync (a worker assigned mid-sync is possible)"
+            "without the store, sync immediately with owner labels, "
+            "not the scheduler's leased sync. "
+            "A worker can get a task during this operation."
         ),
     )
-    syncer.add_argument("--dry-run", action="store_true", help="show the plan; change nothing")
-    syncer.add_argument("--yes", "-y", action="store_true", help="sync without asking")
+    syncer.add_argument("--dry-run", action="store_true", help="show the plan. Change nothing")
+    syncer.add_argument(
+        "--yes", "-y", action="store_true", help="sync without a confirmation prompt"
+    )
     _common(syncer)
 
     clash = commands.add_parser(

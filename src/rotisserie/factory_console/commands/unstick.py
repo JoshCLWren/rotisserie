@@ -175,11 +175,12 @@ def _show_shared_failures(console: Console, incidents: tuple[baseline.Incident, 
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     clear = commands.add_parser(
         "unstick",
-        help="start the workers that clear whatever is holding the factory back",
+        help="start workers to clear the blocks on factory work",
         description=(
-            "Read why work is not starting, plan the work that clears it (for a full review "
-            "backlog: review and repair those pull requests), pick the provider and model with "
-            "the best delivered track record, and start one worker per task after you confirm."
+            "Read why work does not start. Plan the work to clear the block. "
+            "For a full review backlog, review and repair those pull requests. "
+            "Pick the provider and model with the best record of delivery. "
+            "Start one worker per task after you confirm."
         ),
     )
     clear.add_argument("provider", nargs="?", help="use this provider instead of the best one")
@@ -190,17 +191,19 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         action="append",
         default=[],
         metavar="ITEM",
-        help="never start this item (pr:N or issue:N); repeatable",
+        help="never start this item (pr:N or issue:N, repeatable)",
     )
     clear.add_argument(
         "--only",
         action="append",
         default=[],
         metavar="ITEM",
-        help="start only these items (pr:N or issue:N); repeatable",
+        help="start only these items (pr:N or issue:N, repeatable)",
     )
-    clear.add_argument("--dry-run", action="store_true", help="show the plan; start nothing")
-    clear.add_argument("--yes", "-y", action="store_true", help="start without asking")
+    clear.add_argument("--dry-run", action="store_true", help="show the plan. Start nothing")
+    clear.add_argument(
+        "--yes", "-y", action="store_true", help="start without a confirmation prompt"
+    )
     _common(clear)
 
 

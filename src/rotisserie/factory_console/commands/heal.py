@@ -12,13 +12,15 @@ from rotisserie.factory_console.ui import local_time
 HELP = """\
 What the factory cleared by itself, newest first.
 
-On each dispatcher pass the factory moves a PR whose repair verdict named no
-finding back to review (the next review avoids the model that wrote it),
-resolves a bot reviewer's thread it answered "Fixed" with a commit in the head,
-and merges main into a merge-conflict PR that GitHub can now merge, once per
-head and never while a worker or person holds it. Each action leaves a factory
-comment on the PR and an event in the factory store. `baste review pr:N` shows
-a stall the factory has not cleared yet.
+On each dispatcher pass the factory sends a PR back to review
+if its repair verdict names no finding.
+The next review avoids the model that wrote it.
+The factory resolves a bot review thread if the reply says "Fixed" with a commit in the head.
+
+It merges main into a merge-conflict PR that GitHub can now merge.
+The factory does so once per head and never while a worker or person holds the PR.
+Each action leaves a factory comment on the PR and an event in the factory store.
+`baste review pr:N` shows a stall that still exists.
 """
 
 
