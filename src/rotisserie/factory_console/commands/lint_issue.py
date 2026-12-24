@@ -100,7 +100,9 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
     closing = policy.explicit_closing_issue(body)
     warnings = []
     states: dict[int, str] = {}
-    unresolved = set()
+    # Dispatch holds work only for a prerequisite that is an open issue.
+    open_issues: set[int] = set()
+    not_held = "the factory will not wait for it"
     for dependency in dependencies:
         if dependency == number:
             warnings.append(f"#{number} refers to itself; dispatch ignores that dependency.")
@@ -111,17 +113,18 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
             item = {}
         if not item or "pull_request" in item or item.get("number") != dependency:
             states[dependency] = "unknown"
-            unresolved.add(dependency)
-            warnings.append(f"#{dependency} is missing or is not a readable issue.")
+            kind = "is a pull request" if "pull_request" in item else "is missing or unreadable"
+            warnings.append(f"#{dependency} {kind}; {not_held}.")
         elif string(item, "state") == "closed":
             if string(item, "state_reason") == "not_planned":
                 states[dependency] = "closed-not-planned"
-                unresolved.add(dependency)
-                warnings.append(f"#{dependency} closed as not planned; confirm prerequisite.")
+                warnings.append(
+                    f"#{dependency} closed as not planned; {not_held}. Confirm prerequisite."
+                )
             else:
                 states[dependency] = "closed"
         else:
-            unresolved.add(dependency)
+            open_issues.add(dependency)
             states[dependency] = string(item, "state") or "unknown"
     config, revision = _selected_config(context)
     if not work.priority_rank(labels, config=config):
@@ -131,7 +134,7 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
         state=state,
         labels=labels,
         body=body,
-        open_numbers=unresolved,
+        open_numbers=open_issues,
         repository=context.github.repo,
     )
     console = context.console

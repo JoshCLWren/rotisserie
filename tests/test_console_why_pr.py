@@ -32,6 +32,7 @@ def _pull(
         "mergeable_state": "clean",
         "html_url": f"https://github.com/{REPO}/pull/41",
         "head": {"sha": HEAD},
+        "commits": 1,
         "base": {"ref": base, "repo": {"default_branch": "main"}},
         "labels": [{"name": name} for name in labels or ["factory:unowned", "factory:review"]],
         **extra,
@@ -62,7 +63,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
         lambda self, args, stdin=None, allow_exit_one=False: gh(self, args, stdin=stdin),
     )
     gh.routes[r"issues/41$"] = {"number": 41, "pull_request": {}}
-    gh.routes[r"pulls/41/commits"] = []
+    gh.routes[r"pulls/41/commits"] = [
+        {"sha": HEAD, "commit": {"message": "Implementation\n\nModel: gpt-5.2"}}
+    ]
     gh.routes[r"pulls/41/reviews"] = []
     return gh
 

@@ -9,6 +9,9 @@ from pathlib import Path
 import pytest
 from test_factory_console import FakeGitHub, fake, invoke  # type: ignore[import-not-found]
 
+from rotisserie.factory_console import runtime
+from rotisserie.factory_console.github import GitHubNotFoundError
+
 __all__ = ["fake"]
 
 
@@ -65,8 +68,9 @@ def test_filed_self_reference_and_not_planned_are_reported(fake: FakeGitHub) -> 
     code, out = invoke(["lint", "issue:9", "--json"])
     assert code == 0, out
     data = json.loads(out)
-    assert data["static_eligible"] is False
+    assert data["static_eligible"] is True
     assert any("itself" in warning for warning in data["warnings"])
+    assert any("#8 closed as not planned" in warning for warning in data["warnings"])
     assert data["dependencies"] == [{"issue": 8, "state": "closed-not-planned"}]
 
 
@@ -174,3 +178,49 @@ def test_lint_projects_dependencies_into_selected_repository(
         ["unresolved dependencies: #12"] if expected else ["eligible: no static exclusion applies"]
     )
     assert any("issues/12" in arg for call in fake.calls for arg in call) is bool(expected)
+
+
+def _not_found() -> object:
+    raise GitHubNotFoundError("HTTP 404")
+
+
+@pytest.mark.parametrize(
+    ("row", "warning"),
+    [
+        ({"number": 8, "state": "closed", "state_reason": "not_planned"}, "not planned"),
+        ({"number": 8, "state": "open", "pull_request": {}}, "is a pull request"),
+        (_not_found, "is missing or unreadable"),
+        ({"number": 8, "state": "open"}, None),
+        ({"number": 8, "state": "closed", "state_reason": "completed"}, None),
+    ],
+    ids=["not-planned", "pull-request", "missing", "open-issue", "completed"],
+)
+def test_lint_verdict_matches_dispatch_for_each_prerequisite(
+    fake: FakeGitHub, row: object, warning: str | None
+) -> None:
+    _config(fake, "acme/widgets", "remote:urgent")
+    text = "Depends on #8"
+    fake.routes["issues/9$"] = {
+        "number": 9,
+        "state": "open",
+        "body": text,
+        "labels": [{"name": "factory:unowned"}, {"name": "remote:urgent"}],
+    }
+    fake.routes["issues/8$"] = row
+    code, out = invoke(["lint", "issue:9", "--json"])
+    assert code == 0, out
+    report = json.loads(out)
+    # Dispatch ranks against open issues only, never pull requests.
+    open_issues = {9}
+    if isinstance(row, dict) and row["state"] == "open" and "pull_request" not in row:
+        open_issues.add(8)
+    held = runtime.module("factory_work_policy").body_depends_on_unresolved(
+        text, open_issues - {9}, "acme/widgets"
+    )
+    assert report["static_eligible"] is (not held)
+    if warning is None:
+        assert not any("#8" in item for item in report["warnings"])
+    else:
+        assert any(
+            warning in item and "factory will not wait" in item for item in report["warnings"]
+        )

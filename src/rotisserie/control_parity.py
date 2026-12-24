@@ -102,6 +102,11 @@ CLI_ONLY: dict[str, str] = {
         "live factory state, so there is nothing for a control room to fetch; live "
         "label data is already under the labels control in both control rooms"
     ),
+    "park-plan": (
+        "preflight-only label and store snapshot for a future operator park command; "
+        "no browser mutation or durable transition is implemented. The existing labels "
+        "and leases controls show the live evidence in either control room."
+    ),
     "disposition": (
         "one-sentence summary of one item's labels (or of labels typed on the command "
         "line); the labels and why controls already show the same item's labels and "

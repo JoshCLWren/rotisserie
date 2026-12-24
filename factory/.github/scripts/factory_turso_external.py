@@ -17,6 +17,7 @@ from typing import Any
 
 import factory_turso_core as core
 from factory_libsql import placeholders
+from factory_turso_revoke_receipt import read_revoked_receipt
 from factory_state_ledger_core import LEASE_PREFIX, _target_key
 from factory_state_ledger_external import EXTERNAL_ACTIONS, EXTERNAL_WIP_ACTIONS, _external_request
 
@@ -449,13 +450,16 @@ def revoke_external(repo: str, operator: str, claim_id: str, *, reason: str) -> 
         raise ValueError("revoking a claim needs a one-line reason")
     _require()
     db = core.store()
+    event_id = f"external-revoked:{claim_id}"
     record = _claim(db, repo, claim_id)
     if record is None:
+        replay = read_revoked_receipt(db, repo, claim_id)
+        if replay is not None:
+            return replay
         return {"status": "conflict", "reason": "claim_missing_or_replaced"}
     if record.get("external") is not True:
         return {"status": "conflict", "reason": "stale_claim"}
     numbers = [int(n) for n in record["targets"]]
-    event_id = f"external-revoked:{claim_id}"
     guard = core.held_guard(_external_key(repo, claim_id), claim_id)
     statements = [
         core.event_insert(
@@ -471,6 +475,7 @@ def revoke_external(repo: str, operator: str, claim_id: str, *, reason: str) -> 
                 "target": record.get("target"),
                 "action": record.get("action"),
                 "reason": reason,
+                "targets": numbers,
             },
             subject_type="target",
             subject_number=numbers[-1] if numbers else 0,

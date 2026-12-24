@@ -413,18 +413,26 @@ def build(
     return cast(Obj, board)
 
 
+def _read_pull_inventory(github: GitHub) -> list[Obj]:
+    """Keep nested file continuation with the listing it depends on."""
+    return board_needs.complete_pull_files(
+        github, _open_nodes(github, "pullRequests", _PULL_FIELDS)
+    )
+
+
 def read(github: GitHub, snapshot: Mapping[str, object]) -> Obj:
     """Gather the live pull request facts and build the board around ``snapshot``."""
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        pulls = pool.submit(_open_nodes, github, "pullRequests", _PULL_FIELDS)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        pulls = pool.submit(_read_pull_inventory, github)
         issues = pool.submit(_open_nodes, github, "issues", _ISSUE_FIELDS)
         readiness = pool.submit(pr_ready.read, github)
         deploy = pool.submit(deploy_state, github)
+        policy = pool.submit(board_needs.read, github)
         return build(
             repository=github.repo,
             snapshot=snapshot,
-            pulls=board_needs.complete_pull_files(github, pulls.result()),
-            policy=board_needs.read(github),
+            pulls=pulls.result(),
+            policy=policy.result(),
             issues=issues.result(),
             readiness=readiness.result(),
             deploy=deploy.result(),
