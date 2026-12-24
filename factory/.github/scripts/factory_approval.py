@@ -176,16 +176,18 @@ def formal_approval(
     formal reviewer on this exact commit must be APPROVED (a later
     CHANGES_REQUESTED on the same head supersedes an earlier approval), and
     the reviewer must not be the PR author (head-author != reviewer).
+    A missing or unreadable author never proves independence.
     """
+    author = (author_login or "").strip().lower()
     expected = (reviewer or formal_reviewer()).lower()
+    if not author or author == expected or author == "null":
+        return None
     best: tuple[str, dict[str, object]] | None = None
     for row in reviews if isinstance(reviews, list) else []:
         if not isinstance(row, dict):
             continue
         login = str((row.get("user") or {}).get("login") or "").lower()
         if login != expected or str(row.get("commit_id") or "") != head:
-            continue
-        if author_login and login == str(author_login).lower():
             continue
         stamp = str(row.get("submitted_at") or "")
         if best is None or stamp >= best[0]:

@@ -48,10 +48,16 @@ def review(
 
 
 def test_formal_approval_requires_exact_head_and_reviewer() -> None:
-    assert factory_approval.formal_approval([review()], head=HEAD) is not None
-    assert factory_approval.formal_approval([review(commit=OLD)], head=HEAD) is None
-    assert factory_approval.formal_approval([review(login="someone-else")], head=HEAD) is None
-    assert factory_approval.formal_approval([review(state="COMMENTED")], head=HEAD) is None
+    assert factory_approval.formal_approval([review()], head=HEAD, author_login="acme") is not None
+    assert factory_approval.formal_approval(
+        [review(commit=OLD)], head=HEAD, author_login="acme"
+    ) is None
+    assert factory_approval.formal_approval(
+        [review(login="someone-else")], head=HEAD, author_login="acme"
+    ) is None
+    assert factory_approval.formal_approval(
+        [review(state="COMMENTED")], head=HEAD, author_login="acme"
+    ) is None
 
 
 def test_later_change_request_on_same_head_supersedes_approval() -> None:
@@ -59,9 +65,9 @@ def test_later_change_request_on_same_head_supersedes_approval() -> None:
         review(at="2026-12-19T00:00:00Z"),
         review(state="CHANGES_REQUESTED", at="2026-12-19T01:00:00Z"),
     ]
-    assert factory_approval.formal_approval(rows, head=HEAD) is None
+    assert factory_approval.formal_approval(rows, head=HEAD, author_login="acme") is None
     rows.append(review(at="2026-12-19T02:00:00Z"))
-    assert factory_approval.formal_approval(rows, head=HEAD) is not None
+    assert factory_approval.formal_approval(rows, head=HEAD, author_login="acme") is not None
 
 
 def test_formal_reviewer_must_not_be_the_pr_author() -> None:
@@ -73,15 +79,40 @@ def test_formal_reviewer_must_not_be_the_pr_author() -> None:
         is None
     )
     assert (
-        factory_approval.formal_approval(rows, head=HEAD, reviewer="acme") is not None
+        factory_approval.formal_approval(
+            rows, head=HEAD, reviewer="acme", author_login="writer"
+        ) is not None
     )
+
+
+@pytest.mark.parametrize("author", [None, "", "  ", "null"])
+def test_missing_author_cannot_prove_formal_review_independence(author: str | None) -> None:
+    assert factory_approval.formal_approval(
+        [review()], head=HEAD, author_login=author
+    ) is None
+
+
+def test_formal_rest_lookup_cannot_approve_without_author() -> None:
+    def fetch(path: str) -> object:
+        return [review()] if "/reviews?" in path else None
+
+    assert not factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+def test_formal_cli_lookup_cannot_approve_without_author() -> None:
+    def gh(args: list[str]) -> str:
+        if "/reviews?" in " ".join(args):
+            return json.dumps({**review(), "login": "RotisserieOven"})
+        return "null"
+
+    assert not factory_approval.formal_approved_at_head("acme/widgets", PR, HEAD, gh=gh)
 
 
 def test_formal_reviewer_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", "OvenBot")
     assert factory_approval.formal_reviewer() == "OvenBot"
     assert (
-        factory_approval.formal_approval([review(login="OvenBot")], head=HEAD)
+        factory_approval.formal_approval([review(login="OvenBot")], head=HEAD, author_login="acme")
         is not None
     )
 
