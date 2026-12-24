@@ -178,3 +178,45 @@ def test_closed_fence_without_markers_allows_idempotent_append() -> None:
     proposed = render(body, [])
     assert proposed.startswith(body + "\n\n" + START)
     assert proposed == render(proposed, [])
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        (
+            "Blocked by [#12](https://github.com/owner/repo/issues/12) and OWNER/Repo#13"
+            " and other/repo#15 and #16",
+            (12, 13, 16),
+        ),
+        ("Depends on https://github.com/other/repo/issues/15", ()),
+        ("Depends on #15", (15,)),
+    ],
+)
+def test_preview_dependency_identity_uses_selected_repository(
+    declaration: str, expected: tuple[int, ...]
+) -> None:
+    gh = FakeGitHub()
+    gh.responses["repos/owner/repo/issues?state=all&per_page=100"] = [
+        [
+            {
+                "number": 11,
+                "state": "open",
+                "labels": [],
+                "body": f"Part of #9.\n## Phase\n2\n{declaration}",
+            },
+            # Equal-number foreign references must not turn this local issue
+            # into a dependency. It is not a selected child of the epic.
+            {"number": 15, "state": "open", "labels": [], "body": "Part of #90."},
+        ]
+    ]
+    result = preview(cast(GitHub, gh), 9)
+    assert result["children"] == [
+        {"number": 11, "closed": False, "phase": "2", "dependencies": expected}
+    ]
+    dependencies = ", ".join(f"#{n}" for n in expected)
+    suffix = f" (depends on: {dependencies})" if dependencies else ""
+    assert f"- [ ] #11{suffix}\n" in cast(str, result["proposed_body"])
+    assert result["missing_sub_issues"] == [11]
+    assert result["existing_unmanaged_sub_issues"] == [12, 54]
+    assert result["other_repository_links"] == ["https://github.com/other/repo/issues/11"]
+    assert len(gh.calls) == 3

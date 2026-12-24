@@ -104,7 +104,7 @@ def preview(github: GitHub, epic: int) -> dict[str, object]:
                 number,
                 state == "closed",
                 _phase(row, body),
-                tuple(sorted(parse_declared_dependencies(body))),
+                tuple(sorted(parse_declared_dependencies(body, repository=github.repo))),
             )
         )
     children.sort(key=lambda child: child.number)
