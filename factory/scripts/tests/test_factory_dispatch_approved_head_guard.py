@@ -4,6 +4,8 @@ from pathlib import Path
 import importlib.util
 import sys
 
+import pytest
+
 
 SRC = Path('.github/scripts/factory-work-controller.py').read_text(encoding='utf-8')
 GUARDS = Path('.github/scripts/factory_approval_guards.py').read_text(encoding='utf-8')
@@ -95,3 +97,29 @@ def test_dispatch_dedupes_current_head_changes_only_while_reviewing() -> None:
         assert guards.dispatch_review_hold('acme/widgets', 42, head, reads(head, app={'slug': 'worker-app'}), reviewing=True, trusted_review=trusted) == ''
     finally:
         factory_approval.formal_head_approval = original
+
+
+@pytest.mark.parametrize(
+    ('pull', 'held'),
+    [
+        ({'labels': [{'name': 'factory:ci'}]}, False),
+        ({'labels': [{'name': 'factory:changes-requested'}]}, False),
+        ({'labels': [], 'mergeable': False}, False),
+        ({'labels': [], 'mergeable_state': 'dirty'}, False),
+        ({'labels': [{'name': 'factory:ready'}], 'mergeable': True}, True),
+    ],
+)
+def test_approved_pr_needing_repair_is_claimable_after_a_push(monkeypatch, pull, held) -> None:
+    """The approval outlives the push, but red CI and conflicts still get a worker."""
+    guards = _load_guards()
+    import factory_approval
+
+    monkeypatch.setattr(factory_approval, 'formal_head_approval', lambda *args: True)
+
+    def gh_json(args):
+        return pull if args[-1] == 'repos/o/r/pulls/7' else []
+
+    hold = guards.dispatch_review_hold('o/r', 7, 'b' * 40, gh_json, reviewing=False)
+
+    assert bool(hold) is held
+    assert guards.head_has_formal_approval_no_findings('o/r', 7, 'b' * 40, gh_json) is held
