@@ -433,9 +433,9 @@ request comment, alone. The claim database decides, exactly as for an `agent:NAM
 - `/release NAME` (or `/finish NAME`) ends the claim, with a hand-off when there is evidence.
 
 `baste answer` answers the waiting commands of the repository owner from their computer.
-Run it from a timer when the Actions job waits too long for a runner. The eyes
-reaction, by the author or the job, marks a command that was answered. `/release`
-stays with the job, because only the job can hand work to the next stage.
+Run it from a timer when Actions is queued. A named `/release` frees the matching live
+lease locally. The eyes reaction acknowledges release, not delivery. Only the trusted
+job verifies the recorded PR head and hands it off; a later claimant keeps its lease.
 
 ## What will it take next?
 
@@ -1930,6 +1930,8 @@ reason, the time and the list in the `FACTORY_PAUSED` repository variable.
 `status`, `turning` and `recap` then start with "paused since TIME: reason".
 Running work is not cancelled. `resume` turns on only the workflows in that
 list, so a workflow that was already off stays off, and it lists each one.
+A second resume with no pause record changes nothing; an unreadable or invalid
+record refuses to change any workflow, rather than guessing what to restore.
 Both need your own `gh` login with the workflow scope
 (`gh auth refresh -s workflow`), so they are CLI only: neither control room
 has a Pause or Resume button, because the operator workflow's Actions token

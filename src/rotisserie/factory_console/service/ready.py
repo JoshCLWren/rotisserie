@@ -108,7 +108,7 @@ def dependencies(repo: str, issues: list[Obj], number: int | None = None) -> dic
     """Blockers, cycles and the links touching one item, from bodies and the store."""
     deps = runtime.module("factory_deps")
     with store_inputs(repo, issues, []) as store:
-        graph = deps.graph(issues, store.links)
+        graph = deps.graph(issues, store.links, repository=repo)
     data: dict[str, object] = {
         "store_checked": store.checked,
         "notes": [store.note] if store.note else [],

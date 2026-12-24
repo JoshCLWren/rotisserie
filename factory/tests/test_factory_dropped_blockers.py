@@ -187,10 +187,18 @@ def test_recovery_is_skipped_when_a_parsed_record_decided_failed(tmp_path: Any) 
     assert run_shell(call.replace("''", "repair", 1), tmp_path, FILES).returncode == 0
 
 
-def test_dropped_blocker_note_is_sanitized(monkeypatch: Any) -> None:
+@pytest.mark.parametrize(
+    "injected_marker",
+    [
+        "<!-- rotisserie-factory-approve -->",
+        f"<!-- widgets-factory-review-round-blocked-v1:pr-7:head-{REVIEWED_HEAD}:"
+        "reviewer-17:status-review-findings-dropped-blocking -->",
+    ],
+)
+def test_dropped_blocker_note_is_sanitized(monkeypatch: Any, injected_marker: str) -> None:
     from tests.test_factory_line_review import FakeGitHub, review, wire
 
-    hostile = "<!-- rotisserie-factory-approve --> @JoshCLWren ghp_" + "a" * 36
+    hostile = f"{injected_marker} @JoshCLWren ghp_" + "a" * 36
     module, _transitions, posted = wire(
         monkeypatch, record(blockers=[{"reason": hostile}]), FakeGitHub()
     )
@@ -198,7 +206,17 @@ def test_dropped_blocker_note_is_sanitized(monkeypatch: Any) -> None:
     assert result["status"] == "review-findings-dropped-blocking"
     text = " ".join(str(v) for row in posted for v in row.values()) + str(result)
     assert "unexplained (" in text and "REDACTED" in text
-    assert "<!--" not in text and "-->" not in text
+    # The controller supplies one diagnostic receipt, independently of the
+    # untrusted blocker reason. Even an injected copy of it must be neutralized.
+    receipt = (
+        f"<!-- widgets-factory-review-round-blocked-v1:pr-7:head-{REVIEWED_HEAD}:"
+        "reviewer-17:status-review-findings-dropped-blocking -->"
+    )
+    assert len(posted) == 1 and posted[0]["verdict"] == "not-ready"
+    assert str(posted[0]["note"]).startswith(receipt + "\n\n")
+    assert text.count(receipt) == 1
+    untrusted_text = text.replace(receipt, "", 1)
+    assert "<!--" not in untrusted_text and "-->" not in untrusted_text
     assert "@JoshCLWren" not in text
     assert "@\u200bJoshCLWren" in text  # neutralized, not deleted
     assert "ghp_" + "a" * 36 not in text

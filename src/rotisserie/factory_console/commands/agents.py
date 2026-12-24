@@ -235,6 +235,14 @@ def _show_external(context: Context, outcome: dict[str, object]) -> Outcome:
             context.console.line(f"  Lease: {handoff.get('claim_id')}")
             renew = handoff.get("renew_github" if "bridge" in outcome else "renew")
             context.console.line(f"  Renew: {renew}")
+        projection = outcome.get("projection")
+        if isinstance(projection, list):
+            for item in projection:
+                if isinstance(item, dict) and item.get("status") == "deferred":
+                    context.console.warn(
+                        f"  #{item.get('number')}: revoke projection deferred; "
+                        "repeat the same revoke UUID to reconcile."
+                    )
         _show_bridge(context.console, outcome)
         return Outcome(Result.COMPLETED, EXIT_OK, outcome)
     context.console.warn(f"External claim not acquired: {outcome.get('reason', state)}")

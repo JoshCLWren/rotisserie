@@ -703,7 +703,7 @@ def test_reopened_blocked_issue_keeps_live_owner_when_deps_finish(
     monkeypatch.setattr(closure.github, "_has_dependency_block_marker", lambda *_args: True)
     monkeypatch.setattr(closure.github, "_native_open_blockers", lambda *_args: [])
     monkeypatch.setattr(
-        closure.eligibility, "parse_declared_dependencies", lambda _body: {4016}
+        closure.eligibility, "parse_declared_dependencies", lambda _body, _repo: {4016}
     )
     monkeypatch.setattr(delivery, "complete_pr_diff", lambda *_args: (
         ["app/fix.py"], patch("app/fix.py", ["old = 1"], ["new = 2"])
@@ -735,7 +735,7 @@ def test_reopened_blocked_issue_keeps_open_successor_when_deps_finish(
     monkeypatch.setattr(closure.github, "_issue_has_open_successor_pr", lambda *_args: True)
     monkeypatch.setattr(closure.github, "_native_open_blockers", lambda *_args: [])
     monkeypatch.setattr(
-        closure.eligibility, "parse_declared_dependencies", lambda _body: {4016}
+        closure.eligibility, "parse_declared_dependencies", lambda _body, _repo: {4016}
     )
     monkeypatch.setattr(delivery, "complete_pr_diff", lambda *_args: (
         ["app/fix.py"], patch("app/fix.py", ["old = 1"], ["new = 2"])
@@ -769,7 +769,7 @@ def test_reclosed_issue_restores_labels_despite_old_closure_marker(
     monkeypatch.setattr(closure.github, "_issue_has_open_successor_pr", lambda *_args: False)
     monkeypatch.setattr(closure.github, "_native_open_blockers", lambda *_args: [])
     monkeypatch.setattr(
-        closure.eligibility, "parse_declared_dependencies", lambda _body: {4016}
+        closure.eligibility, "parse_declared_dependencies", lambda _body, _repo: {4016}
     )
     monkeypatch.setattr(delivery, "complete_pr_diff", lambda *_args: (
         ["app/fix.py"], patch("app/fix.py", ["old = 1"], ["new = 2"])
@@ -817,7 +817,7 @@ def test_unreadable_dependency_warning_is_deduplicated(
 
     monkeypatch.setattr(closure.github, "_native_open_blockers", unreadable_blockers)
     monkeypatch.setattr(
-        closure.eligibility, "parse_declared_dependencies", lambda _body: {4024}
+        closure.eligibility, "parse_declared_dependencies", lambda _body, _repo: {4024}
     )
     monkeypatch.setattr(delivery, "complete_pr_diff", lambda *_args: (
         ["app/fix.py"], patch("app/fix.py", ["old = 1"], ["new = 2"])
@@ -865,7 +865,7 @@ def test_keyword_closed_multiple_deps_one_open_reopens_blocked(
     monkeypatch.setattr(closure.github, "_run_gh", lambda *args: "[]")
     monkeypatch.setattr(closure.github, "_native_open_blockers", lambda *_args: [])
     monkeypatch.setattr(
-        closure.eligibility, "parse_declared_dependencies", lambda _body: {4023, 4026}
+        closure.eligibility, "parse_declared_dependencies", lambda _body, _repo: {4023, 4026}
     )
     monkeypatch.setattr(delivery, "complete_pr_diff", lambda *_args: (
         ["app/fix.py"], patch("app/fix.py", ["old = 1"], ["new = 2"])

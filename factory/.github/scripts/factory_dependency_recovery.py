@@ -54,7 +54,7 @@ def recover(hub: GhCli, now: datetime, closed: int | None = None) -> list[int]:
     stored = deps.read_links(hub.repo)
     if len(stored) >= deps.MAX_LINKS:
         raise RuntimeError("dependency inventory reached its read bound; no recovery writes")
-    links = set(stored) | deps.issue_body_links(row for row in rows if "pull_request" not in row)
+    links = set(stored) | deps.issue_body_links((row for row in rows if "pull_request" not in row), hub.repo)
     # Include closed endpoints here: Graph.blockers then gives the complete set
     # whose state must be positively confirmed, not merely absent from a window.
     numbers = set(by_number) | {edge.src for edge in links} | {edge.dst for edge in links}

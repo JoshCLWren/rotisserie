@@ -188,7 +188,11 @@ def test_dispatcher_is_the_only_entry_assignment_writer() -> None:
     """No refill clone can reconstruct the queue or lease independently."""
     writers = []
     for path in (FACTORY.parent / ".github/workflows").glob("*.yml"):
-        if "gh workflow run free-model-factory-entry.yml" in path.read_text(encoding="utf-8"):
+        source = path.read_text(encoding="utf-8")
+        if (
+            "gh workflow run free-model-factory-entry.yml" in source
+            or "actions/workflows/free-model-factory-entry.yml/dispatches" in source
+        ):
             writers.append(path.name)
     assert writers == ["fixed-model-factory-dispatch.yml"]
 

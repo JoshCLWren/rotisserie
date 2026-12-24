@@ -395,4 +395,8 @@ def revoke(
     result: dict[str, object] = store.revoke_external(
         github.repo, operator, claim_id, reason=reason
     )
+    if result.get("status") == "revoked":
+        from rotisserie.factory_console.service.revoke_projection import project_revoked_claim
+
+        result["projection"] = project_revoked_claim(github, store, claim_id, result)
     return result
