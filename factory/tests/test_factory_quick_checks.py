@@ -121,7 +121,9 @@ def test_a_moved_head_or_an_unreadable_answer_is_not_review_ready() -> None:
 def test_the_full_run_starts_once_while_it_is_in_flight() -> None:
     hub = Hub(check("Quick Checks"))
     assert [(hub.start() or ("",))[0] for _ in range(3)] == [
-        quick.FULL_RUN_DISPATCHED, quick.FULL_RUN_RUNNING, quick.FULL_RUN_RUNNING,
+        quick.FULL_RUN_DISPATCHED,
+        quick.FULL_RUN_RUNNING,
+        quick.FULL_RUN_RUNNING,
     ]
     assert hub.dispatched == [BRANCH]
 
@@ -150,8 +152,11 @@ def test_nothing_starts_for_a_stale_foreign_or_unproven_head() -> None:
         return found
 
     for held in (
-        hub(tip=NEW_HEAD), hub(source="fork/widgets"), hub(branch="main"),
-        hub(unreadable="/runs?"), hub(unreadable="git/ref"),
+        hub(tip=NEW_HEAD),
+        hub(source="fork/widgets"),
+        hub(branch="main"),
+        hub(unreadable="/runs?"),
+        hub(unreadable="git/ref"),
     ):
         assert (held.start() or ("",))[0] == quick.FULL_RUN_HELD
         assert held.dispatched == []
@@ -195,8 +200,13 @@ def controller(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     spec.loader.exec_module(module)
     labels = [{"name": n} for n in ("factory", "factory:unowned", "factory:ci")]
     payload = {
-        "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "headRefOid": HEAD,
-        "headRefName": BRANCH, "body": "Worker: opencode-free-model-factory-43", "labels": labels,
+        "state": "OPEN",
+        "isDraft": False,
+        "mergeable": "MERGEABLE",
+        "headRefOid": HEAD,
+        "headRefName": BRANCH,
+        "body": "Worker: opencode-free-model-factory-43",
+        "labels": labels,
     }
     comments = [
         module.head_contributor_marker(pr=PR, head=HEAD, worker="43", epoch=1),
@@ -230,7 +240,11 @@ def connect(
         return {"decision": "pass" if full == ["success"] else "deny", "reason": f"full {full}"}
 
     def merge_gate(pr: int, _head: str, **_kwargs: object) -> dict[str, str]:
-        return {"decision": mechanical, "reason": "pull request has merge conflicts"} if mechanical else required(pr)
+        return (
+            {"decision": mechanical, "reason": "pull request has merge conflicts"}
+            if mechanical
+            else required(pr)
+        )
 
     def run_gh(args: list[str], **_kwargs: object) -> str:
         assert args[:3] == ["workflow", "run", "ci.yml"]
@@ -283,7 +297,9 @@ def test_ready_pr_without_quick_checks_waits_as_before(
     hub = Hub(check("Lint"))
     connect(monkeypatch, controller, hub)
     assert controller.reconcile_ci_pr(PR) == {
-        "pr": PR, "status": "retry-ci", "reason": gate.NO_REQUIRED_CHECKS_REASON,
+        "pr": PR,
+        "status": "retry-ci",
+        "reason": gate.NO_REQUIRED_CHECKS_REASON,
     }
     assert hub.dispatched == [] and controller.stages == []
 
@@ -321,3 +337,42 @@ def test_reviewer_note_comes_from_the_live_head(
 
     assert HEAD in notes(Hub(check("Quick Checks")))
     assert notes(Hub(check("CI Summary"))) == ""
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "decision", "outcome"),
+    [("success", "pass", "passed"), ("failure", "deny", "failed"), (None, "retry", "waiting")],
+)
+def test_dispatched_ci_summary_missing_from_gh_reaches_both_gates(
+    monkeypatch: pytest.MonkeyPatch,
+    controller: ModuleType,
+    conclusion: str | None,
+    decision: str,
+    outcome: str,
+) -> None:
+    """``gh pr checks`` omits workflow_dispatch checks, so REST decides them."""
+    full = check(quick.FULL_CHECK, conclusion or "success", 2)
+    if conclusion is None:
+        full["status"] = "in_progress"
+    hub = Hub(check(quick.QUICK_CHECK), full)
+    monkeypatch.setattr(controller, "repo_fetch", hub.fetch)
+    monkeypatch.setattr(controller, "advisory_check_names", lambda: set())
+    answers = {
+        True: (True, None, subprocess.CompletedProcess([], 1, "", "no required checks reported")),
+        False: (
+            True,
+            [{"name": quick.QUICK_CHECK, "state": "SUCCESS"}],
+            subprocess.CompletedProcess([], 0, "", ""),
+        ),
+    }
+    monkeypatch.setattr(controller, "_checks_payload", lambda args: answers["--required" in args])
+
+    assert controller.required_checks_gate(PR)["decision"] == decision
+    assert (
+        ci.required_checks_outcome(
+            lambda: "",
+            lambda: False,
+            lambda: quick.dispatched_full_state(hub.fetch, PR),
+        )
+        == outcome
+    )

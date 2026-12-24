@@ -280,7 +280,7 @@ def required_checks_outcome(pr_number: int) -> str:
         lambda: run_gh(
             ['pr', 'checks', str(pr_number), '--repo', REPO, '--required', '--json', 'state'],
             check=False,
-        ), lambda: factory_quick_checks.review_ready_head(lambda path: gh_json(['api', f'repos/{REPO}/{path}']), pr_number) is not None,
+        ), *factory_quick_checks.outcome_probes(lambda path: gh_json(['api', f'repos/{REPO}/{path}']), pr_number),
     )
 
 

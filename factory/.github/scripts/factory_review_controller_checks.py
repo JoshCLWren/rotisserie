@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from typing import Literal, TypedDict
+from collections.abc import Callable, Collection
+from typing import Any, Literal, TypedDict
 
 from factory_quick_checks import FULL_CHECK, QUICK_CHECK, full_run_missing
 
@@ -124,3 +125,31 @@ def interpret_reported_checks(checks: object | None, *, advisory: set[str]) -> G
         # Another required check may be green while only the picked tests ran.
         return gate_result("retry", FULL_RUN_ABSENT_REASON)
     return gate_result("pass", "all reported checks are successful")
+
+
+def settle_full_run(
+    required: GateResult,
+    owed: Collection[str],
+    read_reported: Callable[[], tuple[bool, Any, object]],
+    judge: Callable[[Any], GateResult],
+    read_full: Callable[[], str | None],
+) -> GateResult:
+    """Finish the merge gate, reading a dispatched full run that ``gh`` does not list.
+
+    ``owed`` holds the gate reasons that mean the full run has not reported.
+    """
+    passed = required["decision"] == "pass"
+    if not passed and required["reason"] not in owed:
+        return required
+    valid, reported, _ = read_reported()
+    if not valid:
+        return gate_result("retry", "reported checks returned invalid JSON") if passed else required
+    gate = judge(reported) if passed else required
+    if gate["reason"] not in owed:
+        return gate
+    full = read_full()
+    if full == "SUCCESS":
+        return judge([*reported, {"name": FULL_CHECK, "state": full}])
+    if full == "FAILURE":
+        return gate_result("deny", "CI Summary failed at the current head")
+    return gate_result("retry", "CI Summary is not finished at the current head") if full else gate

@@ -22,6 +22,7 @@ from factory_review_controller_checks import (  # noqa: E402
     FULL_RUN_OWED_REASONS,
     GateResult,
     gate_result,
+    settle_full_run,
     interpret_reported_checks,
     interpret_required_checks,
 )
@@ -984,14 +985,12 @@ def required_checks_gate(pr_number: int) -> GateResult:
     if not valid:
         return gate_result("retry", "required checks returned invalid JSON")
     required = interpret_required_checks(checks, command_status=proc.returncode, stderr=proc.stderr)
-    if required["decision"] != "pass":
-        return required
-    valid, reported, _ = _checks_payload(
-        ["pr", "checks", str(pr_number), "--repo", REPO, "--json", "name,state"]
+    return settle_full_run(
+        required, FULL_RUN_OWED_REASONS,
+        lambda: _checks_payload(["pr", "checks", str(pr_number), "--repo", REPO, "--json", "name,state"]),
+        lambda rows: interpret_reported_checks(rows, advisory=advisory_check_names()),
+        lambda: factory_quick_checks.dispatched_full_state(repo_fetch, pr_number),
     )
-    if not valid:
-        return gate_result("retry", "reported checks returned invalid JSON")
-    return interpret_reported_checks(reported, advisory=advisory_check_names())
 
 
 def list_ci_pr_numbers() -> list[int]:

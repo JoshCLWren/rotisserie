@@ -23,6 +23,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 from urllib.parse import quote
 
+
 QUICK_CHECK = "Quick Checks"
 FULL_CHECK = "CI Summary"
 CI_WORKFLOW = "ci.yml"
@@ -32,12 +33,18 @@ PAGE_SIZE = 100  # GitHub's maximum page for both listings read here
 FULL_RUN_DISPATCHED = "full-ci-dispatched"
 FULL_RUN_RUNNING = "full-ci-running"
 FULL_RUN_HELD = "full-ci-held"
+_FAILED = frozenset({"failure", "cancelled", "timed_out", "startup_failure", "stale"})
 
 Fetch = Callable[[str], object]  # reads one repository-relative REST path
 Dispatch = Callable[[str], object]  # starts CI_WORKFLOW on one branch
 _HEAD = re.compile(r"[0-9a-f]{40}")
 _READ_ERRORS = (
-    RuntimeError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError,
+    RuntimeError,
+    OSError,
+    ValueError,
+    TypeError,
+    KeyError,
+    subprocess.SubprocessError,
 )
 
 
@@ -100,6 +107,42 @@ def review_ready_head(fetch: Fetch, pr: int) -> str | None:
         return None
 
 
+def dispatched_full_state(fetch: Fetch, pr: int) -> str | None:
+    """``CI Summary`` of a quick-checked head, read from its exact-SHA check runs.
+
+    GitHub omits ``workflow_dispatch`` checks from a PR's rollup, so ``gh pr
+    checks`` never shows the full run an approval starts. ``None`` means this
+    read adds nothing and the caller's own answer stands.
+    """
+    try:
+        _, head = _open_head(fetch, pr)
+        runs = _complete_rows(fetch, f"commits/{head}/check-runs", "check_runs")
+        if not {QUICK_CHECK, FULL_CHECK} <= {str(run.get("name")) for run in runs}:
+            return None
+        full = [run for run in runs if run.get("name") == FULL_CHECK]
+        if any(not isinstance(run.get("id"), int) for run in full):
+            return None
+        newest = max(full, key=lambda run: int(run["id"]))
+        if newest.get("status") != "completed" or ci_run_in_flight(fetch, head):
+            return "PENDING"
+        if _open_head(fetch, pr)[1] != head:
+            return "PENDING"
+    except _READ_ERRORS:
+        return None
+    conclusion = str(newest.get("conclusion"))
+    if conclusion == "success":
+        return "SUCCESS"
+    return "FAILURE" if conclusion in _FAILED else "PENDING"
+
+
+def outcome_probes(fetch: Fetch, pr: int) -> tuple[Callable[[], bool], Callable[[], str | None]]:
+    """The quick-ready and dispatched-full-run reads the work controller asks for."""
+    return (
+        lambda: review_ready_head(fetch, pr) is not None,
+        lambda: dispatched_full_state(fetch, pr),
+    )
+
+
 def ci_run_in_flight(fetch: Fetch, head: str) -> bool:
     """Whether CI is still running at ``head``; raises when that cannot be read."""
     return any(run.get("status") != "completed" for run in _ci_runs(fetch, head))
@@ -133,9 +176,7 @@ def full_run_blocker(fetch: Fetch, head: str) -> tuple[str, str] | None:
 
 def workflow_dispatcher(run_gh: Callable[[list[str]], object], repo: str) -> Dispatch:
     """The dispatch that starts ``CI_WORKFLOW`` through a caller's own ``gh`` runner."""
-    return lambda branch: run_gh(
-        ["workflow", "run", CI_WORKFLOW, "--repo", repo, "--ref", branch]
-    )
+    return lambda branch: run_gh(["workflow", "run", CI_WORKFLOW, "--repo", repo, "--ref", branch])
 
 
 def start_full_run(
@@ -160,7 +201,10 @@ def start_full_run(
         owner = str(_object(source.get("repo")).get("full_name") or "")
         if owner.casefold() != repo.casefold():
             return FULL_RUN_HELD, "the head is in another repository; its own CI must run"
-        if not branch or branch in {base.get("ref"), _object(base.get("repo")).get("default_branch")}:
+        if not branch or branch in {
+            base.get("ref"),
+            _object(base.get("repo")).get("default_branch"),
+        }:
             return FULL_RUN_HELD, "the head branch is not a pull request branch"
         # Dispatch takes a branch, not a SHA, so prove the tip just before.
         tip = _object(_object(fetch(f"git/ref/heads/{quote(branch, safe='/')}")).get("object"))
@@ -191,7 +235,10 @@ def main(argv: list[str] | None = None) -> int:
     def fetch(path: str) -> object:
         proc = subprocess.run(
             ["gh", "api", f"repos/{repository()}/{path}"],
-            text=True, capture_output=True, check=True, timeout=60,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=60,
         )
         return json.loads(proc.stdout)
 

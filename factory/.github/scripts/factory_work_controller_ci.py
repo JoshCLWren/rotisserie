@@ -19,11 +19,13 @@ REQUIRED_CHECK_PASSING_STATES = frozenset({'SUCCESS', 'NEUTRAL', 'SKIPPED'})
 
 
 def required_checks_outcome(
-    read_checks: Callable[[], str], quick_checks_ready: Callable[[], bool] = lambda: False
+    read_checks: Callable[[], str],
+    quick_checks_ready: Callable[[], bool] = lambda: False,
+    dispatched_full_state: Callable[[], str | None] = lambda: None,
 ) -> str:
     """Classify required checks on the current PR head: waiting, failed, passed.
 
-    ``quick_checks_ready`` is asked only when no required check is reported. A
+    ``dispatched_full_state`` and ``quick_checks_ready`` are asked only when no required check is reported. A
     head whose picked checks alone are green is ``review-ready``: a reviewer
     may take it, and nothing may read it as passed.
 
@@ -37,6 +39,9 @@ def required_checks_outcome(
     except (RuntimeError, json.JSONDecodeError):
         return 'waiting'
     if checks is None or checks == []:
+        full = dispatched_full_state()
+        if full:
+            return {'SUCCESS': 'passed', 'FAILURE': 'failed'}.get(full, 'waiting')
         return REVIEW_READY if quick_checks_ready() else 'waiting'
     if not isinstance(checks, list):
         return 'waiting'
