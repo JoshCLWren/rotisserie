@@ -11,9 +11,12 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+import pytest
+
 import factory_approval
 import factory_merge_authority
 import factory_merge_guard
+import factory_review_policy
 
 HEAD = "a" * 40
 REVIEWED = "b" * 40
@@ -209,3 +212,85 @@ def test_stale_head_at_merge_is_rejected() -> None:
     )
     assert result["authorized"] is False
     assert "head changed" in result["reason"]
+
+
+def _rest_controller(
+    reviews: list[dict], *, commit_message: str = "fix", comments: tuple[str, ...] = ()
+) -> SimpleNamespace:
+    """A controller that derives approval from REST, as the real one does."""
+    controller = _controller({"decision": "pass", "reason": "ok"}, None)
+    del controller.pr_level_approval
+    controller.model_comment_bodies = lambda _n: list(comments)
+
+    def repo_fetch(path: str) -> object:
+        if path.startswith(f"pulls/{PR}/reviews"):
+            return reviews if "page=1" in path or "page=" not in path else []
+        if path == f"pulls/{PR}":
+            return {"user": {"login": "writer"}}
+        if path == f"commits/{REVIEWED}":
+            return {"commit": {"message": commit_message}}
+        raise AssertionError(f"unexpected fetch {path}")
+
+    controller.repo_fetch = repo_fetch
+    return controller
+
+
+def _author_marker(model: str) -> str:
+    return (
+        f"<!-- {factory_review_policy.MARKER_PREFIX}-agent-model-author-v1:"
+        f"pr-{PR}:head-{REVIEWED}:model-{model}:agent-43 -->"
+    )
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"commit_message": "fix\n\nModel: muse-spark-1.3"},
+        {"comments": (_author_marker("muse-spark-1.3"),)},
+    ],
+    ids=["commit-trailer", "author-marker"],
+)
+def test_approval_by_the_author_model_does_not_authorize(evidence: dict) -> None:
+    controller = _rest_controller([review()], **evidence)
+    result = factory_merge_authority.evaluate(controller, PR, HEAD)
+    assert result["authorized"] is False
+    assert "authored the reviewed revision" in result["reason"]
+
+
+def test_approval_by_another_model_survives_the_later_push() -> None:
+    controller = _rest_controller([review()], commit_message="fix\n\nModel: claude-opus-5-6")
+    result = factory_merge_authority.evaluate(controller, PR, HEAD)
+    assert result["authorized"] is True
+    assert result["approval_state"]["reviewed_sha"] == REVIEWED
+
+
+def _later(state_name: str, association: str, body: str = "Please fix.") -> dict:
+    row = review(
+        state_name, login="JoshCLWren", at="2026-12-24T01:00:00Z", review_id=2, body=body
+    )
+    row["author_association"] = association
+    return row
+
+
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        _later("CHANGES_REQUESTED", "OWNER"),
+        _later("COMMENTED", "OWNER", "Verdict: changes-requested"),
+    ],
+    ids=["changes-requested", "comment-verdict"],
+)
+def test_trusted_rejection_from_anyone_reopens_until_reapproved(rejection: dict) -> None:
+    controller = _rest_controller([review(), rejection])
+    assert factory_merge_authority.evaluate(controller, PR, HEAD)["authorized"] is False
+    again = review(at="2026-12-24T02:00:00Z", review_id=3)
+    controller = _rest_controller([review(), rejection, again])
+    assert factory_merge_authority.evaluate(controller, PR, HEAD)["authorized"] is True
+
+
+def test_untrusted_rejection_and_others_approval_decide_nothing() -> None:
+    rejected = _later("CHANGES_REQUESTED", "NONE")
+    found = state([review(), rejected])
+    assert found is not None
+    assert found["approved"] is True
+    assert state([_later("APPROVED", "OWNER")]) is None

@@ -28,6 +28,42 @@ def _decision_head(result: dict[str, Any], head: str) -> dict[str, Any]:
     return result
 
 
+def _approved_by_author_model(
+    controller: Any,
+    pr_number: int,
+    approval_state: Mapping[str, Any],
+    model_comments: Any,
+) -> bool:
+    """Whether the approval names the model that wrote what it reviewed.
+
+    Judged at the reviewed revision, so a later push never voids an approval.
+    An unnamed approving model is assumed distinct. An unreadable reviewed
+    commit leaves independence unproven.
+    """
+    model = str(approval_state.get("model") or "")
+    if not model:
+        return False
+    import factory_approval
+    import factory_review_policy as policy
+
+    reviewed = str(approval_state.get("reviewed_sha") or "")
+    fetch = getattr(controller, "repo_fetch", None)
+    trailers: list[str] = []
+    if reviewed and callable(fetch):
+        try:
+            commit = fetch(f"commits/{reviewed}")
+            trailers = factory_approval.commit_trailer_models(
+                str(commit["commit"]["message"])
+            )
+        except Exception:  # noqa: BLE001 - unreadable evidence fails closed
+            return True
+    _, authors, _ = policy.head_author_record(
+        model_comments, pr=pr_number, heads=[reviewed], trailers={reviewed: trailers}
+    )
+    authors = authors or policy.known_author_models(model_comments, pr=pr_number)
+    return any(policy.same_actual_model(model, author) for author in authors)
+
+
 def evaluate(
     controller: Any,
     pr_number: int,
@@ -175,11 +211,15 @@ def evaluate(
         import factory_approval
 
         approval_state = factory_approval.formal_pr_approval(
-            controller.REPO,
-            pr_number,
-            controller.repo_fetch,
-            contributor_models=sorted(contributors),
+            controller.REPO, pr_number, controller.repo_fetch
         )
+    self_approved = bool(
+        approval_state
+        and approval_state.get("approved")
+        and _approved_by_author_model(controller, pr_number, approval_state, model_comments)
+    )
+    if self_approved:
+        approval_state = {**approval_state, "status": "not_independent", "approved": False}
     if approval_state is not None:
         formal = bool(approval_state.get("approved"))
     else:
@@ -195,7 +235,9 @@ def evaluate(
             {
                 "decision": "deny",
                 "reason": (
-                    "latest formal review rejected this PR; review is reopened"
+                    "the approving model authored the reviewed revision"
+                    if self_approved
+                    else "latest formal review rejected this PR; review is reopened"
                     if rejected
                     else "no formal reviewer APPROVED review for this PR "
                     "(labels and semantic markers never grant approval)"
