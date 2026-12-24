@@ -268,7 +268,7 @@ def help_text() -> str:
             "  baste labels [N]    Show label meanings. Use --audit to run the label doctor.",
             "  baste glossary [TERM]  what factory words and labels mean, in plain English",
             "  baste disposition --labels a,b / --pr N / --issue N  one plain sentence from labels",
-            "  baste store selftest  test the factory store; store export backs it up",
+            "  baste store export  back up the factory store to a SQLite file",
             "  baste schema        store tables, indexes and the last schema upgrade",
             "  baste doctor        is the factory itself healthy",
             "  baste claim pr:N    request work by label; finish pr:N ends it",

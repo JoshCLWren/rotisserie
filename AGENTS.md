@@ -84,8 +84,12 @@ entrypoints.
 - Dependency references are explicit. Casual issue mentions do not block work.
 - One active lease controls a mutation target, and leases expire safely.
 - Producer and required independent reviewer identities are distinct.
-- Review, CI, and readiness evidence belongs to an exact revision SHA.
-- A changed head invalidates stale evidence.
+- CI and readiness evidence belongs to an exact revision SHA. A changed
+  head invalidates stale CI and readiness evidence.
+- Independent approval belongs to the pull request, not the head SHA. It
+  stays valid after a rebase, a main sync, a conflict repair, or a CI
+  repair. Only a later explicit rejection reopens review. Receipts name
+  the reviewed SHA and the merge SHA as separate facts.
 - Duplicate implementation of one work node is suppressed.
 - Capacity and capacity pressure are explicit inputs, not hidden constants.
 - Interrupted work leaves enough durable, secret-free state to resume safely.

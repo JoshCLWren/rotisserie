@@ -23,6 +23,8 @@ import random
 import re
 import socket
 import sqlite3
+import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -39,6 +41,9 @@ FILE_ENV = "FACTORY_STATE_SQLITE"
 TIMEOUT_SECONDS = 10.0
 RETRIES = 6
 READ_RETRIES = 3
+# A server a test starts on port 0 gets an OS-assigned port at or above this; an
+# operator's own store server (sqld on this machine) listens on a fixed lower one.
+TEST_PORT_FLOOR = 32768
 Params = Mapping[str, Any]
 Statement = tuple[str, Params]
 Row = dict[str, Any]
@@ -62,6 +67,67 @@ class StoreContention(StoreError):
 
 class StoreAmbiguous(StoreError):
     """The request was sent but its result was lost; it may or may not have committed."""
+
+
+class RealStoreRefused(BaseException):
+    """A test reached for a store it does not own.
+
+    Not an ``Exception``, so no fail-closed handler can swallow it.
+    """
+
+
+def forget_store() -> None:
+    """Drop the job's store settings before a test suite loads."""
+    for name in (URL_ENV, TOKEN_FILE_ENV, FILE_ENV, "FACTORY_STATE_REQUIRED"):
+        os.environ.pop(name, None)
+
+
+def _inside_unittest() -> bool:
+    """A unittest run (the workflows' ``--self-test`` steps) is loading or running tests.
+
+    Importing ``unittest`` is not enough: production scripts import it for that flag.
+    """
+    package = sys.modules.get("unittest")
+    if package is None or package.__file__ is None:
+        return False
+    names = ("async_case.py", "case.py", "loader.py", "main.py", "runner.py", "suite.py")
+    runners = {str(Path(package.__file__).parent / name) for name in names}
+    frame = sys._getframe()
+    while frame is not None:
+        if frame.f_code.co_filename in runners:
+            return True
+        frame = frame.f_back
+    return False
+
+
+def under_test() -> bool:
+    """True in a pytest or unittest run and in pytest's subprocesses. No setting turns this off."""
+    markers = ("PYTEST_CURRENT_TEST", "PYTEST_VERSION")
+    if "pytest" in sys.modules or any(name in os.environ for name in markers):
+        return True
+    return _inside_unittest()
+
+
+def refuse_real_server(url: str) -> None:
+    """Under test, only a throwaway server on this machine may be reached."""
+    if not under_test():
+        return
+    parts = urlsplit(url)
+    local = parts.hostname in ("127.0.0.1", "localhost", "::1")
+    if not local or (parts.port or 0) < TEST_PORT_FLOOR:
+        raise RealStoreRefused(
+            "tests may not open a real store: use a loopback test server on an OS-assigned port"
+        )
+
+
+def refuse_real_file(path: str | Path) -> None:
+    """Under test, a store file must live in the system temporary directory."""
+    if not under_test():
+        return
+    temp = Path(tempfile.gettempdir()).resolve()
+    # A temporary directory that holds the home directory would admit real stores.
+    if Path.home().resolve().is_relative_to(temp) or not Path(path).resolve().is_relative_to(temp):
+        raise RealStoreRefused(f"tests may not open a store file outside {temp}: {path}")
 
 
 def _classify(message: str) -> type[StoreError]:
@@ -169,6 +235,7 @@ class FileStore(Store):
 
     def __init__(self, path: str | Path, *, busy_ms: int = 5000) -> None:
         super().__init__()
+        refuse_real_file(path)
         self.path = str(path)
         self.busy_ms = busy_ms
 
@@ -219,6 +286,7 @@ class HttpStore(Store):
         local = parts.hostname in ("127.0.0.1", "localhost", "::1")
         if scheme not in ("https", "http") or (scheme == "http" and not local):
             raise ValueError("libSQL URL must use https (http only for a local server)")
+        refuse_real_server(url)
         self.endpoint = f"{scheme}://{parts.netloc}/v2/pipeline"
         self._token = token
         self.timeout = timeout

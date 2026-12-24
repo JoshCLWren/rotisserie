@@ -30,20 +30,25 @@ STEPS = {
         "model authored any of its commits (another session of the same model is not "
         "independent), or if another agent already reviewed its current head commit. "
         "Comment why and stop.",
-        "Read the full diff of this pull request at its current head, with the surrounding "
-        "code and tests.",
+        "This is a source-only review. The controller verified that all required CI "
+        "passed before assigning this review; take that as a trusted fact. Do not run "
+        "or rerun tests or CI, do not query or poll check state, do not edit code, and "
+        "do not assess mergeability, rebase, or merge this pull request. Those belong "
+        "to the coordinator.",
+        "Read the full diff of this pull request at its assigned head, with the surrounding "
+        "code and tests as source. Judge correctness, security, and the linked issue's "
+        "acceptance criteria only.",
         "Submit one formal GitHub review on that head with one inline comment per blocking "
         "problem. If GitHub refuses **Approve** or **Request changes** because your account "
         "opened the PR, submit it as **Comment**.",
-        "Post a summary that names the reviewed head commit SHA. End the summary and the "
-        "review body with `Model: <your exact model id>` (or `Model: <tool name> (model "
-        "unavailable)` when your model is not exposed) and then exactly one last line: "
-        "`Verdict: changes-requested` or `Verdict: approve`.",
-        "An approval merges this pull request. Approve only when it meets every acceptance "
-        "criterion, its required CI is green at the current head, and no blocking findings "
-        "remain. Check the head has not changed right before the verdict.",
-        "If CI is pending or cannot be verified, do not approve and do not invent a change "
-        "request: explain the limitation instead.",
+        "Post a summary that names the reviewed head commit SHA, the revision you actually "
+        "inspected. End the summary and the review body with `Model: <your exact model id>` "
+        "(or `Model: <tool name> (model unavailable)` when your model is not exposed) and "
+        "then exactly one last line: `Verdict: changes-requested` or `Verdict: approve`.",
+        "Approve only when the source meets every acceptance criterion and no blocking "
+        "findings remain. Do not recheck whether the head moved or whether CI is still "
+        "green before the verdict; approval belongs to the pull request and routine "
+        "branch maintenance does not reopen this review.",
     ),
     "review-findings": (
         "Read every unresolved review comment on this pull request.",
@@ -194,7 +199,9 @@ def build(github: GitHub, target: str, kind: str = "") -> tuple[str, str]:
     return kind, "\n".join(lines)
 
 
-def comment(target: str, agent: str, task: str, marker: str, *, granted: bool = True) -> str:
+def comment(
+    target: str, agent: str, task: str, marker: str, *, granted: bool = True, kind: str = ""
+) -> str:
     """The posted task, consistent with the outside agent steps in external-agent-claims.md."""
     head = (
         f"**Assigned to `agent:{agent}`.** The factory accepted that claim, so factory "
@@ -212,8 +219,13 @@ def comment(target: str, agent: str, task: str, marker: str, *, granted: bool = 
             "",
             task.strip(),
             "",
-            "Push to this item's branch (for an issue, open a PR that says `Closes #N`). "
-            "End every commit message with `Model: <your exact model id>`.",
+            (
+                "This is a source-only review: push nothing and edit no code. "
+                "End your review with `Model: <your exact model id>`."
+                if kind == "review"
+                else "Push to this item's branch (for an issue, open a PR that says `Closes #N`). "
+                "End every commit message with `Model: <your exact model id>`."
+            ),
             f"When you are done, comment `DONE` here and remove the `agent:{agent}` label. "
             f"The owner can also end it with `baste finish {target}`.",
             "",

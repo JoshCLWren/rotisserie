@@ -32,6 +32,7 @@ from rotisserie.factory_console.service.turning_reads import (
 __all__ = ["fake"]
 
 NOW = START
+SCHEMA_CHECK = "baste schema --via github"
 ECHOED = (
     '2026-11-24T21:25:45.2324094Z \x1b[36;1m        echo "Factory ${worker}: no executable '
     'control-plane assignment"\x1b[0m\n'
@@ -124,7 +125,7 @@ def test_a_recent_worker_start_is_turning() -> None:
 @pytest.mark.parametrize(
     ("changes", "reason", "command"),
     [
-        ({"passes": [none_pass(store="failure")]}, "store-unreachable", "baste store selftest"),
+        ({"passes": [none_pass(store="failure")]}, "store-unreachable", SCHEMA_CHECK),
         ({"passes": [none_pass()]}, "dispatcher-none", "baste unstick --dry-run"),
         ({"passes": [none_pass(eligible=0)]}, "no-capacity", "baste backoffs --via github"),
         (

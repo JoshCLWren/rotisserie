@@ -359,7 +359,8 @@ def validate_publication(
 ) -> Receipt:
     """Reread facts into one publication receipt; never a merge decision.
 
-    ``checks`` is ``passed``, ``failed``, ``waiting`` or ``unknown``. Pending
+    ``checks`` is ``passed``, ``review-ready`` (green picked checks only, so
+    never verified), ``failed``, ``waiting`` or ``unknown``. Pending
     checks leave the pull request published and waiting for evidence. The
     ``verified`` state needs no blocker, passed checks, complete evidence and
     ``gates_complete``; the factory drain remains the merge authority.
@@ -427,7 +428,7 @@ def validate_publication(
 
     if checks == "failed":
         blockers.append(f"required CI failed at head {actual_head or '?'}")
-    elif checks not in ("passed", "waiting", "unknown"):
+    elif checks not in ("passed", "review-ready", "waiting", "unknown"):
         blockers.append(f"required CI state is not readable: {checks}")
 
     if blockers:

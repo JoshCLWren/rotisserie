@@ -166,7 +166,7 @@ def _record_usage(db: Store) -> None:
 
 
 def use_store(candidate: Store | None) -> None:
-    """Point this process at a specific store (tests, export, self-test)."""
+    """Point this process at a specific store (tests, export)."""
     global _STORE
     _STORE = candidate
 

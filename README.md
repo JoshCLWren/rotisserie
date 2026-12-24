@@ -58,8 +58,10 @@ The intended result is a system that can:
 1. **The graph is the source of coordination truth.** Prompts guide workers;
    durable state decides what is true.
 2. **Claims are leases, not ownership.** A stopped worker must not strand work.
-3. **Evidence belongs to an exact revision.** A new commit invalidates stale
-   review and readiness.
+3. **CI evidence belongs to an exact revision; approval belongs to the
+   pull request.** A new commit invalidates stale CI and readiness, not a
+   prior independent approval. Only a later explicit rejection reopens
+   review.
 4. **Policy is pure; adapters perform effects.** Ranking and eligibility should
    be deterministic and testable without GitHub or a model provider.
 5. **Mutation is bounded.** Repository allowlists, minimal tokens, explicit

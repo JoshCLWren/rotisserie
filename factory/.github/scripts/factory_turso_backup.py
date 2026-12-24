@@ -64,6 +64,7 @@ def export(db: libsql.Store, destination: Path, *, repo: str | None = None) -> d
     """Write every table (or one repository's rows) to a new SQLite file."""
     if destination.exists():
         raise FileExistsError(f"{destination} already exists")
+    libsql.refuse_real_file(destination)
     out = sqlite3.connect(destination)
     counts: dict[str, int] = {}
     try:
@@ -92,6 +93,7 @@ def restore(source: Path, db: libsql.Store) -> dict[str, int]:
     for table in TABLES:
         if db.read(f"SELECT 1 AS x FROM {table} LIMIT 1"):
             raise RuntimeError(f"restore target is not empty ({table})")
+    libsql.refuse_real_file(source)
     conn = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     counts: dict[str, int] = {}

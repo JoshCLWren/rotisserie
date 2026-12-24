@@ -19,8 +19,10 @@ from typing import Any, cast
 sys.path.insert(0, os.path.dirname(__file__))
 from factory_adopter import MARKER_PREFIX, repository  # noqa: E402
 from factory_review_controller_checks import (  # noqa: E402
+    FULL_RUN_OWED_REASONS,
     GateResult,
     gate_result,
+    settle_full_run,
     interpret_reported_checks,
     interpret_required_checks,
 )
@@ -29,6 +31,7 @@ import factory_approval  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
 import factory_merge_authority  # noqa: E402
+import factory_quick_checks  # noqa: E402
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
 acceptance_escalation = importlib.import_module("factory_acceptance_escalation")
 implementation_delivery = importlib.import_module("factory_implementation_delivery")
@@ -982,14 +985,12 @@ def required_checks_gate(pr_number: int) -> GateResult:
     if not valid:
         return gate_result("retry", "required checks returned invalid JSON")
     required = interpret_required_checks(checks, command_status=proc.returncode, stderr=proc.stderr)
-    if required["decision"] != "pass":
-        return required
-    valid, reported, _ = _checks_payload(
-        ["pr", "checks", str(pr_number), "--repo", REPO, "--json", "name,state"]
+    return settle_full_run(
+        required, FULL_RUN_OWED_REASONS,
+        lambda: _checks_payload(["pr", "checks", str(pr_number), "--repo", REPO, "--json", "name,state"]),
+        lambda rows: interpret_reported_checks(rows, advisory=advisory_check_names()),
+        lambda: factory_quick_checks.dispatched_full_state(repo_fetch, pr_number),
     )
-    if not valid:
-        return gate_result("retry", "reported checks returned invalid JSON")
-    return interpret_reported_checks(reported, advisory=advisory_check_names())
 
 
 def list_ci_pr_numbers() -> list[int]:
@@ -1011,26 +1012,18 @@ def list_ci_pr_numbers() -> list[int]:
         flat = flatten_pages(pages)
         # Search API returns objects with `items`; pulls API returns flat lists.
         numbers: list[int] = []
-        for page in flat:
-            if isinstance(page, dict) and isinstance(page.get("items"), list):
-                for item in page["items"]:
-                    if isinstance(item, dict) and item.get("number") is not None:
-                        try:
-                            numbers.append(int(item["number"]))
-                        except (TypeError, ValueError):
-                            continue
-            elif isinstance(page, dict) and page.get("number") is not None:
-                try:
-                    numbers.append(int(page["number"]))
-                except (TypeError, ValueError):
-                    continue
-            elif isinstance(page_rows := cast(object, page), list):
-                for item in cast(list[object], page_rows):
-                    if isinstance(item, dict) and item.get("number") is not None:
-                        try:
-                            numbers.append(int(item["number"]))
-                        except (TypeError, ValueError):
-                            continue
+        for page in cast(list[object], flat):
+            rows: object = [page]
+            if isinstance(page, list):
+                rows = page
+            elif isinstance(page, dict) and isinstance(page.get("items"), list):
+                rows = page["items"]
+            for item in cast(list[object], rows):
+                if isinstance(item, dict) and item.get("number") is not None:
+                    try:
+                        numbers.append(int(item["number"]))
+                    except (TypeError, ValueError):
+                        continue
         if numbers:
             return sorted(set(numbers))
         # If search returned no items but succeeded, treat as empty rather than fallback.
@@ -1043,22 +1036,8 @@ def list_ci_pr_numbers() -> list[int]:
     except (RuntimeError, json.JSONDecodeError, ValueError):
         pass
     # Fallback: high-limit pr list (handles pagination internally) for resilience.
-    rows = gh_json(
-        [
-            "pr",
-            "list",
-            "--repo",
-            REPO,
-            "--state",
-            "open",
-            "--label",
-            "factory:ci",
-            "--limit",
-            "1000",
-            "--json",
-            "number",
-        ]
-    )
+    rows = gh_json(["pr", "list", "--repo", REPO, "--state", "open",
+                    "--label", "factory:ci", "--limit", "1000", "--json", "number"])
     if not isinstance(rows, list):
         raise RuntimeError("factory:ci PR listing was unavailable")
     return [int(row["number"]) for row in rows if isinstance(row, dict) and row.get("number")]
@@ -1139,6 +1118,12 @@ def outside_claim(pr_number: int, pr: Mapping[str, Any]) -> str | None:
     return None
 
 
+def start_full_ci(pr_number: int, head: str) -> tuple[str, str] | None:
+    """Start the full CI run an approved head still owes, if its picked checks are green."""
+    dispatch = factory_quick_checks.workflow_dispatcher(run_gh, REPO)
+    return factory_quick_checks.start_full_run(repo_fetch, dispatch, repo=REPO, pr=pr_number, head=head)
+
+
 def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     """Reconcile one CI PR using exact-head controller authorities."""
     pr = pr_json(pr_number)
@@ -1166,7 +1151,9 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
         return {"pr": pr_number, "status": "changes-requested", "reason": checks["reason"]}
 
     checks = required_checks_gate(pr_number)
-    if checks["decision"] != "pass":
+    quick = checks["reason"] in FULL_RUN_OWED_REASONS and (
+        factory_quick_checks.review_ready_head(repo_fetch, pr_number) == pr.get("headRefOid"))
+    if checks["decision"] != "pass" and not quick:
         status = classify_ci_reconciliation(checks_decision=checks["decision"], authorized=False)
         if checks["decision"] == "deny":
             persist_repair_handoff(
@@ -1234,10 +1221,13 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
         return {"pr": pr_number, "status": "review", "head": current_head}
 
     status = classify_ci_reconciliation(
-        checks_decision=checks["decision"],
+        checks_decision="pass" if quick else checks["decision"],
         authorized=True,
         mechanical_decision=mechanical["decision"],
     )
+    full = start_full_ci(pr_number, head) if quick and status == "retry-ci" else None
+    if full is not None:
+        return {"pr": pr_number, "status": full[0], "head": head, "reason": full[1]}
     if status == "ready" and not formal_head_approval(pr_number, head):
         # Park at factory:ci until the formal approval posts; never ready without it.
         status = "approved-awaiting-formal"
@@ -2340,6 +2330,10 @@ def authorize_ready(
                   "provenance_complete", "approvers", "cross_model_review", "outside_approval",
                   "formal_approval")
         return {key: public[key] for key in fields if key in public}
+    if demote and early is None and public.get("reason") in FULL_RUN_OWED_REASONS:
+        # Approved, but its checks are undecided: the full run may still be owed.
+        full = start_full_ci(pr_number, str(public["head"]))
+        public["reason"] = full[1] if full else public.get("reason")
     if demote and public.get("decision") == "deny":
         pr = pr_json(pr_number)
         if str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr):

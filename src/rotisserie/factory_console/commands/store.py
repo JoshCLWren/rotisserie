@@ -11,17 +11,13 @@ from rotisserie.factory_console.service import bridge, store
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 
 HELP = """\
-Check, back up and fill the factory's libSQL (Turso) store through trusted workflows.
+Back up and fill the factory's libSQL (Turso) store through trusted workflows.
 
-  baste store selftest            Run the coordination test matrix.
-  baste store selftest --measure  Also measure rows read and written.
   baste store export --out f.sqlite
   baste store export --run ID --out f.sqlite
   baste store migrate --dry-run   Count the Neon copy rows. Write nothing.
   baste store migrate             Copy the Neon state into the store, then count it back.
 
-selftest runs the same race, lease, retry and backup tests as the local suite.
-It uses a disposable namespace in the hosted database and deletes that namespace.
 export copies the whole store into a SQLite file.
 It uses the FACTORY_EXPORT_KEY secret to encrypt the upload.
 --out decrypts the file here if FACTORY_EXPORT_KEY has the same key.
@@ -43,8 +39,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("mode", choices=tuple(store.WORKFLOWS), help="selftest, export or migrate")
-    parser.add_argument("--measure", action="store_true", help="selftest: also measure usage")
+    parser.add_argument("mode", choices=tuple(store.WORKFLOWS), help="export or migrate")
     parser.add_argument("--dry-run", action="store_true", help="migrate: read and count only")
     parser.add_argument("--out", type=Path, help="export: save the SQLite file here")
     parser.add_argument("--no-wait", action="store_true", help="start the run and return")
@@ -97,10 +92,6 @@ def _show(context: Context, data: dict[str, object]) -> None:
     status = str(data.get("status") or "unknown")
     if data.get("mode") == "migrate":
         _show_migrate(context, data, status)
-    elif data.get("mode") == "selftest":
-        console.heading(f"Store self-test: {status}")
-        for key in ("passed", "failed", "skipped"):
-            console.line(f"  {key}: {data.get(key, 0)}")
     else:
         console.heading(f"Store export: {status}")
         rows = data.get("rows")
@@ -122,8 +113,6 @@ def _run_id(data: dict[str, object]) -> str:
 
 
 def cmd_store(context: Context, arguments: argparse.Namespace) -> Outcome:
-    if arguments.measure and arguments.mode != "selftest":
-        raise UsageError("--measure works with selftest only")
     if arguments.out and arguments.mode != "export":
         raise UsageError("--out works with export only")
     if arguments.dry_run and arguments.mode != "migrate":
@@ -139,12 +128,7 @@ def cmd_store(context: Context, arguments: argparse.Namespace) -> Outcome:
                 console.line("The run has not finished. Try again shortly.")
                 return Outcome(Result.PENDING, EXIT_CODES[Result.PENDING], data)
         elif arguments.no_wait:
-            data = store.start(
-                context.github,
-                arguments.mode,
-                measure=arguments.measure,
-                dry_run=arguments.dry_run,
-            )
+            data = store.start(context.github, arguments.mode, dry_run=arguments.dry_run)
             console.ok(f"Started the store {arguments.mode} run")
             _show_bridge(console, data)
             console.line(f"Read it with: baste store {arguments.mode} --run {_run_id(data)}")
@@ -155,7 +139,6 @@ def cmd_store(context: Context, arguments: argparse.Namespace) -> Outcome:
                 context.github,
                 context.clock,
                 arguments.mode,
-                measure=arguments.measure,
                 dry_run=arguments.dry_run,
                 started=context.progress,
             )
@@ -174,9 +157,9 @@ def cmd_store(context: Context, arguments: argparse.Namespace) -> Outcome:
     _show(context, data)
     if "file" in data:
         console.ok(f"Saved {data['file']}")
-    passed = data.get("status") == "passed" or data.get("status") == "ok"
-    result = Result.COMPLETED if passed else Result.FAILED
-    return Outcome(result, EXIT_OK if passed else EXIT_CODES[Result.FAILED], data)
+    succeeded = data.get("status") == "ok"
+    result = Result.COMPLETED if succeeded else Result.FAILED
+    return Outcome(result, EXIT_OK if succeeded else EXIT_CODES[Result.FAILED], data)
 
 
 COMMANDS = (Command("store", cmd_store),)

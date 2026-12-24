@@ -47,8 +47,9 @@ for (const file of files.filter(name => !name.startsWith('factory-fork'))) {
     const first = render(file, 'first', 'factory:review');
     const boundary = first.indexOf(' Run context:');
     const prefix = first.slice(0, boundary);
-    assert.match(prefix, /independent semantic review lane: it is read-only/i);
-    assert.match(prefix, /Do not edit repository files, run builds or tests/);
+    assert.match(prefix, /independent source-only review lane: it is read-only/i);
+    assert.match(prefix, /controller verified all required CI passed before assigning this review/i);
+    assert.match(prefix, /Do not edit repository files, run or rerun builds, tests or CI/);
     assert.doesNotMatch(prefix, /Edit only the assigned target, run focused validation/);
   });
 }

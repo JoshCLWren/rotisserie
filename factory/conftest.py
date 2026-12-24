@@ -21,6 +21,19 @@ os.environ["ROTISSERIE_CONFIG"] = str(REFERENCE_ADOPTER)
 os.environ["GITHUB_REPOSITORY"] = "acme/widgets"
 # Worker entry points export the prefix before sourcing helpers; tests that
 # run one extracted shell function rely on the same export.
+# An operator shell may export the live factory store. The suite would write its
+# fake leases and crashes there, so a test may only use a store it binds itself.
+for _name in (
+    "FACTORY_TURSO_URL",
+    "FACTORY_TURSO_TOKEN_FILE",
+    "FACTORY_TURSO_API_TOKEN",
+    "FACTORY_STATE_SQLITE",
+):
+    os.environ.pop(_name, None)
+# A zsh started by a test must not read the operator's ~/.zshenv, which exports them again.
+_ZDOTDIR = tempfile.mkdtemp(prefix="factory-tests-zsh-")
+atexit.register(shutil.rmtree, _ZDOTDIR, ignore_errors=True)
+os.environ["ZDOTDIR"] = _ZDOTDIR
 os.environ.pop("FACTORY_MARKER_PREFIX", None)
 import factory_adopter  # noqa: E402
 

@@ -100,6 +100,13 @@ def test_review_mission_is_read_only_contract_first_and_compact(tmp_path: Path) 
     assert "ACCEPTANCE-STUB" in output
     assert "src/widget.py (+3/-1)" in output
     assert "build  pass" in output
+    # Source-only: trusted green-CI receipt, no reviewer test/CI/poll/merge work.
+    assert "controller verified all required CI passed" in output
+    assert "do not run or rerun builds, tests or CI" in output
+    assert "do not query or poll check state" in output
+    assert "do not assess mergeability, rebase, or merge" in output
+    assert "controller-verified receipt; do not re-verify or poll" in output
+    assert "approval belongs to the pull request" in output
     assert "Prior review context" in output
     assert "MANDATORY FINAL ANSWER" in output
     # No review starts without an explicit lease verdict; empty labels are not one.
@@ -131,6 +138,8 @@ def test_lane_instruction_is_read_only_only_for_review(tmp_path: Path) -> None:
     repair = _run('factory_lane_instruction factory:changes-requested', tmp_path)
 
     assert "read-only" in review
+    assert "source-only" in review
+    assert "controller verified all required CI passed" in review
     assert "Do not edit repository files" in review
     assert "run focused validation" not in review
     assert "Edit only the assigned target" in repair
@@ -168,3 +177,16 @@ def test_review_mission_uses_only_trusted_policy_scripts() -> None:
     # Read-only: no edit, commit, push, or label command in the mission builder.
     for forbidden in ("git commit", "git push", "gh api --method PUT", "gh pr edit"):
         assert forbidden not in source
+
+
+def test_reviewer_is_told_why_the_required_check_is_absent(tmp_path: Path) -> None:
+    trusted = _trusted_dir(tmp_path)
+    (trusted / "factory_quick_checks.py").write_text(
+        "import sys\nprint('PICKED-NOTE', *sys.argv[1:])\n", encoding="utf-8"
+    )
+    acceptance = "factory_issue_acceptance_mission() { :; }\n"
+    mission = f'{acceptance}factory_review_mission_text 42 "{HEAD}"'
+    no_checks = _gh_stub().replace("printf '%s\\n' 'build  pass  1m'", ":")
+
+    assert "PICKED-NOTE review-note --pr 42" in _run(no_checks + mission, tmp_path)
+    assert "PICKED-NOTE" not in _run(_gh_stub() + mission, tmp_path)

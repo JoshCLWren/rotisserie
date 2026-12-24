@@ -110,6 +110,7 @@ def cmd_splits(context: Context, arguments: argparse.Namespace) -> Outcome:
             end = {
                 "handoff": "plan accepted",
                 "rejected": "plan rejected",
+                "released": "ended without a plan",
                 "store-failed": "accepted plan store write unconfirmed",
             }.get(run["end"], "running")
             why = f": {run['reason']}" if run.get("reason") else ""

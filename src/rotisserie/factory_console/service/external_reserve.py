@@ -31,9 +31,12 @@ EVIDENCE_REQUIRED = {
         "then hand off the pull request's URL"
     ),
     "review": (
-        "Submit a formal GitHub review (Approve or Request changes) on this exact head. "
-        "Its body needs one 'Model: <your exact model id>' line; an approval also needs "
-        "the issue's FACTORY_ACCEPTANCE_V1= report. Then hand off the review's URL"
+        "Submit a formal GitHub review (Approve or Request changes) on the assigned head. "
+        "Source only: the controller verified all required CI passed before assigning "
+        "this review, so do not run or rerun tests or CI, poll check state, edit code, "
+        "rebase, or merge. Its body needs one 'Model: <your exact model id>' line; an "
+        "approval also needs the issue's FACTORY_ACCEPTANCE_V1= report. Then hand off "
+        "the review's URL"
     ),
 }
 

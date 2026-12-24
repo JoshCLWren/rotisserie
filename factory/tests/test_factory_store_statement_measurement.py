@@ -16,7 +16,7 @@ from tests.workflow_files import adopter_view
 
 
 def measured_store(monkeypatch: pytest.MonkeyPatch, path: Path) -> libsql.HttpStore:
-    candidate = libsql.HttpStore("http://127.0.0.1:9")
+    candidate = libsql.HttpStore("http://127.0.0.1:49152")
     monkeypatch.setenv(core.METRICS_FILE_ENV, str(path))
     monkeypatch.setattr(libsql, "connect", lambda: candidate)
     monkeypatch.setattr(libsql, "ensure_schema", lambda _db: None)
@@ -50,7 +50,7 @@ def test_a_measured_process_records_its_heaviest_statements(
 
 
 def test_an_unmeasured_process_keeps_the_trace_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    candidate = libsql.HttpStore("http://127.0.0.1:9")
+    candidate = libsql.HttpStore("http://127.0.0.1:49152")
     monkeypatch.delenv(core.METRICS_FILE_ENV, raising=False)
     monkeypatch.setattr(libsql, "connect", lambda: candidate)
     monkeypatch.setattr(libsql, "ensure_schema", lambda _db: None)
