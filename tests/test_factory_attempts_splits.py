@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import argparse
+import io
+import json
 from datetime import UTC, datetime
 from typing import Any, cast
 
 from rotisserie import control_contract
 from rotisserie.factory_console import runtime
+from rotisserie.factory_console.commands.attempts import cmd_splits
+from rotisserie.factory_console.context import Context
 from rotisserie.factory_console.github import GitHub, Obj
 from rotisserie.factory_console.service import attempts, splits
+from rotisserie.factory_console.tracker import Clock
+from rotisserie.factory_console.ui import Console, Prompt
 
 BOT: Obj = {"login": "github-actions[bot]", "type": "Bot"}
 SINCE = datetime(2026, 11, 26, 5, 0, tzinfo=UTC)
@@ -121,6 +128,60 @@ def test_three_rejected_plans_hold_the_issue() -> None:
     assert splits.state(record, 3) == "held: 3 split plans rejected, no fallback"
     assert splits.state({**record, "runs": runs[:1]}, 3).startswith("plan rejected; the next")
     assert splits.state({**record, "done_at": "t", "children": 4}, 3) == "done: 4 child issues"
+
+
+def test_accepted_handoff_reports_unverified_storage_and_failed_receipt() -> None:
+    record: dict[str, Any] = {
+        "runs": [{"worker": "7", "end": "handoff", "reason": ""}],
+        "done_at": "",
+        "children": 0,
+    }
+    assert splits.state(record, 3) == "plan accepted; storage not confirmed by this view"
+    record["runs"][0]["end"] = "store-failed"
+    assert splits.state(record, 3) == "plan accepted but store write not confirmed; retry pending"
+    record["runs"] += [{"worker": str(n), "end": "rejected", "reason": "x"} for n in range(3)]
+    assert splits.state(record, 3) == "held: 3 split plans rejected, no fallback"
+
+
+def test_splits_cli_shows_trusted_failed_store_receipt_as_unused_attempt() -> None:
+    plans = runtime.module("factory_split_plan")
+    prefix = plans.MARKER_PREFIX
+    comments = [
+        {
+            "user": BOT,
+            "body": f"<!-- {prefix}-factory-controller-claim-v1:issue-5743:7:1797997816"
+            ":source=operator:action=split -->",
+            "created_at": "2026-12-23T03:50:17Z",
+        },
+        {
+            "user": BOT,
+            "body": f"<!-- {prefix}-factory-claim-released-v3:issue-5743:"
+            "opencode-free-model-factory-7:1797998270:split-plan-handoff -->",
+            "created_at": "2026-12-23T03:57:52Z",
+        },
+        {
+            "user": BOT,
+            "body": f"<!-- {prefix}-factory-split-store-failed-v1:issue-5743:worker-7:"
+            "claim-1797997816:handoff-1797998270:run-51241322597 -->",
+            "created_at": "2026-12-23T04:01:22Z",
+        },
+    ]
+    hub = Hub(
+        {
+            "issues?labels=factory%3Aneeds-split": [{"number": 5743, "title": "Split me"}],
+            "issues/5743/comments": comments,
+        }
+    )
+    stream = io.StringIO()
+    console = Console(stream, env={})
+    result = cmd_splits(
+        Context(cast(GitHub, hub), console, Prompt(console), Clock(), False),
+        argparse.Namespace(since="3d"),
+    )
+    text = stream.getvalue()
+    assert "plan accepted but store write not confirmed; retry pending" in text
+    assert "split attempts 0 of 3 (1 runs)" in text
+    assert json.loads(json.dumps(result.data))["splits"][0]["used_runs"] == 0
 
 
 def test_both_views_are_bounded_live_reads() -> None:
