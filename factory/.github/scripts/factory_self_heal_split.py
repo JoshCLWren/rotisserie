@@ -177,22 +177,24 @@ def due(
     """Whether the issue gets another split run now.
 
     Only a dispatch that started a split run (a controller split claim) counts
-    toward ``MAX_DISPATCHES``. A dispatch the dispatcher deferred, for example
+    toward ``MAX_DISPATCHES``, except an exact trusted failed-store receipt.
+    A dispatch the dispatcher deferred, for example
     to a cooling provider, is sent again after ``START_SECONDS``, to another
     provider when one has a proven split record. A run whose plan was rejected
-    is retried at once; any other run waits ``RETRY_SECONDS``. Also returns how
-    many dispatches started a run.
+    or whose accepted plan could not be stored is retried at once; any other run
+    waits ``RETRY_SECONDS``. All sends remain bounded by ``MAX_SENDS``. Also
+    returns how many dispatches started a run.
     """
     if len(tries) >= MAX_SENDS:
         return False, 0
     runs = plans.history(github.comments(number), number)["runs"]
-    if len(runs) >= MAX_DISPATCHES:
+    if sum(run["end"] != "store-failed" for run in runs) >= MAX_DISPATCHES:
         return False, len(runs)
     since = now - tries[-1]
     if len(tries) > len(runs):
         return since >= timedelta(seconds=START_SECONDS), len(runs)
-    rejected_run = bool(runs) and runs[-1].get("end") == "rejected"
-    retry = rejected_run or rejected >= len(runs) or since >= timedelta(seconds=RETRY_SECONDS)
+    retryable = bool(runs) and runs[-1].get("end") in {"rejected", "store-failed"}
+    retry = retryable or rejected >= len(runs) or since >= timedelta(seconds=RETRY_SECONDS)
     return retry, len(runs)
 
 
