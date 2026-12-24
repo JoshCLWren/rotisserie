@@ -1927,7 +1927,8 @@ baste resume                             # turn back on what pause turned off
 
 `pause` turns off the dispatcher, dispatch recovery, the compatibility
 dispatcher, the roster successor, the label and external claim controllers,
-the runtime observer, check projection and the status pages. It records the
+the runtime observer, check projection, status pages and the factory board.
+It records the
 reason, the time and the list in the `FACTORY_PAUSED` repository variable.
 `status`, `turning` and `recap` then start with "paused since TIME: reason".
 Running work is not cancelled. `resume` turns on only the workflows in that
