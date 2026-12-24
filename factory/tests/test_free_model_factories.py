@@ -6,6 +6,8 @@ import importlib
 import sys
 from pathlib import Path
 
+from tests.roster_dispatch_source import roster_dispatch_source
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 SLOTS = importlib.import_module("factory_worker_slots")
@@ -28,7 +30,7 @@ def test_provider_workers_have_stable_id_and_no_model_field() -> None:
 
 def test_dispatch_and_execution_share_dynamic_slot_registry() -> None:
     """Dispatch and execution both derive workers from the dynamic slot registry."""
-    dispatcher = (ROOT.parent / ".github/workflows/fixed-model-factory-dispatch.yml").read_text()
+    dispatcher = roster_dispatch_source()
     runner = (ROOT.parent / ".github/workflows/free-model-factory-run.yml").read_text()
     runner += (ROOT / ".github/scripts/free-model-factory-select-candidate.sh").read_text()
     assert 'python3 "$slots" offer' in dispatcher
