@@ -84,9 +84,15 @@ def validate() -> None:
     assert kept == [] and len(deferred) == 1
 
     dispatch = (WORKFLOWS / "fixed-model-factory-dispatch.yml").read_text(encoding="utf-8")
+    assert "run: bash .github/scripts/factory-dispatch-roster-pass.sh" in dispatch, (
+        "dispatcher does not invoke roster script"
+    )
+    dispatch += (_SCRIPTS / "factory-dispatch-roster-pass.sh").read_text(encoding="utf-8")
     runner = (WORKFLOWS / "free-model-factory-run.yml").read_text(encoding="utf-8")
     entry = (WORKFLOWS / "free-model-factory-entry.yml").read_text(encoding="utf-8")
-    assert "slots='.github/scripts/factory_worker_slots.py'" in dispatch
+    assert "slots='.github/scripts/factory_worker_slots.py'" in dispatch, (
+        "dispatcher lacks slot registry declaration"
+    )
     assert 'python3 "$slots" offer' in dispatch
     assert "factory_dispatch_credential_filter.py filter" in dispatch
     assert "factory_source_budget.py filter" in dispatch

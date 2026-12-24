@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from tests.roster_dispatch_source import ROSTER_SCRIPT, roster_dispatch_source
 from tests.workflow_files import REUSABLE, adopter_view, own_steps
 
 FACTORY = Path(__file__).resolve().parents[1]
@@ -186,15 +187,20 @@ def test_entry_completion_signal_follows_persist_outcome_and_is_minimal() -> Non
 
 def test_dispatcher_is_the_only_entry_assignment_writer() -> None:
     """No refill clone can reconstruct the queue or lease independently."""
+    roster_dispatch_source()  # Require the dispatcher to invoke the extracted writer.
     writers = []
-    for path in (FACTORY.parent / ".github/workflows").glob("*.yml"):
+    paths = [
+        *(FACTORY.parent / ".github/workflows").glob("*.yml"),
+        *(FACTORY / ".github/scripts").glob("*.sh"),
+    ]
+    for path in paths:
         source = path.read_text(encoding="utf-8")
         if (
             "gh workflow run free-model-factory-entry.yml" in source
             or "actions/workflows/free-model-factory-entry.yml/dispatches" in source
         ):
-            writers.append(path.name)
-    assert writers == ["fixed-model-factory-dispatch.yml"]
+            writers.append(path)
+    assert writers == [ROSTER_SCRIPT]
 
 
 def test_entry_completion_signal_records_a_pending_wake_without_failing(tmp_path: Path) -> None:
