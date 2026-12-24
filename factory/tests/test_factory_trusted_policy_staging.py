@@ -194,6 +194,10 @@ def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
         assert ".github/scripts/factory_deploy_dispatch.py " in staging, name
         assert ".github/scripts/factory_approval.py " in staging, name
         assert ".github/scripts/factory_merge_authority.py " in staging, name
+        assert ".github/scripts/factory_approval_policy.py " in staging, name
+        assert ".github/scripts/factory_approval_evidence.py " in staging, name
+        assert ".github/scripts/factory_review_history.py " in staging, name
+        assert ".github/scripts/factory_merge_independence.py " in staging, name
 
 
 def test_review_check_gate_sibling_is_staged_by_every_worker() -> None:
@@ -324,6 +328,10 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
         ".github/scripts/factory_merge_authority.py",
         ".github/scripts/factory_deploy_dispatch.py",
         ".github/scripts/factory_approval.py",
+        ".github/scripts/factory_approval_policy.py",
+        ".github/scripts/factory_approval_evidence.py",
+        ".github/scripts/factory_review_history.py",
+        ".github/scripts/factory_merge_independence.py",
         ".github/scripts/factory_review_findings.py",
         ".github/scripts/factory_review_blockers.py",
         ".github/scripts/factory_review_line_gate.py",
