@@ -51,6 +51,7 @@ import factory_deps
 import factory_dispatch_holds
 import factory_ready, factory_verification_controller
 import factory_work_controller_ci
+import factory_unstaged_pr
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, graphql_merge_state_reader, ready_conflict_is_live
 from factory_assignment_scope import AssignmentSkipped, assignment_skip, attest_or_skip, live_pr_stage, owned_assignment
@@ -194,14 +195,9 @@ def replace_factory_labels(
     inactive_before_epoch: int | None = None,
     observed_at_epoch: int | None = None,
     related_owner_target: int | None = None,
+    unstaged_pr: factory_unstaged_pr.Repair | None = None,
 ) -> bool:
-    """Atomically reconcile one target to exactly one owner and workflow stage.
-
-    The repository policy requires a single full label-set replacement rather
-    than sequential add/remove mutations, which would expose contradictory
-    intermediate owner states. A post-write claim verification is performed by
-    ``assign_candidate``.
-    """
+    """Replace the full label set, avoiding contradictory intermediate owner states."""
     if (
         FIXED_OWNER_RE.fullmatch(owner)
         and os.environ.get('GITHUB_ACTIONS', '').strip().lower() == 'true'
@@ -209,6 +205,8 @@ def replace_factory_labels(
     ):
         raise RuntimeError('dispatcher authorization failed: mutation blocked for non-dispatcher workflow')
     target = target_json(number)
+    if unstaged_pr is not None and not unstaged_pr.eligible(target):
+        return False
     if expected_owner is not None:
         # Stale cleanup must not overwrite a new local claim or fresh progress
         # that arrived between the queue snapshot and the label mutation.
@@ -245,8 +243,16 @@ def replace_factory_labels(
         return False
     current = [label['name'] for label in target.get('labels', [])]
     labels = claim_labels.replacement(current, owner, stage)
-    run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': labels})
-    target['labels'] = [{'name': name} for name in labels]
+    def send() -> str:
+        return run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': labels})
+    if unstaged_pr is not None:
+        observed = unstaged_pr.put(target, labels, send)
+        if observed is None:
+            return False
+        target = observed
+    else:
+        send()
+        target['labels'] = [{'name': name} for name in labels]
     refresh_discovery_after_label_change(number, target)
     return True
 
@@ -750,20 +756,14 @@ def reconcile_contradictory_labels(
     issues: list[dict[str, Any]] | None=None,
     prs: list[dict[str, Any]] | None=None,
 ) -> list[int]:
-    """Repair contradictory ownership and stage labels across all open targets.
-
-     repairs:
-    - `factory:building + factory:unowned` -> `factory:unowned` (no stage)
-    - `ralph-status:in-progress + factory:unowned` -> `factory:unowned`
-    - blocked labels (`ralph-status:blocked` and the rest of BLOCKED_LABELS)
-      with no live factory lease are left alone
-    - `ralph-status:done` with transient labels -> removed
-    """
+    """Repair contradictory states and route eligible stage-less PRs, not backlog issues, to review."""
     issue_items = list_issues() if issues is None else issues
-    pr_items = list_prs() if prs is None else prs
+    pr_items = [pr for pr in (list_prs() if prs is None else prs)
+                if factory_unstaged_pr.inventory_labels(pr) is not None]
     repaired: list[int] = []
     from factory_work_policy import normalize_target_state
-    
+
+    pr_numbers = {int(pr['number']) for pr in pr_items}
     for item in [*issue_items, *pr_items]:
         # Manual-only PRs are operator-managed. Do not manufacture
         # factory / factory:unowned / factory:blocked from a hold label.
@@ -771,6 +771,16 @@ def reconcile_contradictory_labels(
             continue
         current_labels = labels_of(item)
         owner = external_claim_owner(current_labels) or owner_of(current_labels)
+        current_stage = stage_of(current_labels)
+        number = int(item['number'])
+        if number in pr_numbers and current_stage is None and factory_unstaged_pr.eligible(item):
+            if factory_crash.item(
+                f'unstaged PR #{number}', factory_unstaged_pr.repair, REPO, number,
+                target_json, live_pr_state, replace_factory_labels, GH_TIMEOUT_SECONDS,
+            ) is True:
+                repaired.append(number)
+            continue  # Never bypass a refused fenced projection via ordinary repair.
+        # All other rows retain the existing enrollment and contradiction normalization.
         # Operator holds such as ralph-status:blocked with no live factory:NN
         # lease must not be rewritten to factory:unowned + factory:blocked.
         if current_labels & BLOCKED_LABELS and (owner is None or owner == 'factory:unowned'):
@@ -778,27 +788,13 @@ def reconcile_contradictory_labels(
 
         norm_owner, norm_stage = normalize_target_state(current_labels, owner)
         
-        # Check if normalization would actually change anything
-        # We need to see if current labels match normalized state
-        is_contradictory = False
-        
-        # 1. Check owner mismatch
-        if owner != norm_owner:
-            is_contradictory = True
-        
-        # 2. Check stage mismatch
-        current_stage = stage_of(current_labels)
-        if current_stage != norm_stage:
-            is_contradictory = True
+        is_contradictory = owner != norm_owner or current_stage != norm_stage
 
         # Special case: if it's unowned but still has a building label, it's contradictory
         if owner == 'factory:unowned' and 'factory:building' in current_labels:
             is_contradictory = True
 
-        # An active owner may not coexist with factory:unowned (no-persisted-change
-        # handoff can leave both behind); drop the redundant unowned marker.
-        # Fail closed when two distinct active leases coexist with unowned:
-        # guessing which owner is legitimate would silently drop a real lease.
+        # Drop a redundant unowned marker, but never guess between active owners.
         active_owners = {
             label for label in current_labels
             if (OWNER_RE.fullmatch(label) or owner == label == 'factory:claimed')
@@ -816,8 +812,6 @@ def reconcile_contradictory_labels(
         if not is_contradictory:
             continue
             
-        number = int(item['number'])
-        # This will apply the normalized owner and stage
         if factory_crash.item(f'contradictory labels #{number}', replace_factory_labels, number, norm_owner, norm_stage) is factory_crash.SKIPPED:
             continue
         repaired.append(number)
