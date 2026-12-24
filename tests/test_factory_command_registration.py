@@ -65,6 +65,7 @@ BASELINE = frozenset(
         "labels",
         "leases",
         "limits",
+        "lint",
         "migrations",
         "models",
         "next",

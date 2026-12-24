@@ -30,15 +30,21 @@ def config_path() -> Path:
 
 
 @cache
-def load_config() -> dict[str, Any]:
-    path = config_path()
+def load_config(*, contents: bytes | None = None) -> dict[str, Any]:
+    """Parse local config, or explicit bytes from an already verified adopter revision."""
+    if contents is None:
+        path = config_path()
+        source = str(path)
+        try:
+            contents = path.read_bytes()
+        except FileNotFoundError:
+            return {}
+    else:
+        source = "selected repository"
     try:
-        with path.open("rb") as handle:
-            return tomllib.load(handle)
-    except FileNotFoundError:
-        return {}
-    except tomllib.TOMLDecodeError as exc:
-        raise AdopterConfigError(f"invalid adopter config {path}: {exc}") from exc
+        return tomllib.loads(contents.decode("utf-8"))
+    except (UnicodeError, tomllib.TOMLDecodeError) as exc:
+        raise AdopterConfigError(f"invalid adopter config {source}: {exc}") from exc
 
 
 def repository() -> str:
