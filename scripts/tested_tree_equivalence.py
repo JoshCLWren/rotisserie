@@ -28,6 +28,7 @@ import sys
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 REQUIRED_CHECKS = (
     "Python 3.14",
@@ -82,7 +83,7 @@ def _git(*args: str) -> str:
     return out.stdout.strip()
 
 
-def _api(path: str, token: str) -> object:
+def _api(path: str, token: str) -> Any:
     request = urllib.request.Request(
         f"https://api.github.com{path}",
         headers={
@@ -95,7 +96,7 @@ def _api(path: str, token: str) -> object:
         return json.load(response)
 
 
-def _check_minutes(runs: list[dict]) -> float:
+def _check_minutes(runs: list[dict[str, Any]]) -> float:
     total = 0.0
     for run in runs:
         started, completed = run.get("started_at"), run.get("completed_at")
@@ -105,7 +106,9 @@ def _check_minutes(runs: list[dict]) -> float:
     return total
 
 
-def _receipt(repo: str, token: str, pr: dict, landed_parent: str) -> tuple[Receipt, float]:
+def _receipt(
+    repo: str, token: str, pr: dict[str, Any], landed_parent: str
+) -> tuple[Receipt, float]:
     receipt = Receipt(
         pr_number=int(pr["number"]),
         merged=bool(pr.get("merged_at")),
@@ -115,7 +118,7 @@ def _receipt(repo: str, token: str, pr: dict, landed_parent: str) -> tuple[Recei
     )
     minutes = 0.0
     suites = _api(f"/repos/{repo}/commits/{receipt.head_sha}/check-suites?per_page=100", token)
-    for suite in suites.get("check_suites", []):  # type: ignore[union-attr]
+    for suite in suites.get("check_suites", []):
         if suite.get("app", {}).get("slug") != "github-actions":
             continue
         for linked in suite.get("pull_requests", []):
@@ -128,8 +131,8 @@ def _receipt(repo: str, token: str, pr: dict, landed_parent: str) -> tuple[Recei
             receipt.suite_base_sha = linked["base"]["sha"]
             receipt.suite_head_sha = linked["head"]["sha"]
             runs = _api(f"/repos/{repo}/check-suites/{suite['id']}/check-runs?per_page=100", token)
-            latest: dict[str, dict] = {}
-            for run in runs.get("check_runs", []):  # type: ignore[union-attr]
+            latest: dict[str, dict[str, Any]] = {}
+            for run in runs.get("check_runs", []):
                 name = str(run["name"])
                 if name not in latest or run["id"] > latest[name]["id"]:
                     latest[name] = run
@@ -160,7 +163,7 @@ def main() -> int:
             prs = _api(f"/repos/{repo}/commits/{landed_sha}/pulls", token)
             if not prs:
                 reason = "no pull request is associated with the landed commit"
-            for pr in prs:  # type: ignore[union-attr]
+            for pr in prs:
                 receipt, saved = _receipt(repo, token, pr, landed_parent)
                 ok, why = evaluate(
                     receipt,

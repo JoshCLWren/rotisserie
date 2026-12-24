@@ -3,11 +3,12 @@
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 SCRIPT = Path("scripts/tested_tree_equivalence.py")
 spec = importlib.util.spec_from_file_location("tested_tree_equivalence", SCRIPT)
 assert spec and spec.loader
-module = importlib.util.module_from_spec(spec)
+module: Any = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 
@@ -34,7 +35,8 @@ def receipt(**overrides: object) -> object:
 
 
 def decide(candidate: object) -> tuple[bool, str]:
-    return module.evaluate(candidate, landed_sha=LANDED, landed_tree=TREE, landed_parent=PARENT)
+    result = module.evaluate(candidate, landed_sha=LANDED, landed_tree=TREE, landed_parent=PARENT)
+    return cast("tuple[bool, str]", result)
 
 
 def test_verified_same_tree_reuses_evidence() -> None:
