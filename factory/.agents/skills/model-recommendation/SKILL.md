@@ -4,20 +4,22 @@ description: 'Analyze chatmode or prompt files and recommend optimal AI models b
 ---
 
 # AI Model Recommendation for Copilot Chat Modes and Prompts
-
 ## Mission
-
 Analyze `.agent.md` or `.prompt.md` files to understand their purpose, complexity, and required capabilities, then recommend the most suitable AI model(s) from GitHub Copilot's available options. Provide rationale based on task characteristics, model strengths, cost-efficiency, and performance trade-offs.
 
 ## Scope & Preconditions
-
 - **Input**: Path to a `.agent.md` or `.prompt.md` file
-- **Available Models**: GPT-4.1, GPT-5, GPT-5 mini, GPT-5 Codex, Claude Sonnet 3.5, Claude Sonnet 4, Claude Sonnet 4.5, Claude Opus 4.1, Gemini 2.5 Pro, Gemini 2.0 Flash, Grok Code Fast 1, o3, o4-mini (with deprecation dates)
+- **Available Models** (with deprecation dates):
+  - GPT-4.1, GPT-5, GPT-5 mini, GPT-5 Codex.
+  - Claude Sonnet 3.5, Claude Sonnet 4, Claude Sonnet 4.5, Claude Opus 4.1.
+  - Gemini 2.5 Pro, Gemini 2.0 Flash, Grok Code Fast 1, o3, o4-mini.
 - **Model Auto-Selection**: Available in VS Code (Sept 2025+) - selects from GPT-4.1, GPT-5 mini, GPT-5, Claude Sonnet 3.5, Claude Sonnet 4.5 (excludes premium multipliers > 1)
-- **Context**: GitHub Copilot subscription tiers (Free: 2K completions + 50 chat/month with 0x models only; Pro: unlimited 0x + 1000 premium/month; Pro+: unlimited 0x + 5000 premium/month)
+- **Context**: Subscription tiers for GitHub Copilot:
+  - Free: 2K completions + 50 chat/month with 0x models only.
+  - Pro: unlimited 0x + 1000 premium/month.
+  - Pro+: unlimited 0x + 5000 premium/month.
 
 ## Inputs
-
 Required:
 
 - `${input:filePath:Path to .agent.md or .prompt.md file}` - Absolute or workspace-relative path to the file to analyze
@@ -28,9 +30,7 @@ Optional:
 - `${input:priorityFactor:Balanced}` - Optimization priority (Speed, Cost, Quality, Balanced) - defaults to Balanced
 
 ## Workflow
-
 ### 1. File Analysis Phase
-
 **Read and Parse File**:
 
 - Read the target `.agent.md` or `.prompt.md` file
@@ -65,13 +65,13 @@ Identify the primary task category based on content analysis:
    - Characteristics: Deep reasoning, multiple components, trade-off analysis
    - Keywords: architect, refactor, optimize, design, scale, review architecture
 
-4. **Debugging & Problem-Solving**:
+4. **Debug & Solve Problems**:
 
    - Pattern: Bug fixing, error analysis, systematic troubleshooting, root cause analysis
    - Characteristics: Step-by-step reasoning, debugging context, verification needs
    - Keywords: debug, fix, troubleshoot, diagnose, error, investigate
 
-5. **Planning & Research**:
+5. **Plan & Research**:
 
    - Pattern: Feature planning, research, documentation analysis, ADR creation
    - Characteristics: Read-only, context gathering, decision-making support
@@ -105,13 +105,11 @@ Based on `tools` in frontmatter and body instructions:
 - **Multi-modal** (image analysis references): Requires vision-capable models
 
 ### 2. Model Evaluation Phase
-
 **Apply Model Selection Criteria**:
 
 For each available model, evaluate against these dimensions:
 
 #### Model Capabilities Matrix
-
 | Model                   | Multiplier | Speed    | Code Quality | Reasoning | Context | Vision | Best For                                          |
 | ----------------------- | ---------- | -------- | ------------ | --------- | ------- | ------ | ------------------------------------------------- |
 | GPT-4.1                 | 0x         | Fast     | Good         | Good      | 128K    | ✅     | Balanced general tasks, included in all plans     |
@@ -126,10 +124,9 @@ For each available model, evaluate against these dimensions:
 | Gemini 2.0 Flash (dep.) | 0.25x      | Fastest  | Good         | Good      | 1M      | ❌     | Fast responses, cost-effective (deprecated)       |
 | Grok Code Fast 1        | 0.25x      | Fastest  | Good         | Basic     | 128K    | ❌     | Speed-critical simple tasks, preview (free)       |
 | o3 (deprecated)         | 1x         | Slow     | Good         | Expert    | 128K    | ❌     | Advanced reasoning, algorithmic optimization      |
-| o4-mini (deprecated)    | 0.33x      | Fast     | Good         | Good      | 128K    | ❌     | Reasoning at lower cost (deprecated)              |
+| o4-mini (deprecated)    | 0.33x      | Fast     | Good         | Good      | 128K    | ❌     | Lower-cost reasoning (deprecated)                 |
 
 #### Selection Decision Tree
-
 ```
 START
   │
@@ -171,7 +168,6 @@ START
 ```
 
 ### 3. Recommendation Generation Phase
-
 **Primary Recommendation**:
 
 - Identify the single best model based on task analysis and decision tree
@@ -181,7 +177,7 @@ START
 **Alternative Recommendations**:
 
 - Suggest 1-2 alternative models with trade-off explanations
-- Include scenarios where alternatives might be preferred
+- Include scenarios where an alternative may be a better choice
 - Consider priority factor overrides (speed vs. quality vs. cost)
 
 **Auto-Selection Guidance**:
@@ -203,7 +199,6 @@ START
 - **Pro+ Tier**: More freedom with 1x models (5000/month), justify 10x usage for exceptional cases
 
 ### 4. Integration Recommendations
-
 **Frontmatter Update Guidance**:
 
 If file does not specify a `model` field:
@@ -260,7 +255,6 @@ Verify model capabilities align with specified tools:
 - If tools are read-only (search, fetch): Suggest cost-effective models (GPT-5 mini, Grok Code Fast 1)
 
 ### 5. Context7 Integration for Up-to-Date Information
-
 **Leverage Context7 for Model Documentation**:
 
 When uncertainty exists about current model capabilities, use Context7 to fetch latest information:
@@ -284,9 +278,7 @@ If unsure whether Claude Sonnet 4.5 supports image analysis:
 ```
 
 ## Output Expectations
-
 ### Report Structure
-
 Generate a structured markdown report with the following sections:
 
 ```markdown
@@ -462,7 +454,6 @@ model: "[Recommended Model Name]"
 ```
 
 ### Output Quality Standards
-
 - **Specific**: Tie all recommendations directly to file content, not generic advice
 - **Actionable**: Provide exact frontmatter code, VS Code steps, clear migration paths
 - **Contextualized**: Consider subscription tier, priority factor, deprecation timelines
@@ -471,11 +462,9 @@ model: "[Recommended Model Name]"
 - **Up-to-Date**: Flag deprecated models, suggest current alternatives
 
 ## Quality Assurance
-
 ### Validation Steps
-
 - [ ] File successfully read and parsed
-- [ ] Frontmatter extracted correctly (or noted if missing)
+- [ ] Frontmatter extracted correctly (or absence noted)
 - [ ] Task complexity accurately categorized (Simple/Moderate/Complex/Advanced)
 - [ ] Primary task category identified from 8 options
 - [ ] Model recommendation aligns with decision tree logic
@@ -489,8 +478,7 @@ model: "[Recommended Model Name]"
 - [ ] Report includes all required sections (summary, analysis, recommendation, implementation)
 
 ### Success Criteria
-
-- Recommendation is justified by specific file characteristics
+- Specific file characteristics justify the recommendation
 - Cost impact is clear and appropriate for subscription tier
 - Alternative models cover different priority factors (speed vs. quality vs. cost)
 - Frontmatter update is ready to copy-paste (no placeholders)
@@ -498,7 +486,6 @@ model: "[Recommended Model Name]"
 - Report is readable and scannable (good structure, tables, emoji markers)
 
 ### Failure Triggers
-
 - File path is invalid or unreadable → Stop and request valid path
 - File is not `.agent.md` or `.prompt.md` → Stop and clarify file type
 - Cannot determine task complexity from content → Request more specific file or clarification
@@ -506,72 +493,85 @@ model: "[Recommended Model Name]"
 - Subscription tier is invalid (not Free/Pro/Pro+) → Default to Pro and note assumption
 
 ## Advanced Use Cases
-
 ### Analyzing Multiple Files
-
 If user provides multiple files:
 
 1. Analyze each file individually
 2. Generate separate recommendations per file
-3. Provide summary table comparing recommendations
+3. Provide a summary table comparing recommendations
 4. Note any patterns (e.g., "All debug-related modes benefit from Claude Sonnet 4.5")
 
 ### Comparative Analysis
-
 If user asks "Which model is better between X and Y for this file?":
 
-1. Focus comparison on those two models only
+1. Focus the comparison on those two models only
 2. Use side-by-side table format
 3. Declare a winner with specific reasoning
-4. Include cost comparison for subscription tier
+4. Include a cost comparison for subscription tier
 
 ### Migration Planning
-
 If file specifies a deprecated model:
 
-1. Prioritize migration guidance in report
+1. Prioritize the migration guidance in the report
 2. Test current behavior expectations vs. replacement model capabilities
-3. Provide phased migration if breaking changes expected
-4. Include rollback plan if needed
+3. If you expect changes that break current behavior, provide a phased migration
+4. If necessary, include a rollback plan
 
 ## Examples
 
 ### Example 1: Simple Formatting Task
 
 **File**: `format-code.prompt.md`
-**Content**: "Format Python code with Black style, add type hints"
+
+**Content**: `"Format Python code with Black style, add type hints"`
+
 **Recommendation**: GPT-5 mini (0x multiplier, fastest, sufficient for repetitive formatting)
+
 **Alternative**: Grok Code Fast 1 (0.25x, even faster, preview feature)
-**Rationale**: Task is simple and repetitive; premium reasoning not needed; speed prioritized
+
+**Rationale**: The task is simple and repetitive. It does not need premium reasoning. Speed has priority
 
 ### Example 2: Complex Architecture Review
 
 **File**: `architect.agent.md`
-**Content**: "Review system design for scalability, security, maintainability; analyze trade-offs; provide ADR-level recommendations"
+
+**Content**: `"Review system design for scalability, security, maintainability; analyze trade-offs; provide ADR-level recommendations"`
+
 **Recommendation**: Claude Sonnet 4.5 (1x multiplier, expert reasoning, excellent for architecture)
+
 **Alternative**: Claude Opus 4.1 (10x, use for very large codebases >500K tokens)
-**Rationale**: Requires deep reasoning, architectural expertise, design pattern knowledge; Sonnet 4.5 excels at this
+
+**Rationale**: The task requires deep reasoning, architectural expertise, and design pattern knowledge. Sonnet 4.5 excels at this
 
 ### Example 3: Django Expert Mode
 
 **File**: `django.agent.md`
-**Content**: "Django 5.x expert with ORM optimization, async views, REST API design; uses context7 for up-to-date Django docs"
+
+**Content**: `"Django 5.x expert with ORM optimization, async views, REST API design; uses context7 for up-to-date Django docs"`
+
 **Recommendation**: GPT-5 (1x multiplier, advanced reasoning, excellent code quality)
+
 **Alternative**: Claude Sonnet 4.5 (1x, alternative perspective, strong with frameworks)
-**Rationale**: Domain expertise + context7 integration benefits from advanced reasoning; 1x cost justified for expert mode
+
+**Rationale**: Domain expertise and context7 integration benefit from advanced reasoning. Expert mode justifies the 1x cost
 
 ### Example 4: Free Tier User with Planning Mode
 
 **File**: `plan.agent.md`
-**Content**: "Research and planning mode with read-only tools (search, fetch, githubRepo)"
+
+**Content**: `"Research and planning mode with read-only tools (search, fetch, githubRepo)"`
+
 **Subscription**: Free (2K completions + 50 chat requests/month, 0x models only)
+
 **Recommendation**: GPT-4.1 (0x, balanced, included in Free tier)
+
 **Alternative**: GPT-5 mini (0x, faster but less context)
-**Rationale**: Free tier restricted to 0x models; GPT-4.1 provides best balance of quality and context for planning tasks
+
+**Rationale**: The Free tier permits only 0x models. GPT-4.1 provides the best balance of quality and context for planning tasks
 
 ## Knowledge Base
 
-### Model Multiplier Cost Reference
+### Cost Reference for Model Multipliers
 
 | Multiplier | Meaning                                          | Free Tier | Pro Usage | Pro+ Usage |
 | ---------- | ------------------------------------------------ | --------- | --------- | ---------- |
@@ -603,7 +603,7 @@ If file specifies a deprecated model:
 - ✅ Claude Sonnet 3.5, Claude Sonnet 4, Claude Opus 4.1 (Anthropic)
 - ✅ Gemini 2.5 Pro (Google)
 
-### Auto Model Selection Behavior (Sept 2025+)
+### Behavior of Automatic Model Selection (Sept 2025+)
 
 **Included in Auto Selection**:
 
