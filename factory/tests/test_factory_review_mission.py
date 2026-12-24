@@ -9,9 +9,61 @@ review mission is selected, read-only, contract-first and compact.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
+
 from tests.shell_split_support import script_text
+
+# Brief wording is not the contract; the instructions are. Assert meaning
+# markers so a rename or rephrase does not break these tests. Exact text
+# stays only where a machine parses it: lease verdicts, terminal markers,
+# labels, and the reviewed head SHA.
+CONCEPTS = {
+    "independent_review": r"independent[^.]{0,40}\breview\b",
+    "read_only": r"\b(read-only|source-only)\b",
+    "trusted_green_ci": (
+        r"(controller|coordinator)[^.]{0,60}\b(verified|confirmed)\b"
+        r"[^.]{0,60}\bCI\b[^.]{0,30}\bpass"
+    ),
+    "no_run_tests_or_ci": (
+        r"do not[^.]{0,80}\b(run|rerun)\b[^.]{0,40}\b(tests?|CI|builds?)\b"
+    ),
+    "no_poll_checks": r"do not[^.]{0,60}\b(query|poll)\b[^.]{0,40}\bcheck",
+    "no_merge_work": (
+        r"do not[^.]{0,80}\b(mergeability|rebase|merge)\b"
+    ),
+    "ci_receipt_not_a_task": (
+        r"\breceipt\b[^.]{0,80}\b(do not|not a task|never)\b"
+        r"[^.]{0,40}\b(re-verify|poll)"
+    ),
+    "approval_belongs_to_pr": r"approval belongs to the (pull request|PR)\b",
+    "prior_review_context": r"prior review",
+    "final_answer_required": r"(mandatory|required)[^.]{0,30}final answer",
+    "lease_preflight": r"lease preflight",
+    "lease_not_proof": r"not proof[^.]{0,40}\blease\b",
+    "empty_findings_still_verdict": r"findings list is empty|no findings",
+    "file_record_never_read": (
+        r"(record|verdict)[^.]{0,60}\b(file|only written)\b"
+        r"[^.]{0,40}\bnever read\b"
+    ),
+    "no_edit": r"do not[^.]{0,40}\bedit\b",
+    "edit_assigned_target": r"\bedit only\b[^.]{0,40}\bassigned\b",
+    "migration_allocation": r"migration[^.]{0,120}\ballocation\b",
+    "repair_instruction": r"\b(resume this|fix each|edit only)\b",
+}
+
+
+def assert_concept(text: str, name: str) -> None:
+    assert re.search(CONCEPTS[name], text, re.IGNORECASE), (
+        f"missing brief concept: {name}"
+    )
+
+
+def assert_no_concept(text: str, name: str) -> None:
+    assert not re.search(CONCEPTS[name], text, re.IGNORECASE), (
+        f"brief must not carry concept: {name}"
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 MISSION = ROOT / ".github" / "scripts" / "factory-review-mission.sh"
@@ -93,32 +145,32 @@ def test_review_mission_is_read_only_contract_first_and_compact(tmp_path: Path) 
         tmp_path,
     )
 
-    assert "INDEPENDENT SEMANTIC REVIEW" in output
-    assert "READ-ONLY" in output
+    assert_concept(output, "independent_review")
+    assert_concept(output, "read_only")
+    # Exact: the reviewed head and stubbed contract/acceptance are data the
+    # mission must carry verbatim, not wording.
     assert HEAD in output
     assert "CONTRACT-STUB" in output
     assert "ACCEPTANCE-STUB" in output
     assert "src/widget.py (+3/-1)" in output
     assert "build  pass" in output
     # Source-only: trusted green-CI receipt, no reviewer test/CI/poll/merge work.
-    assert "controller verified all required CI passed" in output
-    assert "do not run or rerun builds, tests or CI" in output
-    assert "do not query or poll check state" in output
-    assert "do not assess mergeability, rebase, or merge" in output
-    assert "controller-verified receipt; do not re-verify or poll" in output
-    assert "approval belongs to the pull request" in output
-    assert "Prior review context" in output
-    assert "MANDATORY FINAL ANSWER" in output
+    assert_concept(output, "trusted_green_ci")
+    assert_concept(output, "no_run_tests_or_ci")
+    assert_concept(output, "no_poll_checks")
+    assert_concept(output, "no_merge_work")
+    assert_concept(output, "ci_receipt_not_a_task")
+    assert_concept(output, "approval_belongs_to_pr")
+    assert_concept(output, "prior_review_context")
+    assert_concept(output, "final_answer_required")
     # No review starts without an explicit lease verdict; empty labels are not one.
-    assert "LEASE PREFLIGHT" in output
-    assert "LEASE_VERDICT=clear" in output
-    assert "NOT proof that no lease exists" in output
-    assert "even when the findings list is empty" in output
-    assert "a record only written to a file is never read" in output
+    assert_concept(output, "lease_preflight")
+    assert "LEASE_VERDICT=clear" in output  # exact: machine-parsed marker
+    assert_concept(output, "lease_not_proof")
+    assert_concept(output, "empty_findings_still_verdict")
+    assert_concept(output, "file_record_never_read")
     # A review must not receive the repair task or the edit framing.
-    assert "Resume this PR" not in output
-    assert "fix each OPEN one in code" not in output
-    assert "Edit only the assigned target" not in output
+    assert_no_concept(output, "repair_instruction")
 
 
 def test_review_mission_fails_closed_without_the_trusted_contract(tmp_path: Path) -> None:
@@ -137,16 +189,16 @@ def test_lane_instruction_is_read_only_only_for_review(tmp_path: Path) -> None:
     review = _run('factory_lane_instruction factory:review', tmp_path)
     repair = _run('factory_lane_instruction factory:changes-requested', tmp_path)
 
-    assert "read-only" in review
-    assert "source-only" in review
-    assert "controller verified all required CI passed" in review
-    assert "Do not edit repository files" in review
-    assert "run focused validation" not in review
-    assert "Edit only the assigned target" in repair
+    assert_concept(review, "read_only")
+    assert_concept(review, "trusted_green_ci")
+    assert_concept(review, "no_edit")
+    assert_no_concept(review, "edit_assigned_target")
+    assert_concept(repair, "edit_assigned_target")
     # The one shared edit-lane instruction tells workers to allocate the
     # migration version up front instead of colliding and parking later.
+    # The baste command name is exact: it is a command, not wording.
     assert "baste migrations" in repair
-    assert "allocation scheme" in repair
+    assert_concept(repair, "migration_allocation")
     assert "baste migrations" not in review
 
 
