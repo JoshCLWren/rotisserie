@@ -135,7 +135,7 @@ def changes(previous: dict[str, Alert], current: Sequence[Alert]) -> list[tuple[
 def carry_over(previous: dict[str, Alert], current: Sequence[Alert]) -> list[Alert]:
     """Keep earlier alerts when their check cannot establish current state."""
     kept = {alert.key for alert in current}
-    held = []
+    held: list[Alert] = []
     for check in (startup_failures, split_alerts):
         if check.UNAVAILABLE_KEY in kept:
             held.extend(
