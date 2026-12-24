@@ -227,6 +227,25 @@ def _reviewer_pair(body: object) -> dict[str, str | None]:
     }
 
 
+def _decides(row: dict, login: str, state: str, reviewer: str) -> bool:
+    """Only the formal reviewer approves; any trusted reviewer can reject."""
+    if login == reviewer and state in {"APPROVED", "DISMISSED"}:
+        return True
+    if login != reviewer and row.get("author_association") not in _TRUSTED_ASSOC:
+        return False
+    if state == "CHANGES_REQUESTED":
+        return True
+    return state == "COMMENTED" and _final_verdict(str(row.get("body") or "")) in {
+        "repair",
+        "changes-requested",
+    }
+
+
+def commit_trailer_models(message: str) -> list[str]:
+    """Models a commit message names in ``Model:`` or ``via:`` trailers."""
+    return _MODEL_LINE.findall(message) + _VIA_MODEL.findall(message)
+
+
 def pr_level_review_state(
     reviews: object,
     *,
@@ -256,7 +275,7 @@ def pr_level_review_state(
             return None
         login = str((row.get("user") or {}).get("login") or "").lower()
         state = str(row.get("state") or "").upper()
-        if login != expected or state not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+        if not _decides(row, login, state, expected):
             continue
         stamp = str(row.get("submitted_at") or "")
         review_id = row.get("id")
@@ -272,7 +291,7 @@ def pr_level_review_state(
     return {
         "status": "approved" if state == "APPROVED" else "changes_requested",
         "approved": state == "APPROVED",
-        "reviewer": expected,
+        "reviewer": str((review.get("user") or {}).get("login") or "").lower(),
         "review_id": review.get("id") if type(review.get("id")) is int else None,
         "reviewed_sha": str(review.get("commit_id") or "") or None,
         "submitted_at": stamp or None,
@@ -297,7 +316,7 @@ def formal_approved_at_head(
                 "--paginate",
                 f"repos/{repo}/pulls/{pr}/reviews?per_page=100",
                 "--jq",
-                ".[] | {id, login: .user.login, state, commit_id, submitted_at, body}",
+                ".[] | {id, login: .user.login, state, commit_id, submitted_at, body, author_association}",
             ]
         )
         reviews = [
@@ -308,6 +327,7 @@ def formal_approved_at_head(
                 "submitted_at": row.get("submitted_at"),
                 "id": row.get("id"),
                 "body": row.get("body"),
+                "author_association": row.get("author_association"),
             }
             for line in out.splitlines()
             if line.strip()

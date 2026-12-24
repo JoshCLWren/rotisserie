@@ -300,3 +300,53 @@ def test_non_split_claim_retires_prior_unresolved_split_for_pairing() -> None:
     found = handoffs.accepted(log, comments, PARENT, "7")
     assert found is not None and found.claim_epoch == 1797997816
     assert [row["end"] for row in plans.history(comments, PARENT)["runs"]] == ["", "handoff"]
+
+
+def crashed_run(reason: str) -> tuple[str, list[dict[str, Any]]]:
+    """An earlier split run that ended with ``reason``, then a good one by the same worker."""
+    _, log, (new_claim, new_release) = accepted_run()
+    old_claim = {**new_claim, "body": new_claim["body"].replace("1797997816", "1797996816")}
+    old_release = {
+        **new_release,
+        "body": new_release["body"].replace(
+            "1797998270:split-plan-handoff", f"1797997270{reason}"
+        ),
+    }
+    return log, [old_claim, old_release, new_claim, new_release]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [":post-session-exit-run-51241322000", ":agent-failed-handoff", ":cancelled:sha=abcdef0", ""],
+)
+def test_crashed_split_run_does_not_cost_the_same_worker_its_next_plan(reason: str) -> None:
+    log, comments = crashed_run(reason)
+    found = handoffs.accepted(log, comments, PARENT, "7")
+    assert found is not None
+    assert (found.claim_epoch, found.handoff_epoch) == (1797997816, 1797998270)
+    runs = plans.history(comments, PARENT)["runs"]
+    assert [(row["claim_epoch"], row["end"]) for row in runs] == [
+        ("1797996816", "released"),
+        ("1797997816", "handoff"),
+    ]
+
+
+def test_only_a_trusted_release_from_the_same_worker_closes_a_crashed_claim() -> None:
+    log, (old_claim, old_release, *good) = crashed_run(":post-session-exit-run-1")
+    other_worker = old_release["body"].replace("factory-7:", "factory-17:")
+    for release in (
+        {**old_release, "user": {"login": "someone"}},
+        {**old_release, "body": other_worker},
+        {**old_release, "body": old_release["body"].replace("1797997270", "1797996000")},
+    ):
+        comments = [old_claim, release, *good]
+        assert handoffs.accepted(log, comments, PARENT, "7") is None
+        assert [row["end"] for row in plans.history(comments, PARENT)["runs"]] == ["", ""]
+
+
+def test_only_a_split_plan_handoff_release_accepts_a_plan() -> None:
+    _, log, (claim_row, release_row) = accepted_run()
+    for reason in ("post-session-exit-run-1", "split-plan-rejected", "split-plan-handoff:sha=abcdef0"):
+        ended = {**release_row, "body": release_row["body"].replace("split-plan-handoff", reason)}
+        assert handoffs.accepted(log, [claim_row, ended], PARENT, "7") is None
+        assert plans.history([claim_row, ended], PARENT)["runs"][0]["end"] != "handoff"

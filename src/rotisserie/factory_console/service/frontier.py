@@ -222,7 +222,12 @@ def from_snapshot(
         url = f"https://github.com/{repository}/{'issues' if kind == 'issue' else 'pull'}/{number}"
         goal = {
             "implement": "Implement the issue's acceptance criteria and produce a PR",
-            "review": "Independently review this exact head and report valid findings",
+            "review": (
+                "Source-only independent review of the assigned head: the controller "
+                "verified all required CI passed before assigning it. Do not run or "
+                "rerun tests or CI, poll check state, edit code, rebase, or merge; "
+                "report valid source findings"
+            ),
             "ci-repair": "Repair this PR's own failing checks without broadening scope",
             "review-findings": "Resolve verified review findings on this PR",
             "merge-conflict": "Resolve its merge conflicts and rerun exact-head checks",

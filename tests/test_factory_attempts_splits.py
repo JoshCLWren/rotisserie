@@ -204,3 +204,11 @@ def test_the_sdist_carries_every_runtime_source_the_wheel_force_includes() -> No
     assert "/factory/scripts/factory_eligibility.py" not in sdist
     for source in runtime.RUNTIME_SOURCES.values():
         assert (root / source).is_file()
+
+
+def test_run_released_without_a_plan_is_not_reported_as_running_or_rejected() -> None:
+    crashed = {"worker": "7", "end": "released", "reason": ""}
+    record: dict[str, Any] = {"runs": [crashed], "done_at": "", "children": 0}
+    assert splits.state(record, 3) == "split run ended without a plan; retry pending"
+    record["runs"] = [crashed] * 3
+    assert splits.state(record, 3) == "held: 3 split runs used, no plan accepted"
