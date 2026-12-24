@@ -40,6 +40,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from factory_deps_release import factory_release_statements, release_event
 from factory_work_policy_base import eligibility, labels_of, owner_of
 
 KINDS = ("blocks", "parent-child", "related", "duplicates", "supersedes")
@@ -224,10 +225,10 @@ def _rotate(group: list[int]) -> tuple[int, ...]:
 
 
 def graph(issues: Iterable[Mapping[str, Any]], stored: Iterable[Link] = (), *, repository: str | None = None) -> Graph:
-    """Stored links plus the links the open issue bodies declare right now."""
+    """Stored links plus body links; observed unknown states are not closure evidence."""
     rows = list(issues)
     open_numbers = {
-        int(row["number"]) for row in rows if str(row.get("state") or "OPEN").upper() == "OPEN"
+        int(row["number"]) for row in rows if str(row.get("state") or "").upper() != "CLOSED"
     }
     return Graph({*stored, *issue_body_links(rows, repository)}, open_numbers)
 
@@ -321,7 +322,7 @@ def remove(
     if origin != "operator":
         results = _store().batch([delete])
         return bool(results and results[0])
-    event = _release_event(
+    event = release_event(
         repo,
         Link(found.src, found.dst, found.kind, "operator"),
         "operator-removed",
@@ -360,35 +361,6 @@ def blockers(repo: str, item: int | str, *, open_numbers: Collection[int]) -> li
     return list(Graph(read_links(repo), open_numbers).blockers(item_number(item)))
 
 
-def _release_event(
-    repo: str,
-    found: Link,
-    reason: str,
-    *,
-    event_id: str | None = None,
-    guard: tuple[str, dict[str, Any]] | None = None,
-) -> tuple[str, dict[str, Any]]:
-    """The audit event for one released link; ``event_id`` makes it idempotent."""
-    import factory_turso_core as core
-
-    return core.event_insert(
-        repo,
-        "github-actions",
-        "dependency_released",
-        {
-            "event_id": event_id or f"dep-release:{repo}:{found.src}:{found.dst}:{found.kind}",
-            "src": found.src,
-            "dst": found.dst,
-            "kind": found.kind,
-            "origin": found.origin,
-            "reason": reason,
-        },
-        subject_type="issue",
-        subject_number=found.dst,
-        guard=guard,
-    )
-
-
 def reconcile(
     repo: str,
     issues: Iterable[Mapping[str, Any]],
@@ -405,6 +377,8 @@ def reconcile(
     issue is present, hydrated, unleased, no longer declares the edge, and
     either the items share a stored parent or the prerequisite is closed in
     this snapshot. Body removal alone never releases an independent link.
+    The release transaction rechecks the exact store edge, ownership and
+    shared parent, and reports only committed deletions.
     """
     rows = list(issues)
     stored = read_links(repo)
@@ -415,7 +389,7 @@ def reconcile(
     closed = {
         int(row["number"])
         for row in rows
-        if str(row.get("state") or "OPEN").upper() != "OPEN"
+        if str(row.get("state") or "").upper() == "CLOSED"
     }
     leased = {int(number) for number in leased_numbers}
     for row in rows:
@@ -463,22 +437,15 @@ def reconcile(
                 {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind},
             )
         )
-    executed: list[tuple[Link, str]] = []
+    attempted: list[tuple[int, Link, str]] = []
     for found, reason in released:
         if len(statements) + 2 > MAX_RECONCILE_WRITES:
             break
-        statements.append(
-            (
-                "DELETE FROM factory_dep WHERE repo = :repo AND src = :src AND dst = :dst"
-                " AND kind = :kind AND origin = 'factory'",
-                {"repo": repo, "src": found.src, "dst": found.dst, "kind": found.kind},
-            )
-        )
-        statements.append(_release_event(repo, found, reason))
-        executed.append((found, reason))
+        attempted.append((len(statements) + 1, found, reason))
+        statements.extend(factory_release_statements(repo, found, reason))
     statements = statements[:MAX_RECONCILE_WRITES]
-    if statements:
-        _store().batch(statements)
+    results = _store().batch(statements) if statements else []
+    executed = [(found, reason) for index, found, reason in attempted if results[index]]
     released_links = [found for found, _reason in executed]
     current = [found for found in stored if found not in stale and found not in released_links]
     current += [found for found in fresh if found not in released_links]
