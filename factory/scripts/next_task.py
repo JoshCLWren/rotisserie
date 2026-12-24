@@ -82,15 +82,22 @@ def _priority(issue: IssuePayload) -> int:
     return min((PRIORITY_RANKS.get(label, 99) for label in _labels(issue)), default=99)
 
 
-def _dependency_numbers(body: str) -> set[int]:
+def _dependency_numbers(body: str, repository: str | None = None) -> set[int]:
     """Return issue numbers referenced as dependencies in an issue body."""
-    return eligibility.parse_declared_dependencies(body)
+    return eligibility.parse_declared_dependencies(body, repository)
+
+
+def _issue_repository(issue: IssuePayload) -> str | None:
+    match = re.fullmatch(
+        r"https://github\.com/([^/]+/[^/]+)/issues/\d+", issue.get("url", ""), re.IGNORECASE
+    )
+    return match[1] if match else None
 
 
 def _has_unresolved_dependency(issue: IssuePayload, closed_numbers: set[int]) -> bool:
     """Return whether a referenced issue number is not known to be closed."""
     body = issue.get("body") or ""
-    references = _dependency_numbers(body)
+    references = _dependency_numbers(body, _issue_repository(issue))
     return bool(references - closed_numbers)
 
 
@@ -127,7 +134,11 @@ def select_next(issues: list[IssuePayload], closed_numbers: set[int]) -> Candida
             continue
         candidates.append(Candidate(issue=issue, priority=_priority(issue)))
 
-    return min(candidates, key=lambda item: (item.priority, item.issue["number"])) if candidates else None
+    return (
+        min(candidates, key=lambda item: (item.priority, item.issue["number"]))
+        if candidates
+        else None
+    )
 
 
 def _gh_issue_list(state: str) -> list[IssuePayload]:
@@ -173,13 +184,12 @@ def _run_gh_json(command: list[str], failure_message: str) -> object:
 def _issue_context(issue: IssuePayload, closed_numbers: set[int]) -> str:
     """Render the bounded context an agent needs before starting an issue."""
     body = issue.get("body") or "No issue body was provided."
-    dependencies = sorted(_dependency_numbers(body))
+    dependencies = sorted(_dependency_numbers(body, _issue_repository(issue)))
     required_files = sorted(
         {
             reference
             for reference in re.findall(r"`([^`]+)`", body)
-            if "/" in reference
-            or reference.endswith((".md", ".py", ".js", ".jsx", ".ts", ".tsx"))
+            if "/" in reference or reference.endswith((".md", ".py", ".js", ".jsx", ".ts", ".tsx"))
         }
     )
     dependency_text = "none"
@@ -228,16 +238,16 @@ def _start_task(issue_number: int) -> int:
     if labels & EPIC_ACCEPTANCE_LABELS:
         raise RuntimeError(f"#{issue_number} is a parent PRD/epic; autonomous start is not allowed")
     if _is_manual_only(issue):
-        raise RuntimeError(f"#{issue_number} is marked manual-only; autonomous start is not allowed")
+        raise RuntimeError(
+            f"#{issue_number} is marked manual-only; autonomous start is not allowed"
+        )
     if _is_acceptance_parent(issue):
         raise RuntimeError(
             f"#{issue_number} declares a product-acceptance parent contract; "
             "autonomous start is not allowed"
         )
 
-    closed_numbers = {
-        closed_issue["number"] for closed_issue in _gh_issue_list("closed")
-    }
+    closed_numbers = {closed_issue["number"] for closed_issue in _gh_issue_list("closed")}
     if _has_unresolved_dependency(issue, closed_numbers):
         raise RuntimeError(f"#{issue_number} has an unresolved dependency; no status change made")
 
@@ -301,6 +311,7 @@ def explain_issue(
         body=issue.get("body"),
         open_numbers=open_numbers,
         require_ralph_labels=True,
+        repository=_issue_repository(issue),
     )
     return {
         "issue": number,

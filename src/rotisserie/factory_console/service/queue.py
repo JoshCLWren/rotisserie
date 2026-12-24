@@ -73,6 +73,7 @@ class Board:
     incidents: dict[int, int] = field(default_factory=dict)
     claims: store_claims.Claims = field(default_factory=store_claims.Claims)
     wip_limits: dict[str, int] = field(default_factory=dict)
+    repository: str | None = None
 
     @property
     def external_wip(self) -> int:
@@ -108,7 +109,7 @@ def read_board(
     declared = runtime.module("factory_work_policy").declared_incidents(variables)
     hot = frozenset(runtime.module("factory_incident").active(issues, declared))
     prs = parked.stamp(github, prs, backlog_limit, now, looping, hot)
-    board = Board(issues, prs, wip_limit, backlog_limit, intake={})
+    board = Board(issues, prs, wip_limit, backlog_limit, intake={}, repository=github.repo)
     board.incidents = declared
     board.claims = claims or store_claims.Claims(*store_claims.active_leases(github.repo))
     board.wip_limits = {
@@ -199,6 +200,7 @@ def rank(board: Board) -> object:
         wip_limits=board.wip_limits,
         external_wip=board.external_wip,
         incidents=board.incidents,
+        repository=board.repository,
     )
 
 
@@ -228,6 +230,7 @@ def explain(
         external_wip=board.external_wip,
         wip_limits=board.wip_limits,
         ranking=ranking,
+        repository=board.repository,
     )
 
 

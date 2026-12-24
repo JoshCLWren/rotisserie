@@ -208,6 +208,11 @@ def cmd_review(context: Context, arguments: argparse.Namespace) -> Outcome:
             f"  Approvals on this head: {len(report.approvers)}; reviewer models: {reviewers}"
         )
         console.line(f"  {report.reason}")
+        for attempt in report.rounds:
+            console.line(
+                f"  Factory {attempt.worker} round: {attempt.state} (SLA: {attempt.sla}). "
+                f"{attempt.detail} {attempt.receipt}"
+            )
         for line in code_review.describe(line_reviews.get(report.pr)):
             console.line(f"  {line}")
         if report.block_note:

@@ -85,19 +85,19 @@ def link(src: int | str, dst: int | str, kind: str, origin: str = "factory") -> 
     return found
 
 
-def body_links(number: int, body: str | None) -> set[Link]:
+def body_links(number: int, body: str | None, repository: str | None = None) -> set[Link]:
     """The ``blocks`` links an issue body declares on itself (anchored forms only)."""
     return {
         Link(blocker, number, "blocks", "body")
-        for blocker in eligibility.parse_declared_dependencies(body)
+        for blocker in eligibility.parse_declared_dependencies(body, repository)
         if blocker != number
     }
 
 
-def issue_body_links(issues: Iterable[Mapping[str, Any]]) -> set[Link]:
+def issue_body_links(issues: Iterable[Mapping[str, Any]], repository: str | None = None) -> set[Link]:
     found: set[Link] = set()
     for issue in issues:
-        found |= body_links(int(issue["number"]), str(issue.get("body") or ""))
+        found |= body_links(int(issue["number"]), str(issue.get("body") or ""), repository)
     return found
 
 
@@ -223,13 +223,13 @@ def _rotate(group: list[int]) -> tuple[int, ...]:
     return tuple(ordered[start:] + ordered[:start])
 
 
-def graph(issues: Iterable[Mapping[str, Any]], stored: Iterable[Link] = ()) -> Graph:
+def graph(issues: Iterable[Mapping[str, Any]], stored: Iterable[Link] = (), *, repository: str | None = None) -> Graph:
     """Stored links plus the links the open issue bodies declare right now."""
     rows = list(issues)
     open_numbers = {
         int(row["number"]) for row in rows if str(row.get("state") or "OPEN").upper() == "OPEN"
     }
-    return Graph({*stored, *issue_body_links(rows)}, open_numbers)
+    return Graph({*stored, *issue_body_links(rows, repository)}, open_numbers)
 
 
 def _store() -> Any:
@@ -408,7 +408,7 @@ def reconcile(
     """
     rows = list(issues)
     stored = read_links(repo)
-    wanted = issue_body_links(rows)
+    wanted = issue_body_links(rows, repo)
     wanted_keys = {(found.src, found.dst, found.kind) for found in wanted}
     unknown = {int(row["number"]) for row in rows if "body" not in row}
     present = {int(row["number"]) for row in rows}
@@ -482,7 +482,7 @@ def reconcile(
     released_links = [found for found, _reason in executed]
     current = [found for found in stored if found not in stale and found not in released_links]
     current += [found for found in fresh if found not in released_links]
-    cycles = graph(rows, current).cycles()
+    cycles = graph(rows, current, repository=repo).cycles()
     for cycle in cycles:
         print(
             "[factory-deps] dependency cycle: " + " -> ".join(f"#{n}" for n in (*cycle, cycle[0])),

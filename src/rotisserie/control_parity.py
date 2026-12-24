@@ -77,11 +77,7 @@ _PAUSE = (
     "operator workflow's Actions token can do neither"
 )
 CLI_ONLY: dict[str, str] = {
-    "park-plan": (
-        "preflight-only label and store snapshot for a future operator park command; "
-        "no browser mutation or durable transition is implemented. The existing labels "
-        "and leases controls show the live evidence in either control room."
-    ),
+    "checkpoint-cleanup": "read-only checkpoint inventory for handoff to repository maintainers",
     "answer": (
         "answers claim comments as the local GitHub login from that person's own computer; "
         "the label-claim job answers them everywhere else"
@@ -93,12 +89,18 @@ CLI_ONLY: dict[str, str] = {
         "publishes store history inside the label claim workflow; only trusted Actions "
         "may run it, and Exact estimate (store) starts that workflow"
     ),
+    "epic": "read-only, explicit issue-body and link preview; no browser write control",
     "cache-trim": "deletes files on the operator's own disk; the hosted control room never may",
     "use": "saves this machine's default repository; each control room serves one repository",
     "glossary": (
         "static reference text: it prints fixed plain-English definitions and reads no "
         "live factory state, so there is nothing for a control room to fetch; live "
         "label data is already under the labels control in both control rooms"
+    ),
+    "park-plan": (
+        "preflight-only label and store snapshot for a future operator park command; "
+        "no browser mutation or durable transition is implemented. The existing labels "
+        "and leases controls show the live evidence in either control room."
     ),
     "disposition": (
         "one-sentence summary of one item's labels (or of labels typed on the command "

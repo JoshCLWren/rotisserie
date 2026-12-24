@@ -38,6 +38,8 @@ dispatch_failures=0
 budget_deferred=false
 budget_unreadable=false
 workers='{json.dumps(workers)}'
+GITHUB_REPOSITORY=acme/widgets
+GITHUB_RUN_ID=12
 python3() {{
   if [[ "$2" == assign ]]; then
     case "$4" in
@@ -46,8 +48,8 @@ python3() {{
   fi
 }}
 gh() {{
-  if [[ "$1" == api ]]; then echo 5000; return 0; fi
-  printf 'gh:%s\\n' "$*"
+  if [[ "$2" == rate_limit ]]; then echo 5000; return 0; fi
+  printf 'HTTP/2.0 200 OK\\n\\n{{"workflow_run_id":123,"html_url":"https://github.com/acme/widgets/actions/runs/123"}}\\n'
 }}
 """
     result = subprocess.run(
@@ -59,16 +61,103 @@ gh() {{
     )
     assert result.returncode == 0, result.stderr
     return [
-        line.split("worker=", 1)[1].split()[0]
+        line.split()[1].rstrip(":")
         for line in result.stdout.splitlines()
-        if line.startswith("gh:workflow run free-model-factory-entry.yml")
+        if line.startswith("Factory ") and ": accepted shared claim" in line
     ]
+
+
+
+def _run_entry_dispatch(tmp_path: Path, response: str, status: int) -> tuple[str, list[str], int]:
+    """Exercise the actual dispatcher function with a synthetic POST outcome."""
+    import os
+    import shlex
+    import subprocess
+
+    workflow = adopter_view(WORKFLOW.name)
+    body = workflow.split("dispatch_assigned_worker() {", 1)[1]
+    function = "dispatch_assigned_worker() {" + body.split("\n          }", 1)[0] + "\n}\n"
+    log = tmp_path / "calls"
+    setup = f"""
+controller=controller.py
+dispatched_count=0
+python3() {{
+  if [[ "$2" == assign ]]; then
+    printf '%s\\n' '{{"kind":"pr","number":5340,"claim_id":"claim-original"}}'
+  else
+    printf 'python:%s\\n' "$*" >> {shlex.quote(str(log))}
+  fi
+}}
+gh() {{
+  printf 'gh:%s\\n' "$*" >> {shlex.quote(str(log))}
+  printf '%s\\n' {shlex.quote(response)}
+  return {status}
+}}
+sleep() {{ :; }}
+"""
+    result = subprocess.run(
+        ["bash", "-c", "set -Eeuo pipefail\n" + setup + function + "dispatch_assigned_worker 6"],
+        env={**os.environ, "GITHUB_REPOSITORY": "acme/widgets", "GITHUB_RUN_ID": "12"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return result.stdout + result.stderr, log.read_text().splitlines(), result.returncode
+
+def test_entry_ambiguous_ack_does_not_retry_or_release(tmp_path: Path) -> None:
+    # The POST reached GitHub but the response was lost. A later controller
+    # round must encounter the preserved shared lease, not a reoffered target.
+    output, calls, status = _run_entry_dispatch(tmp_path, "", 1)
+    assert status == 1
+    assert sum(call.startswith("gh:") for call in calls) == 1
+    assert not any(" release " in call for call in calls)
+    assert "claim-original" in output
+    assert "unknown" in output.lower()
+
+
+def test_entry_http_rejection_releases_only_original_claim(tmp_path: Path) -> None:
+    output, calls, status = _run_entry_dispatch(tmp_path, "HTTP/2.0 422 Unprocessable Entity", 1)
+    assert status == 1
+    assert sum(call.startswith("gh:") for call in calls) == 1
+    assert "rejected dispatch" in output
+    assert any(
+        call == "python:controller.py release --worker 6 --claim-id claim-original --reason pre-session-abort-run-12"
+        for call in calls
+    )
+
+
+def test_entry_accepted_records_claim_without_releasing(tmp_path: Path) -> None:
+    output, calls, status = _run_entry_dispatch(
+        tmp_path, 'HTTP/2.0 200 OK\n\n{"workflow_run_id":123,"html_url":"https://github.com/acme/widgets/actions/runs/123"}', 0
+    )
+    assert status == 0
+    assert sum(call.startswith("gh:") for call in calls) == 1
+    assert "accepted shared claim claim-original" in output
+    assert any("note-dispatched --worker 6 --claim-id claim-original --run-id 123" in call for call in calls)
+    assert not any(" release " in call for call in calls)
+
+
+
+def test_entry_server_error_is_unknown_and_keeps_claim(tmp_path: Path) -> None:
+    output, calls, status = _run_entry_dispatch(tmp_path, "HTTP/2.0 503 Service unavailable", 1)
+    assert status == 1 and "unknown" in output.lower()
+    assert sum(call.startswith("gh:") for call in calls) == 1
+    assert not any(" release " in call for call in calls)
+    assert any("factory_active_workers.py forget" in call for call in calls)
+
+
+def test_entry_204_records_claim_and_defers_run_discovery(tmp_path: Path) -> None:
+    output, calls, status = _run_entry_dispatch(tmp_path, "HTTP/2.0 204 No Content", 0)
+    assert status == 0 and "accepted shared claim claim-original" in output
+    assert sum(call.startswith("gh:") for call in calls) == 1
+    assert any("note-dispatched --worker 6 --claim-id claim-original --run-id " in call for call in calls)
+    assert not any(" release " in call for call in calls)
 
 
 def test_busy_workers_do_not_end_batch_before_free_workers() -> None:
     """Leased/paused workers say nothing about the pool; later free workers still run."""
     busy = '{"kind": "none", "reason": "worker_unavailable"}'
-    work = '{"kind": "pr", "number": 5340}'
+    work = '{"kind": "pr", "number": 5340, "claim_id": "claim-original"}'
     dispatched = _run_dispatch_batch(
         {"6": busy, "7": busy, "8": busy, "9": busy, "10": work},
         ["6", "7", "8", "9", "10"],
@@ -80,7 +169,7 @@ def test_workers_without_work_never_end_the_batch() -> None:
     """Workers that find nothing never stop a later worker from claiming work."""
     empty = '{"kind": "none", "reason": "no_work"}'
     legacy = '{"kind": "none"}'
-    work = '{"kind": "pr", "number": 5340}'
+    work = '{"kind": "pr", "number": 5340, "claim_id": "claim-original"}'
     dispatched = _run_dispatch_batch(
         {"6": empty, "7": legacy, "8": empty, "9": work},
         ["6", "7", "8", "9"],

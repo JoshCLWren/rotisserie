@@ -9,8 +9,8 @@ already holds the item, the workflow removes the label and says who has it. The 
 yours when the status comment on the item says `Accepted` and names your label. Removing
 the label ends the claim.
 
-A claim lasts 30 minutes. Your pushes and comments on the labelled item renew it while
-it is live. An expired claim still holds the item, but it cannot be renewed: 24 hours
+A claim lasts an hour. Your pushes and comments on the labelled item renew it while
+it is live. An expired claim still holds the item, but it cannot be renewed: 2 hours
 after it expires, the hourly label doctor ends it, removes the label and comments why.
 Add the label again to continue. When you hold an issue, do not label the pull request
 that closes it: the claim covers both. The owner can also hand an item over with `baste assign`, which
@@ -311,7 +311,7 @@ artifact, read the exact target, claim UUID and expiry, and follow the handoff.
 The reservation's `handoff` packet carries the exact `gh workflow run`
 commands for renewing, clearing and handing off that claim (`renew_github`,
 `release_github`, `handoff_github`), its `expires_at`, the evidence it needs
-and where to report. Renew well before `expires_at` (claims last 30 minutes).
+and where to report. Renew well before `expires_at` (claims last an hour).
 
 Agents with GitHub CLI access can dispatch the same authorized workflow:
 
@@ -432,7 +432,7 @@ and after each claim event. The doctor:
 - leaves an item alone while a claim backs its `agent:NAME` label, and removes the
   label, with a comment, once it is 10 minutes old and no claim backs it;
 - ends an `agent:NAME` claim whose label is gone;
-- removes an outside claim that expired at least 24 hours ago, before it audits
+- removes an outside claim that expired at least 2 hours ago, before it audits
   the labels;
 - adds or removes `factory:available` from the next selectable work and the factory database;
 - removes `factory:claimed` that no factory database claim backs, after a 10-minute grace
@@ -490,8 +490,8 @@ its owner can no longer renew it. Recovery needs authoritative evidence:
    outside claim whose targets are all closed or merged. The removal is
    guarded by claim UUID and logged as `external_revoked` with the reason.
 3. **The operator says so** (below).
-4. **A full day passes after expiry.** The hourly label doctor removes an
-   outside claim that expired at least 24 hours ago and clears
+4. **A short hold passes after expiry.** The hourly label doctor removes an
+   outside claim that expired at least 2 hours ago and clears
    `factory:claimed` or `agent:NAME` in the same pass. The removal is guarded by claim UUID and
    logged as `external_revoked` by `label-doctor`. After that, a late `release`
    or `handoff` returns `claim_missing_or_replaced`, and the agent must claim
