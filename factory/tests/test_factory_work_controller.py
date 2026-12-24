@@ -1635,18 +1635,18 @@ def test_real_assign_rejects_a_stale_completion_decision(
         },
     }
     _completion_assign_env(controller, monkeypatch, prs, report, tmp_path)
-    claimed: list[int] = []
+    claimed: list[tuple[int, str | None, str | None, str | None]] = []
 
     def fake_assign(
-        candidate: object, _worker: str, action: str | None = None, expected_head: str | None = None
+        candidate: object, _worker: str, action: str | None = None, expected_head: str | None = None, source: str | None = None
     ) -> bool:
-        claimed.append(int(vars(candidate)["number"]))
+        claimed.append((int(vars(candidate)["number"]), action, expected_head, source))
         return True
 
     monkeypatch.setattr(controller, "assign_candidate", fake_assign)
 
     assert controller.assign("6") is not None
-    assert claimed == [34101]
+    assert claimed == [(34101, "review", head_a, "deterministic")]
 
 
 def test_lease_marker_records_decision_provenance(
@@ -1773,11 +1773,11 @@ def test_assign_falls_back_when_selected_head_changes_before_the_lease(
     monkeypatch.setattr(
         controller,
         "live_pr_state",
-        lambda _n: {
-            "head": {"sha": "c" * 40},
+        lambda n: {
+            "head": {"sha": head_a if n == 35301 else "c" * 40},
             "mergeable": True,
             "mergeable_state": "CLEAN",
-            "labels": [{"name": "factory"}, {"name": "factory:ci"}],
+            "labels": [{"name": "factory"}, {"name": "factory:review" if n == 35301 else "factory:ci"}],
         },
     )
     written: list[int] = []

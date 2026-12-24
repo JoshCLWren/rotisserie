@@ -424,14 +424,10 @@ def assign_candidate(
     expected_head: str | None = None,
     source: str | None = None,
 ) -> bool:
-    """Claim a candidate and any linked issue for one fixed-model worker.
+    """Claim a candidate and linked issue, excluding simultaneous unowned/active ownership.
 
-    Enforces the invariant: an executable issue must never simultaneously satisfy
-    both 'factory:unowned' and active factory ownership. ``action`` and
-    ``expected_head`` are validated against an authoritative PR read immediately
-    before the lease is written, so a stale Jev decision is never executed.
-    ``source`` records decision provenance (for example a Jev-ranked issue) on
-    the durable lease marker.
+    Validate action and expected head against the live PR before label writes.
+    Record the decision source on the durable lease marker.
     """
     if os.environ.get('GITHUB_ACTIONS', '').strip().lower() == 'true' and not dispatcher_identity_verified():
         return trace.skip(candidate.number, 'dispatcher workflow identity not verified')
@@ -519,7 +515,7 @@ def assign_candidate(
                     return False
                 if live_head != expected_head:
                     print(
-                        f'[factory-controller] Jev stale exact head for PR #{number} '
+                        f'[factory-controller] {source or "Jev"} stale exact head for PR #{number} '
                         f'(expected {expected_head[:12]}, live {live_head[:12] or "unknown"}); '
                         'discarding recommendation',
                         file=sys.stderr,
@@ -578,7 +574,8 @@ def assign_candidate(
                     lease_kwargs = {'action': action, 'source': source or 'jev'}
                     if expected_head:
                         lease_kwargs['head'] = expected_head
-                elif source:
+                # Routine provenance belongs only to the selected PR, not its paired issue.
+                elif source and source != 'deterministic':
                     lease_kwargs = {'source': source}
                 record_controller_lease_activity(number, worker, kind, **lease_kwargs)
             except Exception:
@@ -1323,10 +1320,8 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
     candidates = order_candidates_for_worker(
         resolve_review_head_contributors(candidates, prs), worker
     )
-    # The dispatcher prepares one bounded Jev decision before leasing any
-    # worker. Completion actions may be promoted across ordinary lane-3 PR
-    # classes; every live claim, protected lane, and worker-specific exclusion
-    # remains authoritative. Legacy same-class issue reports still apply.
+    # A bounded Jev decision may reorder ordinary work; live claims, protected lanes,
+    # independence and legacy same-class issue ranking remain authoritative.
     jev_path = os.environ.get("FACTORY_JEV_RANKING_FILE", "") if target is None else ""
     canonical_candidates = candidates
     jev_used = False
@@ -1422,9 +1417,7 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
             if assign_candidate(candidate, worker, source='manual'):
                 return candidate
             continue
-        # Issue-selection provenance: record source=jev only when the actual
-        # pick differs from the deterministic first live candidate, so the
-        # durable lease never misattributes a canonical choice to the model.
+        # Record Jev issue provenance only if the actual choice differs from the first live canonical pick.
         canonical_issue: Candidate | None = None
         jev_source: str | None = None
         if action is None and jev_used and candidate.kind == "issue":
@@ -1444,6 +1437,13 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
             )
         elif jev_source is not None:
             assigned = assign_candidate(candidate, worker, source=jev_source)
+        elif candidate.kind == 'pr' and not operator_force:
+            routine_action = completion_action_for(candidate.stage, candidate.conflicted)
+            head = next((str(pr.get('headRefOid') or '') for pr in prs if pr['number'] == candidate.number), '')
+            if routine_action is None or not re.fullmatch(r'[0-9a-f]{40}', head):
+                trace.skip(candidate.number, 'routine PR exact action/head unavailable')
+                continue
+            assigned = assign_candidate(candidate, worker, action=routine_action, expected_head=head, source='deterministic')
         else:
             assigned = assign_candidate(candidate, worker)
         if assigned and (not operator_force or factory_dispatch_holds.released(REPO, candidate, prs)):

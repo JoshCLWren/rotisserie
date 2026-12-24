@@ -108,7 +108,7 @@ def test_multiple_assignments_read_fifteen_history_pages_once_and_honor_new_atte
     monkeypatch.setattr(CONTROLLER, "rotisserie_issue_intake", lambda issues, prs: None)
     monkeypatch.setattr(CONTROLLER, "resolve_review_head_contributors", lambda candidates, prs: candidates)
     monkeypatch.setattr(CONTROLLER, "candidate_is_live_executable", lambda candidate: True)
-    monkeypatch.setattr(CONTROLLER, "assign_candidate", lambda candidate, worker: candidate)
+    monkeypatch.setattr(CONTROLLER, "assign_candidate", lambda candidate, worker, **kwargs: candidate)
     monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
     assert CONTROLLER.assign("46").number == 2264
     monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW + 10)

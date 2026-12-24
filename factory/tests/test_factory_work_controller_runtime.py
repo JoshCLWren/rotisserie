@@ -403,7 +403,7 @@ def test_assign_never_caps_pr_retries_after_failed_models(
         "target_json",
         lambda number: {"labels": [{"name": stage}]},
     )
-    monkeypatch.setattr(controller, "assign_candidate", lambda candidate, worker: True)
+    monkeypatch.setattr(controller, "assign_candidate", lambda candidate, worker, **kwargs: True)
 
     assignment = controller.assign("13")
 
@@ -477,7 +477,7 @@ def test_assign_skips_a_head_the_requesting_worker_contributed_to(
         "target_json",
         lambda number: {"labels": [{"name": "factory:review"}]},
     )
-    monkeypatch.setattr(controller, "assign_candidate", lambda candidate, worker: True)
+    monkeypatch.setattr(controller, "assign_candidate", lambda candidate, worker, **kwargs: True)
 
     assert controller.assign("59") is None
     assignment = controller.assign("17")
@@ -543,7 +543,7 @@ def test_assign_wakes_exhausted_pr_after_new_head(
         "target_json",
         lambda number: {"labels": [{"name": "factory:changes-requested"}]},
     )
-    monkeypatch.setattr(controller, "assign_candidate", lambda candidate, worker: True)
+    monkeypatch.setattr(controller, "assign_candidate", lambda candidate, worker, **kwargs: True)
 
     assignment = controller.assign("13")
 
