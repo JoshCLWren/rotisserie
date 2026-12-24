@@ -202,6 +202,29 @@ def test_status_uses_disabled_dispatcher_when_pause_record_is_malformed() -> Non
     assert github.log == [] and github.variable == "not json"
 
 
+@pytest.mark.parametrize("payload", [{}, {"value": None}, {"value": 42}])
+def test_status_does_not_fan_out_on_malformed_variable_envelope(
+    payload: dict[str, Any],
+) -> None:
+    reads: list[str] = []
+
+    class MalformedGitHub(FakeGitHub):
+        def repo_api(self, path: str, **kwargs: object) -> JSON:
+            reads.append(path)
+            if path == f"actions/variables/{pause.VARIABLE}":
+                return payload
+            return super().repo_api(path, **kwargs)
+
+    github = MalformedGitHub(installed())
+    ctx, stream = context(github)
+    data: dict[str, Any] = {}
+    show_pause(ctx, data)
+    assert data == {"paused": None, "pause_state": "unknown"}
+    assert "pause state is unknown" in stream.getvalue()
+    assert reads == [f"actions/variables/{pause.VARIABLE}"]
+    assert github.log == []
+
+
 def test_second_resume_and_resume_without_record_leave_disabled_workflows_off() -> None:
     github = FakeGitHub(installed(**{"factory-status-pages.yml": "disabled_manually"}))
     ctx, stream = context(github)

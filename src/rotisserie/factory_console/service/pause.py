@@ -40,6 +40,10 @@ CREDENTIALS = (
 )
 
 
+class _PauseResponseError(GitHubError):
+    """A variable response did not include a text value."""
+
+
 class PauseCredentialError(RuntimeError):
     """The current GitHub credential cannot pause or resume the factory."""
 
@@ -95,8 +99,15 @@ def _read(github: GitHub, *, strict: bool = False) -> dict[str, object] | None:
         row = obj(github.repo_api(f"actions/variables/{VARIABLE}"))
     except GitHubNotFoundError:
         return None
+    value = row.get("value")
+    if not isinstance(value, str):
+        if not strict:
+            return None
+        raise _PauseResponseError(
+            f"{VARIABLE} contains invalid JSON; refusing to change workflows"
+        )
     try:
-        data = json.loads(string(row, "value"))
+        data = json.loads(value)
     except ValueError:
         if not strict:
             return None
@@ -171,6 +182,10 @@ def observe(github: GitHub) -> tuple[dict[str, object] | None, bool]:
             if timestamp is None or timestamp.utcoffset() is None or not isinstance(reason, str):
                 raise ValueError("incomplete display metadata")
         return found, False
+    except _PauseResponseError:
+        # A malformed response envelope proves no record contents. Report
+        # uncertainty directly rather than adding another inventory request.
+        return None, True
     except (GitHubError, PauseCredentialError, ValueError):
         # A missing record is distinct from one we could not read or validate.
         pass
