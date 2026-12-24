@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import runpy
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,54 @@ def test_validator_catches_forbidden_text_only_in_selector_script(
     )
     assert completed.returncode != 0, completed.stdout + completed.stderr
     assert "AssertionError" in completed.stderr
+
+
+@pytest.mark.parametrize(
+    ("filename", "marker", "replacement", "failure"),
+    [
+        (
+            "fixed-model-factory-dispatch.yml",
+            "run: bash .github/scripts/factory-dispatch-roster-pass.sh",
+            "run: true",
+            "dispatcher does not invoke roster script",
+        ),
+        (
+            "fixed-model-factory-dispatch.yml",
+            "run: bash .github/scripts/factory-dispatch-roster-pass.sh",
+            "# run: bash .github/scripts/factory-dispatch-roster-pass.sh",
+            "dispatcher does not invoke roster script",
+        ),
+        (
+            "fixed-model-factory-dispatch.yml",
+            "run: bash .github/scripts/factory-dispatch-roster-pass.sh",
+            "run: true\n      - name: Wrong step\n"
+            "        run: bash .github/scripts/factory-dispatch-roster-pass.sh",
+            "dispatcher does not invoke roster script",
+        ),
+        (
+            "factory-dispatch-roster-pass.sh",
+            "slots='.github/scripts/factory_worker_slots.py'",
+            "",
+            "dispatcher lacks slot registry declaration",
+        ),
+    ],
+)
+def test_validator_checks_actual_roster_invocation_and_body(
+    monkeypatch: pytest.MonkeyPatch, filename: str, marker: str, replacement: str, failure: str
+) -> None:
+    """The validator rejects a disconnected or changed roster script."""
+    read_text = Path.read_text
+
+    def without_marker(path: Path, *args, **kwargs) -> str:
+        text = read_text(path, *args, **kwargs)
+        if path.name == filename:
+            assert marker in text
+            return text.replace(marker, replacement)
+        return text
+
+    monkeypatch.setattr(Path, "read_text", without_marker)
+    with pytest.raises(AssertionError, match=failure):
+        runpy.run_path(str(VALIDATOR), run_name="__main__")
 
 
 @pytest.mark.parametrize("missing", ["invoke", "resolve"])

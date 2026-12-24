@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from tests.roster_dispatch_source import ROSTER_SCRIPT, roster_dispatch_source
 from tests.workflow_files import adopter_view, own_steps
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -288,7 +289,7 @@ def test_ownership_reads_and_expired_entries_stay_live(tmp_path: Path) -> None:
 
 def _dispatch_batch(tmp_path: Path, assignments: list[str]) -> tuple[int, str]:
     """Run the real roster dispatch step with stubbed controller and gh."""
-    script = _step("fixed-model-factory-dispatch.yml", "Resolve and dispatch fixed workers")
+    roster_dispatch_source()
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "assign.log"
@@ -325,7 +326,7 @@ def _dispatch_batch(tmp_path: Path, assignments: list[str]) -> tuple[int, str]:
            "GITHUB_ENV": str(tmp_path / "env"), "GITHUB_REPOSITORY": "acme/widgets",
            "GITHUB_RUN_ID": "123"}
     env.pop("OPENROUTER_JEV_API_KEY", None)
-    result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True, check=False)
+    result = subprocess.run(["bash", str(ROSTER_SCRIPT)], env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     calls = len(log.read_text().splitlines()) if log.exists() else 0
     return calls, result.stdout

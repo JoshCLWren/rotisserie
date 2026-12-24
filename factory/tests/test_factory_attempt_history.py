@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import yaml
 
+from tests.roster_dispatch_source import roster_dispatch_source
 from tests.workflow_files import adopter_view, own_steps
 
 
@@ -255,7 +256,7 @@ def test_dispatcher_creates_a_new_runner_local_cache_for_its_assignment_step() -
     workflow = yaml.safe_load(adopter_view("fixed-model-factory-dispatch.yml"))
     step = next(step for step in own_steps(workflow["jobs"]["dispatch"])
                 if step.get("name") == "Resolve and dispatch fixed workers")
-    script = step["run"]
+    script = roster_dispatch_source()
     assert 'mktemp -d "$RUNNER_TEMP/factory-attempt-history.XXXXXX"' in script
     assert 'export FACTORY_ATTEMPT_HISTORY_CACHE="$history_cache_dir/comments.json"' in script
     assert script.index("export FACTORY_ATTEMPT_HISTORY_CACHE") < script.index('assign --worker "$worker"')
