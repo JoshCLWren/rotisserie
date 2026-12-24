@@ -88,7 +88,7 @@ def cmd_resume(context: Context, arguments: argparse.Namespace) -> Outcome:
     except pause.PauseCredentialError as exc:
         raise _credentials(exc) from None
     if not data["recorded"]:
-        console.warn("No pause record was found; turning on the factory workflows that are off")
+        console.warn("No pause record was found; all workflow settings were left unchanged")
     turned_on = _names(data, "turned_on")
     for file in turned_on:
         console.ok(f"Turned on {pause.WORKFLOWS.get(file, file)}", file)

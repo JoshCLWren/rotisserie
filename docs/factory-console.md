@@ -1930,6 +1930,8 @@ reason, the time and the list in the `FACTORY_PAUSED` repository variable.
 `status`, `turning` and `recap` then start with "paused since TIME: reason".
 Running work is not cancelled. `resume` turns on only the workflows in that
 list, so a workflow that was already off stays off, and it lists each one.
+A second resume with no pause record changes nothing; an unreadable or invalid
+record refuses to change any workflow, rather than guessing what to restore.
 Both need your own `gh` login with the workflow scope
 (`gh auth refresh -s workflow`), so they are CLI only: neither control room
 has a Pause or Resume button, because the operator workflow's Actions token
