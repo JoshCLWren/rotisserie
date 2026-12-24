@@ -37,38 +37,40 @@ DETECT_TIMEOUT = 30.0
 HELP = """\
 Merge main into approved pull request branches in a throwaway clone.
 
-  baste refresh                       dry run: every open approved branch
-  baste refresh 123 456               only those pull requests
-  baste refresh --execute             merge, regenerate and push what is safe
+  baste refresh                       Dry run: every open approved branch.
+  baste refresh 123 456               Check only those pull requests.
+  baste refresh --execute             Merge, regenerate and push what is safe.
   baste refresh --execute --snapshot-path frontend/src/generated/openapi.json
 
-Dry run reports, for each approved-at-head pull request behind main: how many
-commits behind, whether a trial merge conflicts, and one verdict:
+For each approved-at-head PR behind main, a dry run shows the number of commits behind.
+It reports if a trial merge has a conflict and gives one verdict:
 
-  REFRESHABLE-CLEAN       merges cleanly; --execute pushes the merge
-  CONFLICT-SNAPSHOT-ONLY  only generated snapshot files conflict; --execute
-                          regenerates them with the repository's commands
-  CONFLICT-OTHER          other files conflict; a person resolves this
-  SKIP-<reason>           not a candidate: not-approved, behind-0, numeric-owner,
-                          blocked, claimed, draft, fork, unknown, fetch-failed
+  REFRESHABLE-CLEAN       The merge has no conflict. --execute pushes it.
+  CONFLICT-SNAPSHOT-ONLY  Only generated snapshot files conflict.
+                          --execute regenerates them with the repository commands.
 
-Skipped are pull requests without a GitHub APPROVED review at the current
-head (the factory:ready label alone does not count: it can predate the head),
-already contain main,
-are held by a numeric worker label or a local claim, or carry a
-blocked/parked label. Nothing is claimed, no label is changed, and the push is
-never forced: if the branch moved, the push is refused and reported.
+  CONFLICT-OTHER          Other files conflict. A person resolves this.
+  SKIP-<reason>           Not a candidate: not-approved, behind-0, numeric-owner,
+                          blocked, claimed, draft, fork, unknown, fetch-failed.
 
-The trial merge and any merge happen in a temporary shared clone, so the
-operator's checkout is untouched. --regenerate-command and --check-command run
-only in that clone, bounded by --build-timeout.
+Skip PRs without a GitHub APPROVED review at the current head.
+The `factory:ready` label alone does not count because it can predate the head.
+
+Skip PRs that already contain main.
+Skip PRs with a numeric worker label, local claim, or blocked or parked label.
+Do not claim work, change labels, or force a push.
+If the branch moves, refuse the push and report that result.
+
+The trial merge and any merge use a temporary shared clone.
+Do not change the operator's checkout.
+--regenerate-command and --check-command run only in that clone within --build-timeout.
 """
 
 
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = commands.add_parser(
         "refresh",
-        help="merge main into approved branches; regenerate snapshot-only conflicts",
+        help="merge main into approved branches and regenerate snapshot-only conflicts",
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -86,7 +88,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         action="append",
         default=[],
         metavar="PATH",
-        help="generated file to regenerate instead of hand-merging (repeatable; default none)",
+        help="generated file to regenerate instead of a manual merge (repeatable, default none)",
     )
     parser.add_argument(
         "--regenerate-command",

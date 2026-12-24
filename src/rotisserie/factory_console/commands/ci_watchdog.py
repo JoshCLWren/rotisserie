@@ -11,37 +11,37 @@ from rotisserie.factory_console.ui import Console, duration
 READ_TIMEOUT = 30.0
 
 HELP = """\
-Detect reviewed PRs whose CI Summary is missing, cancelled, failed, or stalled.
+Detect reviewed PRs with absent, canceled, failed, or stalled CI Summary checks.
 
-  baste ci-watchdog                       show problems (read-only)
-  baste ci-watchdog --retrigger           dispatch ci.yml for missing/cancelled heads
-  baste ci-watchdog --stalled-minutes 45  treat pending CI Summary older than 45m as stalled
-  baste ci-watchdog --ghost-minutes 60    list queued workflow_dispatch CI runs older than 60m
+  baste ci-watchdog                       Show problems (read-only).
+  baste ci-watchdog --retrigger           Dispatch ci.yml for absent or canceled checks.
+  baste ci-watchdog --stalled-minutes 45  Treat pending CI Summary older than 45m as stalled.
+  baste ci-watchdog --ghost-minutes 60    List queued workflow_dispatch CI runs older than 60m.
 
-Selects open PRs in the review stage (factory:review), excluding drafts and PRs
-marked factory:building or factory:changes-requested. Retrigger is safe and
-explicit: it only dispatches ci.yml on a same-repository PR branch for
-missing/cancelled CI Summary runs. Fork workflows are never dispatched.
-It never bypasses gates and never closes PRs.
+Select open PRs in the review stage (`factory:review`).
+Exclude drafts and PRs with `factory:building` or `factory:changes-requested`.
+The explicit retrigger option dispatches only ci.yml on a same-repository PR branch.
+It dispatches only for absent or canceled CI Summary runs.
+It never dispatches fork workflows, bypasses required checks, or closes PRs.
 """
 
 
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = commands.add_parser(
         "ci-watchdog",
-        help="find reviewed PRs with missing/cancelled/failed/stalled CI Summary",
+        help="find reviewed PRs with absent, canceled, failed, or stalled CI Summary checks",
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--retrigger",
         action="store_true",
-        help="dispatch ci.yml for missing/cancelled CI Summary heads (safe, explicit)",
+        help="dispatch ci.yml for absent or canceled CI Summary checks (safe, explicit)",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="with --retrigger, show what would be dispatched without dispatching",
+        help="with --retrigger, show the dispatch plan without a dispatch",
     )
     parser.add_argument(
         "--stalled-minutes",
@@ -57,7 +57,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         type=int,
         default=ci_watchdog.DEFAULT_GHOST_MINUTES,
         help=(
-            f"queued workflow_dispatch CI run age treated as ghost "
+            f"age of a queued CI run from workflow_dispatch "
             f"(default {ci_watchdog.DEFAULT_GHOST_MINUTES})"
         ),
     )
