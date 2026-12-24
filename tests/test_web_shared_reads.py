@@ -104,6 +104,13 @@ def test_one_overview_load_reads_each_github_resource_once(
         call for call in (*before, *cold, *warm) if "factory-health/data.json" in " ".join(call)
     ]
     assert snapshot_reads == [], snapshot_reads
+    # Retry history is needed by queue-wide why. Share the exact same root
+    # repository metadata read between report and doctor instead of adding a
+    # duplicate cache key for the trailing-slash spelling of that resource.
+    assert sum("repos/acme/widgets/issues/comments?since=" in " ".join(c) for c in cold) == 1
+    metadata_paths = {"repos/acme/widgets", "repos/acme/widgets/"}
+    metadata = [c for c in cold if c[0] == "api" and c[1] in metadata_paths]
+    assert len(metadata) == 1, metadata
     assert len(cold) <= 42 and len(cold) <= len(unique) + 6
     assert len(warm) <= 3
     assert all(call[:2] == ["secret", "list"] or "workflow" in call for call in warm), warm

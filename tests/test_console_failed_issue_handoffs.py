@@ -2,7 +2,14 @@
 
 import json
 
-from test_factory_console import START, FakeGitHub, fake, invoke, open_issue, why_routes
+from test_factory_console import (  # type: ignore[import-not-found]
+    START,
+    FakeGitHub,
+    fake,
+    invoke,
+    open_issue,
+    why_routes,
+)
 
 from rotisserie.factory_console import runtime
 

@@ -108,7 +108,7 @@ def pool(
                 continue
         if kinds is not None and candidate.kind not in kinds:
             continue
-        if kinds is None and attempt_records is None and candidate.kind == "issue":
+        if attempt_records is None and candidate.kind == "issue":
             held[target] = "retry history unknown; fresh issues wait"
             continue
         kept.append(candidate)

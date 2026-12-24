@@ -53,7 +53,7 @@ def plain_failure(message: str) -> str:
 
 def main_failing_checks(github: GitHub) -> list[str]:
     try:
-        repo = obj(github.repo_api(""))
+        repo = obj(github.api(f"repos/{github.repo}"))
         branch = string(repo, "default_branch") or "main"
         checks = items(github.repo_api(f"commits/{branch}/check-runs?per_page=100"), "check_runs")
     except GitHubError:

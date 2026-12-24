@@ -54,9 +54,14 @@ Static exclusions, in evaluation order:
 8. Unresolved explicit dependencies (declared target still open).
 9. An open canonical PR already owning the issue (controller only).
 
-No-diff retries no longer suppress an issue (#90): a model that finds no
-change does not cap the issue's future attempts. Retry history is never a
-required check for admitting new issues.
+Ordinary no-diff retries do not suppress an issue (#90): a model that finds no
+change does not cap the issue's future attempts. A recorded nontransient failed
+issue handoff without persisted work spends the configured rolling retry budget;
+when it is exhausted the issue waits for coordinator attention. Provider/model
+unavailability, quota, throttle, environment or control-plane failures and
+transient interruptions do not spend this budget. Fresh issue admission requires
+readable retry history, including an explicitly issue-only selector; unknown
+history holds issues rather than pretending the count is zero.
 
 An issue that passes the common static checks may still fail either selector's
 additional required checks. `factory:unowned` means no active factory owner, not that
