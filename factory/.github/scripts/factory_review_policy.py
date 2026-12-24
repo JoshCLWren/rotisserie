@@ -745,8 +745,8 @@ def same_actual_model(left: str, right: str) -> bool:
 def known_author_models(comments: Iterable[str], *, pr: int) -> list[str]:
     """Every model a controller author record names on any head of this PR, sorted.
 
-    Every known contributor pair is excluded from reviewing (owner rule
-    2026-12-24, #890). Human attributions are omitted (they are not models).
+    Every known contributor pair is excluded (owner rule 2026-12-24, #890).
+    Human attributions are omitted (they are not models).
     """
     models: set[str] = set()
     for body in comments:
@@ -775,9 +775,8 @@ def head_author_record(
 ) -> tuple[str, tuple[str, ...], str]:
     """``(commit, models, source)``: the current head's authors, who may not review it.
 
-    Owner rule (2026-12-24, #890): every known contributor pair on the PR is
-    excluded, not only the current head's author. Unknown identity is assumed
-    distinct (owner call 2026-12-24); only a known same pair is excluded.
+    Owner rule (2026-12-24, #890): every known contributor pair on the PR is excluded,
+    not only the head author. Unknown identity is assumed distinct; known same pair is not.
     ``heads`` is the current head, then the PR-side parent of each clean
     default-branch merge it sits on (a sync carries that parent's author). The
     first commit with evidence decides: every controller author marker for it
@@ -896,8 +895,7 @@ def evaluate_review_eligibility(
 ) -> ReviewEligibility:
     """Apply the owner's review rule (2026-12-24, #890) to one exact head.
 
-    Every known contributor pair may not approve it; see :func:`head_author_record`.
-    Unknown identity is assumed distinct and allowed (owner call 2026-12-24).
+    Every known contributor pair may not approve it; unknown identity is assumed distinct.
     ``excluded`` replaces that lookup with an already resolved set. The reviewer's model comes
     only from the controller's record. Any other model's approval counts, even in the same
     family; a human head may be approved by any model. An unresolved author is only a warning
@@ -914,8 +912,7 @@ def evaluate_review_eligibility(
     else:
         found = excluded
         unresolved = author_unresolved
-    # Known contributors stay excluded even when the head author is unresolved;
-    # an unknown reviewer pair is assumed distinct and allowed.
+    # Known contributors stay excluded even when the head author is unresolved.
     authors = sorted({*found, *known_author_models(rows, pr=pr)}) if excluded is None else list(found)
     records = head_reviewer_models(rows, pr=pr, head=head)
     qualifying = [

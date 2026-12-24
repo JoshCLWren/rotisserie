@@ -281,7 +281,8 @@ def authorship_lines(report: ReviewReport) -> list[str]:
     if report.head_author_source in ("unattributable", "unrecorded-worker"):
         lines = [
             f"! Head author: unknown ({fail_closed[report.head_author_source]}); a distinct "
-            "recorded approval counts subject to the reviewer attesting they authored no head commit."
+            "recorded approval counts subject to the reviewer attesting they authored "
+            "no head commit."
         ]
     elif report.head_author_source in fail_closed:
         lines = [f"Head author: unknown ({fail_closed[report.head_author_source]})."]
