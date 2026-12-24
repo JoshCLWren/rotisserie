@@ -166,6 +166,30 @@ def test_a_moved_head_and_a_truncated_listing_hold_the_merge(declare) -> None:
     assert run(FakeGitHub([added("V1001__a.sql")], full))["decision"] == "retry"
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [None, {}, {"name": None}, {"name": 9}, {"name": ""}, {"name": "sub/V9__old.sql"}],
+)
+def test_malformed_base_entry_cannot_hide_existing_migration(declare, bad) -> None:
+    declare(REFINERY)
+    github = FakeGitHub([added("V9__new.sql")], main_through(8))
+
+    def malformed_listing(args: list[str]) -> object:
+        result = github(args)
+        if "/contents/" in args[-1]:
+            return [{"name": "V8__existing.sql"}, bad]
+        return result
+
+    result = versions.merge_gate(REPO, 7, HEAD, malformed_listing)
+    assert result["decision"] == "retry", result
+
+
+def test_duplicate_base_name_cannot_substitute_for_missing_entry(declare) -> None:
+    declare(REFINERY)
+    github = FakeGitHub([added("V9__new.sql")], ["V8__existing.sql", "V8__existing.sql"])
+    assert run(github)["decision"] == "retry"
+
+
 def test_an_invalid_config_holds_the_merge(declare) -> None:
     declare({**REFINERY, "version": "("})
     result = run(FakeGitHub([added("V9__a.sql")], main_through(8)))
