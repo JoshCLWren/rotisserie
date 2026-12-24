@@ -89,7 +89,7 @@ entrypoints.
 - Duplicate implementation of one work node is suppressed.
 - Capacity and capacity pressure are explicit inputs, not hidden constants.
 - Interrupted work leaves enough durable, secret-free state to resume safely.
-- Human-only checks are representable. A worker cannot bypass one in silence.
+- Human-only checks are representable. No one can bypass a human-only check in silence.
 - Dry-run mode performs no remote mutation.
 
 ## Working rules

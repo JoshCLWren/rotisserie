@@ -38,3 +38,5 @@ def test_agents_md_keeps_the_safety_rules() -> None:
     assert "Never place credentials in prompts" in words
     assert "Fail closed if identity or credentials are absent" in words
     assert "Never push directly to another repository" in words
+    assert "Human-only checks are representable." in words
+    assert "No one can bypass a human-only check in silence." in words
