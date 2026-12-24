@@ -301,4 +301,6 @@ def claim_scope(github: GitHub, kind: str, number: int) -> list[int]:
     except GitHubError:
         return [number]
     linked = _linked_review_issue(pr, number)
-    return [number] if linked in (None, number) else [number, int(linked)]
+    if linked is None or linked == number:
+        return [number]
+    return [number, int(linked)]

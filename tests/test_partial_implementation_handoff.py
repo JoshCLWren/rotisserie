@@ -163,7 +163,7 @@ def test_partial_delivery_does_not_accept_native_closer_in_commit() -> None:
 def test_publication_projects_review_without_closing_parent() -> None:
     from test_external_agent_claims import GitHubDouble  # type: ignore[import-not-found]
 
-    class PartialGitHub(GitHubDouble):
+    class PartialGitHub(GitHubDouble):  # type: ignore[misc]
         def repo_api(self, route: str) -> Any:
             original = super().repo_api(route)
             if route.startswith("pulls/"):
@@ -185,11 +185,11 @@ def test_publication_projects_review_without_closing_parent() -> None:
 
 
 def test_stale_partial_release_rejects_changed_metadata_at_same_head() -> None:
-    from test_external_agent_claims import GitHubDouble  # type: ignore[import-not-found]
+    from test_external_agent_claims import GitHubDouble
 
     from rotisserie.factory_console.service import partial_handoff
 
-    class Changed(GitHubDouble):
+    class Changed(GitHubDouble):  # type: ignore[misc]
         def repo_api(self, route: str) -> Any:
             if route.startswith("pulls/"):
                 return {**pr(), "title": "Changed title"}
