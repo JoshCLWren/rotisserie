@@ -11,7 +11,15 @@ It skips a target only when the normal pool is certain to defer it:
 - the issue or PR is closed or merged;
 - the body carries the structured manual-only directive;
 - the issue is an acceptance parent;
-- the issue declares a prerequisite issue that is still open.
+- the issue declares a prerequisite issue that is still open;
+- another round already owns the target: an active owner label
+  (``factory:local``, ``factory:<worker>``, or an outside ``agent:*``
+  claim) with activity inside the fixed lease TTL. That wakeup is a
+  duplicate of work already dispatched (#707); coalescing it here
+  keeps a second coordinator round from racing the first. The store
+  lease stays the only authority: a stale owner label, or one with
+  no readable activity time, still runs so the locked pool can
+  reconcile an expired lease instead of stranding the target.
 
 Anything else, including a read error, lets the locked dispatch run as before.
 """
@@ -26,6 +34,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -38,10 +47,44 @@ policy = importlib.import_module("factory_eligibility")
 
 TARGET_RE = re.compile(r"^(issue|pr):([1-9][0-9]*)$")
 
+# Active owner projection: a numbered factory worker, the local lane,
+# or an outside agent claim. factory:unowned and factory:claimed (a
+# claim request, not an owner) do not count.
+ACTIVE_OWNER_RE = re.compile(r"^(?:factory:(?:local|[1-9][0-9]*)|agent:.+)$")
+
+# Matches FIXED_LEASE_TTL_SECONDS in factory_work_policy_base. Activity
+# older than one lease TTL may be an expired lease whose label was
+# never reconciled, so the locked pool decides those.
+OWNER_FRESH_SECONDS = 7500
+
+
+def _active_owner(item: Mapping[str, Any]) -> str | None:
+    for label in item.get("labels") or []:
+        name = label.get("name") if isinstance(label, Mapping) else label
+        if name and ACTIVE_OWNER_RE.fullmatch(str(name)):
+            return str(name)
+    return None
+
+
+def _owner_is_fresh(item: Mapping[str, Any], now: datetime) -> bool:
+    raw = str(item.get("updated_at") or "")
+    try:
+        updated = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=UTC)
+    return 0 <= (now - updated).total_seconds() <= OWNER_FRESH_SECONDS
+
 Fetch = Callable[[int], Mapping[str, Any]]
 
 
-def decide(target: str, fetch: Fetch, repository: str | None = None) -> tuple[bool, str]:
+def decide(
+    target: str,
+    fetch: Fetch,
+    repository: str | None = None,
+    now: datetime | None = None,
+) -> tuple[bool, str]:
     """Return whether the locked dispatch should run, and why.
 
     Args:
@@ -61,6 +104,12 @@ def decide(target: str, fetch: Fetch, repository: str | None = None) -> tuple[bo
     body = str(item.get("body") or "")
     if policy.is_manual_only(body):
         return False, f"{kind}:{number} is manual-only"
+    owner = _active_owner(item)
+    if owner and _owner_is_fresh(item, now or datetime.now(UTC)):
+        return False, (
+            f"{kind}:{number} already owned by {owner} with recent activity; "
+            "duplicate wakeup coalesced (#707 dedupe check)"
+        )
     if kind == "pr" or "pull_request" in item:
         return True, f"{kind}:{number} is open"
     if policy.is_acceptance_parent(body):
