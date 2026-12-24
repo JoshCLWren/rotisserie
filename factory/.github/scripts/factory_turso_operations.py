@@ -14,7 +14,7 @@ from typing import Any
 import factory_roster_cache as roster_cache
 import factory_turso_core as core
 from factory_health_cooldown import end_sql
-from factory_libsql import placeholders
+from factory_libsql import StoreUnavailable, placeholders
 from factory_roster_metrics import metrics_rows, rank_scores, stats_workers
 from factory_state_operations_backoff import MODEL_RETRY_CLASSES, worker_backoff_reason
 from factory_turso_backoff import record
@@ -177,7 +177,17 @@ def filter_workers(repo: str, workers: list[str]) -> tuple[list[str], list[str]]
             "factory store unavailable; existing lease checks still required",
             *(f"{w}: redline admission requires current store evidence" for w in workers if w in targets),
         ]
-    kept, rejected = eligibility(core.store(), repo, workers)
+    try:
+        kept, rejected = eligibility(core.store(), repo, workers)
+    except StoreUnavailable as exc:
+        # A transient store read timeout must not crash the pass, and no
+        # worker may start on a guess: defer the whole pass to the next tick
+        # and name the cause in the one line the filter CLI prints.
+        return [], [
+            "factory store read unavailable after bounded retries "
+            f"({exc}); deferring this pass to the next tick; "
+            "no worker starts without current store evidence"
+        ]
     if kept:
         from factory_state_operations_slots import drop_exhausted_slots
         from factory_turso_exports import export_model_exclusions
@@ -386,7 +396,9 @@ def ingest_check(repo: str, event: dict[str, Any]) -> int:
 
 
 def rank_workers(repo: str, workers: list[str]) -> list[str]:
-    if not core.enabled():
+    if not core.enabled() or not workers:
+        # Ranking nothing reads nothing: a deferred filter pass hands this
+        # stage an empty list and the deferral must flow through the pipe.
         return workers
     names = roster()
     scores = rank_scores(metrics_rows(core.store(), repo), workers)
