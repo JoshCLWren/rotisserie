@@ -89,6 +89,12 @@ release_target() {
       fi
     fi
   fi
+  local handoff_claim=""
+  if [[ "$target_kind:$reason" == issue:agent-failed-handoff && -n "${FACTORY_ASSIGNMENT:-}" ]]; then
+    handoff_claim="$(jq -er '.claim_id | select(type == "string" and test("^[0-9a-f-]{36}$"))' <<< "$FACTORY_ASSIGNMENT")" || return 1
+    generation=":claim=${handoff_claim}"
+    log "FACTORY_FAILED_ISSUE_HANDOFF: claim=${handoff_claim} issue=${number} epoch=${epoch}"
+  fi
   marker="<!-- ${FACTORY_MARKER_PREFIX:?}-factory-claim-released-v3:${target_kind}-${number}:${WORKER_ID}:${epoch}:${reason}${generation} -->"
   if (( bounded )); then
     if ! gh issue comment "$number" --body "$marker" >/dev/null 2>&1; then
@@ -99,6 +105,10 @@ release_target() {
     # Retry exhaustion is an execution-control concern. Preserve the truthful
     # workflow stage and let the controller suppress re-selection from the
     # durable marker; never rewrite no-diff failures as factory:blocked.
+    if [[ -n "$handoff_claim" ]]; then
+      log "deferring failed issue handoff release to trusted receipt cleanup"
+      return 0
+    fi
     replace_labels "$number" 'factory:unowned' "$stage"
     if [[ "$target_kind" == pr && "$reason" != *no-persisted-change-handoff ]]; then
       log "review retry recorded for PR #${number}${generation}; this exact head cools down once its failed claims reach the retry limit"

@@ -100,6 +100,7 @@ NO_DIFF_ATTEMPT_RE = re.compile(
     r'(?::sha=(?P<sha>[0-9a-fA-F]{7,40}))?'
     r'(?::stage=(?P<stage>factory:[a-z-]+))?'
     r'(?::conflicted=(?P<conflicted>[01]))?'
+    r'(?::claim=(?P<claim>[0-9a-f-]{36}))?'
     r'\s*-->'
 )
 DEP_ON_RE = re.compile(r"(?:[Dd]epends?\s+on)\s+([^\n]+)")

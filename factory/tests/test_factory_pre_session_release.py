@@ -32,6 +32,7 @@ def _stage_release_scripts(tmp_path: Path) -> Path:
     scripts.mkdir(parents=True)
     for name in ("factory_worker_slots.py", "factory_provider_registry.py"):
         (scripts / name).write_text((SCRIPTS / name).read_text())
+    (scripts / "factory_failed_handoff_receipts.py").write_text("pass\n")
     controller = scripts / "factory-work-controller.py"
     controller.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
     return controller
@@ -78,9 +79,10 @@ def test_post_session_cleanup_runs_under_worker_lock() -> None:
     }
     release = own_steps(cleanup)[3]
     assert "post-session-exit-run-${GITHUB_RUN_ID}" in release["run"]
+    assert release["run"].index("factory_failed_handoff_receipts.py") < release["run"].index("factory-work-controller.py release")
     assert "refusing split release" in release["run"]
     assert cleanup["permissions"] == {
-        "contents": "read", "issues": "write", "pull-requests": "write",
+        "actions": "read", "contents": "read", "issues": "write", "pull-requests": "write",
     }
     assert "factory-store" not in json.dumps(workflow["jobs"]["factory"])
 
@@ -103,6 +105,26 @@ def test_post_session_cleanup_executes_token_bound_release(tmp_path: Path) -> No
         "release", "--worker", worker, "--claim-id", "test-claim", "--reason",
         "post-session-exit-run-43455638659",
     ]
+
+
+def test_post_session_failed_receipt_prevents_release(tmp_path: Path) -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    release = own_steps(workflow["jobs"]["release_post_session_lease"])[3]
+    controller = _stage_release_scripts(tmp_path)
+    (controller.parent / "factory_failed_handoff_receipts.py").write_text("raise SystemExit(42)\n")
+    worker = _generated_slot_ids(1)[0]
+    dsn = tmp_path / "restricted-dsn"
+    dsn.write_text("test-only-connection")
+    result = subprocess.run(
+        ["bash", "-c", release["run"]], cwd=tmp_path,
+        env={**os.environ, "FACTORY_WORKER": worker, "GITHUB_RUN_ID": "43455638659",
+             "RUNNER_TEMP": str(tmp_path), "FACTORY_TURSO_TOKEN_FILE": str(dsn),
+             "FACTORY_ASSIGNMENT": '{"kind":"issue","claim_id":"test-claim"}'},
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 42
+    assert result.stdout == ""
+    assert not (tmp_path / "review-release.json").exists()
 
 
 def test_cleanup_uses_a_fresh_trusted_runner_and_workflow_token() -> None:
