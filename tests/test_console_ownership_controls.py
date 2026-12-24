@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -193,7 +194,7 @@ def test_take_over_retries_when_a_routine_pass_reclaims_the_item(fake: FakeGitHu
                 + second
                 + '"}\n'
             )
-        return dispatched_log()
+        return cast(str, dispatched_log())
 
     scheduler_routes(fake, log="")
     fake.texts["actions/jobs/11/logs"] = decision
