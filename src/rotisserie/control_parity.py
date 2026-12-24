@@ -77,6 +77,7 @@ _PAUSE = (
     "operator workflow's Actions token can do neither"
 )
 CLI_ONLY: dict[str, str] = {
+    "checkpoint-cleanup": "read-only checkpoint inventory for handoff to repository maintainers",
     "answer": (
         "answers claim comments as the local GitHub login from that person's own computer; "
         "the label-claim job answers them everywhere else"
