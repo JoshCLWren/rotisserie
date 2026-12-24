@@ -15,13 +15,13 @@ Make an old pull request current: one commit on main, at the front of the queue.
 
   baste re-age 123             re-age one pull request
   baste re-age 123 456         several, in this order
-  baste re-age 123 --dry-run   show what would happen, change nothing
+  baste re-age 123 --dry-run   preview the plan, change nothing
   baste re-age --stale         every pull request past the age limit
 
 The change moves to a new pull request with the same title, description, credits
-and open review findings, plus the date it was first opened and how often it was
-re-aged. The old pull request closes with a link and keeps its branch. The new
-one needs a new review and new checks.
+and open review findings. The new pull request also keeps the original creation
+date and the count of re-age operations. The old pull request closes with a link
+and keeps its branch. The new one needs a new review and new checks.
 
 A pull request that is approved, held, on hold, a draft, from a fork, marked
 manual-only or kept by a dependency bot is left alone. If it conflicts with
