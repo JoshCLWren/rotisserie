@@ -194,6 +194,11 @@ class EligibilityVerdict:
     reasons: tuple[str, ...]
 
 
+def issue_is_parked(labels: set[str]) -> bool:
+    """An operator-parked issue is ineligible, even with stale intake labels."""
+    return "factory:parked" in labels
+
+
 def explain_issue_eligibility(
     *,
     number: int,
@@ -253,6 +258,8 @@ def explain_issue_eligibility(
         block("structured manual-only directive present: human/interactive gate")
     if is_acceptance_parent(body):
         block("body declares a product-acceptance parent contract")
+    if issue_is_parked(labels):
+        block("parked: issue carries factory:parked")
     blocked = sorted(labels & set(BLOCKED_LABELS))
     if blocked:
         block(f"blocked labels present: {', '.join(blocked)}")

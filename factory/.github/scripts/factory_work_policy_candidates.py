@@ -69,7 +69,7 @@ def issue_is_static_candidate(
         return False
     if eligibility.is_acceptance_parent(body):
         return False
-    if labels & BLOCKED_LABELS:
+    if eligibility.issue_is_parked(labels) or labels & BLOCKED_LABELS:
         return False
     if 'ralph-status:done' in labels or 'factory:ready' in labels:
         return False

@@ -124,6 +124,8 @@ def select_next(issues: list[IssuePayload], closed_numbers: set[int]) -> Candida
     candidates: list[Candidate] = []
     for issue in issues:
         labels = _labels(issue)
+        if eligibility.issue_is_parked(labels):
+            continue
         if "ralph-status:pending" not in labels or labels & EXCLUDED_LABELS:
             continue
         if labels & EPIC_ACCEPTANCE_LABELS or _is_manual_only(issue):
@@ -231,6 +233,8 @@ def _start_task(issue_number: int) -> int:
     """Validate an issue and move it from pending to in-progress."""
     issue = _gh_issue(issue_number)
     labels = _labels(issue)
+    if eligibility.issue_is_parked(labels):
+        raise RuntimeError(f"#{issue_number} is parked; autonomous start is not allowed")
     if "ralph-status:pending" not in labels:
         raise RuntimeError(f"#{issue_number} is not pending; no status change made")
     if "ralph-task" not in labels:
