@@ -235,7 +235,8 @@ class CommentPages(Fixture):
 def test_incomplete_second_page_cannot_report_a_missed_review(tail: JSON) -> None:
     from rotisserie.factory_console.commands.prs import cmd_review
 
-    page: list[JSON] = [claim(START)] + [{} for _ in range(99)]
+    page: list[JSON] = [claim(START)]
+    page.extend({} for _ in range(99))
     gh = CommentPages([page, tail])
     stream = io.StringIO()
     console = Console(stream, env={})
@@ -260,7 +261,8 @@ def test_review_receipts_require_empty_overflow_probe() -> None:
 def test_review_receipt_on_second_page_is_not_lost() -> None:
     from rotisserie.factory_console.service import review
 
-    page: list[JSON] = [claim(START)] + [{} for _ in range(99)]
+    page: list[JSON] = [claim(START)]
+    page.extend({} for _ in range(99))
     report = review.inspect(CommentPages([page, [verdict(START + 2)]]), 5)
     (attempt,) = report.rounds
     assert (attempt.state, attempt.sla, attempt.receipt) == ("verdict-posted", "met", "receipt")
