@@ -376,3 +376,47 @@ def test_dispatched_ci_summary_missing_from_gh_reaches_both_gates(
         )
         == outcome
     )
+
+
+def test_red_dispatched_ci_summary_sends_a_ready_pr_to_repair(
+    monkeypatch: pytest.MonkeyPatch, controller: ModuleType
+) -> None:
+    """``gh`` lists no required checks at all; the REST read alone turns the PR red."""
+    hub = Hub(check(quick.QUICK_CHECK), check(quick.FULL_CHECK, "failure", 2))
+    gate_under_test = controller.required_checks_gate
+    connect(monkeypatch, controller, hub)
+    ready = controller.pr_json(PR)
+    ready["labels"] = [{"name": n} for n in ("factory", "factory:unowned", "factory:ready")]
+    monkeypatch.setattr(controller, "required_checks_gate", gate_under_test)
+    monkeypatch.setattr(
+        controller,
+        "mechanical_merge_gate",
+        lambda pr, _head, **_k: controller.required_checks_gate(pr),
+    )
+    nothing = subprocess.CompletedProcess([], 1, "", "no required checks reported")
+    monkeypatch.setattr(controller, "_checks_payload", lambda _args: (True, None, nothing))
+    monkeypatch.setattr(controller, "advisory_check_names", lambda: set())
+    monkeypatch.setattr(controller, "outside_claim", lambda *_a: None)
+    monkeypatch.setattr(
+        controller, "_carry", SimpleNamespace(approval=lambda *_a, **_k: ({"17"}, None))
+    )
+    monkeypatch.setattr(controller, "exact_head_provenance", lambda **_k: ({"43"}, True))
+    monkeypatch.setattr(controller, "head_has_authorized_approval", lambda **_k: True)
+
+    assert controller.authorize_ready(PR)["authorized"] is False
+    assert controller.stages == ["factory:changes-requested"]
+    assert hub.dispatched == []
+
+
+def test_a_green_full_run_is_judged_when_gh_reported_nothing() -> None:
+    settle = importlib.import_module("factory_review_controller_checks").settle_full_run
+    seen: list[Any] = []
+    waiting = {"decision": "retry", "reason": "owed"}
+    settle(
+        waiting,
+        {"owed"},
+        lambda: (True, None, None),
+        lambda checks: seen.append(checks) or waiting,
+        lambda: "SUCCESS",
+    )
+    assert seen == [[{"name": quick.FULL_CHECK, "state": "SUCCESS"}]]

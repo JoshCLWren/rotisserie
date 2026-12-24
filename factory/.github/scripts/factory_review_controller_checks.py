@@ -149,7 +149,7 @@ def settle_full_run(
         return gate
     full = read_full()
     if full == "SUCCESS":
-        return judge([*reported, {"name": FULL_CHECK, "state": full}])
+        return judge([*(reported or []), {"name": FULL_CHECK, "state": full}])
     if full == "FAILURE":
-        return gate_result("deny", "CI Summary failed at the current head")
+        return gate_result("deny", "required checks failed: CI Summary at the current head")
     return gate_result("retry", "CI Summary is not finished at the current head") if full else gate
