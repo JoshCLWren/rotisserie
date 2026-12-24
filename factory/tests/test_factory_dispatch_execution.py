@@ -1,6 +1,7 @@
 """Executable dispatch batch, roster chain, successor and rescue coverage."""
 from pathlib import Path
 
+from tests.roster_dispatch_source import roster_dispatch_source
 from tests.workflow_files import adopter_view, own_steps
 
 
@@ -19,11 +20,7 @@ def _run_dispatch_batch(responses: dict[str, str], workers: list[str]) -> list[s
     import os
     import subprocess
 
-    workflow = adopter_view(WORKFLOW.name)
-    step = workflow.split("- name: Resolve and dispatch fixed workers", 1)[1]
-    body = step.split("run: |", 1)[1].split("\n      - name:", 1)[0]
-    # Indentation is irrelevant to bash here (no heredocs in this region).
-    script = "\n".join(line.lstrip() for line in body.splitlines())
+    script = roster_dispatch_source()
     function = "dispatch_assigned_worker() {" + script.split("dispatch_assigned_worker() {", 1)[1].split(
         "\n}\n", 1
     )[0] + "\n}\n"
@@ -74,9 +71,9 @@ def _run_entry_dispatch(tmp_path: Path, response: str, status: int) -> tuple[str
     import shlex
     import subprocess
 
-    workflow = adopter_view(WORKFLOW.name)
-    body = workflow.split("dispatch_assigned_worker() {", 1)[1]
-    function = "dispatch_assigned_worker() {" + body.split("\n          }", 1)[0] + "\n}\n"
+    script = roster_dispatch_source()
+    body = script.split("dispatch_assigned_worker() {", 1)[1]
+    function = "dispatch_assigned_worker() {" + body.split("\n}", 1)[0] + "\n}\n"
     log = tmp_path / "calls"
     setup = f"""
 controller=controller.py
@@ -217,7 +214,7 @@ def test_a_tick_with_no_unavailable_worker_and_no_work_ends_the_chain(tmp_path: 
 
 
 def test_dispatch_loop_counts_unavailable_workers() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = roster_dispatch_source()
     assert "unavailable_count=$(( ${unavailable_count:-0} + 1 ))" in workflow
     assert 'echo "unavailable_count=${unavailable_count}" >> "$GITHUB_OUTPUT"' in workflow
 

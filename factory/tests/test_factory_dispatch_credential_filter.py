@@ -6,6 +6,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from tests.roster_dispatch_source import roster_dispatch_source
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".github/scripts/factory_dispatch_credential_filter.py"
 sys.path.insert(0, str(SCRIPT.parent))
@@ -63,7 +65,8 @@ def test_meta_lane_needs_factory_has_meta_api_key():
 def test_workflow_filters_before_leasing():
     source = (ROOT.parent / ".github/workflows/fixed-model-factory-dispatch.yml").read_text()
     assert "FACTORY_HAS_AI_GATEWAY_API_KEY" in source
-    assert source.index("factory_dispatch_credential_filter.py filter") < source.index(
+    script = roster_dispatch_source()
+    assert script.index("factory_dispatch_credential_filter.py filter") < script.index(
         'dispatch_assigned_worker "$worker"'
     )
 
