@@ -169,13 +169,46 @@ def _row(item: Mapping[str, Any], result: domain.Projection) -> dict[str, object
 
 
 def backfill(github: GitHub, items: list[dict[str, Any]] | None = None) -> list[int]:
-    """Write ``inferred`` stage rows for open items that show a stage label."""
+    """Record only unambiguous observations from complete open factory items."""
     rows = items if items is not None else doctor.open_items(github)
-    found = {
-        int(item["number"]): stage
-        for item in rows
-        if (stage := domain.stage_from_labels(_names(item)))
-    }
+    core = runtime.module("factory_work_policy")
+    found: dict[int, str | None] = {}
+    seen: set[int] = set()
+    for item in rows:
+        number = item.get("number")
+        if type(number) is not int or number < 1:
+            continue
+        if number in seen:
+            # A duplicate across listing pages is not a stable observation.
+            found.pop(number, None)
+            continue
+        seen.add(number)
+        labels = item.get("labels")
+        body = item.get("body")
+        if (
+            item.get("state") != "open"
+            or not isinstance(labels, list)
+            or not all(
+                isinstance(label, dict) and isinstance(label.get("name"), str) for label in labels
+            )
+            or "body" not in item
+            or (body is not None and not isinstance(body, str))
+        ):
+            continue
+        names = _names(item)
+        if (
+            not domain.managed(names)
+            or domain.DONE in names
+            or names & domain.STAGE_BLOCKERS
+            or core.eligibility.is_manual_only(body)
+        ):
+            continue
+        present = names.intersection(domain.STAGE_LABELS)
+        if len(present) > 1:
+            # Conflicting stage labels do not establish an observed stage.
+            continue
+        # None is an observed absence, not an authoritative transition.
+        found[number] = next(iter(present), None)
     try:
         written: list[int] = _stage_store().backfill_inferred(github.repo, found)
         return written

@@ -138,6 +138,74 @@ def test_an_inferred_stage_never_changes_a_stage_label(store: Any) -> None:
     assert github.writes == []
 
 
+def test_backfill_observes_an_absent_stage_without_overwriting_records(store: Any) -> None:
+    github = FakeGitHub(
+        {
+            1: ["factory", "factory:unowned", "factory:review"],
+            2: ["factory", "factory:unowned", "factory:review"],
+        }
+    )
+    stage = runtime.module("factory_turso_stage")
+    token = worker_claim("7", 2)
+    assert stage.record_stage(REPO, 2, "factory:ready", token)
+    assert service.backfill(github, github.listed()) == [1]  # type: ignore[arg-type]
+    github.items[1]["labels"].pop()
+    github.items[2]["labels"].pop()
+
+    assert service.backfill(github, github.listed()) == [1]  # type: ignore[arg-type]
+    assert stage.read_projection_facts(REPO)[1] == {
+        1: (None, "inferred"),
+        2: ("factory:ready", "recorded"),
+    }
+    assert service.backfill(github, github.listed()) == []  # type: ignore[arg-type]
+    assert all(row["target"] != "issue:1" for row in run(github, "shadow")["drift"])
+    assert github.writes == []
+
+
+def test_backfill_skips_ambiguous_or_ineligible_observations(store: Any) -> None:
+    stage = runtime.module("factory_turso_stage")
+    github = FakeGitHub(
+        {
+            1: ["factory", "factory:review"],
+            2: ["factory", "factory:review", "factory:ready"],
+            3: ["bug"],
+            4: ["factory", "factory:review"],
+            5: ["factory", "factory:review"],
+            6: ["factory", "factory:review"],
+            7: ["factory", "factory:review"],
+            8: ["factory", "factory:review"],
+            9: ["factory", "factory:blocked", "factory:review"],
+            10: ["factory", "ralph-status:done", "factory:review"],
+            11: ["factory", "factory:unowned"],
+            12: ["factory", "factory:review"],
+        }
+    )
+    github.items[4]["state"] = "closed"
+    github.items[5]["body"] = "<!-- factory-execution:manual-only -->"
+    github.items[6]["labels"] = [{"name": "factory"}, {}]
+    github.items[7].pop("body")
+    github.items[8].pop("labels")
+
+    listed = github.listed()
+    listed.append({**github.items[12], "labels": [{"name": "factory:ready"}]})
+    assert service.backfill(github, listed) == [1, 11]  # type: ignore[arg-type]
+    assert stage.read_projection_facts(REPO)[1] == {
+        1: ("factory:review", "inferred"),
+        11: (None, "inferred"),
+    }
+    assert github.writes == []
+
+
+def test_backfill_does_not_write_when_store_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    github = FakeGitHub({1: ["factory", "factory:review"]})
+    monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    turso_core().use_store(None)
+    with pytest.raises(service.StoreRefused):
+        service.backfill(github, github.listed())  # type: ignore[arg-type]
+    assert github.writes == []
+
+
 def test_the_enforce_fence_is_released_after_the_write(store: Any) -> None:
     github = FakeGitHub({1: ["factory", "factory:9"]})
     run(github, "enforce")
