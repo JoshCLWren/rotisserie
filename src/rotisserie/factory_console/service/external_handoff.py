@@ -258,8 +258,10 @@ def _verify_and_project_handoff(
         # On an accepted owner-account claim, issue summaries and review bodies
         # form one history. Do not select a formal review before checking both.
         owner_claim = bool(offer_at) and actor.casefold() == github.repo.split("/", 1)[0].casefold()
-        review = None if owner_claim else _claimant_review(
-            github, pr_number, head, actor, evidence, offer_at=offer_at
+        review = (
+            None
+            if owner_claim
+            else _claimant_review(github, pr_number, head, actor, evidence, offer_at=offer_at)
         )
         if review is not None:
             _check_review_stage(stage, str(review["state"]))
