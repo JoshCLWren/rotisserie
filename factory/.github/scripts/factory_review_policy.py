@@ -745,8 +745,8 @@ def same_actual_model(left: str, right: str) -> bool:
 def known_author_models(comments: Iterable[str], *, pr: int) -> list[str]:
     """Every model a controller author record names on any head of this PR, sorted.
 
-    Informational since the 2026-11-24 rule; :func:`head_author_record` decides
-    who may not review. Human attributions are omitted (they are not models).
+    Every known contributor pair is excluded (owner rule 2026-12-24, #890).
+    Human attributions are omitted (they are not models).
     """
     models: set[str] = set()
     for body in comments:
@@ -775,8 +775,8 @@ def head_author_record(
 ) -> tuple[str, tuple[str, ...], str]:
     """``(commit, models, source)``: the current head's authors, who may not review it.
 
-    Owner rule (2026-11-24): only the current head's author is excluded, so an
-    earlier head's author may review once someone else's commit is the head.
+    Owner rule (2026-12-24, #890): every known contributor pair on the PR is excluded,
+    not only the head author. Unknown identity is assumed distinct; known same pair is not.
     ``heads`` is the current head, then the PR-side parent of each clean
     default-branch merge it sits on (a sync carries that parent's author). The
     first commit with evidence decides: every controller author marker for it
@@ -795,11 +795,11 @@ def head_author_record(
             and marker["head"] == sha
         }
         if markers:
-            return sha, _models(markers), "marker"
+            return sha, _models([*markers, *known_author_models(rows, pr=pr)]), "marker"
         if current_head_contributors(rows, pr=pr, head=sha):
             return sha, tuple(known_author_models(rows, pr=pr)), "unrecorded-worker"
         if found := set((trailers or {}).get(sha, ())):
-            return sha, _models(found), "trailer"
+            return sha, _models([*found, *known_author_models(rows, pr=pr)]), "trailer"
     return "", (), ""
 
 
@@ -893,9 +893,9 @@ def evaluate_review_eligibility(
     excluded: Sequence[str] | None = None,
     author_unresolved: bool = False,
 ) -> ReviewEligibility:
-    """Apply the owner's review rule (2026-11-24) to one exact head.
+    """Apply the owner's review rule (2026-12-24, #890) to one exact head.
 
-    Only the current head's author models may not approve it; see :func:`head_author_record`.
+    Every known contributor pair may not approve it; unknown identity is assumed distinct.
     ``excluded`` replaces that lookup with an already resolved set. The reviewer's model comes
     only from the controller's record. Any other model's approval counts, even in the same
     family; a human head may be approved by any model. An unresolved author is only a warning
@@ -912,8 +912,8 @@ def evaluate_review_eligibility(
     else:
         found = excluded
         unresolved = author_unresolved
-    # Unresolved: `found` is earlier authors, not a proven head author; exclude nobody.
-    authors = [] if unresolved else list(found)
+    # Known contributors stay excluded even when the head author is unresolved.
+    authors = sorted({*found, *known_author_models(rows, pr=pr)}) if excluded is None else list(found)
     records = head_reviewer_models(rows, pr=pr, head=head)
     qualifying = [
         (model, agent)

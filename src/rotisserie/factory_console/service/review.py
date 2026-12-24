@@ -1,9 +1,8 @@
 """Why a pull request's review does or does not count, and safe recovery.
 
-The owner's rule (2026-11-24): the model that authored the current head must
-not approve it. A model that authored only an earlier head may. An
-unresolved head author (unattributable, or a worker record with no model)
-is a warning only (owner ruling 2026-12-15): any recorded approval counts,
+The owner's rule (2026-12-24, #890): no known contributor pair may approve
+the PR, including earlier-head authors. An unresolved head author is assumed
+distinct (owner call 2026-12-24): a distinct recorded approval counts,
 subject to the reviewer attesting they authored no head commit. This service
 explains, for one PR, who authored the current head (following a sync merge to
 the commit it carries), which models approved that head, whether that is known
@@ -281,8 +280,9 @@ def authorship_lines(report: ReviewReport) -> list[str]:
     fail_closed = _exclusion().FAIL_CLOSED
     if report.head_author_source in ("unattributable", "unrecorded-worker"):
         lines = [
-            f"! Head author: unknown ({fail_closed[report.head_author_source]}); any recorded "
-            "approval counts subject to the reviewer attesting they authored no head commit."
+            f"! Head author: unknown ({fail_closed[report.head_author_source]}); a distinct "
+            "recorded approval counts subject to the reviewer attesting they authored "
+            "no head commit."
         ]
     elif report.head_author_source in fail_closed:
         lines = [f"Head author: unknown ({fail_closed[report.head_author_source]})."]
@@ -297,16 +297,9 @@ def authorship_lines(report: ReviewReport) -> list[str]:
         lines = [f"Head author: {names} (its {how})"]
     if report.self_review_allowed_by:
         lines.append(str(_exclusion().allowance.grant_text(report.self_review_allowed_by)))
-    elif report.head_authors:
-        lines.append(f"Excluded from reviewing this head: {names}")
-    same = _policy().same_actual_model
-    earlier = [
-        model
-        for model in report.author_models
-        if not any(same(model, author) for author in report.head_authors)
-    ]
-    if earlier:
-        lines.append(f"Earlier-head authors, now eligible to review: {', '.join(earlier)}")
+    elif report.head_authors or report.author_models:
+        excluded = ", ".join(report.head_authors or report.author_models)
+        lines.append(f"Excluded from reviewing this PR: {excluded}")
     return lines
 
 
