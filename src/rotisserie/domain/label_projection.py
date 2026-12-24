@@ -28,7 +28,6 @@ no store lease yet, so it is never removed here.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -38,7 +37,7 @@ CLAIMED = "factory:claimed"
 LOCAL = "factory:local"
 AVAILABLE = "factory:available"
 BUILDING = "factory:building"
-# In precedence order: an item carrying several is read as the first.
+# Projected lifecycle stages; order matches the stage store enumeration.
 STAGE_LABELS = (
     "factory:ready",
     "factory:review",
@@ -120,12 +119,6 @@ def is_owner_label(label: str) -> bool:
         or _WORKER_OWNER.fullmatch(label) is not None
         or _AGENT_OWNER.fullmatch(label) is not None
     )
-
-
-def stage_from_labels(labels: Iterable[str]) -> str | None:
-    """The stage a label set shows, for the ``inferred`` backfill."""
-    present = set(labels)
-    return next((label for label in STAGE_LABELS if label in present), None)
 
 
 def managed(labels: frozenset[str]) -> bool:
