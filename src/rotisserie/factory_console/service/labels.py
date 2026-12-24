@@ -125,7 +125,7 @@ def open_items(github: GitHub) -> list[dict[str, Any]]:
             if not isinstance(row, dict):
                 raise ValueError(f"open issue listing has malformed row {page_index}:{row_index}")
             number = row.get("number")
-            if not complete_open_item(row) or number in seen:
+            if type(number) is not int or not complete_open_item(row) or number in seen:
                 raise ValueError(f"open issue listing has incomplete row {page_index}:{row_index}")
             seen.add(number)
             rows.append(row)
