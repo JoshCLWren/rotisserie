@@ -5,9 +5,11 @@ import io
 import json
 from datetime import UTC, datetime
 
+import pytest
+
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.context import Context
-from rotisserie.factory_console.github import JSON, GitHub, Obj
+from rotisserie.factory_console.github import JSON, GitHub, GitHubError, Obj
 from rotisserie.factory_console.service import review_rounds
 from rotisserie.factory_console.tracker import Clock
 from rotisserie.factory_console.ui import Console, Prompt
@@ -215,3 +217,50 @@ def test_real_review_command_reports_exact_round_without_writes() -> None:
     )
     assert "round: verdict-posted (SLA: met)" in stream.getvalue()
     assert json.loads(json.dumps(outcome.data))["reports"][0]["rounds"][0]["receipt"] == "receipt"
+
+
+class CommentPages(Fixture):
+    def __init__(self, pages: list[JSON]) -> None:
+        super().__init__("acme/widgets")
+        self.pages = pages
+
+    def repo_api(self, path: str, **kwargs: object) -> JSON:
+        if path.startswith("issues/5/comments?"):
+            assert kwargs.get("method", "GET") == "GET"
+            return self.pages[int(path.rsplit("=", 1)[-1]) - 1]
+        return super().repo_api(path, **kwargs)
+
+
+@pytest.mark.parametrize("tail", [{"message": "unavailable"}, [None]])
+def test_incomplete_second_page_cannot_report_a_missed_review(tail: JSON) -> None:
+    from rotisserie.factory_console.commands.prs import cmd_review
+
+    page: list[JSON] = [claim(START)] + [{} for _ in range(99)]
+    gh = CommentPages([page, tail])
+    stream = io.StringIO()
+    console = Console(stream, env={})
+    with pytest.raises(GitHubError, match=r"issues/5/comments.*page=2"):
+        cmd_review(
+            Context(gh, console, Prompt(console), Clock(), False),
+            argparse.Namespace(what=["pr:5"], blocked=False, requeue=False),
+        )
+    assert "SLA:" not in stream.getvalue()
+
+
+def test_review_receipts_require_empty_overflow_probe() -> None:
+    from rotisserie.factory_console.service import review
+
+    page: list[JSON] = [{} for _ in range(100)]
+    pages: list[JSON] = [page] * 30
+    assert not review.inspect(CommentPages([*pages, []]), 5).rounds
+    with pytest.raises(GitHubError, match="continues past"):
+        review.inspect(CommentPages([*pages, [verdict(START + 2)]]), 5)
+
+
+def test_review_receipt_on_second_page_is_not_lost() -> None:
+    from rotisserie.factory_console.service import review
+
+    page: list[JSON] = [claim(START)] + [{} for _ in range(99)]
+    report = review.inspect(CommentPages([page, [verdict(START + 2)]]), 5)
+    (attempt,) = report.rounds
+    assert (attempt.state, attempt.sla, attempt.receipt) == ("verdict-posted", "met", "receipt")
