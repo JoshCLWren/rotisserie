@@ -37,3 +37,19 @@ def primitives_text(entry: Path) -> str:
         at = text.index(sentinel) + 1
         return text[:at] + modules + text[at:]
     return text + modules
+
+
+def staged_paths(entry: Path) -> set[str]:
+    """Paths a worker stages, derived from the canonical staging manifest."""
+    staging = script_text(entry).split("stage_trusted_review_controller() {", 1)[1]
+    call = staging.split('stage_trusted_bundle "$trusted_dir"', 1)[1].splitlines()[0]
+    groups: dict[str, set[str]] = {}
+    manifest = entry.parent / "factory-staging-manifest.txt"
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            group, path = line.split()
+            groups.setdefault(group, set()).add(path)
+    staged: set[str] = set()
+    for group in call.split():
+        staged |= groups[group]
+    return staged

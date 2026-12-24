@@ -126,7 +126,7 @@ def test_unknown_author_approval_counts_by_attestation() -> None:
     assert "unresolved" in report.reason
     lines = review.authorship_lines(report)
     assert lines[0].startswith("! Head author: unknown")
-    assert "any recorded approval counts" in lines[0]
+    assert "a distinct recorded approval counts" in lines[0]
 
 
 def test_unknown_author_bare_approval_without_attestation_does_not_count() -> None:
@@ -164,9 +164,9 @@ def test_unknown_author_without_approval_is_no_approval_not_blocked() -> None:
     assert "unresolved" in report.reason
 
 
-def test_unknown_author_earlier_recorded_model_approval_counts() -> None:
-    """No proven head author means no exclusion, even for a model recorded
-    on an earlier head (the resolver's fail-closed list must not block)."""
+def test_unknown_author_earlier_recorded_model_approval_is_self_review() -> None:
+    """Unknown head author assumed distinct, but a known earlier contributor
+    stays excluded (#890)."""
     reviewer = bot(
         policy.reviewer_model_marker(
             pr=7, head=HEAD, reviewer_model="zai/glm-4.6", reviewer_agent="17"
@@ -177,16 +177,15 @@ def test_unknown_author_earlier_recorded_model_approval_counts() -> None:
                [author("zai/glm-4.6"), approval(), reviewer])
     )  # fmt: skip
     report = review.inspect(github, 7)
-    assert report.eligible and report.status == "eligible"
+    assert not report.eligible and report.status == "self-review"
     assert report.author_unresolved and report.head_authors == ()
     assert report.author_models == ("zai+glm-4.6",)
     assert report.reviewer_models == ("zai+glm-4.6",)
 
 
-def test_unrecorded_worker_approval_by_recorded_author_counts() -> None:
-    """A contributor record with no model is unresolved (repair on #573):
-    the contributor is recorded, the model is not, so the earlier recorded
-    model is not excluded at the gate and any recorded approval counts."""
+def test_unrecorded_worker_approval_by_recorded_author_is_self_review() -> None:
+    """Head model unresolved is assumed distinct; the known earlier
+    contributor is still excluded (#890)."""
     reviewer = bot(
         policy.reviewer_model_marker(
             pr=7, head=HEAD, reviewer_model="zai/glm-4.6", reviewer_agent="17"
@@ -197,15 +196,15 @@ def test_unrecorded_worker_approval_by_recorded_author_counts() -> None:
                [author("zai/glm-4.6"), contributor(), approval(), reviewer])
     )  # fmt: skip
     report = review.inspect(github, 7)
-    assert report.eligible and report.status == "eligible"
+    assert not report.eligible and report.status == "self-review"
     assert report.head_author_source == "unrecorded-worker" and report.author_unresolved
     assert report.head_authors == () and report.author_models == ("zai+glm-4.6",)
     assert report.reviewer_models == ("zai+glm-4.6",)
     lines = review.authorship_lines(report)
     assert lines[0].startswith("! Head author: unknown")
     assert "factory worker pushed the head without a model record" in lines[0]
-    assert "any recorded approval counts" in lines[0]
-    assert not any(line.startswith("Excluded from reviewing") for line in lines)
+    assert "a distinct recorded approval counts" in lines[0]
+    assert "Excluded from reviewing this PR: zai+glm-4.6" in lines
 
 
 def test_unrecorded_worker_without_approval_is_no_approval_not_blocked() -> None:
@@ -238,7 +237,7 @@ def test_known_author_reviewing_itself_is_self_review() -> None:
     assert any("different model" in action for action in report.actions)
 
 
-def test_earlier_head_author_may_review_and_the_head_author_is_shown() -> None:
+def test_earlier_head_author_may_not_review_and_contributors_are_shown() -> None:
     reviewer = bot(
         policy.reviewer_model_marker(
             pr=7, head=HEAD, reviewer_model="zen/hy4-flash", reviewer_agent="17"
@@ -250,12 +249,13 @@ def test_earlier_head_author_may_review_and_the_head_author_is_shown() -> None:
                 approval(), reviewer])
     )  # fmt: skip
     report = review.inspect(github, 7)
-    assert report.eligible and report.head_authors == ("zai+glm-4.6",)
+    # Reviewer is the earlier contributor's model: self-review (#890).
+    assert not report.eligible and report.status == "self-review"
+    assert report.head_authors == ("opencode-go+hy4-flash-free", "zai+glm-4.6")
     assert not report.author_unresolved
     assert review.authorship_lines(report) == [
-        "Head author: zai+glm-4.6 (its controller record)",
-        "Excluded from reviewing this head: zai+glm-4.6",
-        "Earlier-head authors, now eligible to review: opencode-go+hy4-flash-free",
+        "Head author: opencode-go+hy4-flash-free, zai+glm-4.6 (its controller record)",
+        "Excluded from reviewing this PR: opencode-go+hy4-flash-free, zai+glm-4.6",
     ]
 
 

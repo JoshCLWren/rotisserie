@@ -53,7 +53,7 @@ def test_worker_stages_the_controller_once_from_the_pre_checkout_tree() -> None:
         source = script_text(SCRIPTS / script)
         body = shell_function_body(source, "stage_trusted_review_controller")
         guard = '[[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]]'
-        copy = 'cp .github/scripts/factory-review-controller.py'
+        copy = 'stage_trusted_bundle "$trusted_dir"'
         assert guard in body, script
         # The guard has to be tested before the copy runs, whether it is spelled
         # as an early return or as the condition of a wrapping if block.

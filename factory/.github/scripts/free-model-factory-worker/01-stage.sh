@@ -16,24 +16,11 @@ stage_trusted_review_controller() {
   [[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]] || return 0
   local trusted_dir
   trusted_dir="$(mktemp -d /tmp/factory-review-controller.XXXXXX)"
-  cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"
-  cp .github/scripts/factory_adopter.py .github/scripts/factory_merge_authority.py "$trusted_dir/"
-  cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"
-  cp .github/scripts/factory_issue_acceptance.py .github/scripts/factory_acceptance_criteria.py .github/scripts/factory_issue_references.py .github/scripts/factory_owner_provenance.py .github/scripts/factory_acceptance_escalation.py .github/scripts/factory_crash.py "$trusted_dir/"
-  cp .github/scripts/factory_implementation_delivery.py "$trusted_dir/factory_implementation_delivery.py"
-  cp .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_issue_references.py .github/scripts/factory_owner_provenance.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_blockers.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_review_controller_checks.py .github/scripts/factory_quick_checks.py .github/scripts/factory_review_lease.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_gh_budget.py .github/scripts/factory_outside_approval.py .github/scripts/factory_semantic_carry.py .github/scripts/factory_semantic_carry_rules.py .github/scripts/factory_strict_pagination.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py .github/scripts/factory_partial_coverage.py .github/scripts/factory_partial_dispatch.py .github/scripts/factory_partial_reconciliation.py .github/scripts/factory_self_heal.py .github/scripts/factory_self_heal_rules.py .github/scripts/factory_verification_contract.py .github/scripts/factory_verification_evidence.py "$trusted_dir/"
-  cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py" && cp .github/scripts/factory_main_health_policy.py "$trusted_dir/factory_main_health_policy.py" && cp .github/scripts/factory_merge_guard.py "$trusted_dir/factory_merge_guard.py" && cp .github/scripts/factory_deploy_dispatch.py "$trusted_dir/factory_deploy_dispatch.py" && cp .github/scripts/factory_approval.py "$trusted_dir/factory_approval.py" && cp .github/scripts/factory_serial_review.py "$trusted_dir/factory_serial_review.py"
-  # Bind model provenance to a trusted main checkout snapshot, not PR data.
-  cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"
-  cp .github/scripts/factory_provider_registry.py "$trusted_dir/factory_provider_registry.py"
-  cp .github/scripts/factory_work_policy.py .github/scripts/factory_work_policy_assignment.py .github/scripts/factory_work_policy_backlog.py .github/scripts/factory_work_policy_base.py .github/scripts/factory_work_policy_candidates.py .github/scripts/factory_issue_intake_guard.py .github/scripts/factory_issue_pr_guard.py .github/scripts/factory_work_policy_priority.py .github/scripts/factory_work_policy_wip.py .github/scripts/factory_incident.py .github/scripts/factory_capacity_policy.py .github/scripts/factory_partial_reconciliation.py .github/scripts/factory_verification_contract.py .github/scripts/factory_verification_evidence.py "$trusted_dir/"
-  cp .github/scripts/factory_settings.py "$trusted_dir/factory_settings.py"
-  cp .github/scripts/factory_fork_control.py .github/scripts/factory_model_redline.py .github/scripts/factory_model_boost.py "$trusted_dir/"
+  # Bundle contents derive from the canonical staging manifest.
+  source .github/scripts/factory-stage-trusted.sh
+  stage_trusted_bundle "$trusted_dir" review delivery work fork
   # factory-fork-worker.sh reads this from the environment.
   export TRUSTED_FORK_CONTROL="$trusted_dir/factory_fork_control.py"
-  # Stage the eligibility policy and its extension from the trusted overlay.
-  cp scripts/_rotisserie_native.abi3.so "$trusted_dir/"
-  cp scripts/factory_eligibility.py "$trusted_dir/factory_eligibility.py"
   chmod +x "$trusted_dir/factory-review-controller.py"
   TRUSTED_REVIEW_CONTROLLER="$trusted_dir/factory-review-controller.py"
   export TRUSTED_REVIEW_CONTROLLER

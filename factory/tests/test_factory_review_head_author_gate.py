@@ -1,4 +1,4 @@
-"""The merge gate applies the head-author rule through the shared resolver."""
+"""The merge gate excludes every known contributor pair (#890)."""
 
 from __future__ import annotations
 
@@ -81,11 +81,14 @@ def history() -> list[str]:
     return [author(A, FIRST, "40"), author(B, SECOND, "41"), author(C, HEAD, "42")]
 
 
-def test_controller_gate_accepts_an_earlier_author_and_rejects_the_head_author(gate) -> None:
+def test_controller_gate_rejects_every_contributor_and_accepts_a_distinct_pair(gate) -> None:
     world, verdict = gate
     world.push(HEAD, SECOND)
-    assert verdict([*history(), reviewed(A)]).eligible
+    # A wrote an early head, B a later one, C the head: none may review (#890).
+    assert verdict([*history(), reviewed(A)]).status == "self-review"
+    assert verdict([*history(), reviewed(B)]).status == "self-review"
     assert verdict([*history(), reviewed("zen/hy4-flash")]).status == "self-review"
+    assert verdict([*history(), reviewed("anthropic/claude-sonnet-5")]).eligible
 
 
 def test_a_human_record_on_a_clean_sync_does_not_launder_the_author(gate) -> None:
@@ -94,7 +97,9 @@ def test_a_human_record_on_a_clean_sync_does_not_launder_the_author(gate) -> Non
     human = policy.agent_model_author_marker(pr=PR, head=HEAD, model="human", agent="o")
     comments = [author(A, FIRST), author(C, SECOND), human, reviewed("zen/hy4-flash")]
     assert verdict(comments).status == "self-review"
-    assert verdict([*comments[:3], reviewed(A)]).eligible
+    # A contributed an earlier head, so A stays excluded behind the human sync.
+    assert verdict([*comments[:3], reviewed(A)]).status == "self-review"
+    assert verdict([*comments[:3], reviewed(B)]).eligible
 
 
 def test_an_unprovable_sync_excludes_every_recorded_author(gate) -> None:
@@ -123,11 +128,10 @@ def test_a_worker_record_outranks_a_human_trailer(gate) -> None:
     world.push(HEAD, SECOND, message="fix\n\nModel: human")
     pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
     comments = [author(A, FIRST), author(C, SECOND), pushed, reviewed(A)]
-    # The worker record still wins the record layer, but with no model the
-    # author is unresolved at the gate (repair on #573): the recorded
-    # approval counts instead of naming a proven self-review.
+    # Head author unresolved, but A is a known earlier contributor: excluded.
+    # An unknown/distinct reviewer would be assumed distinct and allowed.
     result = verdict(comments)
-    assert result.status == "eligible" and result.author_unresolved
+    assert result.status == "self-review" and result.author_unresolved
     decided = policy.head_author_record(
         comments, pr=PR, heads=(HEAD,), trailers={HEAD: {"human"}}
     )
@@ -140,7 +144,7 @@ def test_an_unreadable_head_fails_closed(gate) -> None:
     assert verdict(comments).status == "self-review"
 
 
-def test_an_earlier_author_worker_is_cleared_by_its_model() -> None:
+def test_an_earlier_author_worker_is_not_cleared_by_its_model() -> None:
     comments = [*history(), reviewed(A, agent="40")]
     verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"40"})
     contributors, _complete = policy.head_contributor_provenance(
@@ -149,6 +153,7 @@ def test_an_earlier_author_worker_is_cleared_by_its_model() -> None:
         head=HEAD,
     )
     assert "40" in contributors
-    assert policy.head_has_authorized_approval(
+    assert verdict.status == "self-review"
+    assert not policy.head_has_authorized_approval(
         approvers={"40"}, contributors=contributors, model_cleared=verdict.cleared_agents
     )

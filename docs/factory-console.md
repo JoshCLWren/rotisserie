@@ -147,11 +147,10 @@ asks for a reason and a confirmation. The Diagnostics page reads the GitHub API
 limits and the automatic pauses, and resets quota automatic pauses after a confirmation. Both
 automatic pause controls go through the trusted workflows (`--via github`) locally; the
 hosted read workflow reads automatic pauses from the factory database directly. Run history lists the
-failed worker runs of the last 10 hours. Test factory store and Back up factory
-store start `baste store selftest` and `baste store export` with
-`--no-wait`. Migrate store (dry run) starts `baste store migrate --dry-run`,
+failed worker runs of the last 10 hours. Back up factory store starts
+`baste store export` with `--no-wait`. Migrate store (dry run) starts `baste store migrate --dry-run`,
 and Migrate store starts the real copy after a confirmation. Read store run
-shows the result of a self-test, backup or migration run by its ID. Store
+shows the result of a backup or migration run by its ID. Store
 schema reads `baste schema` (the hosted page runs it in the read workflow), and
 Apply store schema runs `baste schema --apply --via github` after a
 confirmation. `tests/test_control_parity.py` checks that every `baste`
@@ -1256,7 +1255,7 @@ Each verdict names the most likely reason and the command that digs further
 
 | Reason | Means | Next |
 |---|---|---|
-| store-unreachable | the factory database step failed on the last dispatcher pass, or Turso reports BLOCKED | `baste store selftest` |
+| store-unreachable | the factory database step failed on the last dispatcher pass, or Turso reports BLOCKED | `baste schema --via github` |
 | dispatcher-none | every recent pass had eligible workers and the controller answered "none" for all of them | `baste unstick --dry-run` |
 | dispatch-broken | the dispatcher failed to assign or start a worker | `baste doctor` |
 | review-limit, wip-limit | the review backlog or open-PR limit holds new work | `baste unstick --dry-run` |

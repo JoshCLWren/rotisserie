@@ -106,7 +106,6 @@ WRITE_OPERATIONS = frozenset(
         "approve",
         "backoffs_reset",
         "allow_self_review",
-        "store_selftest",
         "store_export",
         "store_migrate",
         "schema_apply",

@@ -1,10 +1,10 @@
 """Stores and helpers for the libSQL store suites: a SQLite file, a libSQL server, faults.
 
-Every test runs against a plain SQLite file. It also runs against a libSQL
-server when ``FACTORY_TEST_LIBSQL_URL`` names one (a local ``sqld`` here, the
-hosted Turso database in the self-test workflow), with an optional token in
-``FACTORY_TEST_LIBSQL_TOKEN_FILE``. Each test writes only rows of its own
-synthetic repository and deletes them afterwards.
+Every test runs against a plain SQLite file. It also runs against a local
+``sqld`` when ``FACTORY_TEST_LIBSQL_URL`` names one, with an optional token in
+``FACTORY_TEST_LIBSQL_TOKEN_FILE``. Tests never open a hosted database (#904):
+the server must be on this machine at a port of 32768 or higher. Each test
+writes only rows of its own synthetic repository and deletes them afterwards.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ core = importlib.import_module("factory_turso_core")
 
 SERVER_URL = os.environ.get("FACTORY_TEST_LIBSQL_URL", "")
 TOKEN_FILE = os.environ.get("FACTORY_TEST_LIBSQL_TOKEN_FILE", "")
-NAMESPACE = os.environ.get("FACTORY_TEST_NAMESPACE", "rotisserie-selftest")
+NAMESPACE = "rotisserie-tests"
 TABLES = (
     "factory_lease",
     "factory_provider_reservation",
@@ -84,18 +84,7 @@ def bound(kind: str, path: Path, monkeypatch: Any) -> Iterator[tuple[Any, str]]:
         yield db, repo
     finally:
         cleanup(db, repo)
-        record_usage(db)
         core.use_store(None)
-
-
-def record_usage(db: Any) -> None:
-    """Append this test's rows read and written for the self-test summary."""
-    import json
-
-    target = os.environ.get("FACTORY_TEST_USAGE_FILE")
-    if target:
-        with open(target, "a", encoding="utf-8") as stream:
-            stream.write(json.dumps(db.usage) + "\n")
 
 
 def in_child(env: dict[str, str], function: Callable[..., Any], *args: Any) -> Any:

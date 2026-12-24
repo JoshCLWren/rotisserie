@@ -169,7 +169,7 @@ def test_exclusion_reads_the_head_author_from_every_shape(message: str) -> None:
     assert other.eligible
 
 
-def test_exclusion_missing_trailer_is_unattributable_and_counts_any_approval() -> None:
+def test_exclusion_missing_trailer_excludes_known_contributor_only() -> None:
     comments = [_author("zai/glm-4.6", FIRST)]
     found = exclusion.resolve(
         World("repair\n\nno trailer\n").fetch,
@@ -181,10 +181,9 @@ def test_exclusion_missing_trailer_is_unattributable_and_counts_any_approval() -
     assert found.source == "unattributable"
     assert found.excluded == ("zai+glm-4.6",)
     assert "cannot be resolved" in found.describe()
-    # Owner ruling 2026-12-15: the resolver still reports the earlier author
-    # for selection-time avoidance, but the gate counts any recorded approval
-    # by attestation -- neither model is proven the head author.
-    for reviewer in ("zai/glm-4.6", "mistral/devstral-2"):
+    # #890 plus owner call 2026-12-24: known contributor excluded even when
+    # the head author is unresolved; unknown/distinct reviewer assumed distinct.
+    for reviewer, status in (("zai/glm-4.6", "self-review"), ("mistral/devstral-2", "eligible")):
         verdict = policy.evaluate_review_eligibility(
             [*comments, _reviewed(reviewer)],
             pr=PR,
@@ -193,8 +192,8 @@ def test_exclusion_missing_trailer_is_unattributable_and_counts_any_approval() -
             excluded=found.excluded,
             author_unresolved=True,
         )
-        assert verdict.status == "eligible" and verdict.eligible
-        assert verdict.author_unresolved and verdict.author_models == ()
+        assert verdict.status == status
+        assert verdict.author_unresolved and verdict.author_models == ("zai+glm-4.6",)
 
 
 def test_writers_emit_a_model_trailer_on_every_advance_commit() -> None:

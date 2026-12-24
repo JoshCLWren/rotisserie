@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pytest import MonkeyPatch
 from tests.workflow_files import adopter_view
-from tests.shell_split_support import entry_plus_modules
+from tests.shell_split_support import entry_plus_modules, staged_paths
 
 from tests.review_gate_support import (
     MOVED_HEAD,
@@ -208,8 +208,10 @@ def test_worker_stages_trusted_controller_and_submits_exact_reviewed_head() -> N
     """The reviewed branch cannot replace the controller or forge which head was inspected."""
     source = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
     assert "stage_trusted_review_controller" in source
-    assert 'cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"' in source
-    assert 'cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"' in source
+    staged = staged_paths(SCRIPTS / "free-model-factory-worker.sh")
+    assert ".github/scripts/factory-review-controller.py" in staged
+    assert ".github/scripts/factory_review_policy.py" in staged
+    assert ".github/scripts/factory_model_trailer.py" in staged
     assert 'python3 "$TRUSTED_REVIEW_CONTROLLER" review' in source
     assert '--reviewed-head "$EXPECTED_HEAD"' in source
     assert '--verdict "$verdict"' in source

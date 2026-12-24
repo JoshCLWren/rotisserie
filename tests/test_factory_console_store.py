@@ -1,4 +1,4 @@
-"""`rotisserie factory store`: self-test and backup export through trusted workflows."""
+"""`rotisserie factory store`: migration and backup export through trusted workflows."""
 
 from __future__ import annotations
 
@@ -40,24 +40,6 @@ def _run(
     return code, json.loads(out.getvalue())
 
 
-def test_selftest_runs_the_trusted_workflow_and_reports_its_counts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[Any] = []
-    summary = {"status": "passed", "passed": 40, "failed": 0, "skipped": 9}
-    code, data = _run(["store", "selftest", "--measure"], monkeypatch, calls, summary)
-    assert code == 0
-    assert calls == [
-        ("factory-turso-selftest.yml", {"measure": "true"}, "factory-turso-selftest-{run_id}")
-    ]
-    assert data["passed"] == 40 and data["bridge"]["run_id"] == 9
-
-
-def test_a_failed_selftest_exits_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
-    code, data = _run(["store", "selftest"], monkeypatch, [], {"status": "failed", "failed": 2})
-    assert code != 0 and data["failed"] == 2
-
-
 def test_export_downloads_the_sqlite_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     saved: list[Any] = []
 
@@ -77,7 +59,7 @@ def test_export_downloads_the_sqlite_file(monkeypatch: pytest.MonkeyPatch, tmp_p
 def test_out_needs_export_and_a_finished_run(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[Any] = []
     arguments = cli.parser().parse_args(
-        ["factory", "--repo", "acme/widgets", "store", "selftest", "--out", "x.sqlite"]
+        ["factory", "--repo", "acme/widgets", "store", "migrate", "--out", "x.sqlite"]
     )
     monkeypatch.setattr(bridge, "run", lambda *a, **k: calls.append(a))
     code = commands.main(
@@ -231,7 +213,7 @@ def test_migrate_prints_the_checks_and_counts(monkeypatch: pytest.MonkeyPatch) -
 
 def test_dry_run_works_with_migrate_only(monkeypatch: pytest.MonkeyPatch) -> None:
     arguments = cli.parser().parse_args(
-        ["factory", "--repo", "acme/widgets", "store", "selftest", "--dry-run"]
+        ["factory", "--repo", "acme/widgets", "store", "export", "--dry-run"]
     )
     code = commands.main(
         arguments, env={"TERM": "xterm"}, stdout=Out(), stdin=Out(), executable="sh"

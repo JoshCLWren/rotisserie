@@ -57,6 +57,7 @@ def test_pytest_does_not_contact_inherited_store(tmp_path: Path) -> None:
                     "--basetemp",
                     str(tmp_path / "child"),
                     "tests/test_root_store_isolation.py::test_root_store_environment_is_isolated",
+                    "prototype/test_store_isolation.py",
                     "tests/test_factory_crashes.py::"
                     "test_show_reads_the_store_directly_inside_a_trusted_job",
                 ],
