@@ -158,6 +158,50 @@ def test_no_pause_record_shows_nothing() -> None:
     assert data == {"paused": None} and stream.getvalue() == ""
 
 
+@pytest.mark.parametrize(
+    "record",
+    [
+        "not json",
+        "[]",
+        "{}",
+        '{"since":"bad","reason":"work"}',
+        '{"since":"2026-11-25T15:00:00+00:00","reason":"work","disabled":["deploy.yml"]}',
+    ],
+)
+def test_status_reports_unknown_malformed_pause_record(record: str) -> None:
+    github = FakeGitHub(installed())
+    github.variable = record
+    ctx, stream = context(github)
+    data: dict[str, Any] = {}
+    show_pause(ctx, data)
+    assert data == {"paused": None, "pause_state": "unknown"}
+    assert "pause state is unknown" in stream.getvalue()
+    assert github.log == [] and github.variable == record
+
+
+def test_status_reports_unknown_unreadable_record_with_active_dispatcher() -> None:
+    github = FakeGitHub(installed())
+    github.variable_readable = False
+    ctx, stream = context(github)
+    data: dict[str, Any] = {}
+    show_pause(ctx, data)
+    assert data == {"paused": None, "pause_state": "unknown"}
+    assert "pause state is unknown" in stream.getvalue()
+    assert github.log == []
+
+
+def test_status_uses_disabled_dispatcher_when_pause_record_is_malformed() -> None:
+    github = FakeGitHub(installed(**{"fixed-model-factory-dispatch.yml": "disabled_manually"}))
+    github.variable = "not json"
+    ctx, stream = context(github)
+    data: dict[str, Any] = {}
+    show_pause(ctx, data)
+    assert data["paused"] is not None
+    assert "dispatcher workflow is turned off" in data["paused"]["reason"]
+    assert "paused" in stream.getvalue()
+    assert github.log == [] and github.variable == "not json"
+
+
 def test_second_resume_and_resume_without_record_leave_disabled_workflows_off() -> None:
     github = FakeGitHub(installed(**{"factory-status-pages.yml": "disabled_manually"}))
     ctx, stream = context(github)

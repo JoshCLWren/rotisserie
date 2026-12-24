@@ -18,9 +18,12 @@ def describe(found: dict[str, object]) -> str:
 
 def show_pause(context: Context, data: dict[str, object]) -> None:
     """The pause banner that status, turning and recap print first."""
-    found = pause.state(context.github)
+    found, unknown = pause.observe(context.github)
     data["paused"] = found
-    if found is not None:
+    if unknown:
+        data["pause_state"] = "unknown"
+        context.console.warn("The factory pause state is unknown.")
+    elif found is not None:
         context.console.warn(f"The factory is {describe(found)}")
         context.console.line("  Running work continues. Turn it back on: baste resume")
 

@@ -154,23 +154,41 @@ def record(github: GitHub) -> dict[str, object] | None:
         return None
 
 
-def state(github: GitHub) -> dict[str, object] | None:
-    """Whether the factory is paused, for status, turning and recap.
-
-    The variable carries the reason. A token that cannot read variables (the
-    Actions token) still sees the pause in the dispatcher's own workflow state.
-    """
+def observe(github: GitHub) -> tuple[dict[str, object] | None, bool]:
+    """Return display-only pause evidence and whether the state is uncertain."""
     try:
-        return _read(github)
-    except GitHubError:
+        found = _read(github, strict=True)
+        if found is None:
+            return None, False
+        # Older status records carried only reason and time. Accept these for
+        # display, never as authority for restoring workflow settings.
+        if "by" in found or "disabled" in found:
+            _validate_restore_record(found)
+        else:
+            since = found.get("since")
+            reason = found.get("reason")
+            timestamp = datetime.fromisoformat(since) if isinstance(since, str) else None
+            if timestamp is None or timestamp.utcoffset() is None or not isinstance(reason, str):
+                raise ValueError("incomplete display metadata")
+        return found, False
+    except (GitHubError, PauseCredentialError, ValueError):
+        # A missing record is distinct from one we could not read or validate.
         pass
     try:
         dispatcher = workflows(github).get("fixed-model-factory-dispatch.yml")
     except GitHubError:
-        return None
+        return None, True
     if dispatcher is not None and dispatcher.state.startswith("disabled"):
-        return {"since": "", "reason": "the dispatcher workflow is turned off", "disabled": []}
-    return None
+        return (
+            {"since": "", "reason": "the dispatcher workflow is turned off", "disabled": []},
+            False,
+        )
+    return None, True
+
+
+def state(github: GitHub) -> dict[str, object] | None:
+    """Compatibility view: return only proven pause metadata."""
+    return observe(github)[0]
 
 
 def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
