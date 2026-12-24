@@ -1,4 +1,4 @@
-"""The store self-test and export workflows keep their credentials inside one job."""
+"""The store export and migration workflows keep their credentials inside one job."""
 
 from __future__ import annotations
 
@@ -14,18 +14,6 @@ CALLERS = Path(__file__).resolve().parents[1] / "install" / "callers"
 def _load(name: str) -> tuple[str, dict]:
     text = (ROOT / name).read_text(encoding="utf-8")
     return text, yaml.safe_load(text)
-
-
-def test_selftest_masks_its_secrets_and_cleans_its_namespace() -> None:
-    text, workflow = _load("factory-turso-selftest.yml")
-    assert workflow["permissions"] == {"contents": "read"}
-    assert 'echo "::add-mask::$TURSO_TOKEN"' in text
-    assert "umask 077" in text
-    assert "FACTORY_TEST_LIBSQL_TOKEN_FILE=" in text
-    assert "FACTORY_TEST_LIBSQL_TOKEN=" not in text
-    assert '--namespace "selftest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"' in text
-    assert 'rm -f "$RUNNER_TEMP/factory-store-token"' in text
-    assert "factory-turso-selftest-${{ github.run_id }}" in text
 
 
 def test_export_reads_with_the_read_only_token_for_one_day() -> None:

@@ -60,9 +60,12 @@ def test_the_guard_runs_from_the_trusted_review_stage_alone(tmp_path) -> None:
 
     scripts = Path(delivery.__file__).parent
     primitives = primitives_text(Path(__file__).resolve().parents[1] / ".github/scripts/free-model-factory-worker-primitives.sh")
-    block = primitives.split("stage_trusted_review_controller() {", 1)[1].split("\n}\n", 1)[0]
-    for name in sorted(set(re.findall(r"\.github/scripts/([\w.-]+\.py)", block))):
-        shutil.copy(scripts / name, tmp_path / name)
+    from tests.shell_split_support import staged_paths
+
+    entry = Path(__file__).resolve().parents[1] / ".github/scripts/free-model-factory-worker-primitives.sh"
+    for relative in sorted(staged_paths(entry)):
+        if relative.startswith(".github/scripts/") and relative.endswith(".py"):
+            shutil.copy(scripts / Path(relative).name, tmp_path / Path(relative).name)
     body = child_body("docs/api/route-fragments/*.json")
     code = (
         "import json, sys, factory_implementation_delivery as d\n"

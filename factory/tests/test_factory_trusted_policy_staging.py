@@ -59,6 +59,27 @@ def _staging_block(script: str) -> str:
     return content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
 
 
+def _manifest() -> dict[str, set[str]]:
+    """Canonical staging manifest: group name to staged paths."""
+    groups: dict[str, set[str]] = {}
+    for line in (SCRIPTS / "factory-staging-manifest.txt").read_text().splitlines():
+        if line and not line.startswith("#"):
+            group, path = line.split()
+            groups.setdefault(group, set()).add(path)
+    return groups
+
+
+def _staged_paths(script: str) -> set[str]:
+    """Paths one worker stages, derived from its manifest groups."""
+    staging = _staging_block(script)
+    call = staging.split("stage_trusted_bundle \"$trusted_dir\"", 1)[1].splitlines()[0]
+    manifest = _manifest()
+    staged: set[str] = set()
+    for group in call.split():
+        staged |= manifest[group]
+    return staged
+
+
 def _staging_workers(entry_point: str | None = None) -> tuple[str, ...]:
     """Worker scripts that stage the trusted controller, optionally one entry."""
     workers = []
@@ -66,29 +87,29 @@ def _staging_workers(entry_point: str | None = None) -> tuple[str, ...]:
         content = script_text(path)
         if "stage_trusted_review_controller() {" not in content:
             continue
-        staging = content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
-        if entry_point is None or f".github/scripts/{entry_point} " in staging:
+        if entry_point is None or f".github/scripts/{entry_point}" in _staged_paths(path.name):
             workers.append(path.name)
     return tuple(workers)
 
 
-def _unstaged_siblings(staging: str, siblings: tuple[str, ...]) -> tuple[str, ...]:
-    """Expected siblings whose staging command is absent from ``staging``."""
-    return tuple(sibling for sibling in siblings if f"{sibling} " not in staging)
+def _unstaged_siblings(staged: set[str], siblings: tuple[str, ...]) -> tuple[str, ...]:
+    """Expected siblings absent from the staged set."""
+    return tuple(sibling for sibling in siblings if sibling not in staged)
 
 
 def test_staged_worker_policy_imports_only_pinned_eligibility(tmp_path: Path) -> None:
     """The worker must not depend on /scripts or an untrusted PR worktree."""
-    worker = script_text(ROOT / ".github/scripts/free-model-factory-worker.sh")
-    assert 'cp scripts/factory_eligibility.py "$trusted_dir/factory_eligibility.py"' in worker
+    assert "scripts/factory_eligibility.py" in _staged_paths(
+        "free-model-factory-worker.sh"
+    )
 
     staged = tmp_path / "trusted"
     staged.mkdir()
     expected = _sibling_paths("factory_work_policy")
     for script in _staging_workers("factory_work_policy.py"):
-        text = script_text(SCRIPTS / script)
+        staged_set = _staged_paths(script)
         for relative in expected:
-            assert relative in text, (script, relative)
+            assert relative in staged_set, (script, relative)
     for relative in _closure_paths("factory_work_policy"):
         shutil.copy2(ROOT / relative, staged / Path(relative).name)
     shutil.copy2(ROOT / "scripts/factory_eligibility.py", staged / "factory_eligibility.py")
@@ -119,7 +140,7 @@ assert factory_work_policy.eligibility.is_manual_only('<!-- factory-execution:ma
 def test_stage_does_not_copy_policy_from_pr_checkout() -> None:
     worker = script_text(ROOT / ".github/scripts/free-model-factory-worker.sh")
     staging = worker.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
-    assert staging.index('cp scripts/factory_eligibility.py') < staging.index('TRUSTED_REVIEW_CONTROLLER=')
+    assert staging.index("stage_trusted_bundle") < staging.index("TRUSTED_REVIEW_CONTROLLER=")
     assert '[[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]] || return 0' in staging
 
 
@@ -127,13 +148,13 @@ def test_dependency_merge_gate_modules_are_staged_from_trusted_main() -> None:
     """Both worker stages pin the dependency parser and closure module."""
     for name in ("free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh"):
         content = script_text(ROOT / ".github/scripts" / name)
-        staging = content.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
+        staged = _staged_paths(name)
         for dep in (
             ".github/scripts/factory_post_merge_closure.py",
             ".github/scripts/factory_implementation_delivery.py",
             "scripts/factory_eligibility.py",
         ):
-            assert f"cp {dep} " in staging, (name, dep)
+            assert dep in staged, (name, dep)
 
 
 def test_closure_sibling_modules_are_staged_by_every_worker() -> None:
@@ -149,9 +170,9 @@ def test_closure_sibling_modules_are_staged_by_every_worker() -> None:
     assert ".github/scripts/factory_partial_dispatch.py" in expected
     assert ".github/scripts/factory_partial_coverage.py" in expected
     for name in _staging_workers():
-        staging = _staging_block(name)
+        staged = _staged_paths(name)
         for sibling in expected:
-            assert f"{sibling} " in staging, (name, sibling)
+            assert sibling in staged, (name, sibling)
 
 
 
@@ -166,9 +187,7 @@ def test_strict_review_history_dependency_is_staged_by_every_worker() -> None:
         "nvidia-factory-worker.sh", "omniroute-factory-worker.sh",
     }
     for name in workers:
-        staging = _staging_block(name)
-        assert f"{dependency} " in staging, name
-        assert staging.index(dependency) < staging.index("TRUSTED_REVIEW_CONTROLLER="), name
+        assert dependency in _staged_paths(name), name
 
 
 def test_issue_reference_modules_are_staged_by_every_worker() -> None:
@@ -179,42 +198,40 @@ def test_issue_reference_modules_are_staged_by_every_worker() -> None:
     causing ModuleNotFoundError in CI Factory runtime 1.
     """
     for name in _staging_workers():
-        staging = _staging_block(name)
+        staged = _staged_paths(name)
         for dep in (
             "factory_issue_references.py",
             "factory_owner_provenance.py",
         ):
-            assert f".github/scripts/{dep}" in staging, (name, dep)
+            assert f".github/scripts/{dep}" in staged, (name, dep)
 
 
 def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
     """The staged merge guard imports its siblings from its own directory."""
     for name in _staging_workers():
-        staging = _staging_block(name)
-        assert ".github/scripts/factory_deploy_dispatch.py " in staging, name
-        assert ".github/scripts/factory_approval.py " in staging, name
-        assert ".github/scripts/factory_merge_authority.py " in staging, name
-        assert ".github/scripts/factory_approval_policy.py " in staging, name
-        assert ".github/scripts/factory_approval_evidence.py " in staging, name
-        assert ".github/scripts/factory_review_history.py " in staging, name
-        assert ".github/scripts/factory_merge_independence.py " in staging, name
+        staged = _staged_paths(name)
+        assert ".github/scripts/factory_deploy_dispatch.py" in staged, name
+        assert ".github/scripts/factory_approval.py" in staged, name
+        assert ".github/scripts/factory_approval_evidence.py" in staged, name
+        assert ".github/scripts/factory_approval_policy.py" in staged, name
+        assert ".github/scripts/factory_review_history.py" in staged, name
+        assert ".github/scripts/factory_merge_authority.py" in staged, name
+        assert ".github/scripts/factory_merge_independence.py" in staged, name
 
 
 def test_review_check_gate_sibling_is_staged_by_every_worker() -> None:
     for name in _staging_workers():
-        staging = _staging_block(name)
+        staged = _staged_paths(name)
         for module in ("factory_review_controller_checks", "factory_quick_checks"):
-            dependency = f".github/scripts/{module}.py"
-            assert f"{dependency} " in staging, name
-            assert staging.index(dependency) < staging.index("TRUSTED_REVIEW_CONTROLLER="), name
+            assert f".github/scripts/{module}.py" in staged, name
 
 
 def test_main_health_policy_sibling_is_staged_by_every_worker(tmp_path: Path) -> None:
     """The staged main-health CLI must import its pure policy from its own dir."""
     for name in _staging_workers():
-        staging = _staging_block(name)
-        assert ".github/scripts/factory_main_health.py " in staging, name
-        assert ".github/scripts/factory_main_health_policy.py " in staging, name
+        staged = _staged_paths(name)
+        assert ".github/scripts/factory_main_health.py" in staged, name
+        assert ".github/scripts/factory_main_health_policy.py" in staged, name
 
     staged = tmp_path / "trusted"
     staged.mkdir()
@@ -236,11 +253,11 @@ def test_work_policy_sibling_modules_are_staged_with_the_work_policy() -> None:
     """The staged work policy imports its sibling modules from the same directory."""
     expected = _sibling_paths("factory_work_policy")
     for name in _staging_workers("factory_work_policy.py"):
-        staging = _staging_block(name)
-        assert "cp .github/scripts/factory_work_policy.py " in staging, name
-        assert "scripts/_rotisserie_native.abi3.so" in staging, name
+        staged = _staged_paths(name)
+        assert ".github/scripts/factory_work_policy.py" in staged, name
+        assert "scripts/_rotisserie_native.abi3.so" in staged, name
         for sibling in expected:
-            assert f"{sibling} " in staging, (name, sibling)
+            assert sibling in staged, (name, sibling)
 
 
 def test_checkpoint_handoff_stages_every_imported_module(tmp_path: Path) -> None:
@@ -292,60 +309,12 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
     """
     staged = tmp_path / "trusted"
     staged.mkdir()
-    bundle = (
-        ".github/scripts/factory-review-controller.py",
-        ".github/scripts/factory_review_controller_checks.py",
-        ".github/scripts/factory_quick_checks.py",
-        ".github/scripts/factory_adopter.py",
-        ".github/scripts/factory_review_policy.py",
-        ".github/scripts/factory_model_trailer.py",
-        ".github/scripts/factory_review_exclusion.py",
-        ".github/scripts/factory_self_review_allowance.py",
-        ".github/scripts/factory_gh_budget.py",
-        ".github/scripts/factory_outside_approval.py",
-        ".github/scripts/factory_semantic_carry.py",
-        ".github/scripts/factory_strict_pagination.py",
-        ".github/scripts/factory_semantic_carry_rules.py",
-        ".github/scripts/factory_outside_verdict.py",
-        ".github/scripts/factory_issue_acceptance.py",
-        ".github/scripts/factory_acceptance_criteria.py",
-        ".github/scripts/factory_issue_references.py",
-        ".github/scripts/factory_owner_provenance.py",
-        ".github/scripts/factory_acceptance_escalation.py",
-        ".github/scripts/factory_implementation_delivery.py",
-        ".github/scripts/factory_post_merge_closure.py",
-        ".github/scripts/factory_post_merge_closure_policy.py",
-        ".github/scripts/factory_post_merge_closure_github.py",
-        ".github/scripts/factory_merge_linkage.py",
-        ".github/scripts/factory_partial_coverage.py",
-        ".github/scripts/factory_partial_dispatch.py",
-        ".github/scripts/factory_partial_reconciliation.py",
-        ".github/scripts/factory_self_heal.py",
-        ".github/scripts/factory_self_heal_rules.py",
-        ".github/scripts/factory_verification_contract.py",
-        ".github/scripts/factory_verification_evidence.py",
-        ".github/scripts/factory_merge_guard.py",
-        ".github/scripts/factory_merge_authority.py",
-        ".github/scripts/factory_deploy_dispatch.py",
-        ".github/scripts/factory_approval.py",
-        ".github/scripts/factory_approval_policy.py",
-        ".github/scripts/factory_approval_evidence.py",
-        ".github/scripts/factory_review_history.py",
-        ".github/scripts/factory_merge_independence.py",
-        ".github/scripts/factory_review_findings.py",
-        ".github/scripts/factory_review_blockers.py",
-        ".github/scripts/factory_review_line_gate.py",
-        ".github/scripts/factory_review_lease.py",
-        ".github/scripts/factory_worker_slots.py",
-        ".github/scripts/factory_provider_registry.py",
-        ".github/scripts/factory_work_policy.py",
-        *_sibling_paths("factory_work_policy"),
-        ".github/scripts/factory_fork_control.py",
-        ".github/scripts/factory_crash.py",
-        "scripts/factory_eligibility.py",
-    )
+    # Copy exactly what the canonical manifest stages across every group.
+    bundle = sorted(set().union(*_manifest().values()))
     for relative in bundle:
-        shutil.copy2(ROOT / relative, staged / Path(relative).name)
+        source = ROOT / relative
+        if source.is_file():  # the native extension is built by the overlay
+            shutil.copy2(source, staged / Path(relative).name)
 
     result = subprocess.run(
         [sys.executable, "-I", str(staged / "factory-review-controller.py"), "--help"],
@@ -426,9 +395,9 @@ def test_stale_reconciliation_releases_instead_of_failing_over(tmp_path: Path) -
 
 
 def test_intake_guard_is_staged_and_never_invoked_from_the_branch() -> None:
-    primitives = script_text(ROOT / ".github/scripts/free-model-factory-worker-primitives.sh")
-    staging = primitives.split("stage_trusted_review_controller() {", 1)[1].split("\n}", 1)[0]
-    assert ".github/scripts/factory_issue_intake_guard.py " in staging
+    assert ".github/scripts/factory_issue_intake_guard.py" in _staged_paths(
+        "free-model-factory-worker-primitives.sh"
+    )
     for name in ("free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh"):
         content = script_text(ROOT / ".github/scripts" / name)
         assert ".github/scripts/factory_issue_intake_guard.py issue-mission" not in content, name
@@ -457,15 +426,12 @@ def test_new_sibling_in_fixture_entry_closure_needs_no_expected_set_edit(tmp_pat
         ".github/scripts/factory_fixture_new_sibling.py",
         ".github/scripts/factory_fixture_sibling.py",
     )
-    old_staging = 'cp .github/scripts/factory_fixture_sibling.py "$trusted_dir/"'
-    assert _unstaged_siblings(old_staging, expected) == (
+    old_staged = {".github/scripts/factory_fixture_sibling.py"}
+    assert _unstaged_siblings(old_staged, expected) == (
         ".github/scripts/factory_fixture_new_sibling.py",
     )
-    new_staging = (
-        'cp .github/scripts/factory_fixture_sibling.py '
-        '.github/scripts/factory_fixture_new_sibling.py "$trusted_dir/"'
-    )
-    assert _unstaged_siblings(new_staging, expected) == ()
+    new_staged = old_staged | {".github/scripts/factory_fixture_new_sibling.py"}
+    assert _unstaged_siblings(new_staged, expected) == ()
 
     # The derivation follows unguarded lazy imports in the entry point itself,
     # and ignores lazy imports guarded as optional.
@@ -487,3 +453,35 @@ def test_new_sibling_in_fixture_entry_closure_needs_no_expected_set_edit(tmp_pat
     assert ".github/scripts/factory_fixture_lazy.py" in lazy
     assert ".github/scripts/factory_fixture_sibling.py" in lazy
     assert ".github/scripts/factory_fixture_optional.py" not in lazy
+
+
+def test_staging_manifest_is_the_only_bundle_list() -> None:
+    """Workers name manifest groups; no worker hand-lists staged modules."""
+    manifest = _manifest()
+    assert set(manifest) == {"review", "delivery", "work", "fork"}
+    for group, paths in manifest.items():
+        for relative in paths:
+            if relative.endswith(".py"):
+                assert (ROOT / relative).is_file(), (group, relative)
+    for name in _staging_workers():
+        staging = _staging_block(name)
+        assert "factory-stage-trusted.sh" in staging, name
+        assert "cp .github/scripts/" not in staging, name
+
+
+def test_every_staged_entry_import_is_in_the_manifest() -> None:
+    """Import closure of the staged entry modules stays inside the manifest.
+
+    A new sibling import therefore needs one manifest line; forgetting it
+    fails here instead of crashing a staged controller in CI.
+    """
+    entries = (
+        "factory_work_policy",
+        "factory_partial_dispatch",
+        "factory_post_merge_closure_github",
+        "factory_outside_approval",
+        "factory_semantic_carry",
+    )
+    staged = set().union(*_manifest().values())
+    for sibling in _closure_paths(*entries, seed_unguarded_deferred=True):
+        assert sibling in staged, sibling

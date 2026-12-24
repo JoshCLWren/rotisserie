@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -235,9 +234,11 @@ def test_the_check_runs_from_each_trusted_review_stage_alone(tmp_path: Path, wor
         script += "".join(
             path.read_text(encoding="utf-8") for path in sorted(module_dir.glob("*.sh"))
         )
-    block = script.split("stage_trusted_review_controller() {", 1)[1].split("\n}\n", 1)[0]
-    for name in sorted(set(re.findall(r"\.github/scripts/([\w.-]+\.py)", block))):
-        shutil.copy(SCRIPTS / name, tmp_path / name)
+    from tests.shell_split_support import staged_paths
+
+    for relative in sorted(staged_paths(script_path)):
+        if relative.startswith(".github/scripts/") and relative.endswith(".py"):
+            shutil.copy(SCRIPTS / Path(relative).name, tmp_path / Path(relative).name)
     config = tmp_path / "config.toml"
     config.write_text(
         "[[migrations]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in REFINERY.items()),

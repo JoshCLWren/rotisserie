@@ -69,6 +69,7 @@ expanded_paths() {
         esac
         case "$found" in
           */*/*) rejected+=(".github/scripts/$found") ;;
+          factory-staging-manifest.txt) printf '.github/scripts/%s\n' "$found" ;;
           *.py|*.sh|*.cjs|*.mjs) printf '.github/scripts/%s\n' "$found" ;;
           *) rejected+=(".github/scripts/$found") ;;
         esac

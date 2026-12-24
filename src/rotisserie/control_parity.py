@@ -54,7 +54,7 @@ _LEGACY_CONTROLS: dict[str, tuple[str, ...]] = {
     "migrations": ("read:migrations",),
     "crashes": ("read:crashes", "read:crash-trace"),
     "schema": ("read:schema", "write:schema_apply"),
-    "store": ("read:store", "write:store_selftest", "write:store_export", "write:store_migrate"),
+    "store": ("read:store", "write:store_export", "write:store_migrate"),
     "labels": ("read:labels", "write:labels"),
     "conflicts": ("read:conflicts",),
     "sync": ("write:sync",),

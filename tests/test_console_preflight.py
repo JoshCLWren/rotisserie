@@ -165,7 +165,7 @@ def test_preflight_fails_a_configured_store_that_does_not_answer(
     assert report.trusted is False
     assert report.findings[2].status == "fail"
     assert "configured but not answerable" in report.findings[2].text
-    assert preflight.next_step(report) == "baste store selftest"
+    assert preflight.next_step(report) == "baste schema --via github"
 
 
 def test_preflight_does_not_fail_when_the_store_is_not_configured(
