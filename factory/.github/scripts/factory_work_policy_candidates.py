@@ -114,18 +114,18 @@ def pr_is_static_candidate(
     return True
 
 
-def parse_depends_on_numbers(body: str) -> set[int]:
+def parse_depends_on_numbers(body: str, repository: str | None = None) -> set[int]:
     """Return issue numbers declared as explicit prerequisites in the body.
 
     One parser for every selector: inline ``Depends on #N`` / ``Blocked by #N``
     clusters and dependency-heading lists. Casual ``#N`` mentions never count.
     """
-    return eligibility.parse_declared_dependencies(body)
+    return eligibility.parse_declared_dependencies(body, repository)
 
 
-def body_depends_on_unresolved(body: str, open_numbers: set[int]) -> bool:
+def body_depends_on_unresolved(body: str, open_numbers: set[int], repository: str | None = None) -> bool:
     """Return whether the body declares a prerequisite that is still open."""
-    return bool(parse_depends_on_numbers(body) & open_numbers)
+    return bool(parse_depends_on_numbers(body, repository) & open_numbers)
 
 
 def build_candidates(
@@ -142,6 +142,7 @@ def build_candidates(
     incidents: Mapping[int, int] | None = None,
     intake_holds: bool = True,
     refused: dict[str, tuple[Refusal, ...]] | None = None,
+    repository: str | None = None,
 ) -> list[Candidate]:
     """Build and rank executable issue and pull-request candidates.
 
@@ -211,7 +212,7 @@ def build_candidates(
         ):
             continue
         body = str(issue.get('body') or '')
-        if body_depends_on_unresolved(body, open_numbers - {number}):
+        if body_depends_on_unresolved(body, open_numbers - {number}, repository):
             continue
         found = hold_refusals(issue, prs, slices, limit) if intake_holds and not in_incident else []
         use_reserve = False
@@ -321,6 +322,7 @@ def reserved_urgent_issue(
     *,
     pr_wip_limit: int = FACTORY_PR_WIP_LIMIT,
     review_backlog_limit: int = FACTORY_REVIEW_BACKLOG_LIMIT,
+    repository: str | None = None,
 ) -> int | None:
     """Identify the sole ranked overflow issue for portable intake and diagnostics."""
     if intake_backlog_count(prs, review_backlog_limit) < review_backlog_limit:
@@ -330,7 +332,7 @@ def reserved_urgent_issue(
     urgent = {int(issue['number']) for issue in issues if needs_urgent_reserve(issue)}
     return next((
         candidate.number for candidate in build_candidates(
-            issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit
+            issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit, repository=repository
         ) if candidate.kind == 'issue' and not candidate.incident and candidate.number in urgent
     ), None)
 
@@ -344,15 +346,16 @@ def board_ranking(
     wip_limits: Mapping[str, int] | None = None,
     external_wip: int = 0,
     incidents: Mapping[int, int] | None = None,
+    repository: str | None = None,
 ) -> tuple[dict[str, tuple[Refusal, ...]], int | None]:
     """The whole-board facts every explanation needs: refusals and the urgent reserve."""
     refused: dict[str, tuple[Refusal, ...]] = {}
     build_candidates(
         issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit,
-        wip_limits=wip_limits, external_wip=external_wip, incidents=incidents, refused=refused,
+        wip_limits=wip_limits, external_wip=external_wip, incidents=incidents, refused=refused, repository=repository,
     )
     reserved = reserved_urgent_issue(
-        issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit
+        issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit, repository=repository
     )
     return refused, reserved
 
@@ -373,6 +376,7 @@ def explain_issue_report(
     incidents: Mapping[int, int] | None = None,
     external_wip: int = 0,
     ranking: tuple[dict[str, tuple[Refusal, ...]], int | None] | None = None,
+    repository: str | None = None,
 ) -> dict[str, Any]:
     """Explain one issue's queue eligibility from already-read factory state.
 
@@ -417,7 +421,7 @@ def explain_issue_report(
         suppressing_issue_numbers=suppressing,
         non_executable_numbers=non_executable,
         no_diff_attempts=no_diff_attempts.get(number, 0),
-        no_diff_limit=no_diff_limit,
+        no_diff_limit=no_diff_limit, repository=repository,
     )
     owning_prs = sorted(
         int(pr['number'])
@@ -428,7 +432,7 @@ def explain_issue_report(
     wip = budgets(issues, prs, wip_limits, pr_wip_limit=pr_wip_limit, external_wip=external_wip)
     refused, reserved = ranking or board_ranking(
         issues, prs, pr_wip_limit=pr_wip_limit, review_backlog_limit=review_backlog_limit,
-        wip_limits=wip_limits, external_wip=external_wip, incidents=incidents,
+        wip_limits=wip_limits, external_wip=external_wip, incidents=incidents, repository=repository,
     )
     in_incident = number in incident_issues
     gates: dict[str, Any] = {

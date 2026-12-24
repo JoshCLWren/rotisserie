@@ -440,9 +440,9 @@ def is_acceptance_parent(body: str | None) -> bool:
     return eligibility.is_acceptance_parent(body)
 
 
-def parse_declared_dependencies(body: str | None) -> set[int]:
+def parse_declared_dependencies(body: str | None, repository: str | None = None) -> set[int]:
     """Return every issue number declared as an explicit prerequisite.
     
     Delegates to the shared eligibility module to ensure consistency across selectors.
     """
-    return eligibility.parse_declared_dependencies(body)
+    return eligibility.parse_declared_dependencies(body, repository)

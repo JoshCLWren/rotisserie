@@ -257,6 +257,8 @@ def test_a_write_drops_only_the_resources_it_touches(tmp_path: Path) -> None:
     assert _refetched(tmp_path, CHECKS_5, CHECKS_6, ENTRY_RUNS) == [True, False, False]
     _shim(tmp_path, "workflow", "run", "free-model-factory-entry.yml", "-f", "worker=7")
     assert _refetched(tmp_path, CHECKS_5, CHECKS_6, ENTRY_RUNS) == [False, False, True]
+    _shim(tmp_path, "api", "--method", "POST", "repos/o/r/actions/workflows/free-model-factory-entry.yml/dispatches")
+    assert _refetched(tmp_path, CHECKS_5, CHECKS_6, ENTRY_RUNS) == [False, False, True]
     _shim(tmp_path, "issue", "comment", "6", "--body", "x")
     assert _refetched(tmp_path, CHECKS_5, CHECKS_6, ENTRY_RUNS) == [False, True, False]
     _shim(tmp_path, "label", "create", "factory:7")
@@ -300,20 +302,28 @@ def _dispatch_batch(tmp_path: Path, assignments: list[str]) -> tuple[int, str]:
         '    head -1 ' + str(queue) + '; sed -i 1d ' + str(queue) + ' ;;\n'
         '  *" capacity"*) echo \'{"remaining": 12}\' ;;\n'
         '  *" reconcile"*|*" release"*) ;;\n'
+        '  *"note-dispatched"*) echo "$*" >> ' + str(tmp_path / "receipt.log") + ' ;;\n'
         '  *" filter"*|*" rank"*) cat ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )
     (bindir / "gh").write_text(
         "#!/usr/bin/env bash\n"
-        'case "$*" in *rate_limit*) echo 5000 ;; *) ;; esac\n'
+        'case "$*" in\n'
+        '  *rate_limit*) echo 5000 ;;\n'
+        '  *"api --include --method POST repos/acme/widgets/actions/workflows/free-model-factory-entry.yml/dispatches"*)'
+        ' echo "$*" >> ' + str(tmp_path / "dispatch.log") + ';'
+        ' printf \'HTTP/2.0 200 OK\\n\\n{"workflow_run_id":42}\\n\' ;;\n'
+        '  *) exit 1 ;;\n'
+        'esac\n'
     )
     for tool in ("python3", "gh"):
         (bindir / tool).chmod(0o755)
     output = tmp_path / "out"
     env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "EVENT_NAME": "workflow_dispatch",
            "DISPATCH_MODE": "roster", "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path),
-           "GITHUB_ENV": str(tmp_path / "env")}
+           "GITHUB_ENV": str(tmp_path / "env"), "GITHUB_REPOSITORY": "acme/widgets",
+           "GITHUB_RUN_ID": "123"}
     env.pop("OPENROUTER_JEV_API_KEY", None)
     result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
@@ -325,13 +335,22 @@ def test_idle_roster_tick_asks_every_worker(tmp_path: Path) -> None:
     calls, out = _dispatch_batch(tmp_path, ['{"kind":"none"}'] * 8)
     assert calls == 8
     assert "consecutive workers found no executable work" not in out
+    assert not (tmp_path / "dispatch.log").exists()
 
 
 def test_empty_assignments_never_stop_later_workers(tmp_path: Path) -> None:
     none = '{"kind":"none"}'
-    work = '{"kind":"issue","number":1}'
-    calls, _ = _dispatch_batch(tmp_path, [none, none, none, none, none, none, none, work])
+    work = '{"kind":"issue","number":1,"claim_id":"claim-worker-eight"}'
+    calls, out = _dispatch_batch(tmp_path, [none, none, none, none, none, none, none, work])
     assert calls == 8
+    dispatches = (tmp_path / "dispatch.log").read_text().splitlines()
+    assert len(dispatches) == 1
+    assert 'inputs[worker]=8' in dispatches[0]
+    assert f'inputs[assignment]={work}' in dispatches[0]
+    assert "accepted shared claim claim-worker-eight" in out
+    assert "--worker 8 --claim-id claim-worker-eight --run-id 42" in (
+        tmp_path / "receipt.log"
+    ).read_text()
 
 
 def test_usage_report_separates_cache_hits_from_github_requests() -> None:

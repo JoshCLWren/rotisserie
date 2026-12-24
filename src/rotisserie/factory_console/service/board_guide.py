@@ -7,19 +7,7 @@ from collections.abc import Iterable
 
 from rotisserie.factory_console.service.assign_task import STEPS, TITLES
 
-# Tools a job needs, read from the file names it touches or mentions.
-NEEDS = (
-    ("Rust", re.compile(r"\.rs\b|\bCargo\.toml\b|\bnative/")),
-    ("PostgreSQL", re.compile(r"\.sql\b|\bmigrations/")),
-    ("Node", re.compile(r"\.[cm]?[jt]sx?\b|\bpackage\.json\b|\bfrontend/")),
-    ("Python", re.compile(r"\.py\b|\bpyproject\.toml\b")),
-    ("workflow files", re.compile(r"\.github/(?:workflows|actions)/")),
-)
 PRIORITIES = ("critical", "high", "medium", "low")
-
-
-def needs(text: str) -> list[str]:
-    return [name for name, pattern in NEEDS if pattern.search(text)]
 
 
 def priority(labels: Iterable[str]) -> str:
@@ -45,6 +33,8 @@ def take() -> list[str]:
         "",
         "1. Pick the first row under **Ready now** whose **Needs** you have. "
         "Rows are in the order the factory wants them. If none fits you, use **New work**.",
+        "   Needs are computed from repository paths and check rules in the default branch’s "
+        "`.rotisserie/config.toml`, not labels. Unknown means there is not enough evidence.",
         "   **PostgreSQL** means any throwaway database, including a local binary, "
         "even when the item says Docker. Skip a job only for a tool you really lack.",
         "2. Choose a name for yourself with four random letters, such as `claude-wexr`. "

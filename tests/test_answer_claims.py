@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -279,3 +281,130 @@ def test_the_owner_comment_is_the_one_status_comment() -> None:
     github.comments[7][0].update(author_association="NONE", body=STATUS_MARKER)
     status_comment(github, 7, ["three"])
     assert len(github.comments[7]) == 2
+
+
+@pytest.mark.parametrize("successor", ["dot-abcd", "other-wxyz"])
+@pytest.mark.parametrize("move_after_receipt_check", [False, True])
+def test_local_release_runs_without_an_actions_job(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, successor: str, move_after_receipt_check: bool
+) -> None:
+    """Actual local answer, issue-comment dispatch, disposable ledger and trusted replay."""
+    from test_external_agent_claims import GitHubDouble  # type: ignore[import-not-found]
+
+    from rotisserie.factory_console import runtime
+
+    monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "release.sqlite"))
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    state = runtime.module("factory_state_ledger")
+
+    core = importlib.import_module("factory_turso_core")
+    core.use_store(None)
+    now = datetime.now(UTC).replace(microsecond=0)
+    made = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    github = LocalGitHub(comment(12, "/release dot-abcd", created_at=made, updated_at=made))
+    github.items[7].add("agent:dot-abcd")
+    pr = GitHubDouble()
+    pr.open_prs = [
+        {
+            "number": 9,
+            "isDraft": False,
+            "body": "Closes #7",
+            "title": "Implement issue",
+            "headRefName": "work-7",
+        }
+    ]
+    default_gh = github.gh
+    default_read = github.repo_api
+
+    def gh(*args: str, **kwargs: Any) -> str:
+        if args[:2] in (("pr", "list"), ("pr", "checks")) or args == ("api", f"repos/{REPO}"):
+            return str(pr.gh(*args, **kwargs))
+        if any("/pulls/9/" in arg or "/issues/9/" in arg for arg in args):
+            if args[:3] == ("api", "--paginate", "--slurp") and "comments?" in args[3]:
+                import json
+
+                return json.dumps(
+                    [
+                        [
+                            {"body": msg, "user": {"login": "github-actions[bot]"}}
+                            for msg in pr.comments
+                        ]
+                    ]
+                )
+            return str(pr.gh(*args, **kwargs))
+        return default_gh(*args, **kwargs)
+
+    monkeypatch.setattr(github, "gh", gh)
+    monkeypatch.setattr(
+        github,
+        "repo_api",
+        lambda path: pr.repo_api(path) if path.startswith("pulls/") else default_read(path),
+    )
+    monkeypatch.setattr(labelclaims, "doctor_after", lambda *_: {"status": "clean"})
+
+    def take(name: str = "dot-abcd") -> Any:
+        return state.reserve_external(
+            REPO,
+            "sam",
+            f"agent.{name}",
+            [7],
+            target="issue:7",
+            action="implement",
+            head=None,
+            observed_wip=0,
+            wip_limit=8,
+            offer_at=now.isoformat(),
+        )
+
+    try:
+        old = take()
+        assert old["status"] == "reserved"
+        core.store().batch([("UPDATE factory_lease SET acquired_at=unixepoch()-60", {})])
+        results = answer.answer(github, now=now)
+        assert [row["handoff"] for row in results] == ["waiting-for-job"]
+        assert not pr.comments and "agent:dot-abcd" not in github.items[7]
+        new = take(successor)
+        assert new["status"] == "reserved"
+        github.items[7].add(f"agent:{successor}")
+        payload = {
+            "action": "created",
+            "sender": {"login": "sam", "type": "User"},
+            "issue": {"number": 7},
+            "comment": github.rows[12],
+        }
+        env = {
+            "GITHUB_ACTOR": "sam",
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_REPOSITORY": REPO,
+            "GITHUB_EVENT_NAME": "issue_comment",
+        }
+        if move_after_receipt_check:
+            before = github.repo_api
+
+            def moving_read(route: str) -> Any:
+                row = before(route)
+                if route == "pulls/9":
+                    pr.head = "b" * 40
+                return row
+
+            monkeypatch.setattr(github, "repo_api", moving_read)
+            with pytest.raises(ValueError, match="head changed since release"):
+                labelclaims.handle(github, "issue_comment", payload, env)
+            receipt_store = runtime.module("factory_turso_comment_release")
+            receipt = receipt_store.read(REPO, 12)
+            assert receipt["evidence_head"] == "a" * 40
+            assert not core.event_exists(core.store(), receipt["event_id"] + ":published")
+            assert not pr.comments and pr.label_writes == 0
+            assert state.external_holder(REPO, 7)["claim_id"] == new["claim_id"]
+            assert f"agent:{successor}" in github.items[7]
+            return
+        assert labelclaims.handle(github, "issue_comment", payload, env)["handoff"] == "published"
+        again = labelclaims.handle(github, "issue_comment", payload, env)
+        assert again["handoff"] == "already-published"
+        assert len(pr.comments) == 1
+        assert set(pr.review_labels) == {"factory", "factory:unowned", "factory:review"}
+        assert state.external_holder(REPO, 7)["claim_id"] == new["claim_id"]
+        assert f"agent:{successor}" in github.items[7]
+    finally:
+        core.use_store(None)

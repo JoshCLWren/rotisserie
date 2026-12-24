@@ -15,10 +15,10 @@ from rotisserie.factory_console.tracker import Result
 HELP = """\
 What each factory label means, for every label or for one issue or PR.
 
-  baste labels                  the glossary: every factory label and state
-  baste labels 5963             each label on #5963 and what it means there
-  baste labels --audit          label doctor: audit labels against the store (dry run)
-  baste labels --repair         label doctor: apply the planned label changes
+  baste labels                  Show the glossary of every factory label and state.
+  baste labels 5963             Show each label on #5963 and what it means.
+  baste labels --audit          Audit labels against the store (dry run).
+  baste labels --repair         Apply the planned label changes.
 
 The item form reads the item's labels from GitHub. A label with no glossary
 entry is "not a factory label". The last line says what the labels show the
@@ -31,7 +31,7 @@ ITEM = re.compile(r"^(?:(?:issue|pr):)?#?([1-9][0-9]*)$")
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     tags = commands.add_parser(
         "labels",
-        help="what each factory label means; --audit or --repair runs the label doctor",
+        help="show label meanings. Use --audit to report changes or --repair to apply them.",
         description=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -47,7 +47,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         choices=("", "off", "shadow", "enforce"),
         metavar="MODE",
         help="compare owner and stage labels with the store: off, shadow (report only) or "
-        "enforce (write); without MODE, FACTORY_LABEL_PROJECTION, else off",
+        "enforce (write). Without MODE, use FACTORY_LABEL_PROJECTION. Default: off.",
     )
     tags.add_argument(
         "--backfill-stage",

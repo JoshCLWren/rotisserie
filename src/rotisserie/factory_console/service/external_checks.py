@@ -223,7 +223,9 @@ def _post_claim_change(
         if blocked:
             return why or "dependency graph changed after reservation"
         body = string(live, "body")
-        for prerequisite in sorted(core.parse_depends_on_numbers(body) - {int(number_text)}):
+        for prerequisite in sorted(
+            core.parse_depends_on_numbers(body, github.repo) - {int(number_text)}
+        ):
             row = obj(github.repo_api(f"issues/{prerequisite}"))
             if string(row, "state") == "open":
                 return f"issue now depends on open #{prerequisite}"

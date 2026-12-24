@@ -149,7 +149,11 @@ def _validate(leases: Leases) -> None:
     for target, data in leases.items():
         if type(target) is not int or target <= 0 or set(data) != set(_FIELDS):
             raise ValueError("Invalid target lease snapshot")
-        if any(not isinstance(data[k], str) or not data[k] for k in _FIELDS[:4]):
+        # The store leaves `worker` NULL for outside agents and `operation` NULL
+        # for factory workers. Both reach here as "", so only require a string.
+        if any(not isinstance(data[k], str) for k in _FIELDS[:4]) or not (
+            data["claim_id"] and data["expires_at"]
+        ):
             raise ValueError("Invalid target lease identity")
         if any(type(data[key]) is not bool for key in _FIELDS[4:]):
             raise ValueError("Invalid target lease flags")

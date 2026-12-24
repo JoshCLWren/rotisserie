@@ -67,12 +67,6 @@ REPO = repository()
 OWNER_RE = re.compile(r"^factory:(?:unowned|local|[1-9][0-9]*)$")
 FIXED_WORKER_RE = re.compile(r"^(?:[6-9]|[1-9][0-9]+)$")
 HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
-SENSITIVE_ASSIGNMENT_RE = re.compile(
-    r"(?i)([\"']?[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|DATABASE_URL|REDIS_URL|POSTGRES_URL)[\"']?\s*[=:]\s*[\"']?)([^\"'\s,}]+)"
-)
-BEARER_RE = re.compile(r"(?i)(authorization\s*:\s*bearer\s+)\S+")
-GITHUB_TOKEN_RE = re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")
-API_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")
 # Accept authoritative PR-diff commands, common review inspection paths, and
 # unified-diff hunks. Workers append `gh pr diff` evidence before invoking this
 # controller; the excerpt is a 7000-char tail, so matching `diff --git` keeps
@@ -896,36 +890,14 @@ def review_eligibility(
     return _review_exclusion.allowance.noted(verdict, found.allowed_by)
 
 
-def redact_review_text(text: str) -> str:
-    """Redact common credential shapes before review output reaches GitHub."""
-    text = SENSITIVE_ASSIGNMENT_RE.sub(r"\1[REDACTED]", text)
-    text = BEARER_RE.sub(r"\1[REDACTED]", text)
-    text = GITHUB_TOKEN_RE.sub("[REDACTED_GITHUB_TOKEN]", text)
-    return API_KEY_RE.sub("[REDACTED_API_KEY]", text)
-
-
+# The module remains the sole owner of the formatting rules; keep the controller
+# API available to existing external review adapters and tests.
+redact_review_text = line_gate.redact_review_text
 AUTHORITATIVE_DIFF_EVIDENCE = _review_policy.AUTHORITATIVE_DIFF_EVIDENCE
 
 
 def semantic_review_excerpt(text: str) -> str:
-    """Keep semantic findings ahead of appended inspection proof or raw diff.
-
-    The inspection command is evidence for APPROVE, but its diff body is never
-    itself a REPAIR diagnosis. Preserve the last 7000 chars of semantic output
-    rather than letting thousands of changed lines evict the model's findings.
-    """
-    semantic, marker, evidence = text.partition(AUTHORITATIVE_DIFF_EVIDENCE)
-    # Older worker logs sometimes contain a diff without a delimiting marker.
-    semantic = re.split(r"(?m)^diff --git ", semantic, maxsplit=1)[0]
-    excerpt = redact_review_text(semantic[-7000:])
-    if marker:
-        command = re.search(
-            r"(?m)^(?:gh pr diff [0-9]+|gh api repos/[^/\s]+/[^/\s]+/pulls/[0-9]+/files)\s*$",
-            evidence,
-        )
-        if command:
-            excerpt += f"\n{AUTHORITATIVE_DIFF_EVIDENCE}\n{command.group(0).strip()}"
-    return excerpt
+    return line_gate.semantic_review_excerpt(text, marker_text=AUTHORITATIVE_DIFF_EVIDENCE)
 
 
 def trusted_review_log(path: str | None, *, worker: str) -> str:
@@ -975,19 +947,9 @@ def post_review_comment(
     acceptance_marker: str | None = None,
 ) -> None:
     """Persist semantic findings and controller audit metadata."""
-    parts: list[str] = []
-    if marker:
-        parts.append(marker)
-    if acceptance_marker:
-        parts.append(acceptance_marker)
-    parts.append(f"### Factory semantic review · Factory {reviewer} · {verdict.upper()}")
-    if note:
-        parts.append(note)
-    if excerpt:
-        parts.append(
-            "<details><summary>Review output</summary>\n\n```text\n" + excerpt + "\n```\n</details>"
-        )
-    run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", "\n\n".join(parts)])
+    body = _review_lease.review_comment_body(marker=marker, reviewer=reviewer, verdict=verdict,
+                                            excerpt=excerpt, note=note, acceptance_marker=acceptance_marker)
+    run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", body])
 
 
 def formal_head_approval(pr_number: int, head: str) -> bool:
@@ -1748,7 +1710,7 @@ def declared_dependency_gate(pr_number: int) -> GateResult:
     if not isinstance(body, str):
         return gate_result("retry", "linked issue body could not be read")
     try:
-        declared = eligibility.parse_declared_dependencies(body)
+        declared = eligibility.parse_declared_dependencies(body, REPO)
     except Exception:
         return gate_result("retry", "dependency parse failed")
     open_deps: list[int] = []
@@ -1868,6 +1830,7 @@ def return_to_review(
     marker: str | None = None,
     acceptance_marker: str | None = None,
     stage: str = "factory:review",
+    receipt_head: str | None = None,
 ) -> dict[str, Any]:
     """Record a non-authoritative result and safely release its lease."""
     try:
@@ -1877,7 +1840,8 @@ def return_to_review(
             reviewer=reviewer,
             verdict=verdict,
             excerpt=excerpt,
-            note=note,
+            note=_review_lease.blocked_note(pr=pr_number, head=receipt_head or head,
+                                            reviewer=reviewer, verdict=verdict, status=status, note=note),
             acceptance_marker=acceptance_marker,
         )
     except Exception:
@@ -1936,6 +1900,7 @@ def handle_review(
             ),
             status="stale-head",
             head=current_head,
+            receipt_head=reviewed_head,
             producer=producer,
         )
 
@@ -2326,6 +2291,7 @@ def handle_review(
             note="No approval of this head is independent of its contributors yet.",
             status="approved-not-ready",
             head=latest_head or reviewed_head,
+            receipt_head=reviewed_head,
             producer=producer,
         )
     # Park at factory:ci (semantic approval preserved) when mechanical gates

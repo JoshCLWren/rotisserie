@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import sqlite3
 from pathlib import Path
 
 import pytest
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.service import local_claim_mirror as mirror
 from rotisserie.factory_console.service.store_claims import Claims, target_leases
 
@@ -217,3 +219,49 @@ def test_implicit_rollback_preserves_original_trigger_error() -> None:
         assert not db.in_transaction
         assert mirror.read(db, REPO, now=101, max_age_seconds=10).leases == snapshot(1).leases
         assert events(db) == [(1, "insert")]
+
+
+@pytest.mark.parametrize(
+    ("worker", "operation"),
+    [(None, "external:owner/agent.x"), ("13", None)],
+    ids=["outside-agent", "factory-worker"],
+)
+def test_real_store_lease_shapes_are_mirrored(worker: str | None, operation: str | None) -> None:
+    runtime.module("factory_state_ledger")  # puts the runtime scripts on sys.path
+    core = importlib.import_module("factory_turso_core")
+    row = core.lease_row(
+        {
+            "lease_key": f"factory-lease-v1:{REPO}:target:7",
+            "claim_id": "c",
+            "worker": worker,
+            "operation": operation,
+            "wip": 0,
+            "targets": "[7]",
+            "expires_at": 1_798_000_000,
+            "active": 1,
+            "acquired_at": None,
+            "detail": "{}",
+        }
+    )
+    claims = Claims(target_leases(REPO, [row]))
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        changes = mirror.reconcile(db, REPO, claims, captured_at=100)
+        assert [(c.target, c.operation) for c in changes] == [(7, "insert")]
+        leases = mirror.read(db, REPO, now=101, max_age_seconds=10).leases
+        assert leases == claims.leases
+        assert (leases[7]["worker"], leases[7]["operation"]) == (worker or "", operation or "")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("claim_id", ""), ("expires_at", ""), ("worker", None), ("operation", 7)],
+)
+def test_invalid_lease_identity_is_still_refused(field: str, value: object) -> None:
+    claims = snapshot(1)
+    claims.leases[1][field] = value
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        with pytest.raises(ValueError, match="identity"):
+            mirror.reconcile(db, REPO, claims, captured_at=100)
+        assert mirror.read(db, REPO, now=101, max_age_seconds=10).leases == {}
