@@ -55,10 +55,14 @@ def state(record: dict[str, Any], max_runs: int) -> str:
     if last["end"] == "handoff":
         return "plan accepted; storage not confirmed by this view"
     if last["end"] == "store-failed":
-        return "plan accepted but store write not confirmed; retry pending"
+        return "plan accepted but store write not confirmed; retry start unconfirmed"
     used = [run for run in runs if run["end"] != "store-failed"]
     if len(used) >= max_runs and all(run["end"] == "rejected" for run in used):
         return f"held: {max_runs} split plans rejected, no fallback"
+    if last["end"] == "released":
+        if len(used) >= max_runs:
+            return f"held: {max_runs} split runs used, no plan accepted"
+        return "split run ended without a plan; retry pending"
     if last["reason"]:
         return "plan rejected; the next split run starts on the next sweep"
     return "plan rejected with no recorded reason; the next split run starts on the next sweep"

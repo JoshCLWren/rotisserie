@@ -138,7 +138,10 @@ def test_accepted_handoff_reports_unverified_storage_and_failed_receipt() -> Non
     }
     assert splits.state(record, 3) == "plan accepted; storage not confirmed by this view"
     record["runs"][0]["end"] = "store-failed"
-    assert splits.state(record, 3) == "plan accepted but store write not confirmed; retry pending"
+    assert (
+        splits.state(record, 3)
+        == "plan accepted but store write not confirmed; retry start unconfirmed"
+    )
     record["runs"] += [{"worker": str(n), "end": "rejected", "reason": "x"} for n in range(3)]
     assert splits.state(record, 3) == "held: 3 split plans rejected, no fallback"
 
@@ -146,7 +149,7 @@ def test_accepted_handoff_reports_unverified_storage_and_failed_receipt() -> Non
 def test_splits_cli_shows_trusted_failed_store_receipt_as_unused_attempt() -> None:
     plans = runtime.module("factory_split_plan")
     prefix = plans.MARKER_PREFIX
-    comments = [
+    comments: list[Obj] = [
         {
             "user": BOT,
             "body": f"<!-- {prefix}-factory-controller-claim-v1:issue-5743:7:1797997816"
@@ -179,9 +182,25 @@ def test_splits_cli_shows_trusted_failed_store_receipt_as_unused_attempt() -> No
         argparse.Namespace(since="3d"),
     )
     text = stream.getvalue()
-    assert "plan accepted but store write not confirmed; retry pending" in text
+    assert "plan accepted but store write not confirmed; retry start unconfirmed" in text
     assert "split attempts 0 of 3 (1 runs)" in text
     assert json.loads(json.dumps(result.data))["splits"][0]["used_runs"] == 0
+    # A store-failure receipt does not mean a retry was dispatched. Only
+    # a new trusted split claim shows a retry actually started.
+    retry: Obj = {
+        "user": {"login": "outsider", "type": "User"},
+        "body": f"<!-- {prefix}-factory-controller-claim-v1:issue-5743:8:1797999000"
+        ":source=operator:action=split -->",
+        "created_at": "2026-12-23T04:10:00Z",
+    }
+    comments.append(retry)
+    assert splits.recent(cast(GitHub, hub), since=SINCE)[0].state.endswith(
+        "retry start unconfirmed"
+    )
+    retry["user"] = BOT
+    restarted = splits.recent(cast(GitHub, hub), since=SINCE)[0]
+    assert restarted.state == "split run in progress"
+    assert restarted.used_runs == 1
 
 
 def test_both_views_are_bounded_live_reads() -> None:
@@ -204,3 +223,11 @@ def test_the_sdist_carries_every_runtime_source_the_wheel_force_includes() -> No
     assert "/factory/scripts/factory_eligibility.py" not in sdist
     for source in runtime.RUNTIME_SOURCES.values():
         assert (root / source).is_file()
+
+
+def test_run_released_without_a_plan_is_not_reported_as_running_or_rejected() -> None:
+    crashed = {"worker": "7", "end": "released", "reason": ""}
+    record: dict[str, Any] = {"runs": [crashed], "done_at": "", "children": 0}
+    assert splits.state(record, 3) == "split run ended without a plan; retry pending"
+    record["runs"] = [crashed] * 3
+    assert splits.state(record, 3) == "held: 3 split runs used, no plan accepted"

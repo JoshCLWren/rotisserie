@@ -469,9 +469,8 @@ def main() -> int:
     if args.self_test:
         if memory:
             memory.ENABLED = False
-        # Keep the self-test hermetic: the tests stub the gh call sites, and a
-        # deterministic slug prevents a fallback ``gh repo view`` on machines
-        # without GITHUB_REPOSITORY (GitHub Actions always sets it).
+        from factory_libsql import forget_store
+        forget_store()  # hermetic: the workflow job holds the live store connection
         loader = unittest.defaultTestLoader
         suite = unittest.TestSuite(
             loader.loadTestsFromName(name) for name in SELF_TEST_MODULES

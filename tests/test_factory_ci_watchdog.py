@@ -17,6 +17,7 @@ from rotisserie.factory_console.service import checks, ci_watchdog, workflow_run
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 ROOT = Path(__file__).resolve().parents[1]
+RUNS = "actions/workflows/ci.yml/runs?head_sha={}&per_page=100&page=1"
 
 
 def pr(
@@ -246,6 +247,8 @@ class FakeGitHub:
         if path.startswith("git/ref/heads/"):
             branch = path.removeprefix("git/ref/heads/")
             return {"ref": f"refs/heads/{branch}", "object": {"sha": self.tips.get(branch)}}
+        if path.startswith("actions/workflows/ci.yml/runs?head_sha="):
+            return {"total_count": 0, "workflow_runs": []}
         return {}
 
 
@@ -303,8 +306,10 @@ def test_retrigger_ci_dispatches_only_retriggerable_missing_cancelled() -> None:
     assert all(a.ok for a in actions)
     assert gh.calls == [
         ("git/ref/heads/fix/a", "GET", None),
+        (RUNS.format("abc12345"), "GET", None),
         ("actions/workflows/ci.yml/dispatches", "POST", {"ref": "fix/a"}),
         ("git/ref/heads/fix/c", "GET", None),
+        (RUNS.format("fff99990"), "GET", None),
         ("actions/workflows/ci.yml/dispatches", "POST", {"ref": "fix/c"}),
     ]
 

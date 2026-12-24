@@ -4,24 +4,12 @@
 
 
 stage_trusted_review_controller() {
-  # Review independence is only meaningful when the contributor record is written
-  # by trusted controller code, so copy the controller and its policy module to a
-  # stable location BEFORE any checkout_target switches onto an adopted PR
-  # branch. A stale PR-branch copy must never be able to record provenance.
   if [[ -z "${TRUSTED_REVIEW_CONTROLLER:-}" ]]; then
     local trusted_dir
     trusted_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/factory-review-controller.XXXXXX")"
-    cp .github/scripts/factory-review-controller.py "$trusted_dir/factory-review-controller.py"
-    cp .github/scripts/factory_adopter.py .github/scripts/factory_merge_authority.py "$trusted_dir/"
-    cp .github/scripts/factory_review_policy.py .github/scripts/factory_model_trailer.py "$trusted_dir/"
-  cp .github/scripts/factory_issue_acceptance.py .github/scripts/factory_acceptance_criteria.py .github/scripts/factory_issue_references.py .github/scripts/factory_owner_provenance.py .github/scripts/factory_acceptance_escalation.py .github/scripts/factory_crash.py "$trusted_dir/"
-  cp .github/scripts/factory_implementation_delivery.py "$trusted_dir/factory_implementation_delivery.py"
-    cp .github/scripts/factory_post_merge_closure.py .github/scripts/factory_post_merge_closure_policy.py .github/scripts/factory_post_merge_closure_github.py .github/scripts/factory_merge_linkage.py .github/scripts/factory_issue_references.py .github/scripts/factory_owner_provenance.py .github/scripts/factory_review_exclusion.py .github/scripts/factory_review_findings.py .github/scripts/factory_review_blockers.py .github/scripts/factory_review_line_gate.py .github/scripts/factory_review_controller_checks.py .github/scripts/factory_review_lease.py .github/scripts/factory_self_review_allowance.py .github/scripts/factory_gh_budget.py .github/scripts/factory_outside_approval.py .github/scripts/factory_semantic_carry.py .github/scripts/factory_semantic_carry_rules.py .github/scripts/factory_strict_pagination.py .github/scripts/factory_outside_verdict.py .github/scripts/factory_duplicate_context.py .github/scripts/factory_migration_versions.py .github/scripts/factory_migration_families.py scripts/_rotisserie_native.abi3.so .github/scripts/factory_issue_intake_guard.py .github/scripts/factory_partial_coverage.py .github/scripts/factory_partial_dispatch.py .github/scripts/factory_partial_reconciliation.py .github/scripts/factory_self_heal.py .github/scripts/factory_self_heal_rules.py .github/scripts/factory_verification_contract.py .github/scripts/factory_verification_evidence.py "$trusted_dir/"
-    cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py" && cp .github/scripts/factory_main_health_policy.py "$trusted_dir/factory_main_health_policy.py" && cp .github/scripts/factory_merge_guard.py "$trusted_dir/factory_merge_guard.py" && cp .github/scripts/factory_deploy_dispatch.py "$trusted_dir/factory_deploy_dispatch.py" && cp .github/scripts/factory_approval.py "$trusted_dir/factory_approval.py" && cp .github/scripts/factory_serial_review.py "$trusted_dir/factory_serial_review.py"
-    cp scripts/factory_eligibility.py "$trusted_dir/factory_eligibility.py"
-    # Bind model provenance to a trusted main checkout snapshot, not PR data.
-    cp .github/scripts/factory_worker_slots.py "$trusted_dir/factory_worker_slots.py"
-    cp .github/scripts/factory_provider_registry.py "$trusted_dir/factory_provider_registry.py"
+    # Bundle contents derive from the canonical staging manifest.
+    source .github/scripts/factory-stage-trusted.sh
+    stage_trusted_bundle "$trusted_dir" review delivery
     chmod +x "$trusted_dir/factory-review-controller.py"
     TRUSTED_REVIEW_CONTROLLER="$trusted_dir/factory-review-controller.py"
     export TRUSTED_REVIEW_CONTROLLER

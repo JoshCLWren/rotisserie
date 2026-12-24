@@ -12,7 +12,7 @@ from types import ModuleType
 import pytest
 
 from tests.workflow_files import adopter_view
-from tests.shell_split_support import script_text
+from tests.shell_split_support import script_text, staged_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / ".github" / "scripts" / "factory_main_health.py"
@@ -406,16 +406,9 @@ def test_canonical_worker_route_uses_the_same_serialized_gate() -> None:
         "free-model-factory-worker-primitives.sh",
         "nvidia-factory-worker.sh",
     ):
-        text = script_text(REPO_ROOT / ".github" / "scripts" / name)
-        assert (
-            'cp .github/scripts/factory_main_health.py "$trusted_dir/factory_main_health.py"'
-            in text
-        )
-        assert (
-            'cp .github/scripts/factory_main_health_policy.py '
-            '"$trusted_dir/factory_main_health_policy.py"'
-            in text
-        )
+        staged = staged_paths(REPO_ROOT / ".github" / "scripts" / name)
+        assert ".github/scripts/factory_main_health.py" in staged, name
+        assert ".github/scripts/factory_main_health_policy.py" in staged, name
 
 
 def test_cli_prints_classification(tmp_path: Path) -> None:

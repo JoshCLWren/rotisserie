@@ -196,7 +196,9 @@ def assign(
     if existing:
         data["comment_url"], data["comment"] = existing, "already posted"
     else:
-        body = assign_task.comment(target, agent, task, marker, granted=granted)
+        body = assign_task.comment(
+            target, agent, task, marker, granted=granted, kind=str(data.get("kind") or "")
+        )
         if receipt:
             body += "\n\n" + "\n".join(receipt)
         posted = obj(

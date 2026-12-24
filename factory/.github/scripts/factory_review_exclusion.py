@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Which models may not review a pull request: the author of its current head.
+"""Which models may not review a pull request: every known contributor pair.
 
-Owner decision (2026-11-24): only the model or models that authored the current
-head are excluded. A model that authored an earlier head may review once a later
-commit by someone else is the head. ``factory_review_policy.head_author_record``
+Owner decision (2026-12-24, #890): a known provider/model pair that contributed
+to any head of the PR may not review it. Unknown identity is assumed distinct
+and allowed; reasoning effort, worker name and account create no independence. ``factory_review_policy.head_author_record``
 holds the order of evidence; this module reads that evidence from GitHub through
 one ``fetch`` callable (a repository-relative REST path to decoded JSON), so the
 worker's reviewer selection, the outside-review bridge, the review controller and
@@ -130,7 +130,7 @@ class Exclusion:
     author_commit: str  # the commit whose author record decided; "" when none
     excluded: tuple[str, ...]  # models that may not review the current head
     carried: tuple[str, ...]  # clean default-branch merges walked to reach author_commit
-    earlier_authors: tuple[str, ...]  # every recorded author on the PR (informational)
+    earlier_authors: tuple[str, ...]  # every recorded author on the PR (all excluded)
     source: str = ""  # marker, trailer, a FAIL_CLOSED key, or "" (no evidence)
     allowed_by: str = ""  # the person whose allow-self-review label lifted the exclusion
     lifted: tuple[str, ...] = ()  # head authors the owner's exception lets review
@@ -231,14 +231,16 @@ def _resolve(
             rows, pr=pr, heads=(sha,), trailers=trailers
         )
         if models:
-            return Exclusion(pr, head, decided, models, tuple(walked), earlier, source)
+            excluded = tuple(sorted({*models, *earlier}))
+            return Exclusion(pr, head, decided, excluded, tuple(walked), earlier, source)
         status, parent = merge_status(read, sha, base_branch=base_branch, commit=commit)
         if status == UNKNOWN:
             return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "unprovable-merge")
         if status == NOT_SYNC:
             if not decided:
                 return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "unattributable")
-            return Exclusion(pr, head, decided, models, tuple(walked), earlier, source)
+            # Human head: known earlier contributors remain excluded.
+            return Exclusion(pr, head, decided, earlier, tuple(walked), earlier, source)
         walked.append(sha)
         sha = parent
     return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "sync-chain-too-long")

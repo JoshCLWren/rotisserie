@@ -1,0 +1,80 @@
+# Canonical trusted worker staging manifest (rotisserie #900 slice 2).
+# One entry per line: <group> <path relative to the trusted checkout root>.
+# Every worker bundle derives from this file through factory-stage-trusted.sh;
+# adding a staged module is a one-line change here, never a per-worker edit.
+# Groups: review (every worker), delivery (free-model + primitives),
+# work (free-model, nvidia, omniroute), fork (free-model only).
+# Current-main modules only; modules split in parallel slices join when they land.
+
+review .github/scripts/factory-review-controller.py
+review .github/scripts/factory_acceptance_criteria.py
+review .github/scripts/factory_acceptance_escalation.py
+review .github/scripts/factory_adopter.py
+review .github/scripts/factory_approval.py
+review .github/scripts/factory_approval_evidence.py
+review .github/scripts/factory_approval_policy.py
+review .github/scripts/factory_crash.py
+review .github/scripts/factory_deploy_dispatch.py
+review .github/scripts/factory_duplicate_context.py
+review .github/scripts/factory_gh_budget.py
+review .github/scripts/factory_issue_acceptance.py
+review .github/scripts/factory_issue_intake_guard.py
+review .github/scripts/factory_issue_references.py
+review .github/scripts/factory_main_health.py
+review .github/scripts/factory_main_health_policy.py
+review .github/scripts/factory_merge_authority.py
+review .github/scripts/factory_merge_guard.py
+review .github/scripts/factory_merge_independence.py
+review .github/scripts/factory_merge_linkage.py
+review .github/scripts/factory_migration_families.py
+review .github/scripts/factory_migration_versions.py
+review .github/scripts/factory_model_trailer.py
+review .github/scripts/factory_outside_approval.py
+review .github/scripts/factory_outside_verdict.py
+review .github/scripts/factory_owner_provenance.py
+review .github/scripts/factory_partial_coverage.py
+review .github/scripts/factory_partial_dispatch.py
+review .github/scripts/factory_partial_reconciliation.py
+review .github/scripts/factory_post_merge_closure.py
+review .github/scripts/factory_post_merge_closure_github.py
+review .github/scripts/factory_post_merge_closure_policy.py
+review .github/scripts/factory_provider_registry.py
+review .github/scripts/factory_quick_checks.py
+review .github/scripts/factory_review_blockers.py
+review .github/scripts/factory_review_controller_checks.py
+review .github/scripts/factory_review_exclusion.py
+review .github/scripts/factory_review_findings.py
+review .github/scripts/factory_review_history.py
+review .github/scripts/factory_review_lease.py
+review .github/scripts/factory_review_line_gate.py
+review .github/scripts/factory_review_policy.py
+review .github/scripts/factory_self_heal.py
+review .github/scripts/factory_self_heal_rules.py
+review .github/scripts/factory_self_review_allowance.py
+review .github/scripts/factory_semantic_carry.py
+review .github/scripts/factory_semantic_carry_rules.py
+review .github/scripts/factory_serial_review.py
+review .github/scripts/factory_strict_pagination.py
+review .github/scripts/factory_verification_contract.py
+review .github/scripts/factory_verification_evidence.py
+review .github/scripts/factory_worker_slots.py
+review scripts/_rotisserie_native.abi3.so
+review scripts/factory_eligibility.py
+
+delivery .github/scripts/factory_implementation_delivery.py
+
+work .github/scripts/factory_capacity_policy.py
+work .github/scripts/factory_incident.py
+work .github/scripts/factory_issue_pr_guard.py
+work .github/scripts/factory_settings.py
+work .github/scripts/factory_work_policy.py
+work .github/scripts/factory_work_policy_assignment.py
+work .github/scripts/factory_work_policy_backlog.py
+work .github/scripts/factory_work_policy_base.py
+work .github/scripts/factory_work_policy_candidates.py
+work .github/scripts/factory_work_policy_priority.py
+work .github/scripts/factory_work_policy_wip.py
+
+fork .github/scripts/factory_fork_control.py
+fork .github/scripts/factory_model_boost.py
+fork .github/scripts/factory_model_redline.py

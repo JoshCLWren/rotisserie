@@ -47,7 +47,7 @@ READ_ERRORS = (GitHubError, RuntimeError, ValueError, OSError)
 TURNING, SLOWING, BURNING, UNKNOWN = "turning", "slowing", "burning", "unknown"
 CHECK = "work turning"
 NEXT = {
-    "store-unreachable": "baste store selftest",
+    "store-unreachable": "baste schema --via github",
     "scheduler-stopped": "baste doctor",
     "dispatcher-none": "baste unstick --dry-run",
     "dispatch-broken": "baste doctor",

@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from urllib.parse import quote
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
     GitHub,
     Obj,
@@ -307,6 +308,10 @@ def scan_reviewed_pr_ci(
                 )
             )
             continue
+        if runtime.module("factory_quick_checks").quick_green(runs):
+            # Awaiting review by design. Approval moves the PR out of this
+            # stage, and the review controller then starts the full run.
+            continue
         problem = _problem_for_pull(
             pull,
             repo=github.repo,
@@ -414,6 +419,9 @@ def retrigger_ci(
                 or string(obj(ref.get("object")), "sha").lower() != row.head_sha.lower()
             ):
                 raise ValueError("local branch no longer matches the observed PR head")
+            quick = runtime.module("factory_quick_checks")
+            if quick.ci_run_in_flight(github.repo_api, row.head_sha):
+                raise ValueError("a CI run is already in flight at this head")
             github.repo_api(
                 f"actions/workflows/{workflow}/dispatches",
                 method="POST",

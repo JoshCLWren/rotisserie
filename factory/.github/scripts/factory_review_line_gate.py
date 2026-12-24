@@ -20,6 +20,7 @@ from typing import Any, Literal, TypeVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import factory_review_findings as findings  # noqa: E402
+from factory_strict_pagination import IncompleteHistory, strict_paged_records  # noqa: E402
 
 # Review thread decisions consume inspected evidence only; the controller owns reads.
 _GateResult = TypeVar("_GateResult")
@@ -198,11 +199,36 @@ class Outcome:
         return findings.handoff_text(self.review)
 
 
-def head_files(ctl: Any, pr: int) -> list[dict[str, Any]]:
-    pages = ctl.gh_json(
-        ["api", "--paginate", "--slurp", f"repos/{ctl.REPO}/pulls/{pr}/files?per_page=100"]
-    )
-    return list(ctl.flatten_pages(pages))
+def _changed_file_count(ctl: Any, resource: str, head: str) -> int:
+    pull = ctl.gh_json(["api", resource])
+    current = pull.get("head") if isinstance(pull, dict) else None
+    if not isinstance(current, dict) or not head or current.get("sha") != head:
+        raise RuntimeError("changed-file count does not belong to the reviewed head")
+    count = pull.get("changed_files")
+    if type(count) is not int or not 0 <= count <= 3000:  # REST PR files endpoint limit
+        raise RuntimeError("missing or unsupported changed_files count")
+    return count
+
+
+def head_files(ctl: Any, pr: int, head: str) -> list[dict[str, Any]]:
+    """Only validate review anchors against a complete inventory for the reviewed head."""
+    resource = f"repos/{ctl.REPO}/pulls/{pr}"
+    count = _changed_file_count(ctl, resource, head)
+    try:
+        files = strict_paged_records(lambda path: ctl.gh_json(["api", path]), f"{resource}/files")
+    except IncompleteHistory as exc:
+        raise RuntimeError(str(exc)) from exc
+    if _changed_file_count(ctl, resource, head) != count:
+        raise RuntimeError("changed-file inventory moved during pagination")
+    if len(files) != count:
+        raise RuntimeError(f"PR declares {count} changed files but returned {len(files)}")
+    paths: set[str] = set()
+    for row in files:
+        path = row.get("filename")
+        if not isinstance(path, str) or not path or path in paths:
+            raise RuntimeError("missing or duplicate changed-file path")
+        paths.add(path)
+    return files
 
 
 def post(
@@ -283,7 +309,7 @@ def run(
             "record; the head returns to review.",
         )
     try:
-        files = head_files(ctl, pr)
+        files = head_files(ctl, pr, head)
     except RuntimeError as exc:
         detail = ctl.redact_review_text(str(exc))[-300:]
         return Outcome(

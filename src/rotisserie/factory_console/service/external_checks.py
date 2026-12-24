@@ -51,22 +51,26 @@ def _linked_open_issue(github: GitHub, number: int, pr: dict[str, Any]) -> int |
 def _required_checks_outcome(github: GitHub, number: int) -> str:
     """Use the same exact-head required-check classification as the dispatcher."""
     try:
-        values = json.loads(
-            github.gh(
-                "pr",
-                "checks",
-                str(number),
-                "--repo",
-                github.repo,
-                "--required",
-                "--json",
-                "state",
-                allow_exit_one=True,
-            )
+        text = github.gh(
+            "pr",
+            "checks",
+            str(number),
+            "--repo",
+            github.repo,
+            "--required",
+            "--json",
+            "state",
+            allow_exit_one=True,
         )
+        values = json.loads(text) if text.strip() else []
     except GitHubError, ValueError:
         return "waiting"
-    if not isinstance(values, list) or not values:
+    if values == []:
+        # Green picked checks alone let a reviewer in; they never read as passed.
+        quick = runtime.module("factory_quick_checks")
+        ready = quick.review_ready_head(github.repo_api, number) is not None
+        return str(quick.REVIEW_READY) if ready else "waiting"
+    if not isinstance(values, list):
         return "waiting"
     states = [
         str(row.get("state", "")).upper()

@@ -202,7 +202,7 @@ def read_command(name: str, query: Mapping[str, str], *, trusted: bool = False) 
         args.extend((_match(_string(query, "target", required=True), TARGET, "target"), "--once"))
     elif name == "store":
         mode = _string(query, "mode", required=True)
-        if mode not in ("selftest", "export", "migrate"):
+        if mode not in ("export", "migrate"):
             raise InvalidRequest("Invalid store mode")
         args.extend((mode, "--run", _match(_string(query, "run", required=True), RUN_ID, "run")))
     elif name in (

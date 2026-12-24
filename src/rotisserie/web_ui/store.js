@@ -26,4 +26,4 @@ async function get(name,params={}){
  if(key&&storable(d)&&since===epoch)keep(key,d);
  return {...d,_at:dataTime(d)};
 }
-const SWITCHED=["providers","models","why","doctor","stats"],AFFECTS={settings:["settings","why"],prioritize:["why","settings"],provider_switch:SWITCHED,model_switch:SWITCHED,backoffs_reset:SWITCHED,incident_start:["incident","why","status"],incident_stop:["incident","why","status"],estimate_neon:[],store_selftest:[],store_export:[]};
+const SWITCHED=["providers","models","why","doctor","stats"],AFFECTS={settings:["settings","why"],prioritize:["why","settings"],provider_switch:SWITCHED,model_switch:SWITCHED,backoffs_reset:SWITCHED,incident_start:["incident","why","status"],incident_stop:["incident","why","status"],estimate_neon:[],store_export:[]};

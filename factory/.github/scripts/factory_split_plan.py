@@ -298,6 +298,7 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
     """Read trusted split requests, runs, rejection reasons and the done checklist.
 
     A non-split claim retires earlier unresolved claims from release pairing.
+    A run ends as ``released`` when its trusted release names no plan result.
     """
     import factory_review_policy as policy
     from factory_issue_intake_guard import MARKER as REQUEST_MARKER
@@ -308,11 +309,7 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
         r"(?P<worker>[^:\s>]+):"
         r"(?P<epoch>\d{10})(?P<fields>[^>]*) -->"
     )
-    release = re.compile(
-        rf"<!-- {re.escape(MARKER_PREFIX)}-factory-claim-released-v3:issue-{parent}:"
-        r"(?P<worker>[^:\s>]+):"
-        r"(?P<epoch>\d{10}):split-plan-(?P<end>handoff|rejected) -->"
-    )
+    release = handoffs.release_pattern(parent)
     done = f"<!-- {MARKER_PREFIX}-{DONE_MARKER}:issue-{parent} -->"
     found: dict[str, Any] = {
         "requested_at": "", "requests": 0, "runs": [], "done_at": "", "children": 0
@@ -351,7 +348,7 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
             )
             if index is not None:
                 run = open_runs[index]
-                run["end"], run["ended_at"] = match["end"], at
+                run["end"], run["ended_at"] = handoffs.release_end(match), at
                 run["handoff_epoch"] = match["epoch"]
         if receipt := handoffs.failed_receipt(body, parent):
             for run in reversed(found["runs"]):
