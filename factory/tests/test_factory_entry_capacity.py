@@ -7,6 +7,7 @@ import types
 from pathlib import Path
 
 import pytest
+from tests.roster_dispatch_source import workflow_with_roster_source
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTROLLER_PATH = REPO_ROOT / ".github/scripts/factory-work-controller.py"
@@ -54,9 +55,7 @@ def test_operator_entry_cap_drives_flag_off_capacity(
 
 def test_dispatch_log_reports_vendor_neutral_entry_capacity() -> None:
     """The dispatch log shows the effective cap without an OmniRoute label."""
-    workflow = (
-        REPO_ROOT.parent / ".github/workflows/fixed-model-factory-dispatch.yml"
-    ).read_text(encoding="utf-8")
+    workflow = workflow_with_roster_source()
     assert 'echo "Entry capacity: ${capacity}"' in workflow
     assert "OmniRoute free-entry capacity" not in workflow
 

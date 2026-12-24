@@ -102,11 +102,16 @@ def cmd_splits(context: Context, arguments: argparse.Namespace) -> Outcome:
         asked = f"requested {_when(row.requested_at)}" if row.requested_at else "no request seen"
         if row.requests > 1:
             asked += f" ({row.requests} request comments)"
-        console.line(f"      {asked}; split runs {len(row.runs)} of {row.max_runs}")
+        console.line(
+            f"      {asked}; split attempts {row.used_runs} of {row.max_runs}"
+            f" ({len(row.runs)} runs)"
+        )
         for run in row.runs:
-            end = {"handoff": "plan accepted", "rejected": "plan rejected"}.get(
-                run["end"], "running"
-            )
+            end = {
+                "handoff": "plan accepted",
+                "rejected": "plan rejected",
+                "store-failed": "accepted plan store write unconfirmed",
+            }.get(run["end"], "running")
             why = f": {run['reason']}" if run.get("reason") else ""
             console.line(f"        {_when(run['started_at'])} worker {run['worker']}: {end}{why}")
     data: dict[str, object] = {

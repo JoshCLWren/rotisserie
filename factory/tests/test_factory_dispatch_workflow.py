@@ -2,6 +2,7 @@
 import re
 from pathlib import Path
 
+from tests.roster_dispatch_source import ROSTER_SCRIPT, RUN_COMMAND, workflow_with_roster_source
 from tests.workflow_files import adopter_view, own_steps
 
 
@@ -17,7 +18,7 @@ SUCCESSOR = WORKFLOW.with_name("fixed-model-factory-roster-successor.yml")
 # Keep dispatcher assertions tied to the checked-in workflow contract.
 # These assertions protect the control-plane race handling, not provider policy.
 def test_push_smoke_workers_are_derived_from_current_provider_rows() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
 
     assert "workers='[\"6\",\"39\",\"46\"]'" not in workflow
     # Smoke batches come from generated provider slots (one offer per
@@ -33,7 +34,7 @@ def test_push_smoke_workers_are_derived_from_current_provider_rows() -> None:
 
 def test_controller_deployment_preserves_active_sessions_and_recovers_leases() -> None:
     """A new controller revision must not cancel useful in-flight work."""
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
     assert 'gh run cancel' not in workflow
     assert 'release_cancelled_worker_leases' not in workflow
     assert 'python3 "$controller" reconcile' in workflow
@@ -41,7 +42,7 @@ def test_controller_deployment_preserves_active_sessions_and_recovers_leases() -
 
 
 def test_roster_dispatch_mode_cannot_fall_through_to_smoke_selection() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
 
     assert "mode:" in workflow
     assert "default: smoke" in workflow
@@ -86,7 +87,7 @@ def test_roster_chain_is_serialized_and_keeps_hourly_watchdog() -> None:
 
 
 def test_roster_tick_defaults_to_twelve_workers_with_source_diverse_seed() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
 
     assert 'max_per_tick="${MAX_WORKERS_PER_TICK:-12}"' in workflow
     assert 'max_per_tick="${MAX_WORKERS_PER_TICK:-3}"' not in workflow
@@ -109,7 +110,7 @@ def test_roster_tick_defaults_to_twelve_workers_with_source_diverse_seed() -> No
 
 
 def test_dispatch_assigned_worker_counts_successful_entry_dispatches_not_kind_none() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
 
     assert "dispatched_count=0" in workflow
     assert "dispatched_count=$((dispatched_count + 1))" in workflow
@@ -123,7 +124,7 @@ def test_dispatch_assigned_worker_counts_successful_entry_dispatches_not_kind_no
 
 
 def test_dispatch_step_emits_dispatched_count_and_dispatch_failed_outputs() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
 
     dispatch_step = workflow.split("Resolve and dispatch fixed workers", 1)[1].split(
         "Queue roster successor outside assignment lease lock", 1
@@ -136,7 +137,7 @@ def test_dispatch_step_emits_dispatched_count_and_dispatch_failed_outputs() -> N
 
 
 def test_capacity_exhausted_early_exit_is_trustworthy_zero() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
 
     assert "Entry capacity is exhausted" in workflow
     cap_branch = workflow.split("Entry capacity is exhausted", 1)[1][:400]
@@ -217,7 +218,7 @@ def test_dispatch_fails_closed_when_actions_installation_budget_is_low_or_unread
         "Review aged PRs with Jev without discarding code",
         "Resolve and dispatch fixed workers",
     ):
-        section = workflow.split("- name: " + step, 1)[1].split("run: |", 1)[0]
+        section = workflow.split("- name: " + step, 1)[1].split("        run:", 1)[0]
         assert "if: steps.api_budget.outputs.allow == 'true'" in section
 
 
@@ -243,7 +244,7 @@ def test_targeted_dispatch_defers_without_fake_worker_failure_when_rest_quota_is
 
 
 def test_dispatch_batch_checks_live_quota_and_defers_roster_until_reset() -> None:
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
     batch = workflow.split("Dispatching workers through centralized assignment:", 1)[1].split(
         "Queue roster successor outside assignment lease lock", 1
     )[0]
@@ -437,7 +438,7 @@ gh() { printf 'gh:%s\\n' "$*"; }
 
 def test_dispatch_batch_reconciles_once_before_per_worker_claims() -> None:
     """Repeated global sweeps must not burn REST calls on each empty worker."""
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
     prepass = workflow.index('python3 "$controller" reconcile')
     batch = workflow.index('dispatch_assigned_worker "$worker" || dispatch_failures=$((dispatch_failures + 1))')
     assert prepass < batch
@@ -448,7 +449,7 @@ def test_dispatch_batch_reconciles_once_before_per_worker_claims() -> None:
 
 def test_all_cooling_or_quota_exhausted_roster_is_idle_not_failed() -> None:
     """Valid zero-capacity roster preserves model health and ends the chain."""
-    workflow = adopter_view(WORKFLOW.name)
+    workflow = workflow_with_roster_source()
     resolve_step = workflow.split("      - name: Resolve and dispatch fixed workers", 1)[1].split(
         "      - name: Offer one unclaimed PR to local Ollama reviewer", 1
     )[0]
@@ -466,7 +467,7 @@ def test_targeted_dispatch_uses_roster_credential_availability() -> None:
 
     def provider_flags(step_name: str) -> dict[str, str]:
         step = workflow.split(f"      - name: {step_name}", 1)[1]
-        header = step.split("        run: |", 1)[0]
+        header = step.split("        run:", 1)[0]
         return dict(re.findall(
             r"^          (FACTORY_(?:HAS_[A-Z0-9_]+|OMNIROUTE_ENABLED)): (.+)$",
             header, flags=re.MULTILINE,
@@ -476,3 +477,20 @@ def test_targeted_dispatch_uses_roster_credential_availability() -> None:
     targeted = provider_flags("Advance selected issue or pull request")
     assert roster, "Roster credential contract was not found"
     assert targeted == roster
+
+
+def test_roster_pass_invokes_overlay_shipped_script() -> None:
+    import yaml
+
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    step = next(
+        step for step in own_steps(workflow["jobs"]["dispatch"])
+        if step.get("name") == "Resolve and dispatch fixed workers"
+    )
+    assert step["id"] == "dispatch_workers"
+    assert step["shell"] == "bash"
+    assert step["run"] == RUN_COMMAND
+    assert "dispatch_assigned_worker() {" not in WORKFLOW.read_text()
+    assert ROSTER_SCRIPT.is_file()
+    overlay = ROSTER_SCRIPT.parents[2] / "install/overlay-paths.txt"
+    assert ".github/scripts/" in overlay.read_text().splitlines()

@@ -6,6 +6,7 @@ import importlib
 import sys
 from pathlib import Path
 
+from tests.roster_dispatch_source import roster_dispatch_source
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
@@ -77,7 +78,7 @@ def test_budget_guard_uses_recent_actions_evidence_not_model_inventory() -> None
 
 
 def test_dispatch_filters_provider_budget_before_batch_cap() -> None:
-    text = (ROOT.parent / ".github/workflows/fixed-model-factory-dispatch.yml").read_text()
+    text = roster_dispatch_source()
     step = text[text.index('workers="$(python3 "$slots" offer'):]
     assert step.index("factory_source_budget.py filter") < step.index("'.[:$cap]'")
 

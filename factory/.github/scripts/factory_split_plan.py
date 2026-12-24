@@ -28,6 +28,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import factory_split_handoff as handoffs
 from factory_adopter import MARKER_PREFIX
 from factory_issue_intake_guard import body_limit, split_reason
 from factory_work_policy_base import eligibility
@@ -305,12 +306,14 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
 
     request = f"<!-- {REQUEST_MARKER}:issue-{parent} -->"
     claim = re.compile(
-        rf"{MARKER_PREFIX}-factory-controller-claim-v1:issue-{parent}:(?P<worker>[^:\s>]+):"
-        r"\d{10}(?P<fields>[^>]*)-->"
+        rf"<!-- {re.escape(MARKER_PREFIX)}-factory-controller-claim-v1:issue-{parent}:"
+        r"(?P<worker>[^:\s>]+):"
+        r"(?P<epoch>\d{10})(?P<fields>[^>]*) -->"
     )
     release = re.compile(
-        rf"{MARKER_PREFIX}-factory-claim-released-v3:issue-{parent}:(?P<worker>[^:\s>]+):"
-        r"\d{10}:split-plan-(?P<end>handoff|rejected)\b"
+        rf"<!-- {re.escape(MARKER_PREFIX)}-factory-claim-released-v3:issue-{parent}:"
+        r"(?P<worker>[^:\s>]+):"
+        r"(?P<epoch>\d{10}):split-plan-(?P<end>handoff|rejected) -->"
     )
     done = f"<!-- {MARKER_PREFIX}-{DONE_MARKER}:issue-{parent} -->"
     found: dict[str, Any] = {
@@ -323,15 +326,27 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
         if request in body:
             found["requests"] += 1
             found["requested_at"] = found["requested_at"] or at
-        for match in claim.finditer(body):
-            if ":action=split" in match.group("fields"):
+        first = body.partition("\n")[0]
+        if match := claim.fullmatch(first):
+            if "action=split" in match["fields"].split(":"):
                 found["runs"].append(
-                    {"worker": match.group("worker"), "started_at": at, "end": "", "reason": ""}
+                    {"worker": match["worker"], "started_at": at, "end": "",
+                     "reason": "", "claim_epoch": match["epoch"]}
                 )
-        for match in release.finditer(body):
+        if match := release.fullmatch(first):
             for run in reversed(found["runs"]):
-                if not run["end"] and match.group("worker").endswith(run["worker"]):
-                    run["end"], run["ended_at"] = match.group("end"), at
+                if not run["end"] and handoffs.worker_matches(match["worker"], run["worker"]):
+                    run["end"], run["ended_at"] = match["end"], at
+                    run["handoff_epoch"] = match["epoch"]
+                    break
+        if receipt := handoffs.failed_receipt(body, parent):
+            for run in reversed(found["runs"]):
+                if (
+                    run["end"] == "handoff" and run["worker"] == receipt["worker"]
+                    and run["claim_epoch"] == receipt["claim"]
+                    and run.get("handoff_epoch") == receipt["handoff"]
+                ):
+                    run["end"], run["reason"] = "store-failed", "accepted plan storage failed"
                     break
         reason = rejected_reason(body)
         if reason is not None:
@@ -378,11 +393,12 @@ def persist(
     if type(issue) is not int or str(assignment.get("worker")) != worker:
         return "assignment does not match this worker"
     ended = outcome.get("outcome_class")
-    if ended not in ("success", "work_failure"):
+    handoff = handoffs.accepted(log, comments, issue, worker)
+    if ended not in ("success", "work_failure") and handoff is None:
         return f"split run ended {ended or 'without an outcome'}"
     if not _claimed_for_split(comments, issue, worker):
         return "no trusted split lease for this worker"
-    if ended == "work_failure":
+    if ended == "work_failure" and handoff is None:
         reason = rejection(log, issue)
         if reason is None:
             return "split run ended work_failure"
@@ -398,8 +414,11 @@ def persist(
         if record([entry]) and note is not None:
             note(rejected_note(issue, run, reason))
         return f"split plan rejected: {reason}"
-    plan = validate(from_job_log(log), issue)
-    inserted = record([plan_event(plan, run)])
+    plan = validate(handoff.plan if handoff is not None else from_job_log(log), issue)
+    inserted = handoffs.record_plan(
+        record, plan_event(plan, run), note=note, issue=issue, worker=worker,
+        run=run, handoff=handoff,
+    )
     return f"recorded a {len(plan['children'])}-child plan" if inserted else "plan already recorded"
 
 

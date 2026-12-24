@@ -6,6 +6,8 @@ import importlib
 import sys
 from pathlib import Path
 
+from tests.roster_dispatch_source import roster_dispatch_source
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
@@ -61,9 +63,7 @@ def test_bounded_offer_is_a_fetch_bound_not_a_filter_window() -> None:
 
 
 def test_dispatch_fetches_generously_then_filters_then_caps() -> None:
-    workflow = (
-        Path(__file__).resolve().parents[2] / ".github/workflows/fixed-model-factory-dispatch.yml"
-    ).read_text()
+    workflow = roster_dispatch_source()
     assert workflow.count('offer --tick "${GITHUB_RUN_NUMBER:-0}"') == 2
     assert workflow.count("--limit 200") == 2
     assert workflow.count('--limit "$((max_per_tick * 3))"') == 0

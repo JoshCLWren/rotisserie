@@ -265,3 +265,115 @@ def test_invalid_lease_identity_is_still_refused(field: str, value: object) -> N
         with pytest.raises(ValueError, match="identity"):
             mirror.reconcile(db, REPO, claims, captured_at=100)
         assert mirror.read(db, REPO, now=101, max_age_seconds=10).leases == {}
+
+
+def test_pending_publication_coalesces_trigger_burst_and_is_repo_scoped() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        published: list[mirror.Publication] = []
+
+        def publish(batch: mirror.Publication) -> bool:
+            published.append(batch)
+            return True
+
+        assert mirror.publish_pending(
+            db, REPO, now=100, max_age_seconds=10, publish=publish
+        ) == mirror.PublicationResult("idle", 0)
+        assert published == []
+        mirror.reconcile(db, REPO, snapshot(1, 2), captured_at=100)
+        mirror.reconcile(db, "acme/other", snapshot(9, repo="acme/other"), captured_at=100)
+        mirror.reconcile(db, REPO, snapshot(2, 3, worker="new"), captured_at=101)
+
+        result = mirror.publish_pending(db, REPO, now=120, max_age_seconds=10, publish=publish)
+
+        assert result == mirror.PublicationResult("published", 5)
+        assert len(published) == 1
+        batch = published[0]
+        assert batch.repository == REPO and batch.event_count == 5
+        assert batch.snapshot == mirror.Snapshot(101, 19, True, snapshot(2, 3, worker="new").leases)
+        assert events(db) == []
+        assert events(db, "acme/other") == [(9, "insert")]
+        assert mirror.publish_pending(
+            db, REPO, now=120, max_age_seconds=10, publish=publish
+        ) == mirror.PublicationResult("idle", 0)
+        assert len(published) == 1
+
+
+def test_publication_refusal_and_exception_retain_prefix_for_retry() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+        initial = events(db)
+        assert mirror.publish_pending(
+            db, REPO, now=101, max_age_seconds=10, publish=lambda _: False
+        ) == mirror.PublicationResult("retained", 1)
+        assert events(db) == initial
+
+        def lost_receipt(_batch: mirror.Publication) -> bool:
+            raise OSError("publication receipt lost")
+
+        with pytest.raises(OSError, match="receipt lost"):
+            mirror.publish_pending(db, REPO, now=101, max_age_seconds=10, publish=lost_receipt)
+        assert events(db) == initial
+        assert mirror.publish_pending(
+            db, REPO, now=101, max_age_seconds=10, publish=lambda _: True
+        ) == mirror.PublicationResult("published", 1)
+        assert events(db) == []
+
+
+def test_reconcile_during_publication_keeps_newer_events_pending(tmp_path: Path) -> None:
+    path = tmp_path / "concurrent.sqlite"
+    with sqlite3.connect(path, timeout=0, autocommit=True) as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+        published: list[mirror.Publication] = []
+
+        def publish(batch: mirror.Publication) -> bool:
+            assert not db.in_transaction  # transport never holds a local read/write lock
+            published.append(batch)
+            with sqlite3.connect(path, timeout=0, autocommit=True) as writer:
+                mirror.reconcile(writer, REPO, snapshot(2), captured_at=101)
+            return True
+
+        assert mirror.publish_pending(
+            db, REPO, now=100, max_age_seconds=10, publish=publish
+        ) == mirror.PublicationResult("published", 1)
+        assert published[0].snapshot.leases == snapshot(1).leases
+        assert events(db) == [(1, "delete"), (2, "insert")]
+
+        def publish_next(batch: mirror.Publication) -> bool:
+            published.append(batch)
+            return True
+
+        assert mirror.publish_pending(
+            db, REPO, now=102, max_age_seconds=10, publish=publish_next
+        ) == mirror.PublicationResult("published", 2)
+        assert published[1].snapshot.leases == snapshot(2).leases
+        assert published[1].through_sequence > published[0].through_sequence
+        assert events(db) == []
+
+
+def test_ack_failure_keeps_successful_publication_pending_for_at_least_once_retry() -> None:
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        mirror.reconcile(db, REPO, snapshot(1), captured_at=100)
+        db.execute("""
+            CREATE TRIGGER reject_ack BEFORE DELETE ON mirror_claim_outbox
+            BEGIN SELECT RAISE(ABORT, 'ack failed'); END
+        """)
+        published: list[mirror.Publication] = []
+
+        def publish(batch: mirror.Publication) -> bool:
+            published.append(batch)
+            return True
+
+        with pytest.raises(sqlite3.IntegrityError, match="ack failed"):
+            mirror.publish_pending(db, REPO, now=101, max_age_seconds=10, publish=publish)
+        assert events(db) == [(1, "insert")]
+        assert not db.in_transaction
+        db.execute("DROP TRIGGER reject_ack")
+        assert mirror.publish_pending(
+            db, REPO, now=101, max_age_seconds=10, publish=publish
+        ) == mirror.PublicationResult("published", 1)
+        assert len(published) == 2 and published[0] == published[1]
+        assert events(db) == []

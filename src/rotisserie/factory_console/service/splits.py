@@ -35,8 +35,12 @@ class Split:
     done_at: str = ""
     children: int = 0
 
+    @property
+    def used_runs(self) -> int:
+        return sum(run["end"] != "store-failed" for run in self.runs)
+
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        return {**asdict(self), "used_runs": self.used_runs}
 
 
 def state(record: dict[str, Any], max_runs: int) -> str:
@@ -49,8 +53,11 @@ def state(record: dict[str, Any], max_runs: int) -> str:
     if not last["end"]:
         return "split run in progress"
     if last["end"] == "handoff":
-        return "plan accepted; the sweep creates the child issues"
-    if len(runs) >= max_runs and all(run["end"] == "rejected" for run in runs):
+        return "plan accepted; storage not confirmed by this view"
+    if last["end"] == "store-failed":
+        return "plan accepted but store write not confirmed; retry pending"
+    used = [run for run in runs if run["end"] != "store-failed"]
+    if len(used) >= max_runs and all(run["end"] == "rejected" for run in used):
         return f"held: {max_runs} split plans rejected, no fallback"
     if last["reason"]:
         return "plan rejected; the next split run starts on the next sweep"

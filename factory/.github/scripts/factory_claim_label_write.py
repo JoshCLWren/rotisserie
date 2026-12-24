@@ -20,9 +20,19 @@ from factory_work_policy import (BLOCKED_LABELS, FIXED_OWNER_RE, OWNER_LABEL_RE,
                                  labels_of, normalize_target_state, owner_of, stage_of)
 
 
-# Scope single-shot transport to the leased dispatcher assignment only; stale-label
-# reconciliation, operator writes, and ordinary reads keep their existing policy.
+# Scope single-shot transport to leased assignments and the fenced unstaged-PR
+# projection; other stale-label repairs and ordinary reads retain their policy.
 _claim: ContextVar[tuple[str, int, str] | None] = ContextVar("claim_label_target", default=None)
+_projection: ContextVar[tuple[str, int, frozenset[str]] | None] = ContextVar("projection_label_target", default=None)
+
+
+def project_once(repo: str, number: int, labels: list[str], send: Callable[[], str]) -> str:
+    """Do not replay a full-set projection fenced by a controller operation lease."""
+    ctx = _projection.set((repo, number, frozenset(labels)))
+    try:
+        return send()
+    finally:
+        _projection.reset(ctx)
 
 
 def write(repo: str, number: int, owner: str, stage: str | None,
@@ -44,7 +54,7 @@ def claim_unavailable(repo: str, number: int, owner: str, target: dict[str, Any]
 
 
 class UncertainClaimPut(factory_crash.GitHubCallError):
-    """A fixed-owner replacement was sent but its acknowledgement was lost."""
+    """A fenced label-set replacement was sent but its acknowledgement was lost."""
 
     def __init__(self, number: int, owner: str, expected: set[str]) -> None:
         super().__init__(f"unconfirmed GitHub claim label PUT on #{number} for {owner}")
@@ -52,6 +62,14 @@ class UncertainClaimPut(factory_crash.GitHubCallError):
 
 
 def _intent(command: list[str], body: object) -> UncertainClaimPut | None:
+    projection = _projection.get()
+    if projection is not None:
+        repo, number, names = projection
+        expected = ["gh", "api", "--method", "PUT", f"repos/{repo}/issues/{number}/labels", "--input", "-"]
+        if command == expected:
+            if body != {"labels": sorted(names)}:
+                raise ValueError("fenced projection label payload changed")
+            return UncertainClaimPut(number, "factory:unowned", set(names))
     claim = _claim.get()
     if claim is None:
         return None
@@ -70,7 +88,7 @@ def _intent(command: list[str], body: object) -> UncertainClaimPut | None:
 
 def invoke(command: list[str], call: Callable[[], subprocess.CompletedProcess[str]],
            body: object, stdin: str | None) -> subprocess.CompletedProcess[str]:
-    """A replayed full-set PUT can erase a new hold or owner. Send claim PUTs once."""
+    """A replayed full-set PUT can erase a new hold or owner. Send fenced PUTs once."""
     intent = _intent(command, body)
     if intent is None:
         return factory_crash.gh_with_retry(command, call, stdin=stdin)
@@ -84,6 +102,19 @@ def invoke(command: list[str], call: Callable[[], subprocess.CompletedProcess[st
     return result
 
 
+def exact_label_names(target: Any, number: int) -> set[str] | None:
+    """Validate identity and complete, unambiguous label evidence."""
+    if not isinstance(target, dict) or type(target.get("number")) is not int or target["number"] != number:
+        return None
+    labels = target.get("labels")
+    if (not isinstance(labels, list)
+            or any(not isinstance(v, dict) or not isinstance(v.get("name"), str)
+                   or not v["name"].strip() for v in labels)):
+        return None
+    names = {v["name"] for v in labels}
+    return names if len(names) == len(labels) else None
+
+
 def readback(
     intent: UncertainClaimPut, number: int, owner: str,
     read: Callable[[int], dict[str, Any]], fence: Callable[[], bool],
@@ -95,12 +126,8 @@ def readback(
         target = read(number)
     except (factory_crash.GitHubCallError, json.JSONDecodeError):
         return "unknown"
-    if not isinstance(target, dict) or type(target.get("number")) is not int or target["number"] != number:
-        return "unknown"
-    labels = target.get("labels")
-    if (not isinstance(labels, list)
-            or any(not isinstance(v, dict) or not isinstance(v.get("name"), str)
-                   or not v["name"] for v in labels)):
+    names = exact_label_names(target, number)
+    if names is None:
         return "unknown"
     if target.get("state") not in ("open", "closed") or "body" not in target:
         return "unknown"
@@ -112,7 +139,6 @@ def readback(
             return "unknown"
     except (RuntimeError, OSError, ValueError, TypeError):
         return "unknown"
-    names = {v["name"] for v in labels}
     if owner not in names:
         # A request still in flight can apply after this read. Only a completed
         # CLI parse failure may classify a non-applied first claim for release.
@@ -124,6 +150,29 @@ def readback(
             and not names & BLOCKED_LABELS and not is_manual_only(body)):
         return "applied"
     return "unknown"
+
+
+def rollback_once(
+    repo: str, number: int, target: dict[str, Any], expected_owner: str | None,
+    labels: list[str], read: Callable[[int], dict[str, Any]], fence: Callable[[], bool],
+    send: Callable[[], str],
+) -> dict[str, Any] | None:
+    """Attempt one paired rollback only while the same active claim is proved."""
+    names = exact_label_names(target, number)
+    if (names is None or expected_owner is None or target.get("state") != "open"
+            or {name for name in names if OWNER_LABEL_RE.fullmatch(name)} != {expected_owner}
+            or "body" not in target
+            or (target["body"] is not None and not isinstance(target["body"], str))
+            or agent_hold(names) or is_manual_only(target["body"]) or not fence()):
+        return None
+    # The live claim cannot provide a cross-service CAS; never replay the
+    # full-set PUT, and keep custody on any unknown acknowledgement.
+    project_once(repo, number, labels, send)
+    observed = read(number)
+    if (exact_label_names(observed, number) != set(labels) or observed.get("state") != "open"
+            or "body" not in observed or observed["body"] != target["body"] or not fence()):
+        return None
+    return observed
 
 
 def project_owner_stage(current: list[str], owner: str, stage: str | None) -> list[str]:

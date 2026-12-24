@@ -7,10 +7,44 @@ adopter repository, so every test binds the same one.
 from __future__ import annotations
 
 import os
+import sys
+from collections.abc import Iterator
 
 import pytest
 
 from rotisserie.factory_console import provenance, runtime, version_check
+
+_STORE_ENV = (
+    "FACTORY_TURSO_URL",
+    "FACTORY_TURSO_TOKEN_FILE",
+    "FACTORY_STATE_SQLITE",
+    "FACTORY_STATE_REQUIRED",
+)
+
+
+def _clear_store() -> None:
+    for name in _STORE_ENV:
+        os.environ.pop(name, None)
+    # The runtime caches its connection per process, including test-owned
+    # SQLite stores. Do not import or connect to the store just to reset it.
+    core = sys.modules.get("factory_turso_core")
+    if core is not None:
+        core.use_store(None)
+
+
+# Also isolate collection, before any test module can import runtime helpers.
+_clear_store()
+
+
+@pytest.fixture(autouse=True)
+def no_inherited_store_connection() -> Iterator[None]:
+    """A root test may only use a store it explicitly binds itself."""
+    _clear_store()
+    try:
+        yield
+    finally:
+        _clear_store()
+
 
 FAKE_ADOPTER = "acme/widgets"
 # xdist workers inherit the controller's bound prefix; a fresh process would read it

@@ -15,6 +15,7 @@ from rotisserie.factory_console.commands._shared import EXIT_OK, Command, Outcom
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import GitHubNotFoundError, label_names, obj, string
 from rotisserie.factory_console.service import groom
+from rotisserie.factory_console.service.external_handoff import _closed_issues
 from rotisserie.factory_console.tracker import Result
 
 
@@ -98,7 +99,19 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
     dependencies = sorted(policy.parse_declared_dependencies(body, repository=context.github.repo))
     parents = list(groom._numbers(groom.PART_OF, body, not_self=number))
     closing = policy.explicit_closing_issue(body)
-    warnings = []
+    # GitHub recognizes literal closing keywords independently of the factory's
+    # affirmative closure parser. A negation does not cancel that native link.
+    partials = {
+        int(match.group(1))
+        for match in groom.PART_OF.finditer(body)
+        if match.group(0).casefold().startswith("part of")
+    }
+    warnings = [
+        f"Potential GitHub auto-close: #{target} has a closing keyword and a Part of reference. "
+        "This text can close the issue if used in a PR or commit. "
+        f"Use 'Keep #{target} open' if the work is partial."
+        for target in sorted(partials & _closed_issues(context.github.repo, body))
+    ]
     states: dict[int, str] = {}
     # Dispatch holds work only for a prerequisite that is an open issue.
     open_issues: set[int] = set()

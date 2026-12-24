@@ -2,8 +2,8 @@
 
 Claimability is never decided here. The work frontier that ``baste ready``
 projects is the only authority: a row is executable when that list offers it,
-the factory store was actually read, its ownership is not contradictory, and
-its pull file inventory (if any) was read completely.
+the factory store was actually read, no holder or ownership contradiction is
+known, and its pull file inventory (if any) was read completely.
 Everything else on a row is a GitHub fact that explains why, and what would
 move the item forward. Nothing here claims, schedules or writes.
 """
@@ -199,14 +199,14 @@ def _next_action(row: Mapping[str, object], instruction: str) -> str:
     """The one step that would convert this row toward done."""
     if row["ownership_conflicts"]:
         return "Run the label projection: baste labels --projection enforce"
+    if row["owner"]:
+        return f"Held by {row['owner']}; leave it to the holder"
     if row.get("needs_inventory_complete") is False:
         return "Refresh the board to verify the complete pull file inventory before claiming"
     if row["executable"]:
         return f"{row['action']}: {instruction}" if instruction else str(row["action"])
     if row["baste_ready"]:
         return "Confirm with the store view (baste ready --via github) before claiming"
-    if row["owner"]:
-        return f"Held by {row['owner']}; leave it to the holder"
     if row.get("draft"):
         return "Mark ready for review"
     if row.get("mergeable") == "CONFLICTING":
@@ -279,6 +279,10 @@ def build(
         why_not: list[str] = []
         if listed is None:
             why_not += held.get(target) or ["not in the baste ready list"]
+        elif owner:
+            # The ready list is an earlier snapshot. A holder is enough to veto
+            # the display's claimability even without contradictory owner labels.
+            why_not.append(f"held by {owner}")
         if problem:
             why_not.append(problem)
         why_not += conflicts
@@ -303,6 +307,7 @@ def build(
             "executable": (
                 listed is not None
                 and store_ok
+                and not owner
                 and not conflicts
                 and requirements.inventory_complete
             ),

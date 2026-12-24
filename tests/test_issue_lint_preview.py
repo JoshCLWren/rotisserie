@@ -224,3 +224,45 @@ def test_lint_verdict_matches_dispatch_for_each_prerequisite(
         assert any(
             warning in item and "factory will not wait" in item for item in report["warnings"]
         )
+
+
+@pytest.mark.parametrize(
+    ("body_text", "targets", "closing"),
+    [
+        ("Part of #727.\nStill outstanding: CLI; do not close #727 on this PR.", [727], None),
+        ("Part of #763.\nRollout is unfinished; do not close #763 or advertise it.", [763], None),
+        ("Part of #727.\nKeep #727 open.", [], None),
+        ("Part of #727.\nFixes #6", [], 6),
+        ("Part of #727.\nDo not close other/repo#727", [], None),
+        ("Part of #727.\nDo not close ACME/Widgets#727", [727], None),
+        ("Part of #727.\nDo not resolve https://github.com/acme/widgets/issues/727", [727], None),
+        ("Part of #727.\nDo not resolve https://github.com/other/repo/issues/727", [], None),
+        ("Part of #727.\nCLOSES: #727", [727], None),
+        ("Part of #727.\nPart of #763.\nFix #763. Resolve #727. Closed #763.", [727, 763], None),
+        ("Refs #727.\nCloses #727", [], None),
+    ],
+)
+def test_native_closing_keyword_conflicts_with_partial_work(
+    fake: FakeGitHub, tmp_path: Path, body_text: str, targets: list[int], closing: int | None
+) -> None:
+    _config(fake, "acme/widgets", "remote:urgent")
+    body = tmp_path / "draft.md"
+    body.write_text(body_text, encoding="utf-8")
+    code, out = invoke(["lint", "--body-file", str(body), "--labels", "remote:urgent", "--json"])
+    assert code == 0, out
+    report = json.loads(out)
+    native_warnings = [w for w in report["warnings"] if "Potential GitHub auto-close" in w]
+    assert native_warnings == [
+        f"Potential GitHub auto-close: #{target} has a closing keyword and a Part of reference. "
+        "This text can close the issue if used in a PR or commit. "
+        f"Use 'Keep #{target} open' if the work is partial."
+        for target in targets
+    ]
+    # This advisory never changes the existing canonical factory interpretation.
+    assert report["closing"] == runtime.module("factory_eligibility").explicit_closing_issue(
+        body_text
+    )
+    if closing is not None:
+        assert report["closing"] == closing
+    assert report["static_eligible"] is True
+    assert all("--method" not in call for call in fake.calls)

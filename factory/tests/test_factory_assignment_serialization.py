@@ -14,8 +14,8 @@ are run-unique so their read phases overlap and only claims serialize.
 
 from pathlib import Path
 
+from tests.roster_dispatch_source import roster_dispatch_source
 from tests.workflow_files import adopter_view, read_only, resolved_group
-
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO_ROOT.parent / ".github" / "workflows"
@@ -91,7 +91,11 @@ def test_all_factory_assignment_writers_carry_a_lane_group() -> None:
     }
 
     for filename, marker in writers.items():
-        text = (WORKFLOWS / filename).read_text(encoding="utf-8")
+        text = (
+            roster_dispatch_source()
+            if filename == "fixed-model-factory-dispatch.yml"
+            else (WORKFLOWS / filename).read_text(encoding="utf-8")
+        )
         assert marker in text, f"{filename} no longer matches its writer marker"
 
 

@@ -129,11 +129,13 @@ def park_loops(
         return done
     try:
         findings: Mapping[str, Any] | None = retry.evidence(github.repo)
-    except Exception:  # noqa: BLE001 - an unreadable store only loses retry history
+    except Exception:  # noqa: BLE001 - preserve the park until retry history is known
         findings = None
-    retries = (findings or {}).get("retries", {})
+    retries = findings.get("retries") if findings is not None else None
     evidences: dict[int, disposition.Evidence] = {}
     for item, pull, names, _head_value, stage, _park in due:
+        if retries is None:
+            break
         issue = retry.linked_issue(pull)
         issue_object = retry.issue_row(github, issue) if issue else None
         state_word = (
@@ -158,7 +160,7 @@ def park_loops(
                 or "factory:merge-conflict" in names
             ),
         )
-    choices = disposition.choose(evidences)
+    choices = disposition.choose(evidences) if retries is not None else {}
     stamp = int((now or datetime.now(UTC)).timestamp())
     for item, pull, names, head, stage, park in due:
         with factory_crash.item_failure(f"self-heal disposition #{item.number}"):

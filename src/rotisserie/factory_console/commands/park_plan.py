@@ -10,7 +10,7 @@ from rotisserie.factory_console.tracker import EXIT_CODES, Result
 
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = commands.add_parser(
-        "park-plan", help="read-only issue park/unpark preview; cannot modify factory state"
+        "park-plan", help="read-only issue park/unpark preview. Cannot modify factory state."
     )
     parser.add_argument("target", help="issue:N")
     parser.add_argument("--unpark", action="store_true")
