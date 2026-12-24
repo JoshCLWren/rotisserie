@@ -94,7 +94,7 @@ REVIEW_RETRY_STAGES = frozenset({'factory:review', 'factory:changes-requested'})
 NO_DIFF_ATTEMPT_RE = re.compile(
     rf'<!--\s*{MARKER_PREFIX}-factory-claim-released-v3:'
     r'(?P<kind>issue|pr)-(?P<number>\d+):(?P<worker>[^:>\s]+):(?P<epoch>\d{10}):'
-    r'(?P<reason>(?:repair-)?no-persisted-change-handoff|'
+    r'(?P<reason>agent-failed-handoff|(?:repair-)?no-persisted-change-handoff|'
     + '|'.join(TRANSIENT_REVIEW_FAILURE_REASONS)
     + r')'
     r'(?::sha=(?P<sha>[0-9a-fA-F]{7,40}))?'

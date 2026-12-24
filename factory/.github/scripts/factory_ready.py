@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import factory_deps
+from factory_work_policy_base import FACTORY_NO_DIFF_RETRY_LIMIT
 from factory_work_policy_candidates import build_candidates
 from factory_work_policy_priority import Candidate
 
@@ -82,6 +84,9 @@ def pool(
     split_holds = {int(row["number"]): str(row["_split_hold"]) for row in issues if row.get("_split_hold")}
     held.update({f"issue:{n}": reason for n, reason in split_holds.items()})
     graph = factory_deps.graph(issues, links, repository=limits.get("repository"))
+    failed_issues = Counter(
+        a.number for a in attempt_records or () if a.kind == "issue" and a.reason == "agent-failed-handoff"
+    )
     kept: list[Candidate] = []
     for candidate in ranked:
         target = f"{candidate.kind}:{candidate.number}"
@@ -93,6 +98,13 @@ def pool(
                 continue
             if graph.held(candidate.number):
                 held[target] = graph.reason(candidate.number)
+                continue
+            count = failed_issues[candidate.number]
+            if not operator_force and count >= FACTORY_NO_DIFF_RETRY_LIMIT:
+                held[target] = (
+                    f"{count} failed handoffs without pushed progress "
+                    f"(retry limit {FACTORY_NO_DIFF_RETRY_LIMIT}); coordinator attention needed"
+                )
                 continue
         if kinds is not None and candidate.kind not in kinds:
             continue

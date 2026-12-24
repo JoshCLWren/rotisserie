@@ -54,6 +54,7 @@ release_target() {
   local number="$1" fallback_stage="$2" reason="$3" target_kind="${4:-target}"
   local stage epoch marker generation="" bounded=0
   case "$reason" in
+    agent-failed-handoff) [[ "$target_kind" != issue ]] || bounded=1 ;;
     no-persisted-change-handoff|repair-no-persisted-change-handoff) bounded=1 ;;
     transient-model-interruption|review-agent-failed|repair-agent-failed|controller-assignment-read-failed|semantic-review-head-read-failed|missing-semantic-verdict|semantic-review-recovery-failed|conflicting-semantic-verdict|authoritative-diff-read-failed|fork-repair-execution-failed|fork-repair-result-invalid|fork-dispatch-failed|semantic-review-head-changed)
       [[ "$target_kind" != pr ]] || bounded=1
@@ -99,7 +100,7 @@ release_target() {
     # workflow stage and let the controller suppress re-selection from the
     # durable marker; never rewrite no-diff failures as factory:blocked.
     replace_labels "$number" 'factory:unowned' "$stage"
-    if [[ "$reason" != *no-persisted-change-handoff ]]; then
+    if [[ "$target_kind" == pr && "$reason" != *no-persisted-change-handoff ]]; then
       log "review retry recorded for PR #${number}${generation}; this exact head cools down once its failed claims reach the retry limit"
     fi
   else
