@@ -2,8 +2,8 @@
 
 Claimability is never decided here. The work frontier that ``baste ready``
 projects is the only authority: a row is executable when that list offers it,
-the factory store was actually read, no holder or ownership contradiction is
-known, and its pull file inventory (if any) was read completely.
+the target is still open at the offered revision, the factory store was read,
+no holder or ownership contradiction is known, and its file inventory is complete.
 Everything else on a row is a GitHub fact that explains why, and what would
 move the item forward. Nothing here claims, schedules or writes.
 """
@@ -195,12 +195,27 @@ def _snapshot_at(snapshot: Mapping[str, object]) -> str:
     return taken.astimezone(UTC).strftime(SNAPSHOT_FORMAT)
 
 
-def _next_action(row: Mapping[str, object], instruction: str) -> str:
+def _stale_offer(kind: str, offer: Obj, live: Obj | None) -> str:
+    """Veto an older offer, without reclassifying it in the ready snapshot."""
+    if live is None:
+        return "target not in the live open list"
+    if kind == "pr":
+        earlier, current = string(offer, "head_sha"), string(live, "headRefOid")
+        if not earlier or not current:
+            return "pull request head unverified"
+        if earlier.lower() != current.lower():
+            return f"pull request head changed from {earlier[:8]} to {current[:8]}"
+    return ""
+
+
+def _next_action(row: Mapping[str, object], instruction: str, stale: str) -> str:
     """The one step that would convert this row toward done."""
     if row["ownership_conflicts"]:
         return "Run the label projection: baste labels --projection enforce"
     if row["owner"]:
         return f"Held by {row['owner']}; leave it to the holder"
+    if stale:
+        return "Refresh the ready list and board before claiming"
     if row.get("needs_inventory_complete") is False:
         return "Refresh the board to verify the complete pull file inventory before claiming"
     if row["executable"]:
@@ -283,6 +298,10 @@ def build(
             # The ready list is an earlier snapshot. A holder is enough to veto
             # the display's claimability even without contradictory owner labels.
             why_not.append(f"held by {owner}")
+        live = pull if kind == "pr" else issue_rows.get(number)
+        stale = _stale_offer(kind, offer, live) if listed is not None else ""
+        if stale:
+            why_not.append(stale)
         if problem:
             why_not.append(problem)
         why_not += conflicts
@@ -304,13 +323,7 @@ def build(
             "url": string(offer, "url")
             or f"https://github.com/{repository}/{'pull' if kind == 'pr' else 'issues'}/{number}",
             "baste_ready": listed is not None,
-            "executable": (
-                listed is not None
-                and store_ok
-                and not owner
-                and not conflicts
-                and requirements.inventory_complete
-            ),
+            "executable": not why_not,
             "why_not": list(dict.fromkeys(why_not)),
             "action": string(offer, "action"),
             "stage": string(offer, "stage"),
@@ -322,6 +335,8 @@ def build(
         if pull is not None:
             head = string(pull, "headRefOid")
             verified = checked.get(number)
+            if verified and verified.head != head.lower():
+                verified = None
             ci, detail = _checks_text(verified, head)
             threads = obj(pull.get("reviewThreads"))
             row |= {
@@ -337,7 +352,7 @@ def build(
                 ),
                 "more_threads": obj(threads.get("pageInfo")).get("hasNextPage") is True,
             }
-        row["next_action"] = _next_action(row, string(offer, "instruction"))
+        row["next_action"] = _next_action(row, string(offer, "instruction"), stale)
         return cast(Obj, row)
 
     # baste ready's own order first, then every other open pull request by number.
