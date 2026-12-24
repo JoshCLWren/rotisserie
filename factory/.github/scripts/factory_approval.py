@@ -30,6 +30,9 @@ import os
 import re
 import subprocess
 from collections.abc import Sequence
+from datetime import datetime
+
+from factory_strict_pagination import strict_paged_records
 
 _TRUSTED_ASSOC = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 _MODEL_LINE = re.compile(r"(?mi)^[ \t]*Model:[ \t]*(.+?)[ \t]*$")
@@ -239,16 +242,46 @@ def formal_approved_at_head(
     )
 
 
+def _valid_review_timestamp(stamp: object) -> bool:
+    """GitHub's canonical second-resolution UTC timestamp, with a valid calendar date."""
+    if not isinstance(stamp, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp
+    ):
+        return False
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        return False
+    return True
+
+
 def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:
     """Formal approval via a REST ``fetch(path)`` reader; fails closed."""
     try:
-        rows: list[object] = []
-        for page in range(1, 31):
-            batch = fetch(f"pulls/{pr}/reviews?per_page=100&page={page}")
-            batch = batch if isinstance(batch, list) else []
-            rows.extend(batch)
-            if len(batch) < 100:
-                break
+        rows = strict_paged_records(fetch, f"pulls/{pr}/reviews")
+        seen: set[int] = set()
+        for row in rows:
+            review_id = row.get("id")
+            user = row.get("user")
+            login = user.get("login") if isinstance(user, dict) else None
+            state = row.get("state")
+            commit = row.get("commit_id")
+            stamp = row.get("submitted_at")
+            if (
+                type(review_id) is not int or review_id <= 0 or review_id in seen
+                or not isinstance(login, str) or not login.strip()
+                or not isinstance(state, str)
+                or state not in {
+                    "APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"
+                }
+                or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+                or (
+                    not (state == "PENDING" and stamp is None)
+                    and not _valid_review_timestamp(stamp)
+                )
+            ):
+                return False
+            seen.add(review_id)
         pull = fetch(f"pulls/{pr}")
         author = str(((pull or {}).get("user") or {}).get("login") or "")
     except Exception:  # noqa: BLE001 - unreadable reviews never approve

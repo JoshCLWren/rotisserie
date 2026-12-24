@@ -313,3 +313,107 @@ def test_merge_drain_merges_only_via_controller_authority() -> None:
     assert "gates --pr" not in reusable
     assert "factory-visibility" not in reusable
     assert "author_association" not in reusable
+
+
+
+def _formal_history_fetch(pages: list[object]):
+    def fetch(path: str) -> object:
+        if "/reviews?" not in path:
+            return {"user": {"login": "writer"}}
+        page = int(path.rsplit("page=", 1)[1])
+        return pages[page - 1] if page <= len(pages) else []
+
+    return fetch
+
+
+def _full_formal_page(start: int = 1) -> list[dict]:
+    return [
+        {**review(at="2026-12-19T00:00:00Z"), "id": index}
+        for index in range(start, start + 100)
+    ]
+
+
+@pytest.mark.parametrize("later", [None, {}, "", [None], [{}]])
+def test_formal_rest_approval_refuses_unreadable_later_page(later: object) -> None:
+    fetch = _formal_history_fetch([_full_formal_page(), later])
+    assert not factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+def test_formal_rest_approval_refuses_history_past_page_cap() -> None:
+    pages = [_full_formal_page(start) for start in range(1, 3001, 100)]
+    veto = {**review("CHANGES_REQUESTED", at="2026-12-19T01:00:00Z"), "id": 3001}
+    fetch = _formal_history_fetch([*pages, [veto]])
+    assert not factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+def test_formal_rest_approval_accepts_complete_history_and_respects_veto() -> None:
+    pages = [_full_formal_page()]
+    assert factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([*pages, []])
+    )
+    veto = {**review("CHANGES_REQUESTED", at="2026-12-19T01:00:00Z"), "id": 101}
+    assert not factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([*pages, [veto]])
+    )
+
+
+def test_formal_rest_approval_refuses_duplicate_review_identity() -> None:
+    fetch = _formal_history_fetch([_full_formal_page(), [_full_formal_page()[0]]])
+    assert not factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+
+def test_formal_rest_approval_cap_requires_empty_terminal_probe() -> None:
+    pages = [_full_formal_page(start) for start in range(1, 3001, 100)]
+    assert factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([*pages, []])
+    )
+    assert not factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([*pages, None])
+    )
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"id": False},
+        {"id": 0},
+        {"user": None},
+        {"user": {"login": ""}},
+        {"state": "UNKNOWN"},
+        {"commit_id": None},
+        {"submitted_at": None},
+    ],
+)
+def test_formal_rest_approval_rejects_malformed_review_record(broken: dict) -> None:
+    incomplete = {**review("CHANGES_REQUESTED"), "id": 101, **broken}
+    fetch = _formal_history_fetch([_full_formal_page(), [incomplete]])
+    assert not factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+def test_formal_rest_reader_accepts_pending_review_without_submission_time() -> None:
+    pending = {**review("PENDING"), "id": 101, "submitted_at": None}
+    fetch = _formal_history_fetch([_full_formal_page(), [pending]])
+    assert factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+@pytest.mark.parametrize(
+    "stamp", [" ", "0", "2026-02-30T01:00:00Z", "2026-01-01T25:00:00Z"]
+)
+def test_formal_rest_reader_refuses_invalid_veto_timestamp(stamp: str) -> None:
+    approval = {**review(), "id": 1}
+    veto = {**review("CHANGES_REQUESTED", at=stamp), "id": 2}
+    fetch = _formal_history_fetch([[approval, veto]])
+    assert not factory_approval.formal_head_approval("acme/widgets", PR, HEAD, fetch)
+
+
+def test_formal_rest_reader_ranks_valid_utc_submission_times() -> None:
+    approval = {**review(at="2026-12-19T00:00:00Z"), "id": 1}
+    veto = {**review("CHANGES_REQUESTED", at="2026-12-19T01:00:00Z"), "id": 2}
+    renewed = {**review(at="2026-12-19T02:00:00Z"), "id": 3}
+    assert not factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([[veto, approval]])
+    )
+    assert factory_approval.formal_head_approval(
+        "acme/widgets", PR, HEAD, _formal_history_fetch([[veto, renewed, approval]])
+    )
