@@ -22,6 +22,29 @@ class Round:
     receipt: str
 
 
+@dataclass(frozen=True)
+class _Receipt:
+    created: float
+    current_at: float
+    worker: str
+    state: str
+    detail: str
+    url: str
+
+
+def _receipt_times(row: Obj) -> tuple[float, float] | None:
+    """Current text is only evidenced at its last update, not original creation."""
+    try:
+        created = datetime.fromisoformat(string(row, "created_at"))
+        updated = datetime.fromisoformat(string(row, "updated_at"))
+        if created.tzinfo is None or updated.tzinfo is None:
+            return None
+        first, current = created.timestamp(), updated.timestamp()
+    except ValueError, OverflowError, OSError:
+        return None
+    return (first, current) if first <= current else None
+
+
 def rounds(
     records: Sequence[Obj], *, pr: int, head: str, owner: str, stage: str, now: int, ttl: int
 ) -> tuple[Round, ...]:
@@ -33,7 +56,7 @@ def rounds(
         rf":source=[a-z-]+:action=review:head={re.escape(head)} -->"
     )
     starts: dict[tuple[int, str], str] = {}
-    outcomes: list[tuple[float, str, str, str, str]] = []
+    outcomes: list[_Receipt] = []
     for row in records:
         if not policy.controller_comment_bodies([row]):
             continue
@@ -48,16 +71,12 @@ def rounds(
         verdict = blocked or policy.parse_review_marker(first)
         if not verdict or verdict["head"] != head or int(verdict["pr"]) != pr:
             continue
-        try:
-            created = datetime.fromisoformat(string(row, "created_at"))
-            if created.tzinfo is None:
-                continue
-            at = created.timestamp()
-        except ValueError:
+        times = _receipt_times(row)
+        if times is None:
             continue
         state = "blocked" if blocked else "verdict-posted"
         detail = verdict["detail"] if blocked else verdict["verdict"]
-        outcomes.append((at, verdict["reviewer"], state, detail, url))
+        outcomes.append(_Receipt(*times, verdict["reviewer"], state, detail, url))
     attempts = sorted(starts)
     results: list[Round] = []
     for i, (started, worker) in enumerate(attempts):
@@ -67,15 +86,18 @@ def rounds(
             (
                 item
                 for item in outcomes
-                if item[1] == worker
-                and started <= item[0] <= now
-                and (end is None or item[0] < end)
+                if item.worker == worker
+                # Creation binds the receipt to its original round; an edit
+                # cannot turn it into a timely receipt or move it to a later round.
+                and started <= item.created <= item.current_at <= now
+                and (end is None or item.current_at < end)
             ),
-            key=lambda item: item[0],
+            key=lambda item: item.current_at,
         )
         if proof:
-            _, _, state, detail, url = proof[-1]
-            sla = "met" if proof[0][0] <= deadline else "missed"
+            latest = proof[-1]
+            state, detail, url = latest.state, latest.detail, latest.url
+            sla = "met" if proof[0].current_at <= deadline else "missed"
         else:
             url = starts[(started, worker)]
             sla = "missed" if now >= deadline or end is not None else "pending"

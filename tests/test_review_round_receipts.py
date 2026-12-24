@@ -24,6 +24,7 @@ def row(body: str, at: int, link: str = "receipt") -> Obj:
         "body": body,
         "html_url": link,
         "created_at": datetime.fromtimestamp(at, UTC).isoformat(),
+        "updated_at": datetime.fromtimestamp(at, UTC).isoformat(),
     }
 
 
@@ -140,6 +141,52 @@ def test_semantic_verdict_excerpt_does_not_become_a_blocked_receipt() -> None:
         START + 2,
     )
     assert (result.state, result.detail, result.sla) == ("verdict-posted", "approve", "met")
+
+
+def test_late_edit_cannot_retroactively_meet_the_sla() -> None:
+    edited = {
+        **verdict(START + 1),
+        "updated_at": datetime.fromtimestamp(START + TTL + 5, UTC).isoformat(),
+    }
+    (before_edit,) = inspect([claim(START), edited], START + 4)
+    assert (before_edit.state, before_edit.sla) == ("working", "pending")
+    (late,) = inspect([claim(START), edited], START + TTL + 6)
+    assert (late.state, late.sla) == ("verdict-posted", "missed")
+
+    (on_time,) = inspect([claim(START), verdict(START + 1)], START + TTL + 6)
+    assert (on_time.state, on_time.sla) == ("verdict-posted", "met")
+    (unedited_late,) = inspect([claim(START), verdict(START + TTL + 5)], START + TTL + 6)
+    assert (unedited_late.state, unedited_late.sla) == ("verdict-posted", "missed")
+
+
+def test_edit_of_earlier_round_receipt_does_not_satisfy_either_round() -> None:
+    old = {
+        **blocked_receipt(START + 1),
+        "updated_at": datetime.fromtimestamp(START + 8, UTC).isoformat(),
+    }
+    first, second = inspect([claim(START), claim(START + 5), old], START + 10)
+    assert (first.state, first.sla, first.receipt) == ("blocked", "missed", "claim")
+    assert (second.state, second.sla, second.receipt) == ("working", "pending", "claim")
+
+    _, recorded = inspect([claim(START), claim(START + 5), old, verdict(START + 9)], START + 10)
+    assert (recorded.state, recorded.sla) == ("verdict-posted", "met")
+
+
+def test_missing_malformed_or_reversed_receipt_timestamps_fail_closed() -> None:
+    genuine = verdict(START + 2)
+    missing = dict(genuine)
+    missing.pop("updated_at")
+    invalid: list[Obj] = [
+        missing,
+        {**genuine, "updated_at": "not-a-timestamp"},
+        {**genuine, "updated_at": "2026-01-01T00:00:00"},
+        {**genuine, "updated_at": datetime.fromtimestamp(START + 1, UTC).isoformat()},
+        {**genuine, "created_at": "not-a-timestamp"},
+    ]
+    (working,) = inspect([claim(START), *invalid], START + 4)
+    assert (working.state, working.sla, working.receipt) == ("working", "pending", "claim")
+    (missed,) = inspect([claim(START), *invalid], START + TTL)
+    assert (missed.state, missed.sla) == ("blocked", "missed")
 
 
 class Fixture(GitHub):
