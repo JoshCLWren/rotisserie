@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -34,6 +36,7 @@ def pr(*names: str, **fields: Any) -> dict[str, Any]:
         "body": "",
         "labels": [{"name": name} for name in names],
         "pull_request": {},
+        "head": {"ref": "astra/821"},
         **fields,
     }
 
@@ -44,14 +47,63 @@ def harness(controller: ModuleType, monkeypatch: pytest.MonkeyPatch):
     import factory_state_ledger as ledger
     import factory_turso_stage
 
-    state: dict[str, Any] = {"live": pr("factory", "factory:unowned"), "writes": []}
-    monkeypatch.setattr(controller, "target_json", lambda n: dict(state["live"]))
+    state: dict[str, Any] = {
+        "live": pr("factory", "factory:unowned"),
+        "linked": pr("factory", "factory:unowned", number=4),
+        "writes": [],
+        "leases": {},
+        "released": [],
+        "refreshed": [],
+    }
+    state["linked"].pop("pull_request")
+    monkeypatch.setattr(
+        controller, "target_json", lambda n: dict(state["live"] if n == 21 else state["linked"])
+    )
     monkeypatch.setattr(
         controller, "live_pr_state", lambda n: dict(state.get("pr_live", state["live"]))
     )
-    monkeypatch.setattr(controller, "refresh_discovery_after_label_change", lambda *args: None)
+    monkeypatch.setattr(
+        controller,
+        "refresh_discovery_after_label_change",
+        lambda *args: state["refreshed"].append(args),
+    )
     monkeypatch.setattr(ledger, "enabled", lambda: True)
     monkeypatch.setattr(ledger, "leased_issue_numbers", lambda repo: state.get("leased", set()))
+
+    def acquire(repo, holder, n, ttl):
+        if n in state.get("leased", set()) or n in state["leases"]:
+            return None
+        token = f"operation-{n}"
+        state["leases"][n] = {
+            "claim_id": token,
+            "active": True,
+            "operation": holder,
+            "targets": [n],
+            "expires_at": (datetime.now(UTC) + timedelta(seconds=ttl)).isoformat(),
+        }
+        return token
+
+    def release(repo, n, token, reason):
+        if state["leases"].get(n, {}).get("claim_id") == token:
+            del state["leases"][n]
+            state["released"].append(n)
+            return True
+        return False
+
+    monkeypatch.setattr(ledger, "acquire_operation_lease", acquire)
+    monkeypatch.setattr(ledger, "release_operation_lease", release)
+    monkeypatch.setattr(ledger, "target_lease", lambda repo, n: state["leases"].get(n))
+    monkeypatch.setattr(
+        ledger,
+        "list_leases",
+        lambda repo: (
+            list(state["leases"].values())
+            + [
+                {"active": True, "targets": [n], "claim_id": "other"}
+                for n in state.get("leased", set())
+            ]
+        ),
+    )
     monkeypatch.setattr(
         factory_turso_stage,
         "read_projection_facts",
@@ -166,3 +218,181 @@ def test_unknown_store_read_never_writes(controller, harness, monkeypatch) -> No
     with pytest.raises(RuntimeError, match="unavailable"):
         controller.reconcile_contradictory_labels([], [dict(harness["live"])])
     assert not harness["writes"]
+
+
+@pytest.mark.parametrize(
+    "name", ["factory:local", "factory:claimed", "agent:other", "factory:42", "factory:parked"]
+)
+def test_linked_visible_hold_is_not_normalized(controller, harness, name) -> None:
+    harness["live"]["body"] = "Closes #4"
+    harness["linked"]["labels"].append({"name": name})
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert not harness["writes"]
+
+
+def test_without_store_no_unfenced_write(controller, harness, monkeypatch) -> None:
+    import factory_state_ledger as ledger
+
+    monkeypatch.setattr(ledger, "enabled", lambda: False)
+    monkeypatch.setattr(ledger, "required", lambda: False)
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert not harness["writes"]
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        [{"name": "factory"}, {"name": ""}],
+        [{"name": "factory"}, {"name": 4}],
+        [{"name": "factory"}, {"name": "factory"}],
+    ],
+)
+def test_malformed_inventory_does_not_abort_other_pr(controller, harness, labels) -> None:
+    malformed = {"number": 99, "body": "", "isDraft": False, "labels": labels}
+    assert controller.reconcile_contradictory_labels(
+        [], [malformed, {"body": ""}, dict(harness["live"])]
+    ) == [21]
+    assert len(harness["writes"]) == 1
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("number", 99),
+        ("number", "21"),
+        ("body", 4),
+        ("labels", [{"name": "factory"}, {"name": ""}]),
+        ("labels", [{"name": "factory"}, {"name": "factory"}]),
+    ],
+)
+def test_malformed_live_target_is_never_written(controller, harness, key, value) -> None:
+    old = dict(harness["live"])
+    harness["live"][key] = value
+    assert controller.reconcile_contradictory_labels([], [old]) == []
+    assert not harness["writes"]
+
+
+@pytest.mark.parametrize("applied", [False, True])
+def test_uncertain_put_sent_once_and_confirmed_only_by_exact_readback(
+    controller, harness, monkeypatch, applied
+) -> None:
+    import factory_claim_label_write as claim_labels
+    import factory_crash
+
+    def retry(command, call, **kw):
+        result = call()
+        if result.returncode:
+            return call()
+        return result
+
+    monkeypatch.setattr(factory_crash, "gh_with_retry", retry)
+
+    def write(args, *, input_json, **kw):
+        command = ["gh", *args]
+
+        def send():
+            harness["writes"].append(input_json["labels"])
+            if len(harness["writes"]) == 1:
+                if applied:
+                    harness["live"]["labels"] = [{"name": name} for name in input_json["labels"]]
+                else:
+                    harness["live"]["labels"] = [{"name": "factory"}, {"name": "factory:42"}]
+                return subprocess.CompletedProcess(command, 1, "", "HTTP 502")
+            raise AssertionError("stale label PUT was replayed")
+
+        claim_labels.invoke(command, send, input_json, None)
+        return "{}"
+
+    monkeypatch.setattr(controller, "run_gh", write)
+    result = controller.reconcile_contradictory_labels([], [dict(harness["live"])])
+    assert len(harness["writes"]) == 1
+    if applied:
+        assert result == [21]
+        assert harness["released"] == [21]
+        assert len(harness["refreshed"]) == 1
+    else:
+        assert result == []
+        assert harness["live"]["labels"] == [{"name": "factory"}, {"name": "factory:42"}]
+        assert harness["released"] == []  # uncertain write stays fenced until its bounded expiry
+        assert harness["refreshed"] == []
+
+
+def test_partial_reservation_does_not_release_competitor(controller, harness) -> None:
+    harness["live"]["body"] = "Closes #4"
+    harness["leased"] = {21}
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert harness["released"] == [4]
+    assert not harness["writes"]
+
+
+def test_success_without_exact_readback_stays_unresolved(controller, harness, monkeypatch) -> None:
+    def send(args, *, input_json, **kw):
+        harness["writes"].append(input_json["labels"])
+        return "{}"  # Do not change live state; a successful exit alone is not evidence.
+
+    monkeypatch.setattr(controller, "run_gh", send)
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert len(harness["writes"]) == 1
+    assert not harness["refreshed"]
+    assert not harness["released"]
+
+
+def test_late_visible_linked_claim_refuses_before_write(controller, harness, monkeypatch) -> None:
+    harness["live"]["body"] = "Closes #4"
+    reads = 0
+
+    def read(n):
+        nonlocal reads
+        if n == 21:
+            return dict(harness["live"])
+        reads += 1
+        if reads == 3:
+            harness["linked"]["labels"] = [{"name": "factory:local"}]
+        return dict(harness["linked"])
+
+    monkeypatch.setattr(controller, "target_json", read)
+    assert controller.reconcile_contradictory_labels([], [dict(harness["live"])]) == []
+    assert reads == 3
+    assert not harness["writes"]
+    assert harness["released"] == [4, 21]
+
+
+@pytest.mark.parametrize("acknowledged", [True, False])
+def test_actual_disposable_store_operation_fences_both_targets(
+    controller, tmp_path, monkeypatch, acknowledged
+) -> None:
+    import factory_state_ledger as ledger
+    import factory_turso_stage
+
+    from tests import turso_support as support
+
+    with support.bound("file", tmp_path / "state.sqlite", monkeypatch) as (_, repo):
+        monkeypatch.setattr(controller, "REPO", repo)
+        live = pr("factory", "factory:unowned", body="Closes #4")
+        linked = pr("factory", "factory:unowned", number=4)
+        linked.pop("pull_request")
+        monkeypatch.setattr(controller, "target_json", lambda n: dict(live if n == 21 else linked))
+        monkeypatch.setattr(controller, "live_pr_state", lambda n: dict(live))
+        monkeypatch.setattr(controller, "refresh_discovery_after_label_change", lambda *args: None)
+        attempts = []
+
+        def send(args, *, input_json, **kw):
+            attempts.append(input_json["labels"])
+            for n in (4, 21):
+                assert ledger.target_lease(repo, n)["operation"] == "unstaged-pr-review"
+                assert ledger.acquire_operation_lease(repo, "competing-controller", n) is None
+            if acknowledged:
+                live["labels"] = [{"name": name} for name in input_json["labels"]]
+            return "{}"
+
+        monkeypatch.setattr(controller, "run_gh", send)
+        result = controller.reconcile_contradictory_labels([], [dict(live)])
+        assert len(attempts) == 1
+        assert result == ([21] if acknowledged else [])
+        for n in (4, 21):
+            row = ledger.target_lease(repo, n)
+            if acknowledged:
+                assert row is None
+            else:
+                assert row and row["operation"] == "unstaged-pr-review"
+        assert factory_turso_stage.read_projection_facts(repo)[1] == {}

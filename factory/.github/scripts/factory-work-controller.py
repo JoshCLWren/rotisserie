@@ -195,15 +195,9 @@ def replace_factory_labels(
     inactive_before_epoch: int | None = None,
     observed_at_epoch: int | None = None,
     related_owner_target: int | None = None,
-    unstaged_pr: bool = False,
+    unstaged_pr: factory_unstaged_pr.Repair | None = None,
 ) -> bool:
-    """Atomically reconcile one target to exactly one owner and workflow stage.
-
-    The repository policy requires a single full label-set replacement rather
-    than sequential add/remove mutations, which would expose contradictory
-    intermediate owner states. A post-write claim verification is performed by
-    ``assign_candidate``.
-    """
+    """Replace the full label set, avoiding contradictory intermediate owner states."""
     if (
         FIXED_OWNER_RE.fullmatch(owner)
         and os.environ.get('GITHUB_ACTIONS', '').strip().lower() == 'true'
@@ -211,7 +205,7 @@ def replace_factory_labels(
     ):
         raise RuntimeError('dispatcher authorization failed: mutation blocked for non-dispatcher workflow')
     target = target_json(number)
-    if unstaged_pr and not factory_unstaged_pr.live_eligible(REPO, number, target, live_pr_state):
+    if unstaged_pr is not None and not unstaged_pr.eligible(target):
         return False
     if expected_owner is not None:
         # Stale cleanup must not overwrite a new local claim or fresh progress
@@ -249,8 +243,16 @@ def replace_factory_labels(
         return False
     current = [label['name'] for label in target.get('labels', [])]
     labels = claim_labels.replacement(current, owner, stage)
-    run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': labels})
-    target['labels'] = [{'name': name} for name in labels]
+    def send() -> str:
+        return run_gh(['api', '--method', 'PUT', f'repos/{REPO}/issues/{number}/labels', '--input', '-'], input_json={'labels': labels})
+    if unstaged_pr is not None:
+        observed = unstaged_pr.put(target, labels, send)
+        if observed is None:
+            return False
+        target = observed
+    else:
+        send()
+        target['labels'] = [{'name': name} for name in labels]
     refresh_discovery_after_label_change(number, target)
     return True
 
@@ -760,7 +762,8 @@ def reconcile_contradictory_labels(
     their existing normalization, and blocked items without a lease stay held.
     """
     issue_items = list_issues() if issues is None else issues
-    pr_items = list_prs() if prs is None else prs
+    pr_items = [pr for pr in (list_prs() if prs is None else prs)
+                if factory_unstaged_pr.inventory_labels(pr) is not None]
     repaired: list[int] = []
     from factory_work_policy import normalize_target_state
 
@@ -776,8 +779,8 @@ def reconcile_contradictory_labels(
         number = int(item['number'])
         if number in pr_numbers and current_stage is None:
             if factory_unstaged_pr.eligible(item) and factory_crash.item(
-                f'unstaged PR #{number}', replace_factory_labels, number,
-                'factory:unowned', 'factory:review', unstaged_pr=True,
+                f'unstaged PR #{number}', factory_unstaged_pr.repair, REPO, number,
+                target_json, live_pr_state, replace_factory_labels, GH_TIMEOUT_SECONDS,
             ) is True:
                 repaired.append(number)
             continue
@@ -794,10 +797,7 @@ def reconcile_contradictory_labels(
         if owner == 'factory:unowned' and 'factory:building' in current_labels:
             is_contradictory = True
 
-        # An active owner may not coexist with factory:unowned (no-persisted-change
-        # handoff can leave both behind); drop the redundant unowned marker.
-        # Fail closed when two distinct active leases coexist with unowned:
-        # guessing which owner is legitimate would silently drop a real lease.
+        # Drop a redundant unowned marker, but never guess between active owners.
         active_owners = {
             label for label in current_labels
             if (OWNER_RE.fullmatch(label) or owner == label == 'factory:claimed')
