@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import re
 import statistics
 import subprocess
@@ -26,7 +25,7 @@ from typing import Any, cast
 # canonical staged-module preference in trusted workers.
 from factory_work_policy import is_manual_only
 
-from stale_pr_jev import JEV_MODEL, consult_jev_on_aged_prs
+from stale_pr_jev import stale_advice_unavailable_reason
 from factory_review_policy import performed_via_untrusted_app
 from factory_adopter import MARKER_PREFIX, repository
 import factory_crash
@@ -415,7 +414,7 @@ def record_stale_expiration(
     verify exact-head replacement evidence before a distinct manual closure.
     """
     raise RuntimeError(
-        "age-based PR expiration is disabled; consult Jev and independently "
+        "age-based PR expiration is disabled; independently "
         "verify supersession before any separate explicit closure"
     )
 
@@ -468,26 +467,13 @@ def process_stale_prs(
         results.append({
             "pr": pr_number,
             "status": "stale-preserved",
+            "jev": {"status": "unavailable", "reason": stale_advice_unavailable_reason()},
             "age_seconds": age,
             "issue": linked_issue,
             "baseline": baseline,
             "dry_run": dry_run,
         })
 
-    # Consult Jev once per bounded batch of aged, non-deferred PRs. Even
-    # a closure-review suggestion is not authority to mutate a PR: a separate
-    # exact-head equivalence check and explicit close action would be required.
-    aged = {result["pr"]: result for result in results
-            if result.get("status") == "stale-preserved"}
-    if aged:
-        decisions = consult_jev_on_aged_prs(
-            [pr for pr in open_prs if int(pr["number"]) in aged],
-            os.environ.get("OPENROUTER_JEV_API_KEY", ""),
-        )
-        for number, row in aged.items():
-            row["jev"] = decisions.get(number, {
-                "status": "unavailable", "reason": "no Jev decision"
-            })
     return results
 
 
