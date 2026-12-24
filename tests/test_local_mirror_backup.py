@@ -15,7 +15,7 @@ from rotisserie.factory_console.service.store_claims import Claims
 
 def test_backup_is_consistent_and_prunes_only_complete_old_mirrors(tmp_path: Path) -> None:
     directory = tmp_path / "backups"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
     with sqlite3.connect(":memory:") as db:
         mirror.initialize(db)
         for now in (100, 101, 102):
@@ -50,7 +50,7 @@ def test_backup_is_consistent_and_prunes_only_complete_old_mirrors(tmp_path: Pat
 @pytest.mark.parametrize("kind", ["unknown", "corrupt", "symlink", "hardlink", "foreign-mirror"])
 def test_unsafe_directory_refuses_without_mutation(tmp_path: Path, kind: str) -> None:
     directory = tmp_path / "backups"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
     outside = tmp_path / "outside"
     outside.write_text("do not delete")
     with sqlite3.connect(":memory:") as db:
@@ -75,6 +75,17 @@ def test_unsafe_directory_refuses_without_mutation(tmp_path: Path, kind: str) ->
         assert len(list(directory.iterdir())) == 2
 
 
+def test_group_writable_directory_is_refused(tmp_path: Path) -> None:
+    directory = tmp_path / "backups"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o775)
+    with sqlite3.connect(":memory:") as db:
+        mirror.initialize(db)
+        with pytest.raises(ValueError, match="group- or world-writable"):
+            backup(db, directory, timestamp=100, keep=1)
+        assert list(directory.iterdir()) == []
+
+
 def test_refuses_nonmirror_and_transaction(tmp_path: Path) -> None:
     with sqlite3.connect(":memory:") as db:
         db.execute("CREATE TABLE authoritative(key TEXT)")
@@ -92,7 +103,7 @@ def test_refuses_nonmirror_and_transaction(tmp_path: Path) -> None:
 
 def test_duplicate_timestamp_and_symlink_directory_are_refused(tmp_path: Path) -> None:
     directory = tmp_path / "backups"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
     alias = tmp_path / "alias"
     alias.symlink_to(directory)
     with sqlite3.connect(":memory:") as db:
@@ -138,7 +149,7 @@ def test_replaced_directory_during_publication_does_not_touch_replacement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory = tmp_path / "backups"
-    directory.mkdir()
+    directory.mkdir(mode=0o700)
     moved = tmp_path / "moved"
     with sqlite3.connect(":memory:") as db:
         mirror.initialize(db)
@@ -147,7 +158,7 @@ def test_replaced_directory_during_publication_does_not_touch_replacement(
 
         def replaced(staging: Path, descriptor: int, name: str) -> None:
             directory.rename(moved)
-            directory.mkdir()
+            directory.mkdir(mode=0o700)
             (directory / original.name).write_text("never delete")
             publish(staging, descriptor, name)
 

@@ -41,11 +41,12 @@ def _directory_current(directory: Path, descriptor: int) -> None:
     except FileNotFoundError as error:
         raise ValueError("Mirror backup directory disappeared") from error
     locked = os.fstat(descriptor)
+    if actual.st_mode & 0o022:
+        raise ValueError("Mirror backup directory must not be group- or world-writable")
     if (
         not stat.S_ISDIR(actual.st_mode)
         or (actual.st_dev, actual.st_ino) != (locked.st_dev, locked.st_ino)
         or actual.st_uid != os.getuid()
-        or actual.st_mode & 0o022
         or directory.resolve(strict=True) != directory
     ):
         raise ValueError("Mirror backup directory changed")
