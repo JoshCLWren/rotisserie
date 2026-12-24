@@ -10,16 +10,18 @@ from rotisserie.factory_console.service import cache_trim
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 
 HELP = """\
-Trim shared CARGO_TARGET_DIR caches by age (shows the plan; --apply deletes).
+Trim shared CARGO_TARGET_DIR caches by age. Show the plan by default. Use --apply to delete.
 
   baste cache-trim --config /path/disk.toml
   baste cache-trim --config /path/disk.toml --apply
 
-Reads target_roots and idle_hours from the [disk] table. Under each cargo profile
-directory in those roots it drops incremental/ and examples/, and the deps/
-artifacts nothing has read or written for idle_hours. A cache a running cargo or
-rustc uses is skipped and reported; so is every cache while a cargo or rustc
-process's target directory cannot be read. Nothing outside the roots is deleted.
+The command reads target_roots and idle_hours from the [disk] table.
+The plan includes incremental/ and examples/ in each cargo profile directory within the roots.
+The plan also includes deps/ artifacts with no reads or writes for idle_hours.
+The command skips and reports caches that a running cargo or rustc process uses.
+If the command cannot read the target directory of a running cargo or rustc process,
+it skips and reports every cache.
+The command deletes nothing outside the roots.
 """
 
 
@@ -31,7 +33,11 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--config", type=Path, required=True, help="TOML file with a [disk] table")
-    parser.add_argument("--apply", action="store_true", help="delete; the default only reports")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Delete the planned files and directories. The default shows the plan only.",
+    )
     parser.add_argument("--repo", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     for flag in ("--json", "--verbose"):
         parser.add_argument(
