@@ -473,7 +473,7 @@ def _declared_dependency_blockers(
         fail closed instead of treating unreadable state as permission.
     """
     try:
-        declared = eligibility.parse_declared_dependencies(issue_body)
+        declared = eligibility.parse_declared_dependencies(issue_body, _repo_slug())
     except Exception:
         return [], False
     open_deps: list[int] = []

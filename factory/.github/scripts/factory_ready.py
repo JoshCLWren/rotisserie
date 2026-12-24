@@ -81,7 +81,7 @@ def pool(
     held: dict[str, str] = {}
     split_holds = {int(row["number"]): str(row["_split_hold"]) for row in issues if row.get("_split_hold")}
     held.update({f"issue:{n}": reason for n, reason in split_holds.items()})
-    graph = factory_deps.graph(issues, links)
+    graph = factory_deps.graph(issues, links, repository=limits.get("repository"))
     kept: list[Candidate] = []
     for candidate in ranked:
         target = f"{candidate.kind}:{candidate.number}"
