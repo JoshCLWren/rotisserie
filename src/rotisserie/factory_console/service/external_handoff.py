@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, obj, string
-from rotisserie.factory_console.service import handoff_receipt
+from rotisserie.factory_console.service import handoff_receipt, partial_handoff
 from rotisserie.factory_console.service.external_checks import (
     _linked_open_issue,
     _required_checks_outcome,
@@ -24,12 +24,6 @@ REPAIRS = frozenset({"review-findings", "ci-repair", "merge-conflict"})
 COMPLETION_STAGES = frozenset({"factory:review", "factory:ci", "factory:changes-requested"})
 REVIEW_HANDOFF_STAGES = COMPLETION_STAGES | {"factory:ready"}
 WORKFLOW = "rotisserie-external-claim.yml"
-# Every form GitHub accepts after a closing keyword: #N, owner/repo#N, issue URL.
-CLOSING = re.compile(
-    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+"
-    r"(?:https://github\.com/(?P<url_repo>[\w.-]+/[\w.-]+)/issues/(?P<url_n>\d+)"
-    r"|(?P<repo>[\w.-]+/[\w.-]+)?#(?P<n>\d+))"
-)
 EVIDENCE = re.compile(
     r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull|actions/runs)/[1-9][0-9]*(?:#(?:issuecomment|discussion_r|pullrequestreview)-[0-9]+)?\Z"
 )
@@ -89,7 +83,7 @@ def _closed_issues(repo: str, *texts: str) -> set[int]:
     """Every issue in ``repo`` that GitHub would close from these PR texts."""
     found: set[int] = set()
     for text in texts:
-        for match in CLOSING.finditer(text):
+        for match in partial_handoff.CLOSING.finditer(text):
             other = match.group("url_repo") or match.group("repo")
             if other and other.lower() != repo.lower():
                 continue
@@ -97,7 +91,9 @@ def _closed_issues(repo: str, *texts: str) -> set[int]:
     return found
 
 
-def _delivered_authors(github: GitHub, pr: int, since: str | None) -> list[tuple[str, str]]:
+def _delivered_authors(
+    github: GitHub, pr: int, since: str | None, *, non_closing: bool = False
+) -> list[tuple[str, str]]:
     """``(commit, model)`` for every commit this handoff delivers, or refuse.
 
     Delivered commits are the PR's own (not on its base branch); for a repair,
@@ -131,7 +127,10 @@ def _delivered_authors(github: GitHub, pr: int, since: str | None) -> list[tuple
         raise ValueError("no new commit on the claimed PR; release the claim instead")
     authors: list[tuple[str, str]] = []
     for commit in own:
-        models = policy.model_trailer_models(string(obj(commit.get("commit")), "message"))
+        message = string(obj(commit.get("commit")), "message")
+        if non_closing and partial_handoff.CLOSING.search(message):
+            raise ValueError("partial delivery commit contains a native closing keyword")
+        models = policy.model_trailer_models(message)
         if len(models) != 1:
             raise ValueError(
                 f"commit {string(commit, 'sha')[:12]} needs exactly one "
@@ -199,6 +198,7 @@ def _verify_and_project_handoff(
     environment: dict[str, str] | None = None,
     *,
     expected_head: str | None = None,
+    expected_metadata: str | None = None,
 ) -> dict[str, object] | None:
     """Validate evidence against the fenced task, then hand the PR to review.
 
@@ -221,6 +221,8 @@ def _verify_and_project_handoff(
     pr_number = int(route.split("/")[1])
     pr = obj(github.repo_api(f"pulls/{pr_number}"))
     head = string(obj(pr.get("head")), "sha")
+    if expected_metadata is not None and partial_handoff.metadata_digest(pr) != expected_metadata:
+        raise ValueError("partial handoff metadata changed since release")
     if expected_head is not None and head != expected_head:
         raise ValueError("evidence PR head changed since release; not handed off")
     if string(pr, "state") != "open" or pr.get("draft") is True or not head:
@@ -299,14 +301,23 @@ def _verify_and_project_handoff(
     else:
         raise ValueError("unsupported claimed action")
 
+    metadata = partial_handoff.metadata_digest(pr)
+    partial = (
+        action == "implement"
+        and partial_handoff.has_partial(string(pr, "body"))
+        and (core.issue_explicitly_closed_by_pr(pr) is None)
+    )
+
     def in_scope(live: dict[str, Any]) -> None:
         if string(obj(live.get("head")), "sha") != head:
             raise ValueError("the pull request moved during handoff; hand off its new head")
         _check_handoff_scope(github, core, claim, pr_number, live)
+        if partial and partial_handoff.metadata_digest(live) != metadata:
+            raise ValueError("handoff metadata changed during publication")
 
     in_scope(pr)
     authors = _delivered_authors(
-        github, pr_number, None if action == "implement" else head_at_claim
+        github, pr_number, None if action == "implement" else head_at_claim, non_closing=partial
     )
     if authors[-1][0] != head:
         raise ValueError("the pull request moved during handoff; hand off its new head")
@@ -317,6 +328,8 @@ def _verify_and_project_handoff(
     fresh_labels = core.labels_of(fresh)
     if fresh_head != head:
         raise ValueError(f"head moved: expected {head}, actual {fresh_head}; hand off the new head")
+    if partial:
+        in_scope(fresh)
     via = next((name for name in sorted(fresh_labels) if name.startswith("via:")), "")
     declared = via.split("/", 1)[1] if "/" in via else ""
     receipt_labels = set(fresh_labels)
@@ -335,6 +348,7 @@ def _verify_and_project_handoff(
         author_lane=via,
         checks=_required_checks_outcome(github, pr_number),
         gates_complete=False,
+        partial_authorized=partial,
     )
     if receipt.blockers:
         raise ValueError("; ".join(receipt.blockers))
@@ -444,15 +458,20 @@ def _check_handoff_scope(
             "body": string(pr, "body"),
             "title": string(pr, "title"),
         }
-        # GitHub closes what the body names; the factory links by branch first.
-        # Both must name the claimed issue.
+        # Preserve the existing full-closing contract (including a reference to
+        # a different parent). A nonclosing delivery has a separate proof.
         if (
-            core.issue_explicitly_closed_by_pr(row) != number
-            or core.linked_issue_from_pr(row) != number
-            or _closed_issues(github.repo, string(pr, "body"), string(pr, "title")) != {number}
+            core.issue_explicitly_closed_by_pr(row) == number
+            and core.linked_issue_from_pr(row) == number
+            and _closed_issues(github.repo, string(pr, "body"), string(pr, "title")) == {number}
         ):
-            raise ValueError("PR body must say 'Closes #N' for the claimed issue and nothing else")
-        return
+            return
+        if partial_handoff.has_partial(string(pr, "body")):
+            if pr.get("number") != pr_number:
+                raise ValueError("partial evidence names a different pull request")
+            partial_handoff.validate(github, claim, pr)
+            return
+        raise ValueError("PR body must say 'Closes #N' for the claimed issue and nothing else")
     # A repair claim fenced the PR and the issue it linked at reservation. A
     # body edited since to link another open issue would hand off (and
     # release) work this claim never held; a dropped or closed link is fine.

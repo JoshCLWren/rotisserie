@@ -9,7 +9,7 @@ from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, GitHubError, obj, string
-from rotisserie.factory_console.service import frontier, queue
+from rotisserie.factory_console.service import frontier, partial_handoff, queue
 
 
 def _linked_targets(github: GitHub, offer: frontier.Offer) -> list[int]:
@@ -30,16 +30,28 @@ def _linked_targets(github: GitHub, offer: frontier.Offer) -> list[int]:
     return [link, number] if link is not None else [number]
 
 
-def _linked_open_issue(github: GitHub, number: int, pr: dict[str, Any]) -> int | None:
-    """The open issue a PR is linked to, which a claim on the PR also fences."""
+def _linked_review_issue(pr: dict[str, Any], number: int) -> int | None:
+    body = string(pr, "body")
+    if partial_handoff.has_partial(body):
+        target, partial = runtime.module("factory_issue_acceptance").linked_issue_mode(
+            string(obj(pr.get("head")), "ref"), body
+        )
+        if partial and type(target) is int and target == partial_handoff.local_target(body):
+            return target
     link = runtime.module("factory_work_policy").linked_issue_from_pr(
         {
             "number": number,
             "headRefName": string(obj(pr.get("head")), "ref"),
-            "body": string(pr, "body"),
+            "body": body,
             "title": string(pr, "title"),
         }
     )
+    return None if link is None else int(link)
+
+
+def _linked_open_issue(github: GitHub, number: int, pr: dict[str, Any]) -> int | None:
+    """The open issue a PR is linked to, which a claim on the PR also fences."""
+    link = _linked_review_issue(pr, number)
     if link is None or int(link) == number:
         return None
     issue = obj(github.repo_api(f"issues/{link}"))
@@ -232,14 +244,7 @@ def _post_claim_change(
         all_labels = labels
     else:
         all_labels = set(labels)
-        live_link = core.linked_issue_from_pr(
-            {
-                "number": int(number_text),
-                "headRefName": string(obj(live.get("head")), "ref"),
-                "body": string(live, "body"),
-                "title": string(live, "title"),
-            }
-        )
+        live_link = _linked_review_issue(live, int(number_text))
         if live_link is not None and live_link not in numbers:
             # A closed linked issue is not leased (the factory leases only the
             # PR then); any open one we did not fence means the link changed.
@@ -295,12 +300,5 @@ def claim_scope(github: GitHub, kind: str, number: int) -> list[int]:
         pr = obj(github.repo_api(f"pulls/{number}"))
     except GitHubError:
         return [number]
-    linked = runtime.module("factory_work_policy").linked_issue_from_pr(
-        {
-            "number": number,
-            "headRefName": string(obj(pr.get("head")), "ref"),
-            "body": string(pr, "body"),
-            "title": string(pr, "title"),
-        }
-    )
+    linked = _linked_review_issue(pr, number)
     return [number] if linked in (None, number) else [number, int(linked)]

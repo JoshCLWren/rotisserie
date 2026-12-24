@@ -355,6 +355,7 @@ def validate_publication(
     author_lane: str = "",
     checks: str = "unknown",
     gates_complete: bool = False,
+    partial_authorized: bool = False,
     previous: Receipt | None = None,
 ) -> Receipt:
     """Reread facts into one publication receipt; never a merge decision.
@@ -376,7 +377,7 @@ def validate_publication(
 
     kind, linkage_blockers = linkage(body, issue)
     blockers.extend(linkage_blockers)
-    if issue is not None and kind == "partial":
+    if issue is not None and kind == "partial" and not partial_authorized:
         blockers.append(
             f"partial linkage: 'Part of #{issue}' does not close the claimed issue; "
             f"use 'Closes #{issue}' or split the issue"

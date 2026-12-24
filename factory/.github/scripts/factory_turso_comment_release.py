@@ -34,7 +34,7 @@ def read(repo, comment_id):
     return json.loads(rows[0]["detail"]) if rows else None
 
 
-def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evidence, head):
+def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evidence, head, metadata=""):
     """Release only an unexpired lease that already existed when this comment was posted."""
     event = _key(repo, comment_id)
     before = read(repo, comment_id)
@@ -61,6 +61,8 @@ def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evid
         or not core.HEAD_RE.fullmatch(head)
     ):
         raise ValueError("release evidence must identify one exact same-repo PR head")
+    if metadata and (not evidence or not re.fullmatch(r"[0-9a-f]{64}", metadata)):
+        raise ValueError("invalid release evidence metadata digest")
     anchor = _external_key(repo, claim_id)
     guard, params = _fence(repo, claim_id, targets, active=True)
     # GitHub timestamps have one-second precision. Equal seconds don't establish
@@ -78,6 +80,7 @@ def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evid
         "number": number,
         "evidence": evidence,
         "evidence_head": head,
+        **({"evidence_metadata": metadata} if metadata else {}),
     }
     accepted, ap = core.event_guard(event)
     keys, kp = placeholders("release_key", [anchor, *[_target_key(repo, n) for n in targets]])
