@@ -75,7 +75,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "outcome",
         help="what one worker run did: outcome class, notices, error, failing step, links",
         description=(
-            "Read every job log of one run (not the truncated 'gh run view --log') and show "
+            "Read every job log of one run (not the truncated `gh run view --log`) and show "
             "the [factory-outcome-class] record, notices, the error annotation and the job "
             "and step that failed. --follow waits for an unfinished run and retries GitHub "
             "errors that a dropped connection causes."
@@ -84,7 +84,9 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     result.add_argument("run", help="workflow run ID or URL")
     result.add_argument("--follow", action="store_true", help="wait until the run finishes")
     result.add_argument("--interval", type=int, default=30, help="seconds between checks (30)")
-    result.add_argument("--timeout", type=int, default=3600, help="give up after (3600; 0 never)")
+    result.add_argument(
+        "--timeout", type=int, default=3600, help="stop after (3600, or 0 for no time limit)"
+    )
     _common(result)
 
 

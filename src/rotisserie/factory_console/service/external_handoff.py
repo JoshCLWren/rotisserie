@@ -255,7 +255,14 @@ def _verify_and_project_handoff(
         _check_handoff_scope(github, core, claim, pr_number, pr)
         actor = str(claim["actor"])
         offer_at = str(claim.get("offer_at") or "")
-        review = _claimant_review(github, pr_number, head, actor, evidence, offer_at=offer_at)
+        # On an accepted owner-account claim, issue summaries and review bodies
+        # form one history. Do not select a formal review before checking both.
+        owner_claim = bool(offer_at) and actor.casefold() == github.repo.split("/", 1)[0].casefold()
+        review = (
+            None
+            if owner_claim
+            else _claimant_review(github, pr_number, head, actor, evidence, offer_at=offer_at)
+        )
         if review is not None:
             _check_review_stage(stage, str(review["state"]))
         recorder = _review_recorder(github, environment or {})

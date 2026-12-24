@@ -16,38 +16,41 @@ from rotisserie.factory_console.service import bridge, loops, reopen, review
 from rotisserie.factory_console.tracker import EXIT_CODES, Result
 
 REOPEN_HELP = """\
-Reopen a pull request the factory closed, and stop the factory closing it again.
+Reopen a pull request the factory closed, and prevent another automatic close.
 
   baste reopen pr:5766
   baste reopen pr:5766 pr:5781 --yes
 
-For each pull request it:
+For each pull request:
 
-1. releases the loop park in the factory store and confirms the release, then
-   writes the trusted park-release comment the console reads; the store release
-   also re-ages the item, so only worker runs after the reopen count toward a
-   new park instead of the closed attempt's runs;
-2. replaces the labels atomically with factory, factory:review and
-   factory:unowned, dropping stale stages and claim labels while keeping
-   unrelated labels;
-3. reopens the pull request last.
+1. Release the loop park in the factory store and confirm the release.
+   Write the trusted park-release comment that the console reads.
+   The store release also re-ages the item.
+   Only worker runs after the reopen count toward a new park.
 
-If the park release fails for any reason, it does not reopen: it names the
-failed step and changes nothing. It refuses to touch a pull request that is
-already open and not parked, that is claimed by a worker or outside agent, or
-that is already merged. Outside a terminal nothing changes without --yes. When
-this machine cannot reach the factory store, use --via github: the adopter's
-trusted workflow has the store and runs the same command there.
+2. Replace the labels atomically with factory, `factory:review` and `factory:unowned`.
+   Remove stale stages and claim labels. Retain unrelated labels.
+
+3. Reopen the pull request last.
+
+If the park release fails, name the failed step. Do not reopen or change anything.
+
+Refuse a PR that is open and not parked.
+Refuse a PR that a worker or outside agent claims or that already merged.
+Outside a terminal nothing changes without --yes.
+If this computer cannot reach the store, use --via github.
+The repository's trusted workflow has the store and runs the same command there.
 """
 
 PARKS_HELP = """\
 List the open pull requests the factory parked, with the head and the reason.
 
-A park holds a pull request while its head stays the same. The console reads the
-trusted self-heal park comments, which the dispatcher writes after the store
-event, so this list is the factory's own view of what is benched and why. A PR
-the sweep already closed is not listed; reopen it by number with `baste reopen
-pr:N`.
+A park holds a pull request while its head stays the same.
+The console reads the trusted automatic repair park comments.
+The dispatcher writes these comments after the store event.
+This list shows the factory's view of what is on hold and why.
+The list excludes PRs the automatic repair process already closed.
+Use `baste reopen pr:N` to reopen one by number.
 """
 PARK_LIST_LIMIT = 100
 
@@ -65,7 +68,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--via",
         choices=("direct", "github"),
         default="direct",
-        help="github runs the adopter's trusted workflow, which has the factory store",
+        help="github runs the repository's trusted workflow, which has the factory store",
     )
     _common(reopen_parser)
     parks = commands.add_parser(

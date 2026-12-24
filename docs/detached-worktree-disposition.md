@@ -37,3 +37,9 @@ inspection and cleanup. A future removal operation must verify worker
 ownership and status again. It must also verify HEAD, the reflog, and retained
 refs. Do all of this immediately before any deletion. This framework provides
 no cleanup operation.
+
+A checkout at the listed path must still point back to the registration
+for the inspected repository. It must also point back to the detached
+HEAD. A replacement checkout at the same commit is not evidence for the
+original tree. The report marks an identity mismatch as `keep`. It
+removes nothing.

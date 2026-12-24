@@ -55,7 +55,10 @@ def _show(context: Context, incidents: list[incident.Incident]) -> None:
         return
     rows = []
     for item in incidents:
-        status = "active" if item.active else "ended (issue closed)"
+        if item.active is None:
+            status = "unknown (issue unavailable)"
+        else:
+            status = "active" if item.active else "ended"
         rows.append([f"#{item.issue}", str(item.attempts), status, item.reason, item.since])
     console.table(["Issue", "Attempts", "State", "Reason", "Since"], rows)
 

@@ -104,31 +104,35 @@ def cmd_resume(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 PAUSE_HELP = (
-    "Turn off the workflows that start or record factory work: "
-    + ", ".join(pause.WORKFLOWS.values())
-    + f". The reason goes in the {pause.VARIABLE} repository variable and shows in "
-    "status, turning and recap. Running work is not cancelled. Needs your own gh login "
-    "with the workflow scope."
+    "Turn off the workflows that start or record factory work. These workflows: "
+    + ", ".join(f"`{name}`" for name in pause.WORKFLOWS.values())
+    + f". Save the reason in the {pause.VARIABLE} repository variable. "
+    "Read it in `status`, `turning`, and `recap`. This command does not cancel active work. "
+    "Use your own gh login with the workflow scope."
 )
 
 
 def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     pause_parser = commands.add_parser(
         "pause",
-        help="maintenance drain: turn off factory dispatch and claims",
+        help="maintenance pause: turn off factory dispatch and claims",
         description=PAUSE_HELP,
     )
     pause_parser.add_argument(
-        "--reason", default="", help="why; shown in status, turning and recap"
+        "--reason", default="", help="reason to show in `status`, `turning`, and `recap`"
     )
-    pause_parser.add_argument("--yes", "-y", action="store_true", help="pause without asking")
+    pause_parser.add_argument(
+        "--yes", "-y", action="store_true", help="pause without a confirmation prompt"
+    )
     _common(pause_parser)
 
     wake = commands.add_parser(
         "resume",
         help="turn back on the factory workflows that 'pause' turned off, and list them",
     )
-    wake.add_argument("--yes", "-y", action="store_true", help="resume without asking")
+    wake.add_argument(
+        "--yes", "-y", action="store_true", help="resume without a confirmation prompt"
+    )
     _common(wake)
 
 

@@ -24,6 +24,7 @@ class Worktree:
     locked: bool
     prunable: bool
     primary: bool
+    common: Path
 
 
 def git(path: Path, *args: str) -> bytes:
@@ -45,6 +46,11 @@ def git(path: Path, *args: str) -> bytes:
 
 
 def detached(repo: Path) -> tuple[Worktree, ...]:
+    common = Path(
+        os.fsdecode(
+            git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").removesuffix(b"\n")
+        )
+    )
     entries = []
     records = git(repo, "worktree", "list", "--porcelain", "-z").split(b"\0\0")
     for index, record in enumerate(records):
@@ -60,6 +66,7 @@ def detached(repo: Path) -> tuple[Worktree, ...]:
                 b"locked" in fields,
                 b"prunable" in fields,
                 index == 0,
+                common,
             )
         )
     return tuple(entries)
@@ -71,6 +78,23 @@ def _path(tree: Path, name: str) -> Path:
             git(tree, "rev-parse", "--path-format=absolute", "--git-path", name).rstrip(b"\n")
         )
     )
+
+
+def _identity(tree: Worktree) -> Path:
+    """Tie facts read via the checkout path back to its owner's registration."""
+    admin = Path(os.fsdecode(git(tree.path, "rev-parse", "--absolute-git-dir").removesuffix(b"\n")))
+    try:
+        if admin.parent != tree.common / "worktrees":
+            raise IncompleteEvidence("worktree-identity-mismatch")
+        backlink = Path(os.fsdecode((admin / "gitdir").read_bytes().removesuffix(b"\n")))
+        # With extensions.relativeWorktrees the backlink is relative to admin.
+        if (admin / backlink).resolve(strict=True) != (tree.path / ".git").resolve(strict=True):
+            raise IncompleteEvidence("worktree-identity-mismatch")
+        if (admin / "HEAD").read_bytes().removesuffix(b"\n") != tree.head.encode():
+            raise IncompleteEvidence("head-changed")
+    except OSError as exc:
+        raise IncompleteEvidence("worktree-identity-unavailable") from exc
+    return admin
 
 
 def _local_state(path: Path, head: str) -> bytes | None:
@@ -116,6 +140,7 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
         raise IncompleteEvidence("primary-worktree")
     if tree.locked or tree.prunable:
         raise IncompleteEvidence("locked" if tree.locked else "prunable")
+    registration = _identity(tree)
     if git(path, "rev-parse", "--is-shallow-repository").strip() != b"false":
         raise IncompleteEvidence("shallow-history")
     if git(path, "rev-parse", "--show-ref-format").strip() != b"files":
@@ -192,4 +217,6 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
         raise IncompleteEvidence("worktree-local-state-changed")
     if git(path, *status_args) and "dirty" not in reasons:
         reasons = (*reasons, "dirty")
+    if _identity(tree) != registration:
+        raise IncompleteEvidence("worktree-identity-mismatch")
     return latest, unprotected, reasons

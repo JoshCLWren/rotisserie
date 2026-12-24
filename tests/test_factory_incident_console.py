@@ -13,7 +13,7 @@ import pytest
 from rotisserie import cli, web
 from rotisserie.factory_console import commands
 from rotisserie.factory_console.github import GitHub, GitHubNotFoundError
-from rotisserie.factory_console.service import queue
+from rotisserie.factory_console.service import incident, queue, state_labels
 from rotisserie.factory_console.tracker import Clock
 
 REPO = "acme/widgets"
@@ -169,6 +169,18 @@ def test_stop_after_the_fix_merged_closes_sibling_attempts_as_superseded(repo: R
     assert data["closed_prs"] == [62, 63]
     assert repo.closed == [62, 63]
     assert "FACTORY_INCIDENTS" not in repo.values
+
+
+def test_unread_incident_is_not_active_or_evidence_to_remove_labels(repo: Repo) -> None:
+    repo.values["FACTORY_INCIDENTS"] = "239:3,999:2"
+    repo.issues[239]["labels"] = [{"name": "factory:incident"}]
+
+    listing = run(["incident"])["incidents"]
+    assert [(row["issue"], row["active"]) for row in listing] == [(239, True), (999, None)]
+    assert incident.active_issues(repo) == frozenset({239})
+    assert state_labels.incident_work(repo) is None
+    assert state_labels.parked(repo, now=NOW, pulls=[]) is None
+    assert repo.values == {"FACTORY_INCIDENTS": "239:3,999:2"}
 
 
 def test_two_incidents_are_kept_apart(repo: Repo) -> None:

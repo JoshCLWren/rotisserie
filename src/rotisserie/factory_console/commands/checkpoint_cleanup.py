@@ -36,3 +36,6 @@ def cmd(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("checkpoint-cleanup", cmd),)
+CLI_ONLY = {
+    "checkpoint-cleanup": "read-only checkpoint inventory for handoff to repository maintainers",
+}

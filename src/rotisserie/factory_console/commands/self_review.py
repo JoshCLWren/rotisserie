@@ -12,13 +12,13 @@ from rotisserie.factory_console.tracker import EXIT_CODES, Result
 HELP = """\
 Let the model that wrote a pull request's current head review it (owner exception).
 
-  baste allow-self-review pr:N        add factory:allow-self-review as you
+  baste allow-self-review pr:N        Add factory:allow-self-review as you.
 
-The exception covers one pull request and its current head only. The factory
-accepts the label only when a person added it, never a bot or GitHub Actions,
-so run this with your own GitHub login (the hosted control room cannot grant
-it). Every other merge gate still applies. The factory removes the label when
-the head changes or the pull request closes.
+The exception covers one pull request and its current head only.
+The factory accepts the label only from a person, never a bot or GitHub Actions.
+Run this with your own GitHub login. The hosted control room cannot grant it.
+Every other merge requirement still applies.
+The factory removes the label when the head changes or the pull request closes.
 """
 
 

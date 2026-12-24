@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -123,3 +124,29 @@ def test_stale_explicit_review_never_reaches_the_trusted_handoff_recorder(
         handoff._verify_and_project_handoff(
             cast(GitHub, github), claim, URL + "#pullrequestreview-1", {"GITHUB_ACTIONS": "true"}
         )
+
+
+def test_owner_review_url_uses_one_fenced_summary_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    github = FakeGitHub()
+    url = URL + "#pullrequestreview-7"
+    calls: list[dict[str, Any]] = []
+    recorder = SimpleNamespace(record_summary=lambda **fields: calls.append(fields))
+    monkeypatch.setattr(handoff, "_review_recorder", lambda *_args: recorder)
+    receipt = handoff._verify_and_project_handoff(
+        cast(GitHub, github),
+        {
+            "target": "pr:12",
+            "action": "review",
+            "head": HEAD,
+            "targets": [7, 12],
+            "client": "label",
+            "actor": "owner",
+            "claim_id": "fixture",
+            "offer_at": OFFERED,
+        },
+        url,
+        {"GITHUB_ACTIONS": "true"},
+    )
+    assert receipt is not None
+    assert receipt["head"] == HEAD and receipt["claim_id"] == "fixture"
+    assert calls[0]["offer_at"] == OFFERED and calls[0]["evidence"] == url

@@ -13,27 +13,27 @@ READ_TIMEOUT = 30.0
 HELP = """\
 Arm every approved pull request for a safe unattended merge.
 
-  baste drain                  show the plan; change nothing (the default)
-  baste drain --execute        arm the armable pull requests
-  baste drain --include-owned  also arm PRs a factory worker holds
-  baste drain --max 5          evaluate only the 5 oldest open PRs
-  baste drain --json           one JSON document
+  baste drain                  Show the plan. Change nothing (the default).
+  baste drain --execute        Arm the PRs that meet the requirements.
+  baste drain --include-owned  Also arm PRs a factory worker holds.
+  baste drain --max 5          Evaluate only the 5 oldest open PRs.
+  baste drain --json           Output one JSON document.
 
-For every open pull request, oldest first, drain decides whether the current
-head already carries what an unattended squash merge needs: an exact-head
-outside approval (a comment or review naming this head, a Model: line
-distinct from the head's authors, a final "Verdict: approve", and no standing
-repair verdict at the same head), no merge conflict, no hold label, and a
-head that contains the current base head. Checks split into: green or
-waiting -> ARM; cancelled or no run ->
-RERUN+ARM; failed -> SKIP with the failed check names.
-Numeric factory:<digits>-owned PRs are skipped unless --include-owned.
+For each open PR, oldest first, check the requirements for an unattended squash merge.
+An outside approval must name the current head in a comment or review.
+It needs a Model: line distinct from the authors of the head and a final "Verdict: approve".
+It must have no standing repair verdict at that head.
 
---execute replaces the labels atomically with factory, factory:ready and
-factory:unowned (keeping every other label), then runs
-'gh pr merge --squash --match-head-commit HEAD --auto'. It never uses
---admin and never merges directly: GitHub waits for the checks. Each pull
-request is bounded; one PR's error is reported and the others continue.
+The PR must have no merge conflict or hold label. Its head must contain the current base head.
+The result for green or pending checks is ARM.
+Canceled checks or no run give RERUN+ARM. Failed checks give SKIP with the failed check names.
+Skip PRs with numeric `factory:<digits>` owner labels unless --include-owned is set.
+
+--execute replaces the labels atomically with factory, `factory:ready` and `factory:unowned`.
+It retains all other labels. Then it runs `gh pr merge --squash --match-head-commit HEAD --auto`.
+
+It never uses --admin and never merges directly. GitHub waits for the checks.
+The operation for each PR has a time limit. It reports any error and continues with the other PRs.
 """
 
 

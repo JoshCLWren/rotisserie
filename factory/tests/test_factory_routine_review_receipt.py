@@ -36,8 +36,6 @@ def controller() -> ModuleType:
 @pytest.fixture
 def harness(controller: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Ranked snapshot and external I/O boundaries only; dispatch and marker are real."""
-    import factory_approval_guards
-
     state: dict[str, Any] = {
         "candidates": [],
         "prs": [],
@@ -49,6 +47,7 @@ def harness(controller: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str
         "releases": [],
         "labels": [],
         "comments": [],
+        "reviews": [],
     }
     monkeypatch.delenv("FACTORY_JEV_RANKING_FILE", raising=False)
     monkeypatch.setattr(controller, "dispatcher_identity_verified", lambda: True)
@@ -80,9 +79,18 @@ def harness(controller: ModuleType, monkeypatch: pytest.MonkeyPatch) -> dict[str
             "labels": [{"name": name} for name in ("factory", "factory:unowned", state["stage"])],
         },
     )
-    monkeypatch.setattr(
-        factory_approval_guards, "head_has_formal_approval_no_findings", lambda *a: False
-    )
+    def read(args: list[str], **kw: Any) -> Any:
+        # Model only the exact external review reads; both approval and
+        # change-request guards remain real in this controller harness.
+        pull = f"repos/{controller.REPO}/pulls/5"
+        if args == ["api", f"{pull}/reviews?per_page=100&page=1"]:
+            return state["reviews"]
+        if args == ["api", pull]:
+            return {"user": {"login": "producer"}}
+        assert args == ["api", "--paginate", "--slurp", f"{pull}/reviews?per_page=100"]
+        return [state["reviews"]]
+
+    monkeypatch.setattr(controller, "gh_json", read)
 
     def acquire(repo: str, worker: str, numbers: list[int], ttl: int, **kw: Any) -> str:
         state["claims"].append((repo, worker, numbers, ttl))
@@ -447,3 +455,36 @@ def test_stale_jev_choice_reselects_only_exact_canonical_head(
         assert selected is None and not harness["labels"] and not harness["comments"]
         assert [claim[2] for claim in harness["claims"]] == [[6], [5], [6]]
         assert len(harness["releases"]) == 3
+
+
+@pytest.mark.parametrize(
+    ("review_head", "app", "stage", "conflicted", "held"),
+    [
+        (HEAD, None, "factory:review", False, True),
+        ("b" * 40, None, "factory:review", False, False),
+        (HEAD, {"slug": "worker-app"}, "factory:review", False, False),
+        (HEAD, None, "factory:changes-requested", False, False),
+        (HEAD, None, "factory:review", True, False),
+    ],
+)
+def test_exact_review_evidence_holds_only_redundant_review(
+    controller, harness, review_head, app, stage, conflicted, held
+) -> None:
+    item = candidate(controller, harness, linked=4, stage=stage, conflicted=conflicted)
+    harness["reviews"] = [{
+        "user": {"login": "RotisserieOven"},
+        "author_association": "MEMBER",
+        "performed_via_github_app": app,
+        "state": "CHANGES_REQUESTED",
+        "commit_id": review_head,
+    }]
+    result = controller.assign_from_pool(WORKER, batch_reconciled=True)
+    if held:
+        assert result is None
+        assert harness["labels"] == [(4, f"factory:{WORKER}", None), (4, "factory:unowned", None)]
+        assert not harness["comments"]
+        assert harness["releases"] == [(controller.REPO, WORKER, "claim-uuid", "claim-rollback")]
+    else:
+        assert result == item
+        assert len(harness["comments"]) == 2
+        assert not harness["releases"]
