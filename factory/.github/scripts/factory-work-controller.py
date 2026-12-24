@@ -312,6 +312,12 @@ def candidate_is_live_executable(candidate: Candidate) -> bool:
     if 'factory:ready' in labels and not ready_conflict_is_live(candidate, live_pr_state):
         return False
     outcome = required_checks_outcome(candidate.number)
+    # Serial sequence (#887): source review starts only after every required
+    # current-head CI check passes. Red, queued, incomplete, or unknown CI
+    # never dispatches a reviewer; CI repair/sync lanes own those states.
+    # A conflicted candidate is repair work, not review, and keeps its path.
+    if candidate.stage == 'factory:review' and not candidate.conflicted:
+        return outcome == 'passed'
     if outcome == 'waiting':
         if not candidate.conflicted or 'factory:ci' in labels:
             return False
