@@ -226,8 +226,10 @@ class FakeGitHub:
         path = next(
             (arg for arg in args if arg.startswith("repos/") or arg.startswith("query=")), ""
         )
-        if path.endswith("/files?per_page=100"):
-            return [self.files]
+        if path.endswith("/pulls/7"):
+            return {"head": {"sha": REVIEWED_HEAD}, "changed_files": len(self.files)}
+        if path.endswith("/files?per_page=100&page=1"):
+            return self.files
         if path.endswith("/reviews") and "POST" in args:
             if self.fail_post:
                 raise RuntimeError("gh api failed (1): HTTP 422 Unprocessable Entity")
