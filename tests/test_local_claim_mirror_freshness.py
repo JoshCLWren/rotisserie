@@ -3,11 +3,16 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from rotisserie.factory_console.service import local_claim_mirror as mirror
 from rotisserie.factory_console.service.store_claims import Claims
 
 
-def test_empty_capture_refreshes_once_per_capture_and_stale_boundary(tmp_path: Path) -> None:
+@pytest.mark.parametrize("row_factory", [None, sqlite3.Row], ids=["tuple", "row"])
+def test_empty_capture_refreshes_once_per_capture_and_stale_boundary(
+    tmp_path: Path, row_factory: type[sqlite3.Row] | None
+) -> None:
     path = tmp_path / "mirror.sqlite"
     seen: list[mirror.Publication] = []
 
@@ -16,6 +21,7 @@ def test_empty_capture_refreshes_once_per_capture_and_stale_boundary(tmp_path: P
         return True
 
     with sqlite3.connect(path) as db:
+        db.row_factory = row_factory
         mirror.initialize(db)
         mirror.reconcile(db, "a/r", Claims({}), captured_at=100)
         result = mirror.publish_pending(db, "a/r", now=100, max_age_seconds=10, publish=publish)
@@ -23,6 +29,7 @@ def test_empty_capture_refreshes_once_per_capture_and_stale_boundary(tmp_path: P
         assert [(p.event_count, p.snapshot.stale) for p in seen] == [(0, False)]
 
     with sqlite3.connect(path) as db:
+        db.row_factory = row_factory
         for now, expected in ((110, "idle"), (111, "published"), (115, "idle")):
             result = mirror.publish_pending(db, "a/r", now=now, max_age_seconds=10, publish=publish)
             assert result.status == expected

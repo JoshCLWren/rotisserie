@@ -307,7 +307,7 @@ def publish_pending(
         acknowledged = connection.execute(
             "SELECT captured_at, stale FROM mirror_publication WHERE repository=?", (repository,)
         ).fetchone()
-        if not count and acknowledged == (captured, stale):
+        if not count and acknowledged is not None and tuple(acknowledged) == (captured, stale):
             return PublicationResult("idle", 0)
         snapshot = Snapshot(captured, age, stale, _leases(connection, repository))
         batch = Publication(repository, int(sequence or 0), int(count), snapshot)
