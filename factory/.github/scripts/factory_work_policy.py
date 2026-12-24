@@ -130,6 +130,7 @@ def parse_no_diff_attempts_from_comments(
     *,
     now_epoch: int,
     reset_seconds: int = FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
+    durable_failures: Iterable[dict[str, Any]] = (),
 ) -> list[NoDiffAttempt]:
     """Return trusted no-diff attempts still inside the rolling retry window."""
     cutoff = now_epoch - reset_seconds
@@ -151,6 +152,7 @@ def parse_no_diff_attempts_from_comments(
                 )
 
     attempts: list[NoDiffAttempt] = []
+    counted_claims: set[tuple[str, int]] = set()
     for body in trusted_bodies:
         for match in NO_DIFF_ATTEMPT_RE.finditer(body):
             epoch = int(match.group('epoch'))
@@ -178,6 +180,11 @@ def parse_no_diff_attempts_from_comments(
                 continue
             sha = match.group('sha')
             conflicted_raw = match.group('conflicted')
+            if reason == 'agent-failed-handoff' and (claim := match.group('claim')):
+                identity = claim, int(match.group('number'))
+                if identity in counted_claims:
+                    continue
+                counted_claims.add(identity)
             attempts.append(
                 NoDiffAttempt(
                     kind=str(match.group('kind')),
@@ -189,6 +196,12 @@ def parse_no_diff_attempts_from_comments(
                     reason=match.group('reason'),
                 )
             )
+    for record in durable_failures:
+        claim, epoch, number = record['claim'], int(record['epoch']), int(record['number'])
+        if (claim, number) in counted_claims or not max(cutoff, retired_issue_epochs.get(number, 0)) < epoch <= now_epoch:
+            continue
+        counted_claims.add((claim, number))
+        attempts.append(NoDiffAttempt('issue', number, epoch, reason='agent-failed-handoff'))
     return attempts
 
 

@@ -432,3 +432,26 @@ def test_dedicated_branch_hints_do_not_offer_a_fake_limit() -> None:
     rows = _why_hints(verdict, 6307)
     assert any("dedicated branch" in row.lower() for row in rows)
     assert not any("Raise the limit" in row for row in rows)
+
+
+def test_retry_history_counts_durable_failed_handoff_without_comment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rotisserie.factory_console import runtime
+
+    core = runtime.module("factory_work_policy")
+    epoch = int(NOW.timestamp()) - 30
+    receipts = runtime.module("factory_failed_handoff_receipts")
+    monkeypatch.setattr(
+        receipts, "read", lambda repo, cutoff: [{"number": 7, "epoch": epoch, "claim": "a" * 36}]
+    )
+
+    class History:
+        repo = REPO
+
+        def gh(self, *args: str, **kwargs: Any) -> str:
+            return "[[]]"
+
+    records = frontier._retry_history(cast(GitHub, History()), core, NOW)
+    assert records is not None
+    assert [(r.kind, r.number, r.reason) for r in records] == [("issue", 7, "agent-failed-handoff")]

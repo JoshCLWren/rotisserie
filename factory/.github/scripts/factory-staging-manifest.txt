@@ -64,6 +64,7 @@ review scripts/factory_eligibility.py
 delivery .github/scripts/factory_implementation_delivery.py
 
 work .github/scripts/factory_capacity_policy.py
+work .github/scripts/factory_failed_handoff_receipts.py
 work .github/scripts/factory_incident.py
 work .github/scripts/factory_issue_pr_guard.py
 work .github/scripts/factory_settings.py

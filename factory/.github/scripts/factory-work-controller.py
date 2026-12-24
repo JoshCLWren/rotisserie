@@ -709,7 +709,7 @@ def load_no_diff_attempt_records(
     """Load durable retry history; isolate a targeted PR's own records."""
     now_epoch = int(time.time()) if now_epoch is None else now_epoch
     comments = recent_factory_comments(now_epoch, target_pr=target_pr)
-    attempts = parse_no_diff_attempts_from_comments(comments, now_epoch=now_epoch)
+    from factory_failed_handoff_receipts import attempts_with_durable as _awd; attempts = _awd(comments, REPO, now_epoch, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, include=target_pr is None)
     if target_pr is not None:
         return [attempt for attempt in attempts if attempt.kind == 'pr' and attempt.number == target_pr]
     return attempts

@@ -101,7 +101,13 @@ def _retry_history(github: GitHub, core: Any, now: datetime) -> list[Any] | None
     if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
         return None
     comments = [comment for page in pages for comment in page if isinstance(comment, dict)]
-    records: list[Any] = core.parse_no_diff_attempts_from_comments(comments, now_epoch=epoch)
+    try:
+        durable = runtime.module("factory_failed_handoff_receipts").read(github.repo, since_epoch)
+    except RuntimeError:
+        return None
+    records: list[Any] = core.parse_no_diff_attempts_from_comments(
+        comments, now_epoch=epoch, durable_failures=durable
+    )
     return records
 
 

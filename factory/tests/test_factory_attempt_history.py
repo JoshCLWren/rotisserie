@@ -305,3 +305,17 @@ def test_targeted_pr_assignments_use_pr_scoped_retry_history() -> None:
     assert "load_no_diff_attempt_records(target_pr=target[1])" in source
     assert "if target is not None and target[0] == 'pr'" in source
     assert "else load_no_diff_attempt_records()" in source
+
+
+def test_full_retry_history_reads_durable_failed_handoffs(monkeypatch: pytest.MonkeyPatch) -> None:
+    import factory_failed_handoff_receipts as receipts
+
+    monkeypatch.delenv("FACTORY_ATTEMPT_HISTORY_CACHE", raising=False)
+    monkeypatch.setattr(CONTROLLER, "gh_json", lambda args: [[]])
+    monkeypatch.setattr(
+        receipts, "read", lambda repo, cutoff: [{"number": 76, "epoch": NOW - 10, "claim": "a" * 36}]
+    )
+    records = CONTROLLER.load_no_diff_attempt_records(NOW)
+    assert [(r.kind, r.number, r.reason) for r in records] == [
+        ("issue", 76, "agent-failed-handoff")
+    ]

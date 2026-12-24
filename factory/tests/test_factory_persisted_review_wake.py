@@ -36,7 +36,9 @@ def test_dispatch_only_after_successful_release_and_persistence():
     assert trigger["workflow_call"]["outputs"]["post_session_release"]["value"] == (
         "${{ jobs.release_post_session_lease.outputs.released }}"
     )
-    assert "actions" not in release_job["permissions"]
+    # actions:read only: receipt step reads this run's own factory job log before
+    # release; splitting it out would duplicate trusted setup and add a runner.
+    assert release_job["permissions"]["actions"] == "read"
     assert "factory-ready-merge-drain.yml" not in str(release_job)
     persist = workflow("free-model-factory-entry")["jobs"]["persist_outcome"]
     assert persist["needs"] == "run"

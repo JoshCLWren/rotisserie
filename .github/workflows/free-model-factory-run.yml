@@ -1123,6 +1123,7 @@ jobs:
     outputs:
       released: ${{ steps.confirm_release.outputs.confirmed }}
     permissions:
+      actions: read
       contents: read
       issues: write
       pull-requests: write
@@ -1166,6 +1167,7 @@ jobs:
           }
           python3 .github/scripts/factory_worker_slots.py resolve --worker "$FACTORY_WORKER" >/dev/null
           claim_id="$(jq -er '.claim_id | select(type == "string" and length > 0)' <<< "$FACTORY_ASSIGNMENT")"
+          python3 .github/scripts/factory_failed_handoff_receipts.py
           python3 .github/scripts/factory-work-controller.py release \
             --worker "$FACTORY_WORKER" --claim-id "$claim_id" --reason "post-session-exit-run-${GITHUB_RUN_ID}" | tee "$RUNNER_TEMP/review-release.json"
       - name: Confirm the assigned review lease was released
