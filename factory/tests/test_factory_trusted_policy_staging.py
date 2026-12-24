@@ -197,11 +197,12 @@ def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
 
 
 def test_review_check_gate_sibling_is_staged_by_every_worker() -> None:
-    dependency = ".github/scripts/factory_review_controller_checks.py"
     for name in _staging_workers():
         staging = _staging_block(name)
-        assert f"{dependency} " in staging, name
-        assert staging.index(dependency) < staging.index("TRUSTED_REVIEW_CONTROLLER="), name
+        for module in ("factory_review_controller_checks", "factory_quick_checks"):
+            dependency = f".github/scripts/{module}.py"
+            assert f"{dependency} " in staging, name
+            assert staging.index(dependency) < staging.index("TRUSTED_REVIEW_CONTROLLER="), name
 
 
 def test_main_health_policy_sibling_is_staged_by_every_worker(tmp_path: Path) -> None:
@@ -290,6 +291,7 @@ def test_staged_review_controller_starts_without_source_checkout(tmp_path: Path)
     bundle = (
         ".github/scripts/factory-review-controller.py",
         ".github/scripts/factory_review_controller_checks.py",
+        ".github/scripts/factory_quick_checks.py",
         ".github/scripts/factory_adopter.py",
         ".github/scripts/factory_review_policy.py",
         ".github/scripts/factory_model_trailer.py",

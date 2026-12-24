@@ -131,6 +131,8 @@ factory_review_mission_text() {
     [.files[]? | "\(.path) (+\(.additions)/-\(.deletions))"] | .[0:200] | join("\n")
   ' 2>/dev/null || true)"
   checks="$(gh pr checks "$pr" --required 2>/dev/null | awk 'NR<=40' || true)"
+  # Picked checks alone leave no required check here; say so instead of "unavailable".
+  [[ -n "$checks" ]] || checks="$(python3 "$trusted_dir/factory_quick_checks.py" review-note --pr "$pr" 2>/dev/null || true)"
   printf '%s\n' \
     "INDEPENDENT SEMANTIC REVIEW — READ-ONLY." \
     "LEASE PREFLIGHT (mandatory, read-only, before any approval): this dispatch must carry one explicit verdict line from \`baste leases pr:${pr} --via github --verdict\`. If it does not, run that command yourself and keep its \`LEASE_VERDICT=\` line. Approve only on \`LEASE_VERDICT=clear\`. \`LEASE_VERDICT=held-by-<holder>\` means another lane owns this PR: do not approve. \`LEASE_VERDICT=unavailable-with-evidence-<reason>\` means the store could not be read: do not approve a merge; report the verdict with your findings and end FACTORY_GATE_NOT_READY. Empty or missing owner labels are NOT proof that no lease exists." \
