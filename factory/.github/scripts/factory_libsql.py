@@ -76,10 +76,36 @@ class RealStoreRefused(BaseException):
     """
 
 
+def forget_store() -> None:
+    """Drop the job's store settings before a test suite loads."""
+    for name in (URL_ENV, TOKEN_FILE_ENV, FILE_ENV, "FACTORY_STATE_REQUIRED"):
+        os.environ.pop(name, None)
+
+
+def _inside_unittest() -> bool:
+    """A unittest run (the workflows' ``--self-test`` steps) is loading or running tests.
+
+    Importing ``unittest`` is not enough: production scripts import it for that flag.
+    """
+    package = sys.modules.get("unittest")
+    if package is None or package.__file__ is None:
+        return False
+    names = ("async_case.py", "case.py", "loader.py", "main.py", "runner.py", "suite.py")
+    runners = {str(Path(package.__file__).parent / name) for name in names}
+    frame = sys._getframe()
+    while frame is not None:
+        if frame.f_code.co_filename in runners:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def under_test() -> bool:
-    """True inside pytest and in the processes it starts. No setting turns this off."""
+    """True in a pytest or unittest run and in pytest's subprocesses. No setting turns this off."""
     markers = ("PYTEST_CURRENT_TEST", "PYTEST_VERSION")
-    return "pytest" in sys.modules or any(name in os.environ for name in markers)
+    if "pytest" in sys.modules or any(name in os.environ for name in markers):
+        return True
+    return _inside_unittest()
 
 
 def refuse_real_server(url: str) -> None:

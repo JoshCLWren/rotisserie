@@ -75,7 +75,7 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
-- Tests cannot open a real factory store: under pytest the store refuses remote
+- Tests cannot open a real factory store: under pytest or unittest the store refuses remote
   servers, fixed local ports and files outside the temporary directory.
 - The dispatcher's per-source cap stage no longer crashes with an uncaught
   `JSONDecodeError` when an upstream stage dies without printing its worker
