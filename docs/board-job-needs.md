@@ -1,7 +1,8 @@
 # Where the Needs column comes from
 
-In the adopter's default branch, list each check's path patterns and the tools
-it runs in `.rotisserie/config.toml`. For example:
+In the default branch of the user repository, list each check in
+`.rotisserie/config.toml`. Give the path patterns and the tools for each
+check. For example:
 
 ```toml
 [[job_needs.checks]]
@@ -10,14 +11,23 @@ paths = ["ui/*.audit.ts"]
 tools = ["node", "browser"]
 ```
 
-Patterns match repository-relative paths (`*` can span directories). Tools are
-`rust`, `postgres`, `node`, `browser`, `python`, and `workflows`. A disposable
-PostgreSQL binary satisfies `postgres`; it does not require Docker. A pull
-request uses its changed files, including newly added or deleted files. An
-issue uses paths named in its title or body that exist on the default branch,
-unique file suffixes, or a proposed file under a known folder. A named folder
-uses its actual files. The board shows the union of matching tools, not tool
-names found in prose or labels. With no named files or no matching rules it
-reports **Not known**, not “any”. Adopters without check rules will see no
-tool requirements until they configure them. This board result is advisory;
-the existing claim syntax is unchanged.
+Patterns match paths relative to the repository root. The `*` pattern can
+span directories. Tools are `rust`, `postgres`, `node`, `browser`, `python`,
+and `workflows`. A disposable PostgreSQL binary satisfies `postgres`. It does
+not require Docker.
+
+A pull request uses its changed files. New files and deleted files count too.
+An issue uses paths that its title or body names. The path must exist on the
+default branch. An issue also uses unique file suffixes.
+
+It also uses a proposed file under a known folder. A named folder uses
+its actual files.
+
+The board shows the union of the tools from the matching rules. It does not
+show tool names from prose or labels. With no named files, it reports
+**Not known**. With no matching rules, it also reports **Not known**. It
+never reports "any".
+
+A user repository with no check rules shows no tool
+requirements. Configure check rules to show them. This board result is
+advisory. The claim syntax does not change.
