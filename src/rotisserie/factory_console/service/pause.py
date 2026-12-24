@@ -103,9 +103,7 @@ def _read(github: GitHub, *, strict: bool = False) -> dict[str, object] | None:
     if not isinstance(value, str):
         if not strict:
             return None
-        raise _PauseResponseError(
-            f"{VARIABLE} contains invalid JSON; refusing to change workflows"
-        )
+        raise _PauseResponseError(f"{VARIABLE} contains invalid JSON; refusing to change workflows")
     try:
         data = json.loads(value)
     except ValueError:
@@ -186,7 +184,7 @@ def observe(github: GitHub) -> tuple[dict[str, object] | None, bool]:
         # A malformed response envelope proves no record contents. Report
         # uncertainty directly rather than adding another inventory request.
         return None, True
-    except (GitHubError, PauseCredentialError, ValueError):
+    except GitHubError, PauseCredentialError, ValueError:
         # A missing record is distinct from one we could not read or validate.
         pass
     try:
