@@ -24,9 +24,12 @@ def test_completion_claims_stop_at_entry_capacity_cap():
         Path(__file__).resolve().parents[1] / ".github" / "scripts" / "factory-work-controller.py"
     )
     text = controller_path.read_text(encoding="utf-8")
+    capacity_text = (controller_path.parent / "factory_work_capacity.py").read_text(
+        encoding="utf-8"
+    )
     assert "entry_has_capacity" in text
-    assert "Entry capacity reached" in text
-    assert "OmniRoute free-entry cap" not in text
+    assert "Entry capacity reached" in capacity_text
+    assert "OmniRoute free-entry cap" not in text + capacity_text
     # The cap check precedes any assignment in the dispatcher lane.
     assert text.index("entry_has_capacity") < text.index(
         "def assign(worker"
