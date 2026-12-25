@@ -120,6 +120,45 @@ def test_auth_rejection_blocks_the_whole_source(tmp_path: Path) -> None:
     assert "FACTORY_ACCOUNT_AUTH_REJECTED: source=ovh" in out
 
 
+BF16_BALANCE = (
+    '[opencode-quota-guard] no retry (quota kind=quota): status=402 '
+    'type=provider.quota message="The prompt alone needs $0.0024 reserved, '
+    'more than your free balance ($0.0014). Send a shorter prompt, or add credit"\n'
+)
+ZRO_DAILY = (
+    '[opencode-quota-guard] no retry (quota kind=quota): status=402 '
+    'type=provider.quota message="You\'ve used today\'s Free usage. '
+    'It resets in 18h 42m. Add a usage pack or choose a plan"\n'
+)
+
+
+def test_zro_daily_usage_trips_the_whole_account(tmp_path: Path) -> None:
+    """Run 51729629797: a same-source sibling cannot succeed until reset."""
+    out = _trip(tmp_path, "zro", "zro/deepseek-v4-flash-0731", "provider_quota", ZRO_DAILY)
+    assert "accounts=zro" in out
+    assert "FACTORY_ACCOUNT_QUOTA_EXHAUSTED: source=zro kind=daily" in out
+    assert reset.wait_seconds(ZRO_DAILY) == 18 * 3600 + 42 * 60
+
+
+def test_bf16_empty_free_balance_is_needs_credits_not_throttle() -> None:
+    """Runs 51732920658/51733189645: recheck in a day, not in five minutes."""
+    assert reset.refusal_kind("provider_quota", BF16_BALANCE) == reset.NEEDS_CREDITS
+    observed = datetime(2026, 12, 25, 5, 41, tzinfo=UTC)
+    result = reset.from_text("bf16", "provider_quota", BF16_BALANCE, observed)
+    assert result.kind == reset.NEEDS_CREDITS
+    assert result.until is not None
+    assert (result.until - observed).total_seconds() == reset.NEEDS_CREDITS_SECONDS
+
+
+def test_paused_api_key_blocks_the_whole_source(tmp_path: Path) -> None:
+    out = _trip(
+        tmp_path, "gonka-broker", "MiniMaxAI/MiniMax-M2.7", "provider_failure",
+        "Error: API key is paused or access disabled.\n",
+    )
+    assert "scope=account" in out
+    assert "blocked=gonka-broker" in out
+
+
 def test_throttle_stays_on_the_exact_model(tmp_path: Path) -> None:
     out = _trip(tmp_path, "openrouter-free", OPENROUTER[0], "provider_throttle", THROTTLE)
     assert "scope=model pools= accounts= blocked=\n" in out

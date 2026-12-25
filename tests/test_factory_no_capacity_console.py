@@ -26,7 +26,12 @@ PERSIST_LOG = (
 
 def test_persist_step_prints_the_no_capacity_verdict_the_console_parses() -> None:
     entry = (ROOT / ".github/workflows/free-model-factory-entry.yml").read_text(encoding="utf-8")
-    assert 'elif [[ "$classification" == no_capacity ]]; then' in entry
+    assert 'elif [[ "$classification" == no_capacity ||' in entry
+    # A capacity refusal with nothing saved is no_capacity, not a failed
+    # persist job: the outcome was recorded and the target stays queued.
+    assert '"$classification" == provider_quota' in entry
+    assert '"$classification" == provider_throttle' in entry
+    assert '"$saved" != true' in entry
     assert 'verdict="no_capacity"' in entry
     assert 'message="No capacity: ' in entry
     assert 'echo "[factory-outcome] $verdict: $message"' in entry

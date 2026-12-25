@@ -491,9 +491,9 @@ jobs:
           elif [[ "$classification" == no_work ]]; then
             verdict="idle"
             message="No code delivered; worker had no useful work to persist"
-          elif [[ "$classification" == no_capacity ]]; then
-            # Capacity exits are not worker failures: the run ends before any
-            # model starts, and the target stays queued for a later worker.
+          elif [[ "$classification" == no_capacity || ( "$saved" != true && ( "$classification" == provider_quota || "$classification" == provider_throttle ) ) ]]; then
+            # Capacity exits are not worker failures: no model could serve
+            # the assignment, and the target stays queued for a later worker.
             verdict="no_capacity"
             message="No capacity: $(jq -r '.detail // "no eligible model"' "$RUNNER_TEMP/worker-outcome-attested.json")"
           elif [[ "$classification" == success ]]; then

@@ -65,6 +65,32 @@ class ClassifierProviderTests(ClassifierCase):
                 self.assertEqual(result.outcome_class, "provider_failure")
                 self.assertIn("credential", result.detail)
 
+    def test_quota_guard_status_402_refusals_are_provider_quota(self) -> None:
+        """bf16/zro 402s (comic-pile runs 51732920658/51729629797) are quota.
+
+        The quota guard prints ``status=402``; the patterns only accepted
+        ``status: 402``, so both classified as a 5-minute model throttle and
+        the exhausted sources were reselected minutes later.
+        """
+        for message in (
+            "The prompt alone needs $0.0024 reserved, more than your free "
+            "balance ($0.0014). Send a shorter prompt, or add credit",
+            "You've used today's Free usage. It resets in 18h 42m",
+        ):
+            with self.subTest(message=message):
+                log = (self.BASE + "[factory:32] checked out pr #8030 on branch\n"
+                       '[opencode-quota-guard] no retry (quota kind=quota): status=402 '
+                       f'type=provider.quota message="{message}"\n'
+                       "[factory:32] agent exit status 1 for pr #8030\n")
+                self.assertEqual(classify(log).outcome_class, "provider_quota")
+
+    def test_paused_api_key_is_provider_failure(self) -> None:
+        """Gonka paused key (run 51733189645): auth rejection, source paused."""
+        log = (self.BASE + "[factory:32] checked out pr #8027 on branch\n"
+               "Error: API key is paused or access disabled.\n"
+               "[factory:32] agent exit status 1 for pr #8027\n")
+        self.assertEqual(classify(log).outcome_class, "provider_failure")
+
     def test_mistral_budget_exhausted_is_provider_quota(self) -> None:
         """Mistral 402 budget exhaustion is quota, not unknown_failure or throttle."""
         result = classify(
