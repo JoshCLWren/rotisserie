@@ -47,6 +47,23 @@ def formal_reviewer() -> str:
         return FORMAL_REVIEWER_DEFAULT
 
 
+def reviewer_for(author_login: str | None) -> str:
+    """The login that may approve this PR: never its own author.
+
+    Normally the formal reviewer; the repository owner when the formal
+    reviewer opened the PR.
+    """
+    reviewer = formal_reviewer()
+    if (author_login or "").strip().lower() != reviewer.lower():
+        return reviewer
+    from factory_adopter import AdopterConfigError, repository
+
+    try:
+        return repository().split("/", 1)[0]
+    except AdopterConfigError:
+        return reviewer
+
+
 def formal_approval(
     reviews: object,
     *,
@@ -63,7 +80,7 @@ def formal_approval(
     A missing or unreadable author never proves independence.
     """
     author = (author_login or "").strip().lower()
-    expected = (reviewer or formal_reviewer()).lower()
+    expected = (reviewer or reviewer_for(author_login)).lower()
     if not author or author == expected or author == "null":
         return None
     best: tuple[str, dict[str, object]] | None = None
@@ -136,7 +153,7 @@ def pr_level_review_state(
     names the original reviewed SHA, never the current head.
     """
     author = (author_login or "").strip().lower()
-    expected = (reviewer or formal_reviewer()).lower()
+    expected = (reviewer or reviewer_for(author_login)).lower()
     if not author or author == expected or author == "null":
         return None
     deciding: list[tuple[str, int, dict]] = []
