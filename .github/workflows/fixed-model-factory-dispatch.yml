@@ -916,8 +916,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          # The drain's own cron timer is chronically starved by GitHub's
-          # scheduler, so every healthy dispatcher tick drags it along.
+          # Reserve this adopter's fallback window before any GitHub call. A failed
+          # probe or dispatch can try again at the next window, never on every tick.
+          admission="$(python3 .github/scripts/factory_drain_cadence.py)"
+          if [[ "$admission" == coalesced ]]; then
+            echo "Merge drain fallback already checked in this window"
+            exit 0
+          fi
+          [[ "$admission" == due ]]
+          since="$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+          pending="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/factory-ready-merge-drain.yml/runs" \
+            -f branch=main -f "created=>=$since" -f per_page=100 \
+            --jq '[.workflow_runs[] | select((.event == "workflow_dispatch" or .event == "schedule") and .status != "completed")] | length')"
+          [[ "$pending" =~ ^[0-9]+$ ]]
+          if (( pending > 0 )); then
+            echo "Recent merge drain already queued or running; skipping fallback"
+            exit 0
+          fi
           gh workflow run factory-ready-merge-drain.yml \
             --repo "$GITHUB_REPOSITORY" --ref main
 
