@@ -2,10 +2,12 @@
 
 Live loop (comic-pile PR 8040, 2026-12-25): the change was approved with
 CI Summary green, but the merge drain hit a GitHub rate limit in migration
-reconciliation and its job reported ``rotisserie/merge-ready`` red on the
+reconciliation and its job reported ``rotisserie / merge-ready`` red on the
 head. The guard read that as the change's checks failing and demoted it to
-changes-requested. Two fixes: factory jobs (``rotisserie/<job>``) never
-count as the change's checks, and a rate-limit deferral skips the drain's
+changes-requested. The first fix matched ``rotisserie/`` without the
+spaces GitHub puts around the slash in ``rotisserie / merge-ready``, so
+the drain kept demoting it (14:03Z run 51796160657). Two fixes: factory
+jobs (``rotisserie / <job>``) never count as the change's checks, and a rate-limit deferral skips the drain's
 merge mutations and retries next run instead of failing the job.
 """
 
@@ -40,8 +42,17 @@ def load_guard() -> ModuleType:
 
 
 GUARD = load_guard()
-DRAIN = {"name": "rotisserie/merge-ready", "state": "FAILURE"}
+DRAIN = {"name": "rotisserie / merge-ready", "state": "FAILURE"}
 GREEN = {"name": "CI Summary", "state": "SUCCESS"}
+
+
+def test_factory_job_check_name_is_the_spaced_caller_job_name() -> None:
+    # Exact name GitHub reports for the drain on comic-pile PR 8040's head.
+    assert checks.is_factory_job_check("rotisserie / merge-ready")
+    assert checks.is_factory_job_check("rotisserie / claim")
+    # A product reusable workflow is not a factory job.
+    assert not checks.is_factory_job_check("native-rust-roll / Rust tests (shard 1/6)")
+    assert not checks.is_factory_job_check("rotisserie-lookalike / merge-ready")
 
 
 def test_reported_checks_ignore_a_failed_factory_job() -> None:
@@ -50,7 +61,7 @@ def test_reported_checks_ignore_a_failed_factory_job() -> None:
 
 
 def test_reported_checks_ignore_a_pending_factory_job() -> None:
-    pending = {"name": "rotisserie/merge-ready", "state": "IN_PROGRESS"}
+    pending = {"name": "rotisserie / merge-ready", "state": "IN_PROGRESS"}
     assert checks.interpret_reported_checks([GREEN, pending], advisory=set())["decision"] == "pass"
 
 
@@ -63,7 +74,7 @@ def test_reported_checks_still_deny_a_real_failure_beside_a_factory_job() -> Non
 
 
 def test_reported_checks_still_validate_factory_job_rows() -> None:
-    malformed = {"name": "rotisserie/merge-ready"}
+    malformed = {"name": "rotisserie / merge-ready"}
     result = checks.interpret_reported_checks([GREEN, malformed], advisory=set())
     assert result["decision"] == "retry"
 
@@ -86,7 +97,7 @@ def test_required_checks_without_names_still_count() -> None:
 
 def test_required_checks_still_validate_factory_job_rows() -> None:
     result = checks.interpret_required_checks(
-        [GREEN, {"name": "rotisserie/merge-ready"}], command_status=0, stderr=""
+        [GREEN, {"name": "rotisserie / merge-ready"}], command_status=0, stderr=""
     )
     assert result["decision"] == "retry"
 
@@ -98,8 +109,8 @@ def test_merge_guard_check_rows_exclude_factory_jobs() -> None:
         calls.append(list(args))
         return (
             "CI Summary\tcompleted\tsuccess\n"
-            "rotisserie/merge-ready\tcompleted\tfailure\n"
-            "rotisserie/review\tin_progress\t\n"
+            "rotisserie / merge-ready\tcompleted\tfailure\n"
+            "rotisserie / review\tin_progress\t\n"
         )
 
     rows = GUARD._check_run_rows("owner/repo", "a" * 40, gh=gh)
@@ -110,7 +121,7 @@ def test_merge_guard_check_rows_exclude_factory_jobs() -> None:
 
 def test_merge_guard_with_only_factory_jobs_reports_no_checks() -> None:
     def gh(_args: list[str]) -> str:
-        return "rotisserie/merge-ready\tcompleted\tfailure\n"
+        return "rotisserie / merge-ready\tcompleted\tfailure\n"
 
     rows = GUARD._check_run_rows("owner/repo", "a" * 40, gh=gh)
     assert rows == []
