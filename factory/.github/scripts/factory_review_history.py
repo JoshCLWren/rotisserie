@@ -189,7 +189,9 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
                 )
     trusted.sort()
     bodies = [body for _, _, body in trusted]
-    for idx, (stamp, rid, body) in enumerate(trusted):
+    authors = semantic.known_author_models(bodies, pr=pr)
+    contributors = semantic.recorded_pr_contributors(bodies, pr=pr)
+    for stamp, rid, body in trusted:
         marker = semantic.parse_review_marker(body.partition("\n")[0])
         if not marker or int(marker["pr"]) != pr:
             continue
@@ -204,14 +206,14 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
                 for m, a in semantic.head_reviewer_models(bodies, pr=pr, head=head)
                 if a == semantic.marker_model_token(reviewer)
             }
-            if len(models) != 1:
+            # Missing model metadata is unknown, not proof of self-review.
+            # Conflicting attestations cannot identify an original model.
+            if len(models) > 1:
                 continue
-            model = models.pop()
-            historical = bodies[: idx + 1]
-            authors = semantic.known_author_models(historical, pr=pr)
-            if any(semantic.same_actual_model(model, a) for a in authors):
+            model = next(iter(models), None)
+            if model is not None and any(semantic.same_actual_model(model, a) for a in authors):
                 continue
-            if reviewer == marker["producer"]:
+            if model is None and (reviewer == marker["producer"] or reviewer in contributors):
                 continue
         elif verdict not in {
             "repair",

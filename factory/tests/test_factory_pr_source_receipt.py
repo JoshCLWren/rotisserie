@@ -84,7 +84,7 @@ def test_bad_or_forged_receipts_do_not_suppress_review():
     assert not state([marker(1, login="owner"), evidence()])
     assert not state([marker(1), evidence(), evidence()])
     assert not state([marker(1), {"id": 3}])
-    assert not state([marker(1), evidence(2, CURRENT)])
+    assert state([marker(1), evidence(2, CURRENT)])["model"] is None
     forged = marker(3, CURRENT, verdict="repair", at=T3, login="untrusted")
     assert state([marker(1), evidence(), forged])["approved"]
 
@@ -145,3 +145,23 @@ def test_normal_edit_to_lease_status_does_not_erase_completed_source_review():
             {**comment(3, "<!-- rotisserie-label-claim-status-v1 -->"), "updated_at": T3},
         ]
     )["approved"]
+
+
+def test_later_known_contribution_invalidates_review_independence():
+    author = policy.agent_model_author_marker(
+        pr=PR, head=CURRENT, model="gpt-sol", agent="external-test"
+    )
+    assert not state([marker(1), evidence(), comment(3, author, T3)])
+
+
+def test_unknown_model_remains_approved_for_trusted_controller_receipt():
+    found = state([marker(1)])
+    assert found and found["approved"] and found["model"] is None
+    assert found["reviewed_sha"] == OLD
+
+
+def test_distinct_later_contributor_does_not_reset_review():
+    author = policy.agent_model_author_marker(
+        pr=PR, head=CURRENT, model="gpt-terra", agent="external-other"
+    )
+    assert state([marker(1), evidence(), comment(3, author, T3)])["approved"]
