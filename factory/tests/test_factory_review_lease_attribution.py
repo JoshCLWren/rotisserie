@@ -181,6 +181,19 @@ def test_pr_agent_failure_reason_names_the_stage_that_failed(stage: str, expecte
     assert output == expected
 
 
+def test_provider_refusal_is_not_charged_to_the_pr_head() -> None:
+    """Runs 51732920658/51733189645/51729629797: both reserved pairs were
+    refused by their providers, yet the claim was released
+    review-agent-failed, recording a bounded retry strike on the head.
+    PR mode must mirror issue mode's non-attributable handoff."""
+    main = (SCRIPTS / "free-model-factory-worker" / "main.sh").read_text(encoding="utf-8")
+    marker = 'release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE" "$release_reason"'
+    pr_failure = main.split(marker, 1)[0]
+    assert "provider_quota|provider_throttle|provider_failure" in pr_failure
+    assert "release_reason=non-attributable-failure-handoff" in pr_failure
+    assert 'release_reason="$(pr_agent_failure_reason "$ASSIGNED_PR_STAGE")"' in pr_failure
+
+
 def test_repair_agent_failure_release_stays_bounded() -> None:
     """Renaming the reason keeps the exact-head retry accounting."""
     script = """

@@ -36,11 +36,12 @@ TARGET_RE = re.compile(r"checked out (?P<kind>issue|pr) #(?P<number>\d+) on ")
 # Account-level quota/budget exhaustion. Unlike a transient throttle this does
 # not clear within minutes, so it gets its own class (and a quota pause).
 QUOTA_RE = re.compile(
-    r"budget[ _]exhausted|payment required|(?:http(?: status)?|status(?: code)?)[ :]+402\b|"
+    r"budget[ _]exhausted|payment required|(?:http(?: status)?|status(?: code)?)[ :=]+402\b|"
     r"(?:monthly|daily|weekly|free) usage limit(?: reached)?|"
     r"reached your [a-z ]*usage limit|"
     r"insufficient[ _](?:credits|balance|quota)|exceeded your current quota|out of credits|"
     r"quota[ _](?:exceeded|exhausted)|api key budget limit exceeded|"
+    r"more than your (?:free )?balance|used today(?:'s|\u2019s)? [^.\n]*usage|add credit\b|"
     r"free-models-per-day-high-balance|"
     r"rate limit exceeded: free-models-per-day[^\\s]*",
     re.I,
@@ -59,7 +60,8 @@ RATE_LIMIT_RE = re.compile(
 # it, so a sibling model cannot succeed until the credential is fixed.
 AUTH_RE = re.compile(
     r"authentication (?:failed|error)|auth(?:entication)? (?:failed|error|rejected)|"
-    r"invalid api[ _-]?key|api[ _-]?key (?:is )?(?:invalid|rejected|expired|revoked)|"
+    r"invalid api[ _-]?key|api[ _-]?key (?:is )?(?:invalid|rejected|expired|revoked|paused|disabled)|"
+    r"access disabled|"
     r"(?:http(?: status)?|status(?: code)?|error(?: code)?)[\s:=]+(?:401|403)\b|"
     r"\b(?:401 unauthorized|403 forbidden)\b|unauthorized|forbidden",
     re.I,
@@ -67,7 +69,7 @@ AUTH_RE = re.compile(
 MODEL_MISSING_RE = re.compile(
     r"pinned .*model is not currently (?:exposed|invokable)|unknown model|model .*not found|"
     r"model .*not available|"
-    r"model .*does not exist|(?:http(?: status)?|status(?: code)?)[ :]+(?:404|410)\b|"
+    r"model .*does not exist|(?:http(?: status)?|status(?: code)?)[ :=]+(?:404|410)\b|"
     r"\b(?:404 not found|410 gone)\b",
     re.I,
 )
