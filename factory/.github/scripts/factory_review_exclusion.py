@@ -3,18 +3,17 @@
 
 Owner decision (2026-12-24, #890): a known provider/model pair that contributed
 to any head of the PR may not review it. Unknown identity is assumed distinct
-and allowed; reasoning effort, worker name and account create no independence. ``factory_review_policy.head_author_record``
-holds the order of evidence; this module reads that evidence from GitHub through
-one ``fetch`` callable (a repository-relative REST path to decoded JSON), so the
-worker's reviewer selection, the outside-review bridge, the review controller and
-the operator console resolve a pull request the same way.
+and allowed; reasoning effort, worker name and account create no independence.
+``factory_review_policy.head_author_record`` holds the order of evidence. This module
+reads it from GitHub through a single ``fetch`` callable so reviewer selection, the
+outside-review bridge, the review controller, and the console agree.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import factory_review_policy as policy
@@ -132,8 +131,8 @@ class Exclusion:
     carried: tuple[str, ...]  # clean default-branch merges walked to reach author_commit
     earlier_authors: tuple[str, ...]  # every recorded author on the PR (all excluded)
     source: str = ""  # marker, trailer, a FAIL_CLOSED key, or "" (no evidence)
-    allowed_by: str = ""  # the person whose allow-self-review label lifted the exclusion
-    lifted: tuple[str, ...] = ()  # head authors the owner's exception lets review
+    allowed_by: str = ""  # legacy grant field retained for callers
+    lifted: tuple[str, ...] = ()  # legacy grant field retained for callers
 
     @property
     def via_sync(self) -> bool:
@@ -184,18 +183,12 @@ def resolve(
     comments: Iterable[str],
     pull: Mapping[str, Any] | None = None,
 ) -> Exclusion:
-    """The current head's excluded authors, lifted by the owner's allow-self-review label.
+    """Resolve known contributors without consulting legacy self-review grants.
 
-    ``pull`` carries the labels; without it no exception applies.
+    Keep ``pull`` for callers using this signature; PR labels cannot erase
+    contributor evidence. Unknown authorship remains handled by the policy.
     """
-    rows = [str(body or "") for body in comments]
-    found = _resolve(fetch, pr=pr, head=head, base_branch=base_branch, comments=rows)
-    if pull is None:
-        return found
-    grant = allowance.check(_safe(fetch), pr, pull=pull, head=head, comments=rows)
-    if not grant.allowed:
-        return found
-    return replace(found, excluded=(), allowed_by=grant.actor, lifted=found.excluded)
+    return _resolve(fetch, pr=pr, head=head, base_branch=base_branch, comments=comments)
 
 
 def _resolve(

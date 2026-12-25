@@ -46,7 +46,6 @@ def _runtime_labels() -> set[str]:
         ("factory_incident", ("LABEL", "HELD_LABELS")),
         ("factory_work_policy_base", ("STAGE_LABELS", "BLOCKED_LABELS")),
         ("factory_issue_intake_guard", ("SPLIT_LABELS", "NEEDS_SPLIT")),
-        ("factory_self_review_allowance", ("LABEL",)),
     ):
         loaded = runtime.module(module)
         for name in names:
@@ -71,6 +70,8 @@ def _source_labels() -> set[str]:
         if isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.In):
             if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
                 found.add(node.left.value)
+    historical = (SCRIPTS / "factory_self_review_allowance.py").read_text()
+    found |= set(re.findall(r'^LABEL = "([^"]+)"', historical, re.M))
     lane = (SCRIPTS / "factory_migration_lane.py").read_text()
     found |= set(re.findall(r'^WAIT_LABEL = "([^"]+)"', lane, re.M))
     visibility = (SCRIPTS / "factory-visibility.cjs").read_text()
@@ -85,6 +86,7 @@ def test_every_factory_label_constant_has_a_glossary_entry() -> None:
         "factory:parked",
         "factory:migration-wait",
         "factory:approved",
+        "factory:allow-self-review",
         "main-breakage",
     } <= labels
     missing = sorted(label for label in labels if label_glossary.lookup(label) is None)

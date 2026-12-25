@@ -1,4 +1,4 @@
-"""`baste allow-self-review` and how `baste review` shows the owner's exception."""
+"""`baste allow-self-review` cannot grant an exception to reviewer independence."""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ REPO = "acme/widgets"
 HEAD, OLD = "a" * 40, "b" * 40
 KIMI = "nvidia/moonshotai/kimi-k3.1-pro"
 policy = runtime.module("factory_review_policy")
-LABEL = runtime.module("factory_self_review_allowance").LABEL
+# Historical GitHub input, not a module exposed by the console runtime.
+LABEL = "factory:allow-self-review"
 
 
 def bot(body: str) -> Obj:
@@ -44,7 +45,9 @@ class FakeGitHub(GitHub):
             self.writes.append((method, path))
             self.labelled = True
             return None
-        labels = [{"name": "factory"}] + ([{"name": LABEL}] if self.labelled else [])
+        labels: list[JSON] = [{"name": "factory"}]
+        if self.labelled:
+            labels.append({"name": LABEL})
         rows: dict[str, JSON] = {
             "pulls/7": {
                 "number": 7, "state": "open", "head": {"sha": HEAD, "ref": "factory/42-3-x"},
@@ -74,17 +77,21 @@ def run(github: FakeGitHub) -> tuple[Result, str]:
     return outcome.result, stream.getvalue()
 
 
-def test_a_person_adds_the_label_and_review_shows_the_exception() -> None:
+def test_a_person_cannot_grant_an_exception_to_review_independence() -> None:
     github = FakeGitHub(user={"login": "JoshCLWren", "type": "User"}, labelled=False)
     result, text = run(github)
-    assert result == Result.COMPLETED
-    assert github.writes == [("POST", "issues/7/labels")]
-    assert "self-review allowed by owner (label by JoshCLWren)" in text
+    assert result == Result.FAILED
+    assert github.writes == []
+    assert "Known contributors may not review their PR" in text
+
+
+def test_an_old_label_does_not_remove_the_review_exclusion() -> None:
+    github = FakeGitHub(user={"login": "JoshCLWren", "type": "User"}, labelled=True)
     report = review.inspect(github, 7)
-    assert report.self_review_allowed_by == "JoshCLWren"
+    assert report.self_review_allowed_by == ""
+    assert report.head_authors == ("nvidia+moonshotai+kimi-k3.1-pro",)
     lines = review.authorship_lines(report)
-    assert "self-review allowed by owner (label by JoshCLWren)" in lines
-    assert not any(line.startswith("Excluded from reviewing") for line in lines)
+    assert any(line.startswith("Excluded from reviewing") for line in lines)
 
 
 def test_an_actions_token_or_a_bot_cannot_grant_it() -> None:
@@ -94,7 +101,7 @@ def test_an_actions_token_or_a_bot_cannot_grant_it() -> None:
         result, text = run(github)
         assert result == Result.FAILED
         assert github.writes == []
-        assert "Only a person may allow self-review" in text
+        assert "Known contributors may not review their PR" in text
 
 
 def test_an_unlabelled_pr_still_excludes_the_head_author() -> None:
