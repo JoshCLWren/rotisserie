@@ -20,6 +20,7 @@ class Server(ThreadingHTTPServer):
 
     db: sqlite3.Connection
     handback_before_insert = False
+    reply: dict[str, object] | None = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
             results.append({"type": "ok", "response": {"result": {"rows": cells}}})
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(json.dumps({"results": results}).encode())
+        self.wfile.write(json.dumps(self.server.reply or {"results": results}).encode())
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -138,4 +139,15 @@ def test_takeover_loses_to_a_handback_that_started_meanwhile(
     server.handback_before_insert = True
     with pytest.raises(subprocess.CalledProcessError):
         configure(tmp_path, f"{DEAD} {address(server)}", "one two")
+    assert not (tmp_path / "factory-store-token").exists()
+
+
+@pytest.mark.parametrize("rows", [None, [[]], [[{"type": "text", "value": ""}]], "missing"])
+def test_incomplete_marker_answer_stops_the_job(
+    tmp_path: Path, server: Server, rows: object
+) -> None:
+    ok = {"type": "ok", "response": {"result": {"rows": rows}}}
+    server.reply = {"results": [] if rows == "missing" else [ok, ok, {"type": "ok"}]}
+    with pytest.raises(subprocess.CalledProcessError):
+        configure(tmp_path, f"{address(server)} {address(server)}", "one two")
     assert not (tmp_path / "factory-store-token").exists()

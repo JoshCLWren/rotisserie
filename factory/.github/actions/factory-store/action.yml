@@ -48,8 +48,14 @@ runs:
               -H 'Content-Type: application/json' -d "{\"requests\":[$body{\"type\":\"close\"}]}" \
               "${FALLBACK_URL/#libsql:/https:}/v2/pipeline"
           }
+          # "No marker" only from a decoded SELECT with an empty rows array.
           read_state() {
-            jq -r 'if any(.results[]; .type == "error") then "unreadable" else .results[-2].response.result.rows[0][0].value // "" end' <<< "$1"
+            jq -r '.results[-2] as $r
+              | if any(.results[]?; .type == "error") or $r.type != "ok"
+                  or ($r.response.result.rows | type) != "array" then "unreadable"
+                elif ($r.response.result.rows | length) == 0 then ""
+                else $r.response.result.rows[0][0].value // "" | if . == "" then "unreadable" else . end
+                end' <<< "$1"
           }
           table="CREATE TABLE IF NOT EXISTS factory_fallback (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL, since INTEGER NOT NULL)"
           state=unreadable
