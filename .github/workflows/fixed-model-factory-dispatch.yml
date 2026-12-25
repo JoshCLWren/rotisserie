@@ -310,14 +310,29 @@ jobs:
       rescue_delay: ${{ steps.chain.outputs.rescue_delay }}
       rescue_roster_ticks: ${{ steps.chain.outputs.rescue_roster_ticks }}
     # Lease safety lives in the store: every claim is one guarded batch that
-    # refuses a held worker, a held target, a spent cap or a WIP overshoot.
-    # These groups limit GitHub API use. Roster, schedule, smoke and completion
-    # passes share one lane, so one runs and one waits; a newer pass replaces
-    # the waiting one and redoes its work. Targeted wakeups, providers,
-    # explicit workers and measurement runs keep their own lanes.
+    # refuses a held worker, a held target, a spent cap or a WIP overshoot, so
+    # this job-level group only coalesces duplicate runs within a lane. Plain
+    # targeted wakeups queue per target, provider and force-slot runs per
+    # provider/model, explicit workers per worker and completions per source
+    # run. Roster, schedule and smoke passes fall through to a run-unique
+    # group: their snapshot, reconcile, ranking and dispatch reads overlap,
+    # and only the store claim batches serialize. GitHub concurrency is
+    # job-scoped, so splitting read from claim phases would need a second job
+    # plus artifact plumbing for the snapshot, stats and ranking files; the
+    # atomic claim makes that machinery unnecessary. Duplicated reconcile
+    # writes are recomputed from fresh reads (label PUTs, CAS branch sync
+    # under a store operation lease, self-heal once-per-head checks), so a
+    # rare overlap repeats an idempotent transition at worst. Atomicity
+    # boundary: snapshots, ranking and eligibility filters in the unlocked
+    # phase are advisory selection only; every admission decision (worker and
+    # target freeness, per-source concurrency and daily budgets, the daily
+    # source cap, slot distinctness, external WIP growth, the entry cap for
+    # non-explicit claims, and the urgent-reserve guard) is re-read and
+    # re-validated inside the one claim batch statement, so two overlapping
+    # passes racing one budget or capacity unit admit exactly one claim.
     concurrency:
-      group: ${{ inputs.target && !inputs.provider && format('fixed-model-factory-dispatch-target-{0}', inputs.target) || inputs.provider && format('fixed-model-factory-dispatch-provider-{0}-{1}', inputs.provider, inputs.model || 'auto') || inputs.worker && format('fixed-model-factory-dispatch-worker-{0}', inputs.worker) || inputs.measure && format('fixed-model-factory-dispatch-measure-{0}', github.run_id) || 'fixed-model-factory-dispatch-roster' }}
-      queue: single
+      group: ${{ inputs.target && !inputs.provider && format('fixed-model-factory-dispatch-target-{0}', inputs.target) || inputs.provider && format('fixed-model-factory-dispatch-provider-{0}-{1}', inputs.provider, inputs.model || 'auto') || inputs.worker && format('fixed-model-factory-dispatch-worker-{0}', inputs.worker) || inputs.source_run_id && format('fixed-model-factory-dispatch-completion-{0}', inputs.source_run_id) || inputs.measure && format('fixed-model-factory-dispatch-measure-{0}', github.run_id) || format('fixed-model-factory-dispatch-run-{0}', github.run_id) }}
+      queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:

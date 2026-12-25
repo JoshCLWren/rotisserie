@@ -113,7 +113,7 @@ def test_completion_signal_has_no_assignment_authority_or_writer_lock() -> None:
 
 
 def test_all_assignment_workflows_preserve_pending_lanes() -> None:
-    """Writers keep their own lanes; a job group is never the old global one."""
+    """All writers FIFO-queue within their lane; a job group is never the old global one."""
     # Regression: migration-lane release runs were cancelled repeatedly while
     # dispatcher and completion work arrived in the same shared group.
     writers = (
@@ -130,9 +130,7 @@ def test_all_assignment_workflows_preserve_pending_lanes() -> None:
         # A lane group must not double as the workflow ingress group.
         assert ingress != writer, filename
         assert resolved_group(writer, {}) != OLD_GLOBAL_GROUP, filename
-        # The dispatcher keeps one waiting pass to spare GitHub requests.
-        expected = "single" if filename == "fixed-model-factory-dispatch.yml" else "max"
-        assert _job_queue(workflow) == expected, filename
+        assert _job_queue(workflow) == "max", filename
         assert _job_cancel(workflow) is False, filename
 
 
@@ -167,11 +165,13 @@ def test_roster_dispatches_queue_per_target_not_globally() -> None:
     # The adopter caller keys its ingress lane by action; this reusable job
     # group does not, so another action on the same target shares the lane.
     assert _dispatch_group({"run_id": "111"}, mode="roster", target="issue:5", action="review") == first
-    # Every plain pass shares one lane, so one runs and one waits.
-    shared = _dispatch_group({"run_id": "111"}, mode="roster")
-    assert shared == "fixed-model-factory-dispatch-roster"
-    assert shared == _dispatch_group({"run_id": "222"}, mode="roster")
-    assert shared == _dispatch_group({"run_id": "333"}, mode="smoke")
+    # Plain roster/smoke passes with no target still get a run-unique lane
+    # (no target to key on) so their read phases overlap; only store claims
+    # serialize them.
+    run_unique = _dispatch_group({"run_id": "111"}, mode="roster")
+    assert run_unique.startswith("fixed-model-factory-dispatch-run-")
+    assert run_unique != _dispatch_group({"run_id": "222"}, mode="roster")
+    assert _dispatch_group({"run_id": "111"}, mode="smoke") == run_unique
 
 
 def test_provider_and_force_slot_dispatches_queue_per_provider() -> None:
@@ -190,12 +190,13 @@ def test_provider_and_force_slot_dispatches_queue_per_provider() -> None:
     assert group != OLD_GLOBAL_GROUP
 
 
-def test_workers_keep_lanes_and_completions_share_the_roster_lane() -> None:
+def test_worker_and_completion_dispatches_queue_per_lane() -> None:
     assert _dispatch_group(worker="6") == _dispatch_group(worker="6")
     assert _dispatch_group(worker="6") != _dispatch_group(worker="7")
-    roster = _dispatch_group({"run_id": "111"}, mode="roster")
-    assert _dispatch_group(source_run_id="9001") == roster
-    assert _dispatch_group(source_run_id="9002") == roster
+    completion = _dispatch_group(source_run_id="9001")
+    assert completion == _dispatch_group(source_run_id="9001")
+    assert completion != _dispatch_group(source_run_id="9002")
+    assert completion != _dispatch_group({"run_id": "111"}, mode="roster")
 
 
 def test_roster_completion_signals_reach_the_entry_without_cancelling_a_pass() -> None:
@@ -203,7 +204,7 @@ def test_roster_completion_signals_reach_the_entry_without_cancelling_a_pass() -
 
     The deleted bridge handed completion signals to the dispatcher through one
     `queue: single` ingress group. They now arrive per completion source, so a
-    burst of signals starts no bridge and cancels no running pass; the roster
+    burst of signals leaves one running and one waiting pass, cancelling no running pass; the roster
     chain restarts only when no completion source is already pending (pinned in
     `test_factory_roster_successor_lock`). Nothing is cancelled into a race,
     because the store claim batch is the only serialized admission decision.
@@ -214,10 +215,7 @@ def test_roster_completion_signals_reach_the_entry_without_cancelling_a_pass() -
     first = resolved_group(group, {"mode": "roster", "source_run_id": "111"})
     second = resolved_group(group, {"mode": "roster", "source_run_id": "222"})
     scheduled = resolved_group(group, {"mode": "roster"}, github={"run_id": "333"})
-    assert first == "factory-completion-111"
-    assert first != second
-    assert second != scheduled
-    assert scheduled == "factory-dispatch-run-333"
+    assert first == second == scheduled == "factory-dispatch-roster"
     assert ingress["queue"] == "single"
     assert ingress["cancel-in-progress"] is False
 

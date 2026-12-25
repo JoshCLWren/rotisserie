@@ -116,9 +116,9 @@ def test_workflow_runs_the_precheck_outside_the_lock_and_fails_open() -> None:
     assert set(gate["permissions"].values()) == {"read"}
     assert "inputs.provider == ''" in gate["if"]
     assert dispatch["needs"] == "precheck"
-    # Roster/default passes share one lane; the precheck job itself takes no lane.
+    # Roster/default passes are run-unique; the precheck job itself takes no lane.
     assert resolved_group(dispatch["concurrency"]["group"], {}, github={"run_id": "111"}) == (
-        "fixed-model-factory-dispatch-roster"
+        "fixed-model-factory-dispatch-run-111"
     )
     assert resolved_group(dispatch["concurrency"]["group"], {"target": "issue:7"}) == (
         "fixed-model-factory-dispatch-target-issue:7"
