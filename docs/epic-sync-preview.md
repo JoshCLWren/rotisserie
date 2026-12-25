@@ -16,7 +16,11 @@ Task states and declared dependencies are displayed in phase and issue-number
 order.
 
 The result contains the proposed parent body, the `body_changed` flag, and
-missing sub-issue links. Links outside the declared child set are reported,
+missing sub-issue links. The JSON result also reports `missing_sub_issue_links`
+with the local issue number and the distinct numeric GitHub issue database ID
+needed by the sub-issue API. Missing, duplicate, or conflicting IDs prevent
+a plan. This is a read-only snapshot, not authorization to write; an eventual
+apply path must revalidate live identities and ownership. Links outside the declared child set are reported,
 not removed. Cross-repository links do not count as local children. Existing
 prose and task lists outside the exact `<!-- baste-epic-children -->` and
 `<!-- /baste-epic-children -->` block remain untouched. Duplicate, reversed,
