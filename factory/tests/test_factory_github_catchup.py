@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
 
 import factory_github_catchup as catchup
@@ -44,3 +46,26 @@ def test_compare_uses_the_newest_state_even_when_an_old_delivery_is_last(tmp_pat
     assert catchup.differences(store, "o/r", lambda args: "") == [
         "#7: recorded open, closed on GitHub"
     ]
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_compare_reports_live_items_missing_from_recorded_inventory(
+    tmp_path: Path, partial: bool
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    items = [
+        {"number": 9, "state": "open", "labels": []},
+        {"number": 7, "state": "open", "labels": ["a"]},
+    ]
+
+    def live(args: list[str]) -> str:
+        return "\n".join(map(json.dumps, items))
+
+    if partial:
+        item = {"number": 7, "state": "open", "updated_at": "2026-01-02", "labels": [{"name": "a"}]}
+        webhook.record(store, "first", "issues", {"issue": item}, "o/r")
+    expected = ["#9: open on GitHub, no recorded state"]
+    if not partial:
+        expected.insert(0, "#7: open on GitHub, no recorded state")
+    assert catchup.differences(store, "o/r", live) == expected

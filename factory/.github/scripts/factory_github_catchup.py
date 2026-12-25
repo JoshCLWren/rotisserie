@@ -83,10 +83,14 @@ def differences(store: libsql.Store, repo: str, api: Api = gh) -> list[str]:
         ]
     )
     live = {item["number"]: item for item in map(json.loads, filter(None, listed.splitlines()))}
+    inventory = recorded(store, repo)
     found = []
-    for number, state in sorted(recorded(store, repo).items()):
+    for number in sorted(inventory.keys() | live.keys()):
+        state = inventory.get(number)
         actual = live.get(number)
-        if actual is None:
+        if state is None:
+            found.append(f"#{number}: open on GitHub, no recorded state")
+        elif actual is None:
             if state["state"] == "open":
                 found.append(f"#{number}: recorded open, closed on GitHub")
         elif state != {"state": actual["state"], "labels": sorted(actual["labels"])}:
