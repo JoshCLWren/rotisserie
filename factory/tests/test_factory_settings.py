@@ -96,6 +96,11 @@ def test_every_factory_workflow_receives_exactly_the_registered_settings():
             continue
         text = workflow.read_text()
         assert "toJSON(vars)" not in text, workflow.name
+        if workflow.name == "rotisserie-board-review-edited.yml":
+            # This completion signal executes no factory code and has no credentials.
+            assert settings.REPO_VARS_ENV not in text, workflow.name
+            assert not re.search(r"\b(?:vars|secrets|env)\s*(?:[.\[]|:)", text), workflow.name
+            continue
         assert f"FACTORY_REPO_VARS: >-\n    {expected}\n" in text, workflow.name
 
 

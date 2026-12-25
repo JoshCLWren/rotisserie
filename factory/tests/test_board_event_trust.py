@@ -37,15 +37,28 @@ def test_privileged_board_uses_only_trusted_events() -> None:
 
 def test_edited_review_signals_without_secrets_permissions_or_a_runner() -> None:
     caller = yaml.safe_load((CALLERS / SIGNAL).read_text())
+    assert set(caller) == {"name", True, "permissions", "jobs"}
     assert caller["name"] == "Factory Board Review Edited"
     assert caller[True] == {"pull_request_review": {"types": ["edited"]}}
     assert caller["permissions"] == {}
-    job = caller["jobs"]["rotisserie"]
-    assert set(job) == {"cache-mode", "uses"}
+    assert caller["jobs"] == {
+        "rotisserie": {
+            "cache-mode": "read",
+            "uses": f"JoshCLWren/rotisserie/.github/workflows/{SIGNAL}@main",
+        }
+    }
     signal = yaml.safe_load((REUSABLE / SIGNAL).read_text())
+    assert set(signal) == {"name", True, "permissions", "jobs"}
+    assert signal["name"] == caller["name"]
     assert signal[True] == {"workflow_call": None}
     assert signal["permissions"] == {}
-    assert signal["jobs"]["signal"]["if"] == "${{ false }}"
+    assert signal["jobs"] == {
+        "signal": {
+            "if": "${{ false }}",
+            "runs-on": "ubuntu-latest",
+            "steps": [{"run": "true"}],
+        }
+    }
 
 
 def test_publisher_rejects_candidate_events_even_for_old_callers() -> None:
