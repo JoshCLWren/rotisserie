@@ -10,7 +10,6 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from factory_quick_checks import REVIEW_READY
 from factory_work_policy import REQUIRED_CHECK_FAILURE_STATES
 
 # Required CI is the scheduler's signal, not work for a model to watch.
@@ -20,14 +19,12 @@ REQUIRED_CHECK_PASSING_STATES = frozenset({'SUCCESS', 'NEUTRAL', 'SKIPPED'})
 
 def required_checks_outcome(
     read_checks: Callable[[], str],
-    quick_checks_ready: Callable[[], bool] = lambda: False,
     dispatched_full_state: Callable[[], str | None] = lambda: None,
 ) -> str:
     """Classify required checks on the current PR head: waiting, failed, passed.
 
-    ``dispatched_full_state`` and ``quick_checks_ready`` are asked only when no required check is reported. A
-    head whose picked checks alone are green is ``review-ready``: a reviewer
-    may take it, and nothing may read it as passed.
+    ``dispatched_full_state`` is asked only when no required check is reported.
+    Picked checks alone do not validate the head.
 
     Treat missing, unparseable and unknown evidence as waiting. Never turn a
     partial failure into a model assignment while another required check runs.
@@ -42,7 +39,7 @@ def required_checks_outcome(
         full = dispatched_full_state()
         if full:
             return {'SUCCESS': 'passed', 'FAILURE': 'failed'}.get(full, 'waiting')
-        return REVIEW_READY if quick_checks_ready() else 'waiting'
+        return 'waiting'
     if not isinstance(checks, list):
         return 'waiting'
     states: list[str] = []

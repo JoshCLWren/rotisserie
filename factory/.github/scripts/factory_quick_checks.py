@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""Green picked checks make a head ready for review, never ready to merge.
+"""Reconcile picked CI and issue trusted, exact-head source review receipts.
 
-An adopter may run a picked subset of its tests on each push. A green picked
-run publishes ``Quick Checks`` and leaves ``CI Summary``, the required check,
-absent. A red picked run keeps the ``CI Summary`` name. Once the head is
-approved, one dispatched CI run on that head executes everything and publishes
-``CI Summary``, which the merge gate alone trusts.
-
-Every function here fails closed: unreadable, incomplete, pending, skipped or
-stale evidence is not review-ready, and an unreadable run list starts nothing.
-A repository that never publishes ``Quick Checks`` gets no new behaviour.
+A green picked run publishes Quick Checks, not the applicable required CI
+Summary. If full CI is owed, the existing controller dispatches it once.
+Unproven, pending or stale evidence never starts a reviewer.
 """
 
 from __future__ import annotations
@@ -27,7 +21,6 @@ from urllib.parse import quote
 QUICK_CHECK = "Quick Checks"
 FULL_CHECK = "CI Summary"
 CI_WORKFLOW = "ci.yml"
-REVIEW_READY = "review-ready"
 PAGE_SIZE = 100  # GitHub's maximum page for both listings read here
 
 FULL_RUN_DISPATCHED = "full-ci-dispatched"
@@ -78,7 +71,7 @@ def full_run_missing(names: Collection[str]) -> bool:
 
 
 def quick_green(runs: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether one head's complete check runs make it ready for review only."""
+    """Whether a green picked run may need the outstanding full required CI."""
     if not full_run_missing({str(run.get("name")) for run in runs}):
         return False
     quick = [run for run in runs if run.get("name") == QUICK_CHECK]
@@ -96,7 +89,7 @@ def _open_head(fetch: Fetch, pr: int) -> tuple[Mapping[str, Any], str]:
     return pull, head
 
 
-def review_ready_head(fetch: Fetch, pr: int) -> str | None:
+def picked_green_head(fetch: Fetch, pr: int) -> str | None:
     """The PR's current head when only its picked checks ran, and they are green."""
     try:
         _, head = _open_head(fetch, pr)
@@ -111,7 +104,7 @@ def dispatched_full_state(fetch: Fetch, pr: int) -> str | None:
     """``CI Summary`` of a quick-checked head, read from its exact-SHA check runs.
 
     GitHub omits ``workflow_dispatch`` checks from a PR's rollup, so ``gh pr
-    checks`` never shows the full run an approval starts. ``None`` means this
+    checks`` never shows the full run the controller starts. ``None`` means this
     read adds nothing and the caller's own answer stands.
     """
     try:
@@ -133,14 +126,6 @@ def dispatched_full_state(fetch: Fetch, pr: int) -> str | None:
     if conclusion == "success":
         return "SUCCESS"
     return "FAILURE" if conclusion in _FAILED else "PENDING"
-
-
-def outcome_probes(fetch: Fetch, pr: int) -> tuple[Callable[[], bool], Callable[[], str | None]]:
-    """The quick-ready and dispatched-full-run reads the work controller asks for."""
-    return (
-        lambda: review_ready_head(fetch, pr) is not None,
-        lambda: dispatched_full_state(fetch, pr),
-    )
 
 
 def ci_run_in_flight(fetch: Fetch, head: str) -> bool:
@@ -182,12 +167,11 @@ def workflow_dispatcher(run_gh: Callable[[list[str]], object], repo: str) -> Dis
 def start_full_run(
     fetch: Fetch, dispatch: Dispatch, *, repo: str, pr: int, head: str
 ) -> tuple[str, str] | None:
-    """Start the full CI run an approved head still needs, at most once.
+    """Start the full CI run an eligible head still needs, at most once.
 
-    The caller has already established the approval of ``head``. ``None`` means
-    this head is not waiting on a full run and the caller's own answer stands.
+    ``None`` means the current head is not waiting on a full run.
     """
-    if review_ready_head(fetch, pr) != head:
+    if picked_green_head(fetch, pr) != head:
         return None
     blocker = full_run_blocker(fetch, head)
     if blocker is not None:
@@ -209,42 +193,79 @@ def start_full_run(
         # Dispatch takes a branch, not a SHA, so prove the tip just before.
         tip = _object(_object(fetch(f"git/ref/heads/{quote(branch, safe='/')}")).get("object"))
         if live != head or tip.get("sha") != head:
-            return FULL_RUN_HELD, "the branch moved past the approved head"
+            return FULL_RUN_HELD, "the branch moved past the checked head"
         dispatch(branch)
     except _READ_ERRORS as exc:
         return FULL_RUN_HELD, f"the full CI run could not be started: {exc}"
-    return FULL_RUN_DISPATCHED, f"started the full CI run; {FULL_CHECK} decides the merge"
+    return FULL_RUN_DISPATCHED, f"started the full CI run; waiting for {FULL_CHECK}"
 
 
-def review_note(head: str) -> str:
-    """The check evidence a reviewer reads when only the picked checks ran."""
-    return (
-        f"{QUICK_CHECK} is green at {head}. {FULL_CHECK} is absent on purpose: the full CI run "
-        "starts after approval and gates the merge. Its absence is not a finding."
-    )
+def review_ci_receipt(
+    repo: str, pr: int, head: str | None, fetch: Fetch, read_required: Callable[[], str]
+) -> dict[str, object] | None:
+    """Return only trusted green required evidence bound to the current PR and head."""
+    try:
+        pull, before = _open_head(fetch, pr)
+        if pull.get("draft") is True or head not in (None, before):
+            return None
+        raw = read_required().strip()
+        required = json.loads(raw) if raw else []
+        if not isinstance(required, list) or any(
+            not isinstance(row, dict) or row.get("state") != "SUCCESS" for row in required
+        ):
+            return None
+        runs = _complete_rows(fetch, f"commits/{before}/check-runs", "check_runs")
+        if not required or any(row.get("name") == QUICK_CHECK for row in runs):
+            full = [row for row in runs if row.get("name") == FULL_CHECK]
+            if not full or any(type(row.get("id")) is not int for row in full):
+                return None
+            newest = max(full, key=lambda row: int(row["id"]))
+            if (
+                _object(newest.get("app")).get("slug") != "github-actions"
+                or dispatched_full_state(fetch, pr) != "SUCCESS"
+            ):
+                return None
+        if _open_head(fetch, pr)[1] != before:
+            return None
+    except _READ_ERRORS:
+        return None
+    return {"repo": repo, "pr": pr, "head": before, "state": "passed"}
 
 
 def main(argv: list[str] | None = None) -> int:
     from factory_adopter import repository
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("review-note",))
+    parser.add_argument("command", choices=("review-note", "review-ci"))
     parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--head")
     args = parser.parse_args(argv)
+    if args.command == "review-note":
+        # Compatibility with older flow files; absence of a receipt is not proof.
+        return 0
+    if not args.head or not _HEAD.fullmatch(args.head):
+        parser.error("review-ci requires the exact --head")
+    repo = repository()
 
-    def fetch(path: str) -> object:
+    def call_gh(*args: str) -> str:
         proc = subprocess.run(
-            ["gh", "api", f"repos/{repository()}/{path}"],
-            text=True,
-            capture_output=True,
-            check=True,
-            timeout=60,
+            ["gh", *args], text=True, capture_output=True, check=False, timeout=60
         )
-        return json.loads(proc.stdout)
+        if proc.returncode and not (
+            args[:2] == ("pr", "checks")
+            and re.search(r"no checks reported|no required checks", proc.stderr, re.IGNORECASE)
+        ):
+            raise RuntimeError(proc.stderr or "GitHub did not confirm the required checks")
+        return proc.stdout
 
-    head = review_ready_head(fetch, args.pr)
-    if head:
-        print(review_note(head))
+    receipt = review_ci_receipt(
+        repo, args.pr, args.head, lambda path: json.loads(call_gh("api", f"repos/{repo}/{path}")),
+        lambda: call_gh("pr", "checks", str(args.pr), "--repo", repo, "--required", "--json", "state"),
+    )
+    if not receipt:
+        print("Required CI is not proven green for this PR head.", file=sys.stderr)
+        return 1
+    print(json.dumps(receipt, separators=(",", ":")))
     return 0
 
 

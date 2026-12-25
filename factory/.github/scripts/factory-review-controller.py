@@ -995,7 +995,7 @@ def required_checks_gate(pr_number: int) -> GateResult:
 
 
 def list_ci_pr_numbers() -> list[int]:
-    """List open CI-stage factory PRs for deterministic reconciliation.
+    """List open CI/review-stage factory PRs for deterministic reconciliation.
 
     Uses paginated search so enumeration beyond --limit does not starve
     oldest CI PRs. Falls back to a high-limit pr list on transient search
@@ -1007,7 +1007,7 @@ def list_ci_pr_numbers() -> list[int]:
                 "api",
                 "--paginate",
                 "--slurp",
-                f"search/issues?per_page=100&q=repo:{REPO}+type:pr+state:open+label:factory:ci",
+                f"search/issues?per_page=100&q=repo:{REPO}+type:pr+state:open+label:factory:ci,factory:review",
             ]
         )
         flat = flatten_pages(pages)
@@ -1038,7 +1038,7 @@ def list_ci_pr_numbers() -> list[int]:
         pass
     # Fallback: high-limit pr list (handles pagination internally) for resilience.
     rows = gh_json(["pr", "list", "--repo", REPO, "--state", "open",
-                    "--label", "factory:ci", "--limit", "1000", "--json", "number"])
+                    "--search", "label:factory:ci,factory:review", "--limit", "1000", "--json", "number"])
     if not isinstance(rows, list):
         raise RuntimeError("factory:ci PR listing was unavailable")
     return [int(row["number"]) for row in rows if isinstance(row, dict) and row.get("number")]
@@ -1120,7 +1120,7 @@ def outside_claim(pr_number: int, pr: Mapping[str, Any]) -> str | None:
 
 
 def start_full_ci(pr_number: int, head: str) -> tuple[str, str] | None:
-    """Start the full CI run an approved head still owes, if its picked checks are green."""
+    """Start the full CI run an eligible head still owes, if its picked checks are green."""
     dispatch = factory_quick_checks.workflow_dispatcher(run_gh, REPO)
     return factory_quick_checks.start_full_run(repo_fetch, dispatch, repo=REPO, pr=pr_number, head=head)
 
@@ -1129,16 +1129,16 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     """Reconcile one CI PR using exact-head controller authorities."""
     pr = pr_json(pr_number)
     labels = labels_of(pr)
-    if str(pr.get("state")) != "OPEN" or "factory:ci" not in labels:
+    if str(pr.get("state")) != "OPEN" or not labels & {"factory:ci", "factory:review"}:
         return {"pr": pr_number, "status": "skipped"}
     held = outside_claim(pr_number, pr)
     if held is not None:
         return {"pr": pr_number, "status": "owned", "reason": held}
 
     owner = active_factory_owner(labels)
+    checks = required_checks_gate(pr_number)
     if owner is not None:
-        checks = required_checks_gate(pr_number)
-        if checks["decision"] != "deny":
+        if "factory:ci" not in labels or checks["decision"] != "deny":
             return {"pr": pr_number, "status": "owned"}
         persist_repair_handoff(
             pr_number=pr_number,
@@ -1151,24 +1151,20 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
         )
         return {"pr": pr_number, "status": "changes-requested", "reason": checks["reason"]}
 
-    checks = required_checks_gate(pr_number)
-    quick = checks["reason"] in FULL_RUN_OWED_REASONS and (
-        factory_quick_checks.review_ready_head(repo_fetch, pr_number) == pr.get("headRefOid"))
-    if checks["decision"] != "pass" and not quick:
-        status = classify_ci_reconciliation(checks_decision=checks["decision"], authorized=False)
-        if checks["decision"] == "deny":
-            persist_repair_handoff(
-                pr_number=pr_number,
-                findings=str(checks["reason"]),
-                reviewer="controller",
-                note="Required checks failed during CI reconciliation; repair is required.",
-            )
-            status = "changes-requested"
-        return {"pr": pr_number, "status": status, "reason": checks["reason"]}
-
     head = str(pr.get("headRefOid") or "")
     if not HEAD_RE.fullmatch(head):
         return {"pr": pr_number, "status": "retry-ci", "reason": "current head unavailable"}
+    if checks["reason"] in FULL_RUN_OWED_REASONS and not pr.get("isDraft") and pr.get("mergeable") != "CONFLICTING":
+        if full := start_full_ci(pr_number, head):
+            return {"pr": pr_number, "status": full[0], "head": head, "reason": full[1]}
+    if checks["decision"] != "pass":
+        repair = checks["decision"] == "deny"
+        if repair:
+            persist_repair_handoff(pr_number=pr_number, findings=str(checks["reason"]),
+                reviewer="controller", note="Required checks failed during CI reconciliation; repair is required.")
+        return {"pr": pr_number, "status": "changes-requested" if repair else "retry-ci", "reason": checks["reason"]}
+    if "factory:ci" not in labels:
+        return {"pr": pr_number, "status": "skipped"}
 
     # Approved PRs never re-enter source review for a moved head (#886/#887).
     approval_state = factory_approval.formal_pr_approval(REPO, pr_number, repo_fetch)
@@ -1225,17 +1221,13 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     mechanical = mechanical_merge_gate(pr_number, head)
     current_head = str(pr_json(pr_number).get("headRefOid") or "")
     if current_head != head:
-        replace_factory_labels(pr_number, "factory:unowned", "factory:review")
-        return {"pr": pr_number, "status": "review", "head": current_head}
+        return {"pr": pr_number, "status": "retry-ci", "head": current_head}
 
     status = classify_ci_reconciliation(
-        checks_decision="pass" if quick else checks["decision"],
+        checks_decision=checks["decision"],
         authorized=True,
         mechanical_decision=mechanical["decision"],
     )
-    full = start_full_ci(pr_number, head) if quick and status == "retry-ci" else None
-    if full is not None:
-        return {"pr": pr_number, "status": full[0], "head": head, "reason": full[1]}
     if status == "ready" and not formal_head_approval(pr_number, head):
         # Park at factory:ci until the formal approval posts; never ready without it.
         status = "approved-awaiting-formal"
@@ -1261,7 +1253,7 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
 
 
 def reconcile_ci() -> list[dict[str, Any]]:
-    """Reconcile every currently open factory:ci PR."""
+    """Reconcile open CI PRs and review PRs that may still owe CI."""
     results: list[dict[str, Any]] = []
     for pr_number in list_ci_pr_numbers():
         try:

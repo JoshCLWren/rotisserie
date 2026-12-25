@@ -57,10 +57,17 @@ def outcome(hub: Hub) -> str:
 
 
 @pytest.mark.parametrize("required", ["", "[]"])
-def test_green_picked_checks_are_review_ready(required: str) -> None:
-    assert outcome(Hub(run("Quick Checks"), required=required)) == "review-ready"
+def test_green_picked_checks_are_not_review_ready(required: str) -> None:
+    assert outcome(Hub(run("Quick Checks"), required=required)) == "waiting"
     assert outcome(Hub(run("Quick Checks", "skipped"), required=required)) == "waiting"
     assert outcome(Hub(run("Lint"), required=required)) == "waiting"
+
+
+@pytest.mark.parametrize("state", ["FAILURE", "SKIPPED", "NEUTRAL"])
+def test_review_does_not_reserve_without_successful_required_checks(state: str) -> None:
+    hub = Hub(required=f'[{{"state":"{state}"}}]')
+    allowed, _ = external_checks.live_now(cast(GitHub, hub), "pr:44", "review", HEAD)
+    assert not allowed
 
 
 def test_a_reported_full_check_decides_and_errors_wait() -> None:

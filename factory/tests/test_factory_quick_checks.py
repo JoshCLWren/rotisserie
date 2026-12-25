@@ -96,26 +96,26 @@ class Hub:
         ([], False),
     ],
 )
-def test_only_green_picked_checks_without_the_full_check_are_review_ready(
+def test_only_green_picked_checks_without_the_full_check_are_full_ci_candidates(
     checks: list[dict[str, Any]], ready: bool
 ) -> None:
-    assert (quick.review_ready_head(Hub(*checks).fetch, PR) == HEAD) is ready
+    assert (quick.picked_green_head(Hub(*checks).fetch, PR) == HEAD) is ready
 
 
 def test_a_full_check_on_a_later_page_still_counts() -> None:
     fillers = [check(f"job {n}") for n in range(quick.PAGE_SIZE)]
     hub = Hub(check("Quick Checks"), *fillers, check("CI Summary", "failure"))
-    assert quick.review_ready_head(hub.fetch, PR) is None
+    assert quick.picked_green_head(hub.fetch, PR) is None
 
 
 def test_a_moved_head_or_an_unreadable_answer_is_not_review_ready() -> None:
     moved = Hub(check("Quick Checks"))
     moved.heads = [HEAD, NEW_HEAD]
-    assert quick.review_ready_head(moved.fetch, PR) is None
+    assert quick.picked_green_head(moved.fetch, PR) is None
     for part in ("pulls/", "check-runs"):
         broken = Hub(check("Quick Checks"))
         broken.unreadable = part
-        assert quick.review_ready_head(broken.fetch, PR) is None
+        assert quick.picked_green_head(broken.fetch, PR) is None
 
 
 def test_the_full_run_starts_once_while_it_is_in_flight() -> None:
@@ -166,12 +166,11 @@ def test_nothing_starts_for_a_stale_foreign_or_unproven_head() -> None:
     assert full.start() is None and full.dispatched == []
 
 
-def test_work_controller_reads_quick_green_as_review_ready_never_passed() -> None:
+def test_work_controller_does_not_open_review_on_quick_green() -> None:
     for text in ("", "[]"):
-        assert ci.required_checks_outcome(lambda: text, lambda: True) == "review-ready"
-        assert ci.required_checks_outcome(lambda: text, lambda: False) == "waiting"
+        assert ci.required_checks_outcome(lambda: text) == "waiting"
 
-    def unasked() -> bool:
+    def unasked() -> str | None:
         pytest.fail("a reported required check decides by itself")
 
     assert ci.required_checks_outcome(lambda: '[{"state":"FAILURE"}]', unasked) == "failed"
@@ -278,17 +277,32 @@ def test_approved_head_gets_one_full_run_whose_result_decides(
     assert hub.dispatched == [BRANCH]
 
 
-def test_unapproved_or_conflicted_head_starts_nothing(
+def test_unreviewed_head_waits_for_one_owed_full_run(
     monkeypatch: pytest.MonkeyPatch, controller: ModuleType
 ) -> None:
     hub = Hub(check("Quick Checks"))
-    connect(monkeypatch, controller, hub, mechanical="deny")
-    controller.reconcile_ci_pr(PR)
     connect(monkeypatch, controller, hub)
     monkeypatch.setattr(controller, "review_comment_bodies", lambda _pr: [])
-    controller.reconcile_ci_pr(PR)
-    assert controller.stages == ["factory:changes-requested", "factory:review"]
-    assert hub.dispatched == []
+
+    assert controller.reconcile_ci_pr(PR)["status"] == quick.FULL_RUN_DISPATCHED
+    assert controller.reconcile_ci_pr(PR)["status"] == quick.FULL_RUN_RUNNING
+    assert hub.dispatched == [BRANCH] and controller.stages == []
+
+    hub.runs[0] = ci_run("workflow_dispatch", "success")
+    hub.checks.append(check("CI Summary", "success", 2))
+    assert controller.reconcile_ci_pr(PR)["status"] == "review"
+    assert controller.stages == ["factory:review"] and hub.dispatched == [BRANCH]
+
+
+def test_existing_review_label_cannot_skip_the_owed_run(
+    monkeypatch: pytest.MonkeyPatch, controller: ModuleType
+) -> None:
+    hub = Hub(check("Quick Checks"))
+    connect(monkeypatch, controller, hub)
+    controller.pr_json(PR)["labels"][-1]["name"] = "factory:review"
+
+    assert controller.reconcile_ci_pr(PR)["status"] == quick.FULL_RUN_DISPATCHED
+    assert hub.dispatched == [BRANCH]
 
 
 def test_ready_pr_without_quick_checks_waits_as_before(
@@ -371,7 +385,6 @@ def test_dispatched_ci_summary_missing_from_gh_reaches_both_gates(
     assert (
         ci.required_checks_outcome(
             lambda: "",
-            lambda: False,
             lambda: quick.dispatched_full_state(hub.fetch, PR),
         )
         == outcome

@@ -309,8 +309,8 @@ def scan_reviewed_pr_ci(
             )
             continue
         if runtime.module("factory_quick_checks").quick_green(runs):
-            # Awaiting review by design. Approval moves the PR out of this
-            # stage, and the review controller then starts the full run.
+            # The review controller owns dispatch of the owed full CI run.
+            # Do not start a competing run here.
             continue
         problem = _problem_for_pull(
             pull,

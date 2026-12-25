@@ -60,42 +60,31 @@ def _linked_open_issue(github: GitHub, number: int, pr: dict[str, Any]) -> int |
     return int(link)
 
 
-def _required_checks_outcome(github: GitHub, number: int) -> str:
-    """Use the same exact-head required-check classification as the dispatcher."""
+def _required_check_rows(github: GitHub, number: int) -> str:
     try:
-        text = github.gh(
-            "pr",
-            "checks",
-            str(number),
-            "--repo",
-            github.repo,
-            "--required",
-            "--json",
-            "state",
-            allow_exit_one=True,
+        return github.gh(
+            "pr", "checks", str(number), "--repo", github.repo,
+            "--required", "--json", "state", allow_exit_one=True,
         )
-        values = json.loads(text) if text.strip() else []
-    except GitHubError, ValueError:
-        return "waiting"
-    if values == []:
-        # Green picked checks alone let a reviewer in; they never read as passed.
-        quick = runtime.module("factory_quick_checks")
-        ready = quick.review_ready_head(github.repo_api, number) is not None
-        return str(quick.REVIEW_READY) if ready else "waiting"
-    if not isinstance(values, list):
-        return "waiting"
-    states = [
-        str(row.get("state", "")).upper()
-        for row in values
-        if isinstance(row, dict) and isinstance(row.get("state"), str)
-    ]
-    if len(states) != len(values):
-        return "waiting"
-    passed = {"SUCCESS", "NEUTRAL", "SKIPPED"}  # the dispatcher's passing states
-    failed = set(runtime.module("factory_work_policy").REQUIRED_CHECK_FAILURE_STATES)
-    if any(value not in passed | failed for value in states):
-        return "waiting"
-    return "failed" if any(value in failed for value in states) else "passed"
+    except GitHubError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def _required_checks_outcome(github: GitHub, number: int) -> str:
+    """Use the same required-CI classification as the trusted dispatcher."""
+    quick = runtime.module("factory_quick_checks")
+    controller = runtime.module("factory_work_controller_ci")
+    return str(controller.required_checks_outcome(
+        lambda: _required_check_rows(github, number),
+        lambda: quick.dispatched_full_state(github.repo_api, number),
+    ))
+
+
+def _review_ci_passed(github: GitHub, number: int, head: str | None) -> bool:
+    quick = runtime.module("factory_quick_checks")
+    return head is not None and quick.review_ci_receipt(
+        github.repo, number, head, github.repo_api, lambda: _required_check_rows(github, number),
+    ) is not None
 
 
 def _conflict_without_ci(github: GitHub, number: int, head: str | None) -> bool:
@@ -168,6 +157,10 @@ def live_now(github: GitHub, target: str, action: str, head_sha: str | None) -> 
         if blocked:
             return False, problem or "issue dependencies changed"
         return True, ""
+    if action == "review":
+        return (True, "") if _review_ci_passed(github, number, head_sha) else (
+            False, "required CI is not proven green for this PR head",
+        )
     checks = _required_checks_outcome(github, number)
     if checks == "waiting" and not (
         action == "merge-conflict" and _conflict_without_ci(github, number, head_sha)
@@ -280,7 +273,14 @@ def _post_claim_change(
         )
         if core.completion_action_for(core.stage_of(labels), conflicting) != offer.action:
             return "PR stage or merge state changed after reservation"
-        checks = _required_checks_outcome(github, int(number_text))
+        if offer.action == "review" and not _review_ci_passed(
+            github, int(number_text), offer.head_sha
+        ):
+            return "required CI is no longer proven green for this PR head"
+        checks = (
+            "passed" if offer.action == "review"
+            else _required_checks_outcome(github, int(number_text))
+        )
         if checks == "waiting" and not (
             offer.action == "merge-conflict"
             and _conflict_without_ci(github, int(number_text), offer.head_sha)
