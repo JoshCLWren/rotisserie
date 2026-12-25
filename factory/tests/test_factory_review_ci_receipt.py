@@ -4,9 +4,12 @@ from __future__ import annotations
 import importlib
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
+
+from tests.test_factory_work_controller_runtime import controller
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 if str(SCRIPTS) not in sys.path:
@@ -129,3 +132,38 @@ def test_explicit_no_required_checks_preserves_dispatched_ci_fallback() -> None:
 def test_nonzero_check_result_preserves_failure_or_pending(status: int, state: str) -> None:
     raw = '[{"state":"' + state + '"}]'
     assert quick.required_check_output(subprocess.CompletedProcess([], status, raw, "")) == raw
+
+
+@pytest.mark.parametrize("stderr", ["HTTP 403: API rate limit exceeded", "HTTP 502: Bad Gateway", ""])
+def test_unreadable_required_inventory_cannot_admit_review(
+    controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch, stderr: str,
+) -> None:
+    """A green dispatched summary must not hide a failed required-inventory read."""
+    head = "a" * 40
+    response = subprocess.CompletedProcess([], 1, "", stderr)
+    monkeypatch.setattr(controller.claim_labels, "invoke", lambda *_args: response)
+    monkeypatch.setattr(controller.claim_labels.factory_gh_budget, "guard", lambda: types.SimpleNamespace(
+        check=lambda _args: None, record=lambda _args: None,
+    ))
+    monkeypatch.setattr(controller, "target_json", lambda _: {
+        "labels": [{"name": "factory:review"}],
+    })
+
+    def fetch(path: str) -> object:
+        if path.endswith("/pulls/44"):
+            return {"state": "open", "head": {"sha": head}}
+        if "check-runs" in path:
+            return {"total_count": 2, "check_runs": [
+                {"name": "Quick Checks", "id": 1, "status": "completed",
+                 "conclusion": "success", "app": {"slug": "github-actions"}},
+                {"name": "CI Summary", "id": 2, "status": "completed",
+                 "conclusion": "success", "app": {"slug": "github-actions"}},
+            ]}
+        if "actions/workflows/ci.yml/runs?" in path:
+            return {"total_count": 1, "workflow_runs": [{"status": "completed"}]}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(controller, "gh_json", lambda args: fetch(args[-1]))
+    candidate = controller.Candidate("pr", 44, 3, 0, "", stage="factory:review")
+    assert not controller.candidate_is_live_executable(candidate)
+    assert controller.required_checks_outcome(44) == "waiting"

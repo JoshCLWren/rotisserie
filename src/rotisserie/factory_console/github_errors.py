@@ -8,7 +8,9 @@ identity are unchanged.
 from __future__ import annotations
 
 import re
+import subprocess
 from collections.abc import Sequence
+from typing import cast
 
 
 class GitHubError(RuntimeError):
@@ -97,6 +99,18 @@ def _classify(message: str) -> GitHubError:
         return GitHubNotFoundError("GitHub says that does not exist or you cannot see it.")
     detail = message.strip().splitlines()[-1] if message.strip() else "no details"
     return GitHubError(f"GitHub request failed: {detail}")
+
+
+def required_check_output(completed: subprocess.CompletedProcess[str], args: Sequence[str]) -> str:
+    """Translate the check inventory's transport result without masking failures."""
+    from rotisserie.factory_console import runtime
+
+    try:
+        return cast(str, runtime.module("factory_quick_checks").required_check_output(completed))
+    except RuntimeError:
+        error = _classify(completed.stderr or completed.stdout)
+        error.request = describe_request(args)
+        raise error from None
 
 
 VALUE_FLAGS = frozenset(

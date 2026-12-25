@@ -39,6 +39,7 @@ from rotisserie.factory_console.github_errors import (
     GitHubRateLimitError,
     GitHubTimeoutError,
     describe_request,
+    required_check_output,
 )
 from rotisserie.factory_console.github_errors import _classify as _classify
 from rotisserie.factory_console.read_cache import ReadCache, classify
@@ -342,16 +343,7 @@ class GitHub:
         except OSError as exc:
             raise GitHubError(f"Could not run the GitHub CLI: {exc}") from None
         if allow_exit_one and tuple(args[:2]) == ("pr", "checks") and "--required" in args:
-            from rotisserie.factory_console import runtime
-
-            try:
-                return cast(
-                    str, runtime.module("factory_quick_checks").required_check_output(completed)
-                )
-            except RuntimeError:
-                error = _classify(completed.stderr or completed.stdout)
-                error.request = describe_request(args)
-                raise error from None
+            return required_check_output(completed, args)
         if completed.returncode != 0 and not (allow_exit_one and completed.returncode == 1):
             # gh exits 1 on a 304 for a conditional request; the caller that
             # asked for headers owns that answer, so hand back its output.
