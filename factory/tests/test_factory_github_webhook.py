@@ -112,3 +112,9 @@ def test_invalid_allowed_repository_refuses_startup(tmp_path: Path, repo: str) -
     store = libsql.FileStore(tmp_path / "store.sqlite")
     with pytest.raises(ValueError, match="allowed repository"):
         webhook.Server(("127.0.0.1", 0), SECRET, store, repo)
+
+
+def test_a_delivery_that_cannot_be_stored_is_not_acknowledged(server: webhook.Server) -> None:
+    broken = PAYLOAD | {"pull_request": {"number": -1, "head": {"sha": "abc"}}}
+    assert send(server, SECRET, payload=broken) == 503
+    assert rows(server) == []

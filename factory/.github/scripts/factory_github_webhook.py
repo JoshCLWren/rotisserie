@@ -69,9 +69,10 @@ def record(
     store.batch(
         [
             (
-                "INSERT OR IGNORE INTO factory_github_delivery"
+                "INSERT INTO factory_github_delivery"
                 " (delivery_id, repo, event, action, number, head_sha, received_at, payload)"
-                " VALUES (:id, :repo, :event, :action, :number, :head, :now, :payload)",
+                " VALUES (:id, :repo, :event, :action, :number, :head, :now, :payload)"
+                " ON CONFLICT (delivery_id) DO NOTHING",
                 row(delivery, event, payload, repo) | {"now": now},
             ),
             (
