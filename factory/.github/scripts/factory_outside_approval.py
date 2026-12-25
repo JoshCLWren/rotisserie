@@ -9,7 +9,6 @@ merge. The merge controller independently enforces its current-revision gates.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -24,6 +23,8 @@ import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
+from factory_outside_patch import patch_identity, patch_of
+from factory_outside_patch import patch_lines as patch_lines
 from factory_outside_promotion import native_promotion
 from factory_strict_pagination import IncompleteHistory, strict_paged_records, strict_pr_commits
 
@@ -32,8 +33,6 @@ Diff = Callable[[int], str]
 ORIGIN = "outside-approval"
 MODEL_VALUE = re.compile(r"(?m)^Model:[ \t]*(?P<value>\S.*?)[ \t]*$")
 LEGACY_REPAIR = re.compile(r"-factory-review-v\d+:(?P<head>[0-9a-f]{40}):changes-required -->")
-PATCH_ID = re.compile(r"(?m)^Patch-Id:[ \t]*(?P<value>[0-9a-f]{40})[ \t]*$")
-PATCH_DIGEST = re.compile(r"(?m)^Patch-Digest:[ \t]*(?P<value>[0-9a-f]{64})[ \t]*$")
 UNTRUSTED_REVIEWERS = frozenset({"coderabbitai", "coderabbitai[bot]"})
 HELD = frozenset(
     {
@@ -59,44 +58,6 @@ class Approval:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
-
-
-def patch_identity(diff: str) -> tuple[str, str] | None:
-    """The identity of a PR's own patch: ``git patch-id --stable`` plus a whitespace-exact digest.
-
-    The patch-id ignores line numbers, context and whitespace, so it survives a rebase.
-    The digest covers every added and removed line byte for byte (and the file headers),
-    so an indentation-only edit, which patch-id cannot see, still changes the identity.
-    ``None`` when either cannot be computed: the caller then carries nothing.
-    """
-    if not diff.strip():
-        return None
-    try:
-        proc = subprocess.run(
-            ["git", "patch-id", "--stable"], input=diff, text=True, capture_output=True, check=True
-        )
-    except OSError, subprocess.CalledProcessError:
-        return None
-    fields = proc.stdout.split()
-    if not fields or not re.fullmatch(r"[0-9a-f]{40}", fields[0]):
-        return None
-    changed = "\n".join(
-        line
-        for line in diff.split("\n")
-        if line and line[0] != " " and not line.startswith(("@@", "index "))
-    )
-    return fields[0], hashlib.sha256(changed.encode()).hexdigest()
-
-
-def patch_lines(identity: tuple[str, str]) -> str:
-    """The two body lines that bind an approval to a patch."""
-    return f"Patch-Id: {identity[0]}\nPatch-Digest: {identity[1]}"
-
-
-def patch_of(body: str) -> tuple[str, str] | None:
-    unfenced = "\n".join(line for line, fenced in verdicts.lines(body) if not fenced)
-    ids, digests = PATCH_ID.findall(unfenced), PATCH_DIGEST.findall(unfenced)
-    return (ids[-1], digests[-1]) if ids and digests else None
 
 
 def _rows(value: object) -> list[dict[str, Any]]:
