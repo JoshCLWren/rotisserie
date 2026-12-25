@@ -1,19 +1,9 @@
 #!/usr/bin/env python3
-"""An outside agent's approval at the current head authorizes the merge.
+"""Recognize outside evidence and project ready labels.
 
-Owner decision (2026-11-25): "if an agent approves a pr it should merge it."
-The owner account approves with a formal APPROVED review that carries a
-``Model:`` line, or with a ``Verdict: approve`` line under the rules of
-factory_outside_verdict.py. The designated formal reviewer
-(``FACTORY_FORMAL_REVIEWER``, default ``RotisserieOven``) approves with a
-formal APPROVED review on the exact head; that review alone is evidence
-(exact head only, never carried across a head change). That approval makes the PR ``factory:ready``, and
-the ready drain merges it after its usual exact-head gates. Safeguards: the
-approval is on the current head, the approver's model authored no commit on
-the PR and is not the recorded head author, and no change request from anyone
-stands on the same head. A head change (a rebase, a base retarget) does not void
-an approval whose comment carries ``Patch-Id`` and ``Patch-Digest`` lines equal to
-those of the PR's own diff now; any other difference needs a new approval. The acceptance gate stays with factory reviewers.
+Legacy outside merge evidence stays exact-head or identical-patch. The ready
+sweep also honors canonical PR-level native approval; it never authorizes a
+merge. The merge controller independently enforces its current-revision gates.
 """
 
 from __future__ import annotations
@@ -27,12 +17,14 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
+from functools import cache
 from typing import Any
 
 import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
+from factory_outside_promotion import native_promotion
 from factory_strict_pagination import IncompleteHistory, strict_paged_records, strict_pr_commits
 
 Fetch = Callable[[str], object]
@@ -230,37 +222,50 @@ def change_request(
     *,
     head: str,
     owner: str,
+    pr: int | None = None,
 ) -> str:
-    """Why a change request stands on ``head``, or ``""``."""
+    """Why a change request stands on head, or across this PR when head is empty."""
     comments = list(comments)
+    target = "this head" if head else "this PR"
     for review in reviews:
         login = str((review.get("user") or {}).get("login") or "")
-        if review.get("commit_id") != head or login in UNTRUSTED_REVIEWERS:
+        if (head and review.get("commit_id") != head) or login in UNTRUSTED_REVIEWERS:
+            continue
+        # The PR-level native reader has already considered authoritative
+        # review states; do not promote an unrelated outsider to a PR veto.
+        if not head and not (
+            verdicts.owner_authored(review, owner)
+            or review.get("author_association") in policy.TRUSTED_COMMENT_ASSOCIATIONS
+        ):
             continue
         if str(review.get("state") or "").upper() == "CHANGES_REQUESTED":
-            return f"{login} requested changes on this head"
+            return f"{login} requested changes on {target}"
         if (
             verdicts.owner_authored(review, owner)
             and verdicts.verdict_of(str(review.get("body") or "")) == "changes-requested"
         ):
-            return "an outside agent's review requested changes on this head"
+            return f"an outside agent's review requested changes on {target}"
     for comment in comments:
         body = str(comment.get("body") or "")
         if (
             verdicts.owner_authored(comment, owner)
-            and verdicts.names_head(body, head)
+            and (verdicts.names_head(body, head) if head else verdicts.SHA.search(body))
             and f"{policy.MARKER_PREFIX}-factory-" not in body
             and verdicts.verdict_of(body) == "changes-requested"
         ):
-            return "an outside agent's summary requested changes on this head"
+            return f"an outside agent's summary requested changes on {target}"
     for body in policy.controller_comment_bodies(comments):
         for line in body.splitlines():
             marker = policy.REVIEW_MARKER_RE.match(line.strip())
-            if marker and marker["head"] == head and marker["verdict"] == "repair":
-                return "a factory reviewer requested repair on this head"
+            if (
+                marker
+                and (marker["head"] == head if head else marker["pr"] == str(pr))
+                and marker["verdict"] in ({"repair"} if head else {"repair", "reject"})
+            ):
+                return f"a factory reviewer requested repair on {target}"
             legacy = LEGACY_REPAIR.search(line)
-            if legacy and legacy["head"] == head:
-                return "a factory reviewer requested changes on this head"
+            if legacy and (not head or legacy["head"] == head):
+                return f"a factory reviewer requested changes on {target}"
     return ""
 
 
@@ -410,7 +415,7 @@ def _diff(repo: str) -> Diff:
 
 def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]:
     """Move an outside-approved factory PR in review to ``factory:ready``."""
-    read = fetch or _fetch(repo)
+    read = cache(fetch or _fetch(repo))
     pull = read(f"issues/{pr}")
     labels = {
         str(label.get("name"))
@@ -421,9 +426,11 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
     body = str(pull.get("body") or "") if isinstance(pull, dict) else ""
     if MANUAL_ONLY.search(re.sub(r"```.*?```|`[^`\n]*`", "", body, flags=re.S)):
         return {"pr": pr, "promoted": False, "reason": "the PR is manual-only"}
-    approval = evaluate(read, pr, owner=repo.split("/", 1)[0], diff=_diff(repo))
-    if not approval.approved:
-        return {"pr": pr, "promoted": False, **approval.to_dict()}
+    approval = native_promotion(repo, pr, read, later_veto=change_request)
+    if approval is None:
+        approval = evaluate(read, pr, owner=repo.split("/", 1)[0], diff=_diff(repo)).to_dict()
+    if not approval["approved"]:
+        return {"pr": pr, "promoted": False, **approval}
     stages = {"factory:review", "factory:changes-requested", "factory:ci"}
     owners = {label for label in labels if re.fullmatch(r"factory:(\d+|local|unowned)", label)}
     keep = sorted(labels - stages - owners - {"factory:available", "factory:approved"})
@@ -450,7 +457,7 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
             "error": True,
             "reason": f"label update failed: {result.stderr.strip() or 'gh api error'}",
         }
-    return {"pr": pr, "promoted": True, **approval.to_dict()}
+    return {"pr": pr, "promoted": True, **approval}
 
 
 def sweep(repo: str, fetch: Fetch | None = None) -> dict[str, object]:

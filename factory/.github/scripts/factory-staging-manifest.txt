@@ -30,6 +30,7 @@ review .github/scripts/factory_migration_families.py
 review .github/scripts/factory_migration_versions.py
 review .github/scripts/factory_model_trailer.py
 review .github/scripts/factory_outside_approval.py
+review .github/scripts/factory_outside_promotion.py
 review .github/scripts/factory_outside_verdict.py
 review .github/scripts/factory_owner_provenance.py
 review .github/scripts/factory_partial_coverage.py
