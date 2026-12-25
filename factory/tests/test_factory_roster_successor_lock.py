@@ -282,6 +282,11 @@ def test_caller_ingress_roster_runs_share_one_lane() -> None:
     first = resolved_group(group, {"mode": "roster"}, github={"run_id": "111"})
     second = resolved_group(group, {"mode": "roster"}, github={"run_id": "222"})
     assert first == second == "factory-dispatch-roster"
+    assert resolved_group(group, {}, github={"event_name": "schedule"}) == first
+    assert resolved_group(group, {"source_run_id": "9"}) == first
+    # A run that queues no successor must not replace a pending chain run.
+    for other, event in (({"mode": "smoke"}, "workflow_dispatch"), ({}, "push")):
+        assert resolved_group(group, other, github={"event_name": event}) != first
     provider = resolved_group(group, {"provider": "openai", "model": "auto"})
     assert provider == resolved_group(
         group, {"provider": "openai", "model": "auto"}, github={"run_id": "999"}

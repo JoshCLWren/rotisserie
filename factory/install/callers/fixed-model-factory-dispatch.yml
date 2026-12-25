@@ -79,9 +79,10 @@ permissions:
   checks: read
 concurrency:
   # Per-lane ingress only: lease safety is the reusable dispatcher's store
-  # claim batch. Roster, schedule, smoke and completion runs share one lane to
-  # spare GitHub requests: one runs, one waits, a newer one replaces it.
-  group: ${{ inputs.target && format('factory-target-{0}-{1}', inputs.target, inputs.action || 'advance') || inputs.provider && format('factory-provider-{0}-{1}', inputs.provider, inputs.model || 'auto') || inputs.worker && format('factory-worker-{0}', inputs.worker) || inputs.measure && format('factory-measure-{0}', github.run_id) || 'factory-dispatch-roster' }}
+  # claim batch. Runs that continue the roster chain (schedule, roster,
+  # completion) share one lane to spare GitHub requests: one runs, one waits, a
+  # newer one replaces it. Others must not replace a pending chain run.
+  group: ${{ inputs.target && format('factory-target-{0}-{1}', inputs.target, inputs.action || 'advance') || inputs.provider && format('factory-provider-{0}-{1}', inputs.provider, inputs.model || 'auto') || inputs.worker && format('factory-worker-{0}', inputs.worker) || inputs.measure && format('factory-measure-{0}', github.run_id) || (github.event_name == 'schedule' || inputs.mode == 'roster' || inputs.source_run_id) && 'factory-dispatch-roster' || format('factory-dispatch-run-{0}', github.run_id) }}
   queue: single
   cancel-in-progress: false
 jobs:

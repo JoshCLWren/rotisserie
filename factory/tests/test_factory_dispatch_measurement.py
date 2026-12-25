@@ -11,7 +11,7 @@ def test_explicit_measurement_cannot_be_evicted_by_unrelated_ingress():
     # target/action group; plain passes share the roster lane.
     assert "inputs.measure && format('factory-measure-{0}', github.run_id)" in group
     assert "inputs.target && format('factory-target-{0}-{1}', inputs.target" in group
-    assert group.endswith("|| 'factory-dispatch-roster' }}")
+    assert group.endswith("|| format('factory-dispatch-run-{0}', github.run_id) }}")
     assert workflow["concurrency"]["cancel-in-progress"] is False
     job_group = workflow["jobs"]["dispatch"]["concurrency"]["group"]
     assert resolved_group(group, {"mode": "roster"}, github={"run_id": "111"}) == resolved_group(
