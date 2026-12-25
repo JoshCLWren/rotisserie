@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from factory_adopter import MARKER_PREFIX
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 
 MARKER = "factory-duplicate-parked-v1"
 # Comments written while the sweep still closed duplicates stay readable.
@@ -36,10 +37,7 @@ def marker(kept: int, closed: int) -> str:
 
 def issue_marker(issue: int, kept: int, closed: int) -> str:
     """The dedupe marker for the one duplicate comment left on the issue."""
-    return (
-        f"<!-- {MARKER_PREFIX}-{ISSUE_MARKER}:issue-{issue}:kept-{kept}:"
-        f"closed-{closed} -->"
-    )
+    return f"<!-- {MARKER_PREFIX}-{ISSUE_MARKER}:issue-{issue}:kept-{kept}:closed-{closed} -->"
 
 
 def context(records: Sequence[Mapping[str, Any]], pr: int) -> str:
@@ -59,18 +57,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("pr", type=int)
     parser.add_argument("--repo", required=True)
     args = parser.parse_args(argv)
-    proc = subprocess.run(
-        ["gh", "api", "--paginate", "--slurp",
-         f"repos/{args.repo}/issues/{args.pr}/comments?per_page=100"],
-        capture_output=True, text=True, timeout=60, check=False,
-    )
+
+    def fetch(path: str) -> object:
+        proc = subprocess.run(
+            ["gh", "api", path],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode:
+            raise IncompleteHistory(f"unreadable comment history page {path}")
+        return json.loads(proc.stdout)
+
     try:
-        pages = json.loads(proc.stdout or "[]") if not proc.returncode else []
-    except ValueError:
-        pages = []
-    rows = [
-        row for page in pages if isinstance(page, list) for row in page if isinstance(row, dict)
-    ]
+        rows = strict_paged_records(fetch, f"repos/{args.repo}/issues/{args.pr}/comments")
+    except IncompleteHistory:
+        # Context is advisory; never pass partial evidence to the repair worker.
+        return 0
     text = context(rows, args.pr)
     if text:
         sys.stdout.write(f" {text}")
