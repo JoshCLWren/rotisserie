@@ -317,3 +317,14 @@ def test_already_linked_children_require_no_link_plan() -> None:
     result = preview(cast(GitHub, gh), 9)
     assert result["missing_sub_issues"] == []
     assert result["missing_sub_issue_links"] == []
+
+
+def test_duplicate_existing_link_across_pages_fails_closed() -> None:
+    gh = FakeGitHub()
+    pages = cast(
+        list[list[dict[str, object]]],
+        gh.responses["repos/owner/repo/issues/9/sub_issues?per_page=100"],
+    )
+    pages[1].append(pages[0][0].copy())
+    with pytest.raises(ValueError, match="issue ID"):
+        preview(cast(GitHub, gh), 9)

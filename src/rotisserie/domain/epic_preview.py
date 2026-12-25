@@ -106,8 +106,12 @@ def missing_link_plan(
     if len(identities) != len(known) + 1:
         raise ValueError("Duplicate issue ID in epic inventory")
     linked: set[int] = set()
+    existing_ids: set[int] = set()
     for number, value, local in existing:
         database_id = issue_id(value)
+        if database_id in existing_ids or (local and number in linked):
+            raise ValueError("Duplicate existing sub-issue ID or local issue number")
+        existing_ids.add(database_id)
         if local and number in known and known[number] != database_id:
             raise ValueError("Existing sub-issue ID disagrees with epic inventory")
         if database_id in identities and (not local or known.get(number) != database_id):

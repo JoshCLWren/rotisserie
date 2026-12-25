@@ -28,3 +28,20 @@ def test_conflicting_existing_identity_fails_closed(
 ) -> None:
     with pytest.raises(ValueError, match="issue ID"):
         missing_link_plan(900, {11: 1100}, existing)
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        [(11, 1100, True), (11, 1100, True)],
+        [(54, 5400, True), (54, 5401, True)],
+        [(54, 5400, True), (55, 5400, True)],
+        [(11, 9100, False), (12, 9100, False)],
+        [(54, 5400, True), (11, 5400, False)],
+    ],
+)
+def test_duplicate_existing_link_identity_fails_closed(
+    existing: list[tuple[int, object, bool]],
+) -> None:
+    with pytest.raises(ValueError, match="issue ID"):
+        missing_link_plan(900, {11: 1100, 12: 1200}, existing)
