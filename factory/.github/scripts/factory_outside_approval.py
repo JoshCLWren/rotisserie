@@ -461,7 +461,8 @@ def main(argv: list[str] | None = None) -> int:
         result = promote(args.repo, args.pr)
     else:
         result = evaluate(
-            _fetch(args.repo), args.pr, owner=args.repo.split("/", 1)[0], diff=_diff(args.repo)
+            _fetch(args.repo), args.pr, owner=args.repo.split("/", 1)[0],
+            diff=_diff(args.repo), repo=args.repo,
         ).to_dict()
     print(json.dumps(result, sort_keys=True))
     return int(result.get("error") is True)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 
+import factory_adopter
 import factory_outside_approval as outside
 import pytest
 
@@ -37,6 +39,7 @@ def promote(
     pr_author="producer",
     commit_message="work",
     commits=1,
+    repo=REPO,
 ):
     calls = Counter()
     writes = []
@@ -69,7 +72,7 @@ def promote(
             f"pulls/{PR}/commits": [{"sha": HEAD, "commit": {"message": commit_message}}],
         }.get(path.split("?", 1)[0])
 
-    result = outside.promote(REPO, PR, fetch=read)
+    result = outside.promote(repo, PR, fetch=read)
     return result, writes, calls, read
 
 
@@ -176,6 +179,7 @@ def test_later_trusted_rejection_of_old_head_survives_maintenance(monkeypatch, m
     assert result["promoted"], result
     assert writes
 
+
 def test_unknown_reviewer_does_not_excuse_incomplete_commit_history(monkeypatch):
     result, writes, _, _ = promote(monkeypatch, reviews=[formal()], commits=2)
     assert not result["promoted"] and "history incomplete" in result["reason"]
@@ -190,3 +194,96 @@ def test_untrusted_old_head_rejection_does_not_veto(monkeypatch):
     result, writes, _, _ = promote(monkeypatch, reviews=[formal(), rejection])
     assert result["promoted"], result
     assert writes
+
+
+@pytest.fixture
+def alternate_opt_in(monkeypatch, tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[repository]\nowner = "acme"\nname = "widgets"\n'
+        '[identities]\nalternate_reviewer = "acme"\n'
+    )
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(path))
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setattr(outside, "_diff", lambda _repo: lambda _pr: "")
+    factory_adopter.load_config.cache_clear()
+    yield path
+    factory_adopter.load_config.cache_clear()
+
+
+def test_alternate_native_approval_survives_maintenance(monkeypatch, alternate_opt_in):
+    result, writes, _, read = promote(
+        monkeypatch, pr_author=REVIEWER, reviews=[formal(login="acme")]
+    )
+    assert result["promoted"], result
+    assert result["reviewed_sha"] == OLD and result["head"] == HEAD
+    assert result["login"] == "acme" and len(writes) == 1
+    assert outside.authorization(REPO, PR, head=HEAD, fetch=read, store=False) is None
+
+
+def test_cli_check_passes_actual_target_to_alternate_selector(
+    monkeypatch, alternate_opt_in, capsys
+):
+    _, _, _, read = promote(
+        monkeypatch, pr_author=REVIEWER, reviews=[formal(login="acme", commit=HEAD)]
+    )
+    monkeypatch.setattr(outside, "_fetch", lambda _repo: read)
+    assert outside.main(["check", "--repo", REPO, "--pr", str(PR)]) == 0
+    assert json.loads(capsys.readouterr().out)["approved"]
+    assert outside.main(["check", "--repo", "acme/other", "--pr", str(PR)]) == 0
+    assert not json.loads(capsys.readouterr().out)["approved"]
+
+
+def test_alternate_native_approval_respects_later_veto(monkeypatch, alternate_opt_in):
+    rejection = formal(
+        "CHANGES_REQUESTED", ident=10, login="maintainer", stamp="2026-11-25T19:00:00Z"
+    )
+    result, writes, _, _ = promote(
+        monkeypatch,
+        pr_author=REVIEWER,
+        reviews=[formal(login="acme"), rejection],
+        comments=[legacy_comment()],
+    )
+    assert not result["promoted"] and "rejected" in result["reason"]
+    assert not writes
+
+
+@pytest.mark.parametrize(
+    ("current", "original"),
+    [
+        ("work\n\nModel: chatgpt/gpt-6.2-sol", "work"),
+        ("work", "work\n\nModel: chatgpt/gpt-6.2-sol"),
+    ],
+)
+def test_alternate_native_self_review_stays_blocked(
+    monkeypatch, alternate_opt_in, current, original
+):
+    result, writes, _, _ = promote(
+        monkeypatch,
+        pr_author=REVIEWER,
+        reviews=[formal(login="acme", body="Model: chatgpt/gpt-6.2-sol")],
+        commit_message=current,
+        original=original,
+    )
+    assert not result["promoted"] and "authored" in result["reason"]
+    assert not writes
+
+
+def test_alternate_promotion_does_not_reuse_opt_in_for_foreign_target(
+    monkeypatch, alternate_opt_in
+):
+    result, writes, _, _ = promote(
+        monkeypatch, pr_author=REVIEWER, reviews=[formal(login="acme")], repo="acme/other"
+    )
+    assert not result["promoted"] and not writes
+
+
+def test_unconfigured_primary_self_review_keeps_legacy_fallback_blocked(
+    monkeypatch, alternate_opt_in
+):
+    alternate_opt_in.write_text('[repository]\nowner = "acme"\nname = "widgets"\n')
+    factory_adopter.load_config.cache_clear()
+    result, writes, _, _ = promote(
+        monkeypatch, pr_author=REVIEWER, reviews=[formal()], comments=[legacy_comment()]
+    )
+    assert not result["promoted"] and not writes
