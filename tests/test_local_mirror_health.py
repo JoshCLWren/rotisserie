@@ -42,6 +42,20 @@ class TestLocalMirrorHealth(unittest.TestCase):
         self.assertIn("future", self.check(99).text)
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_invalid_capture_marker_is_unreadable(self) -> None:
+        with closing(sqlite3.connect(self.path)) as db:
+            mirror.initialize(db)
+            for value in (100.5, float("inf"), -1, 0, "invalid", b"100"):
+                with self.subTest(value=value):
+                    with db:
+                        db.execute(
+                            "INSERT OR REPLACE INTO mirror_claim_snapshot VALUES (?, ?)",
+                            (REPO, value),
+                        )
+                    self.assertEqual(
+                        self.check(), MirrorHealth("warn", "local mirror is unreadable")
+                    )
+
     def test_no_snapshot_or_wrong_database(self) -> None:
         with closing(sqlite3.connect(self.path)) as db, db:
             mirror.initialize(db)
