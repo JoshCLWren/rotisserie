@@ -44,7 +44,8 @@ runs:
           answered=false
           for attempt in 1 2 3; do
             code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${STORE_URL/#libsql:/https:}/health" || true)"
-            if [[ "$code" != 000 && "$code" != 5* ]]; then answered=true; break; fi
+            # 502-504 come from the gateway in front of a store that is not there.
+            if [[ "$code" != 000 && "$code" != 50[234] ]]; then answered=true; break; fi
             [[ "$attempt" == 3 ]] || sleep 5
           done
           if [[ "$answered" == false ]]; then

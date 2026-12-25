@@ -16,6 +16,7 @@ ACTION = Path(__file__).resolve().parents[1] / ".github/actions/factory-store/ac
 
 
 class Server(ThreadingHTTPServer):
+    health = 401
     """A store that runs pipeline statements on an in-memory database."""
 
     db: sqlite3.Connection
@@ -25,7 +26,7 @@ class Handler(BaseHTTPRequestHandler):
     server: Server
 
     def do_GET(self) -> None:
-        self.send_response(401)
+        self.send_response(self.server.health)
         self.end_headers()
 
     def do_POST(self) -> None:
@@ -95,3 +96,9 @@ def test_silent_primary_uses_the_fallback_and_marks_it(tmp_path: Path, server: S
     fallback = address(server)
     assert configure(tmp_path, f"{DEAD} {fallback}", "one two") == (fallback, "two")
     assert server.db.execute("SELECT id FROM factory_fallback").fetchall() == [(1,)]
+
+
+def test_primary_replying_with_an_error_is_still_reachable(tmp_path: Path, server: Server) -> None:
+    server.health = 500
+    primary = address(server)
+    assert configure(tmp_path, f"{primary} {DEAD}", "one two") == (primary, "one")
