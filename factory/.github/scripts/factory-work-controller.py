@@ -838,7 +838,6 @@ def worker_skip_reason(worker: str, *, operator_force: bool = False, named: bool
 
 
 
-
 def assign(worker: str, kinds: tuple[str, ...] | None = None,
     *,
     target: tuple[str, int] | None = None,
@@ -1999,6 +1998,7 @@ def dispatch_next(
     })
 
 
+@_factory_work_lease_reconcile.shared_busy_read()
 def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') -> dict[str, object]:
     """Allocate one worker to the selected target through the normal lease policy.
 
