@@ -9,10 +9,13 @@ GitHub, and exits 1 when there is any difference.
 import argparse
 import json
 import subprocess
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import TypedDict
 
 import factory_libsql as libsql
+
+
+PAGE = 50  # payloads are large and the store caps one response
 
 
 class Delivery(TypedDict):
@@ -46,21 +49,44 @@ def missed(deliveries: Iterable[Delivery]) -> list[int]:
     return sorted(number for guid, number in latest.items() if guid not in delivered)
 
 
+def pages(listed: str) -> Iterator[Delivery]:
+    """Every item of gh's concatenated JSON arrays."""
+    decoder, at = json.JSONDecoder(), 0
+    while at < len(listed.rstrip()):
+        page, at = decoder.raw_decode(listed, at)
+        yield from page
+        while at < len(listed) and listed[at].isspace():
+            at += 1
+
+
 def catch_up(repo: str, hook: int, api: Api = gh) -> int:
     base = f"repos/{repo}/hooks/{hook}/deliveries"
-    listed = api(["--paginate", f"{base}?per_page=100", "-q", ".[]|{id,guid,status_code}"])
-    again = missed(json.loads(line) for line in listed.splitlines() if line)
+    # No `-q`: gh's filter rounds these 64-bit ids.
+    listed = api(["--paginate", f"{base}?per_page=100"])
+    again = missed(pages(listed))
     for number in again:
         api(["--method", "POST", f"{base}/{number}/attempts"])
     return len(again)
 
 
+def stored(store: libsql.Store, repo: str) -> Iterator[libsql.Row]:
+    after = ""
+    while True:
+        rows = store.read(
+            "SELECT delivery_id, payload FROM factory_github_delivery"
+            " WHERE repo = :repo AND delivery_id > :after ORDER BY delivery_id LIMIT :page",
+            {"repo": repo, "after": after, "page": PAGE},
+        )
+        yield from rows
+        if len(rows) < PAGE:
+            return
+        after = str(rows[-1]["delivery_id"])
+
+
 def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
     """The newest recorded state of each issue and pull request."""
     newest: dict[int, tuple[str, State]] = {}
-    for row in store.read(
-        "SELECT payload FROM factory_github_delivery WHERE repo = :repo", {"repo": repo}
-    ):
+    for row in stored(store, repo):
         payload = json.loads(str(row["payload"]))
         item = payload.get("pull_request") or payload.get("issue")
         if not item or "labels" not in item:

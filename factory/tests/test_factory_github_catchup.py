@@ -19,16 +19,18 @@ def test_only_messages_that_never_arrived_are_requested_again() -> None:
         {"id": 2, "guid": "retried", "status_code": 502},
         {"id": 5, "guid": "retried", "status_code": 204},
         {"id": 3, "guid": "lost", "status_code": 502},
-        {"id": 4, "guid": "lost", "status_code": 0},
+        {"id": 3861663765883781123, "guid": "lost", "status_code": 0},
     ]
     calls: list[list[str]] = []
 
     def api(args: list[str]) -> str:
         calls.append(args)
-        return "\n".join(map(json.dumps, listed))
+        return json.dumps(listed[:2]) + "\n" + json.dumps(listed[2:])
 
     assert catchup.catch_up("o/r", 9, api) == 1
-    assert calls[1:] == [["--method", "POST", "repos/o/r/hooks/9/deliveries/4/attempts"]]
+    assert calls[1:] == [
+        ["--method", "POST", "repos/o/r/hooks/9/deliveries/3861663765883781123/attempts"]
+    ]
 
 
 def test_compare_uses_the_newest_state_even_when_an_old_delivery_is_last(tmp_path: Path) -> None:
@@ -69,3 +71,13 @@ def test_compare_reports_live_items_missing_from_recorded_inventory(
     if not partial:
         expected.insert(0, "#7: open on GitHub, no recorded state")
     assert catchup.differences(store, "o/r", live) == expected
+
+
+def test_recorded_state_is_read_in_pages(tmp_path: Path) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    total = catchup.PAGE * 2 + 1
+    for number in range(total):
+        item = {"number": number, "state": "open", "labels": []}
+        webhook.record(store, f"d{number:04}", "issues", {"issue": item}, "o/r")
+    assert len(catchup.recorded(store, "o/r")) == total
