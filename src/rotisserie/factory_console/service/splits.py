@@ -2,8 +2,8 @@
 
 The intake guard holds an oversized or umbrella issue, the self-heal sweep sends
 split runs (``factory_self_heal_split``) and creates the children from a valid
-plan. This view reads GitHub only: one listing per hold label, one search for
-split requests in the window, and the comments of each issue shown.
+plan. Read bounded GitHub history and, only for accepted handoffs in complete
+history, read the exact trusted plan event keys in one store query.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, Obj, integer, items, string
+from rotisserie.factory_console.service import split_plan_inventory
 from rotisserie.factory_console.service.report import search
 
 LIMIT = 20
@@ -43,7 +44,7 @@ class Split:
         return {**asdict(self), "used_runs": self.used_runs}
 
 
-def state(record: dict[str, Any], max_runs: int) -> str:
+def state(record: dict[str, Any], max_runs: int, *, plan_stored: bool | None = None) -> str:
     runs = record["runs"]
     if record["done_at"]:
         return f"done: {record['children']} child issues"
@@ -52,6 +53,12 @@ def state(record: dict[str, Any], max_runs: int) -> str:
     last = runs[-1]
     if not last["end"]:
         return "split run in progress"
+    if last["end"] in {"handoff", "store-failed"} and plan_stored is not None:
+        if plan_stored:
+            return "plan accepted; trusted plan is stored"
+        return "plan accepted; no trusted plan is stored" + (
+            "; retry start unconfirmed" if last["end"] == "store-failed" else ""
+        )
     if last["end"] == "handoff":
         return "plan accepted; storage not confirmed by this view"
     if last["end"] == "store-failed":
@@ -68,14 +75,17 @@ def state(record: dict[str, Any], max_runs: int) -> str:
     return "plan rejected with no recorded reason; the next split run starts on the next sweep"
 
 
-def comments(github: GitHub, number: int) -> list[Obj]:
+def _comments(github: GitHub, number: int) -> tuple[list[Obj], bool]:
     found: list[Obj] = []
     for page in range(1, PAGES + 1):
-        rows = items(github.repo_api(f"issues/{number}/comments?per_page=100&page={page}"))
+        raw = github.repo_api(f"issues/{number}/comments?per_page=100&page={page}")
+        rows = items(raw)
         found += rows
+        if not isinstance(raw, list) or len(rows) != len(raw):
+            return found, False
         if len(rows) < 100:
-            break
-    return found
+            return found, True
+    return found, False
 
 
 def recent(github: GitHub, *, since: datetime, limit: int = LIMIT) -> list[Split]:
@@ -89,16 +99,36 @@ def recent(github: GitHub, *, since: datetime, limit: int = LIMIT) -> list[Split
     query = f'repo:{github.repo} is:issue "{REQUEST_TEXT}" in:comments updated:>={iso}'
     for row in search(github, query):
         listed.setdefault(integer(row, "number") or 0, row)
-    found: list[Split] = []
+    records: dict[int, dict[str, Any]] = {}
+    accepted: list[int] = []
     for number in sorted(listed, reverse=True)[:limit]:
+        notes, complete = _comments(github, number)
+        record = plans.history(notes, number)
+        records[number] = record
+        runs = record["runs"]
+        if (
+            complete
+            and not record["done_at"]
+            and runs
+            and runs[-1]["end"] in {"handoff", "store-failed"}
+        ):
+            accepted.append(number)
+
+    try:
+        stored: set[int] | None = split_plan_inventory.stored_plans(github.repo, accepted)
+    except Exception:  # noqa: BLE001 - an unavailable store cannot prove absence
+        stored = None
+
+    found: list[Split] = []
+    for number, record in records.items():
         row = listed[number]
-        record = plans.history(comments(github, number), number)
+        plan_stored = number in stored if stored is not None and number in accepted else None
         found.append(
             Split(
                 issue=number,
                 title=string(row, "title"),
                 url=string(row, "html_url"),
-                state=state(record, plans.MAX_DISPATCHES),
+                state=state(record, plans.MAX_DISPATCHES, plan_stored=plan_stored),
                 requested_at=record["requested_at"],
                 requests=record["requests"],
                 runs=record["runs"],
