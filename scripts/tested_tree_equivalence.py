@@ -123,6 +123,11 @@ def _receipt(
             continue
         if suite.get("head_sha") != receipt.head_sha:
             continue
+        # Other workflows on the same head leave startup-failure suites;
+        # only a successful suite can supply the receipt, and it must
+        # never be overwritten by a later non-success suite.
+        if suite.get("conclusion") != "success":
+            continue
         # Check suites carry no pull-request link in this repository, so
         # derive the base the suite tested against as the main tip at the
         # moment the suite was created. Only an exact match with the
