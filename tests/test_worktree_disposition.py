@@ -208,3 +208,28 @@ def test_replaced_path_cannot_prove_original_history_safe(repos: tuple[Path, Pat
     finding = inspect(repo)
     assert finding.state == "keep"
     assert finding.reasons == ("worktree-identity-mismatch",)
+
+
+def test_submodule_ignored_files_keep_detached_worktree(repos: tuple[Path, Path]) -> None:
+    repo, worktree = repos
+    child = repo.with_name("child")
+    git(repo, "clone", "--no-local", str(repo), str(child))
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", str(child), "nested")
+    git(repo, "commit", "-m", "add nested repository")
+    git(worktree, "reset", "--hard", "main")
+    nested = worktree / "nested"
+    # Old-form submodules keep their Git directory inside the nested checkout.
+    git(worktree, "clone", "--no-local", str(child), str(nested))
+    exclude = Path(git(nested, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+    exclude.write_text("private.txt\n")
+    private = nested / "private.txt"
+    private.write_text("local work\n")
+    assert git(nested, "status", "--porcelain", "--ignored=matching") == "!! private.txt"
+    assert not git(
+        worktree, "status", "--porcelain", "--ignored=matching", "--ignore-submodules=none"
+    )
+
+    result = inspect(repo)
+    assert result.state == "keep"
+    assert "submodule-history-unverified" in result.reasons
+    assert private.read_text() == "local work\n"

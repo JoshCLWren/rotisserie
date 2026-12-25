@@ -166,9 +166,13 @@ def inspect(tree: Worktree) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
     if git(path, *status_args):
         reasons = ("dirty",)
     # Skip-worktree and assume-unchanged flags can hide modified files.
-    index = git(path, "ls-files", "-v", "-z").split(b"\0")
+    index = git(path, "ls-files", "-v", "--stage", "-z").split(b"\0")
     if any(entry[:1] == b"S" or entry[:1].islower() for entry in index):
         reasons = (*reasons, "hidden-index-entries")
+    # Superproject status can miss ignored files and private history inside a submodule.
+    # Match the gitlink mode in the tagged index record, never in the path.
+    if any(entry[2:9] == b"160000 " for entry in index):
+        reasons = (*reasons, "submodule-history-unverified")
     # Include BOTH old and new endpoints, not merely current HEAD or reflog show.
     log = _path(path, "logs/HEAD")
     try:
