@@ -1,15 +1,16 @@
 name: Rotisserie Factory Board
 run-name: Factory board · ${{ github.event_name }}
-# The board is `baste board`, read from the claim database. Label and comment events made
-# by the factory's own token start no workflow, so every job that changes a claim is
-# followed through workflow_run. The schedule keeps it fresh when no event fires.
+# The board is `baste board`, read from the claim database. Every tracked action
+# refreshes it as a side effect through event triggers and completing workflows.
 on:
   issues:
     types: [opened, closed, reopened, edited, labeled, unlabeled]
   pull_request:
     types: [opened, reopened, synchronize, closed, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
   pull_request_review:
-    types: [submitted, dismissed]
+    types: [submitted, edited, dismissed]
+  issue_comment:
+    types: [created, edited]
   workflow_run:
     workflows:
       - CI
@@ -19,11 +20,12 @@ on:
       - Fixed Model Factory Dispatcher
       - Fixed Model Factory Entry
       - Factory Ready Merge Drain
+      - Factory Issue PR State Reconciler
+      - Factory PR Review Wakeup
+      - Factory Issue Wakeup
+      - Production Deploy Recovery
+      - Production Deploy Wakeup
     types: [completed]
-  issue_comment:
-    types: [created]
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
