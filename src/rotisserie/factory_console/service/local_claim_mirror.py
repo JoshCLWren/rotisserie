@@ -169,7 +169,12 @@ def _capture_time(connection: sqlite3.Connection, repository: str) -> int | None
     result = connection.execute(
         "SELECT captured_at FROM mirror_claim_snapshot WHERE repository=?", (repository,)
     ).fetchone()
-    return int(result[0]) if result is not None else None
+    if result is None:
+        return None
+    captured_at = result[0]
+    if type(captured_at) is not int or captured_at <= 0:
+        raise ValueError("Invalid mirror capture time")
+    return captured_at
 
 
 def _validate(leases: Leases) -> None:
