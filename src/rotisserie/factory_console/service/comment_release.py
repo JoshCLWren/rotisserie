@@ -15,7 +15,7 @@ from rotisserie.factory_console.service import (
     partial_discovery,
     partial_handoff,
 )
-from rotisserie.factory_console.service.claim_status import status_comment
+from rotisserie.factory_console.service.claim_status import project_release_status
 
 
 def recorded(github: GitHub, comment_id: int) -> bool:
@@ -194,13 +194,13 @@ def answer(
         lines.append(f"Handoff {published}: {reason}. {action}")
     status: str
     try:
-        status = status_comment(
+        status = project_release_status(
             github,
+            runtime.module("factory_state_ledger"),
             number,
             lines,
             expected_claim=receipt["claim_id"],
             expected_release=release_line,
-            write_allowed=lambda: bool(store.status_unowned(github.repo, number)),
         )
     except Exception:
         status = "unknown"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from types import ModuleType
 from typing import Literal
 
 from rotisserie.factory_console.github import JSON, GitHub, obj, string
@@ -106,3 +107,40 @@ def accepted(who: str, label: str, agent: str, claim: Mapping[str, object]) -> l
         *([f"Done means: {evidence}."] if evidence else []),
         f"Then {done}. The factory takes the next step.",
     ]
+
+
+def project_release_status(
+    github: GitHub,
+    ledger: ModuleType,
+    number: int,
+    lines: list[str],
+    *,
+    expected_claim: str,
+    expected_release: str,
+) -> str:
+    """Serialize the bounded status write against successor claim acquisition.
+
+    The operation lease shares the target key with ordinary claims. GitHub
+    writes remain projections; report a lost fence rather than treating an
+    ambiguous projection as proof of ownership.
+    """
+    token = ledger.acquire_operation_lease(github.repo, "release-status-projection", number)
+    if not token:
+        return "fence-lost"
+
+    def owns_fence() -> bool:
+        live = ledger.target_lease(github.repo, number)
+        return isinstance(live, dict) and live.get("claim_id") == token
+
+    try:
+        status = status_comment(
+            github,
+            number,
+            lines,
+            expected_claim=expected_claim,
+            expected_release=expected_release,
+            write_allowed=owns_fence,
+        )
+        return status if owns_fence() else "fence-lost"
+    finally:
+        ledger.release_operation_lease(github.repo, number, token, "release status projected")
