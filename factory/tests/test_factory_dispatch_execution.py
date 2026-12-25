@@ -1,5 +1,8 @@
 """Executable dispatch batch, roster chain, successor and rescue coverage."""
+
 from pathlib import Path
+
+import pytest
 
 from tests.roster_dispatch_source import roster_dispatch_source
 from tests.workflow_files import adopter_view, own_steps
@@ -21,12 +24,18 @@ def _run_dispatch_batch(responses: dict[str, str], workers: list[str]) -> list[s
     import subprocess
 
     script = roster_dispatch_source()
-    function = "dispatch_assigned_worker() {" + script.split("dispatch_assigned_worker() {", 1)[1].split(
-        "\n}\n", 1
-    )[0] + "\n}\n"
-    loop = "while IFS= read -r worker; do" + script.split("while IFS= read -r worker; do", 1)[1].split(
-        "done < <(jq -r '.[]' <<< \"$workers\")", 1
-    )[0] + "done < <(jq -r '.[]' <<< \"$workers\")\n"
+    function = (
+        "dispatch_assigned_worker() {"
+        + script.split("dispatch_assigned_worker() {", 1)[1].split("\n}\n", 1)[0]
+        + "\n}\n"
+    )
+    loop = (
+        "while IFS= read -r worker; do"
+        + script.split("while IFS= read -r worker; do", 1)[1].split(
+            "done < <(jq -r '.[]' <<< \"$workers\")", 1
+        )[0]
+        + "done < <(jq -r '.[]' <<< \"$workers\")\n"
+    )
     cases = "\n".join(f"    {w}) printf '%s\\n' '{r}' ;;" for w, r in responses.items())
     stub = f"""
 controller=controller.py
@@ -62,7 +71,6 @@ gh() {{
         for line in result.stdout.splitlines()
         if line.startswith("Factory ") and ": accepted shared claim" in line
     ]
-
 
 
 def _run_entry_dispatch(tmp_path: Path, response: str, status: int) -> tuple[str, list[str], int]:
@@ -101,6 +109,7 @@ sleep() {{ :; }}
     )
     return result.stdout + result.stderr, log.read_text().splitlines(), result.returncode
 
+
 def test_entry_ambiguous_ack_does_not_retry_or_release(tmp_path: Path) -> None:
     # The POST reached GitHub but the response was lost. A later controller
     # round must encounter the preserved shared lease, not a reoffered target.
@@ -118,21 +127,26 @@ def test_entry_http_rejection_releases_only_original_claim(tmp_path: Path) -> No
     assert sum(call.startswith("gh:") for call in calls) == 1
     assert "rejected dispatch" in output
     assert any(
-        call == "python:controller.py release --worker 6 --claim-id claim-original --reason pre-session-abort-run-12"
+        call
+        == "python:controller.py release --worker 6 --claim-id claim-original --reason pre-session-abort-run-12"
         for call in calls
     )
 
 
 def test_entry_accepted_records_claim_without_releasing(tmp_path: Path) -> None:
     output, calls, status = _run_entry_dispatch(
-        tmp_path, 'HTTP/2.0 200 OK\n\n{"workflow_run_id":123,"html_url":"https://github.com/acme/widgets/actions/runs/123"}', 0
+        tmp_path,
+        'HTTP/2.0 200 OK\n\n{"workflow_run_id":123,"html_url":"https://github.com/acme/widgets/actions/runs/123"}',
+        0,
     )
     assert status == 0
     assert sum(call.startswith("gh:") for call in calls) == 1
     assert "accepted shared claim claim-original" in output
-    assert any("note-dispatched --worker 6 --claim-id claim-original --run-id 123" in call for call in calls)
+    assert any(
+        "note-dispatched --worker 6 --claim-id claim-original --run-id 123" in call
+        for call in calls
+    )
     assert not any(" release " in call for call in calls)
-
 
 
 def test_entry_server_error_is_unknown_and_keeps_claim(tmp_path: Path) -> None:
@@ -147,7 +161,9 @@ def test_entry_204_records_claim_and_defers_run_discovery(tmp_path: Path) -> Non
     output, calls, status = _run_entry_dispatch(tmp_path, "HTTP/2.0 204 No Content", 0)
     assert status == 0 and "accepted shared claim claim-original" in output
     assert sum(call.startswith("gh:") for call in calls) == 1
-    assert any("note-dispatched --worker 6 --claim-id claim-original --run-id " in call for call in calls)
+    assert any(
+        "note-dispatched --worker 6 --claim-id claim-original --run-id " in call for call in calls
+    )
     assert not any(" release " in call for call in calls)
 
 
@@ -160,6 +176,14 @@ def test_busy_workers_do_not_end_batch_before_free_workers() -> None:
         ["6", "7", "8", "9", "10"],
     )
     assert dispatched == ["10"]
+
+
+@pytest.mark.parametrize("reason", ["budget_low", "budget_exhausted"])
+def test_a_refused_budget_ends_the_batch(reason: str) -> None:
+    """Trying the next worker would only be refused again and spend more requests."""
+    refused = f'{{"kind": "none", "reason": "{reason}"}}'
+    work = '{"kind": "pr", "number": 5340, "claim_id": "claim-original"}'
+    assert _run_dispatch_batch({"6": refused, "7": work}, ["6", "7"]) == []
 
 
 def test_workers_without_work_never_end_the_batch() -> None:
@@ -193,22 +217,38 @@ def _run_chain_step(
     gh.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{log}"\n{gh_body}')
     gh.chmod(0o755)
     (tmp_path / "factory-discovery.json").write_text('{"issues": [], "prs": []}')
-    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path), "GITHUB_REPOSITORY": "acme/widgets",
-           "DISPATCHED_COUNT": "", "DISPATCH_FAILED": "", "UNAVAILABLE_COUNT": "",
-           "BUDGET_DEFERRED": "false", "BUDGET_UNREADABLE": "false", "QUOTA_DEFERRED": "",
-           "GITHUB_OUTPUT": str(tmp_path / "output"), **outputs}
-    result = subprocess.run(["bash", "-c", step["run"]], env=env, text=True, capture_output=True, check=check)
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_REPOSITORY": "acme/widgets",
+        "DISPATCHED_COUNT": "",
+        "DISPATCH_FAILED": "",
+        "UNAVAILABLE_COUNT": "",
+        "BUDGET_DEFERRED": "false",
+        "BUDGET_UNREADABLE": "false",
+        "QUOTA_DEFERRED": "",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        **outputs,
+    }
+    result = subprocess.run(
+        ["bash", "-c", step["run"]], env=env, text=True, capture_output=True, check=check
+    )
     return result.stdout, log.read_text() if log.exists() else ""
 
 
 def test_unavailable_workers_keep_the_roster_chain(tmp_path: Path) -> None:
-    out, calls = _run_chain_step(tmp_path, DISPATCHED_COUNT="0", DISPATCH_FAILED="false", UNAVAILABLE_COUNT="6")
+    out, calls = _run_chain_step(
+        tmp_path, DISPATCHED_COUNT="0", DISPATCH_FAILED="false", UNAVAILABLE_COUNT="6"
+    )
     assert "worker(s) were unavailable; chaining roster successor" in out
     assert "fixed-model-factory-roster-successor.yml" in calls
 
 
 def test_a_tick_with_no_unavailable_worker_and_no_work_ends_the_chain(tmp_path: Path) -> None:
-    out, calls = _run_chain_step(tmp_path, DISPATCHED_COUNT="0", DISPATCH_FAILED="false", UNAVAILABLE_COUNT="0")
+    out, calls = _run_chain_step(
+        tmp_path, DISPATCHED_COUNT="0", DISPATCH_FAILED="false", UNAVAILABLE_COUNT="0"
+    )
     assert "Trustworthy zero-work tick" in out
     assert calls == ""
 
@@ -236,11 +276,17 @@ def _run_successor_step(tmp_path: Path, failures: int) -> tuple[int, str, str]:
         f'(( n > {failures} )) || {{ echo "HTTP 500" >&2; exit 1; }}\n'
     )
     sleep = tmp_path / "sleep"
-    sleep.write_text(f'#!/usr/bin/env bash\nprintf "sleep %s\\n" "$*" >> "{tmp_path / "sleep.log"}"\n')
+    sleep.write_text(
+        f'#!/usr/bin/env bash\nprintf "sleep %s\\n" "$*" >> "{tmp_path / "sleep.log"}"\n'
+    )
     for tool in (gh, sleep):
         tool.chmod(0o755)
-    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
-           "GITHUB_REPOSITORY": "acme/widgets", "DELAY_SECONDS": "240"}
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "acme/widgets",
+        "DELAY_SECONDS": "240",
+    }
     result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
     sleeps = (tmp_path / "sleep.log").read_text() if (tmp_path / "sleep.log").exists() else ""
     return result.returncode, log.read_text(), sleeps
@@ -292,20 +338,31 @@ def test_merge_drain_meters_its_github_calls() -> None:
 def test_chain_and_review_wakeup_dispatches_retry() -> None:
     dispatch = adopter_view(WORKFLOW.name)
     wakeup = WORKFLOW.with_name("factory-pr-review-wakeup.yml").read_text(encoding="utf-8")
-    assert dispatch.count("dispatch_with_retry gh workflow run fixed-model-factory-roster-successor.yml") == 2
+    assert (
+        dispatch.count(
+            "dispatch_with_retry gh workflow run fixed-model-factory-roster-successor.yml"
+        )
+        == 2
+    )
     assert "dispatch_with_retry gh workflow run fixed-model-factory-dispatch.yml" in wakeup
 
 
 def test_dispatcher_chain_retries_successor_dispatch_without_sleeping(tmp_path: Path) -> None:
     count = tmp_path / "count"
-    fail_twice = f'n=$(( $(cat "{count}" 2>/dev/null || echo 0) + 1 )); echo "$n" > "{count}"; (( n > 2 ))\n'
-    out, calls = _run_chain_step(tmp_path, fail_twice, DISPATCHED_COUNT="1", DISPATCH_FAILED="false")
+    fail_twice = (
+        f'n=$(( $(cat "{count}" 2>/dev/null || echo 0) + 1 )); echo "$n" > "{count}"; (( n > 2 ))\n'
+    )
+    out, calls = _run_chain_step(
+        tmp_path, fail_twice, DISPATCHED_COUNT="1", DISPATCH_FAILED="false"
+    )
     assert calls.count("workflow run fixed-model-factory-roster-successor.yml") == 3
     assert "attempt 2/3" in out
 
 
 def test_failed_successor_dispatch_hands_its_delay_to_the_rescue_job(tmp_path: Path) -> None:
-    _run_chain_step(tmp_path, "exit 1\n", check=False, DISPATCHED_COUNT="1", DISPATCH_FAILED="false")
+    _run_chain_step(
+        tmp_path, "exit 1\n", check=False, DISPATCHED_COUNT="1", DISPATCH_FAILED="false"
+    )
     assert (tmp_path / "output").read_text() == "rescue_delay=240\n"
 
 
@@ -335,8 +392,12 @@ def _run_rescue_job(tmp_path: Path, failures: int, delay: str = "240") -> tuple[
     sleep.write_text(f'#!/usr/bin/env bash\nprintf "%s " "$*" >> "{tmp_path / "sleeps"}"\n')
     for tool in (gh, sleep):
         tool.chmod(0o755)
-    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
-           "GITHUB_REPOSITORY": "acme/widgets", "RESCUE_DELAY": delay}
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "acme/widgets",
+        "RESCUE_DELAY": delay,
+    }
     result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
     sleeps = (tmp_path / "sleeps").read_text() if (tmp_path / "sleeps").exists() else ""
     return result.returncode, log.read_text() if log.exists() else "", sleeps
@@ -364,6 +425,7 @@ def test_rescue_job_rejects_an_out_of_range_delay(tmp_path: Path) -> None:
 
 def test_adopters_without_a_store_or_push_token_can_run() -> None:
     import yaml
+
     workflow = yaml.safe_load(adopter_view(WORKFLOW.name))
     dispatch = workflow["jobs"]["dispatch"]
     assert "secrets.FACTORY_TURSO_URL != ''" in workflow["env"]["FACTORY_STATE_REQUIRED"]

@@ -41,7 +41,10 @@ dispatch_assigned_worker() {
     none)
       reason="$(jq -r '.reason // "no_work"' <<< "$assignment" 2>/dev/null || echo no_work)"
       detail="$(jq -r '.detail // "no detail reported"' <<< "$assignment" 2>/dev/null || echo 'no detail reported')"
-      if [[ "$reason" == "worker_unavailable" ]]; then
+      if [[ "$reason" == budget_low || "$reason" == budget_exhausted ]]; then
+        echo "Factory ${worker}: GitHub refused the budget (${detail}); ending this pass"
+        return 2
+      elif [[ "$reason" == "worker_unavailable" ]]; then
         unavailable_count=$(( ${unavailable_count:-0} + 1 ))
         echo "Factory ${worker}: unavailable this tick (${detail}); trying next worker"
       else
@@ -227,7 +230,14 @@ while IFS= read -r worker; do
     budget_deferred=true
     break
   fi
-  dispatch_assigned_worker "$worker" || dispatch_failures=$((dispatch_failures + 1))
+  outcome=0
+  dispatch_assigned_worker "$worker" || outcome=$?
+  # Every later worker would be refused too, and each try spends requests.
+  if (( outcome == 2 )); then
+    budget_deferred=true
+    break
+  fi
+  (( outcome == 0 )) || dispatch_failures=$((dispatch_failures + 1))
 done < <(jq -r '.[]' <<< "$workers")
 
 echo "budget_deferred=${budget_deferred}" >> "$GITHUB_OUTPUT"
