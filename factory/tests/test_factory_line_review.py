@@ -221,10 +221,8 @@ class FakeGitHub:
         self.threads = threads or []
         self.posted: list[Any] = []
         self.resolved: list[str] = []
-        self.post_envs: list[dict[str, str] | None] = []
 
-    def __call__(self, args: list[str], *, input_json: object | None = None,
-                 env: dict[str, str] | None = None) -> object:
+    def __call__(self, args: list[str], *, input_json: object = None, **_kw: object) -> object:
         path = next(
             (arg for arg in args if arg.startswith("repos/") or arg.startswith("query=")), ""
         )
@@ -233,7 +231,6 @@ class FakeGitHub:
         if path.endswith("/files?per_page=100&page=1"):
             return self.files
         if path.endswith("/reviews") and "POST" in args:
-            self.post_envs.append(env)
             if self.fail_post:
                 raise RuntimeError("gh api failed (1): HTTP 422 Unprocessable Entity")
             self.posted.append(input_json)
