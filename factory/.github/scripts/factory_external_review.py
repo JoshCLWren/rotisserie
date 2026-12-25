@@ -143,7 +143,7 @@ def record_summary(
     if any(approvals.same_model(model, author) for author in models):
         raise ValueError("the review summary model authored a PR commit")
     if summary["verdict"] == "approve":
-        approved = approvals.evaluate(ctrl.repo_fetch, pr_number, owner=owner)
+        approved = approvals.evaluate(ctrl.repo_fetch, pr_number, owner=owner, repo=ctrl.REPO)
         if not approved.approved or approved.head != head or approved.url != summary["url"]:
             raise ValueError(f"the exact-head outside approval is not valid: {approved.reason}")
         state = "APPROVED"

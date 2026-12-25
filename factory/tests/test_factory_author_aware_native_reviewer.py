@@ -6,6 +6,7 @@ import json
 
 import factory_adopter
 import factory_approval_policy as policy
+import factory_outside_approval as outside
 import factory_review_history as history
 import pytest
 
@@ -102,7 +103,10 @@ def test_alternate_does_not_erase_veto_or_model_conflict(configure):
     assert result and result["status"] == "changes_requested"
 
 
-@pytest.mark.parametrize(("target", "approved"), [(AUTHORIZED_REPO, True), ("acme/widgets", False)])
+@pytest.mark.parametrize(
+    ("target", "approved"),
+    [(AUTHORIZED_REPO, True), ("owner/other", False), ("acme/widgets", False)],
+)
 def test_history_readers_use_target_repository(configure, target, approved):
     configure(AUTHORIZED_REPO, alternate=ALT)
     row = native(ALT)
@@ -110,7 +114,9 @@ def test_history_readers_use_target_repository(configure, target, approved):
     def fetch(path):
         if "/reviews?" in path:
             return [row] if path.endswith("page=1") else []
-        return {"user": {"login": PRIMARY}}
+        if "/comments?" in path:
+            return []
+        return {"user": {"login": PRIMARY}, "state": "open", "head": {"sha": HEAD}}
 
     def gh(args):
         if "/reviews?" in " ".join(args):
@@ -120,6 +126,12 @@ def test_history_readers_use_target_repository(configure, target, approved):
     result = history.formal_pr_approval(target, 42, fetch)
     assert bool(result and result["approved"]) is approved
     assert history.formal_approved_at_head(target, 42, HEAD, gh=gh) is approved
+    source = history.pr_source_review_state(target, 42, fetch)
+    assert bool(source and source["approved"]) is approved
+    legacy = outside.evaluate(fetch, 42, owner=target.split("/")[0], repo=target)
+    assert legacy.approved is approved
+    # A legacy caller that cannot prove target identity cannot opt into the owner.
+    assert not outside.evaluate(fetch, 42, owner=target.split("/")[0]).approved
 
 
 def test_opt_in_config_cannot_be_reused_for_other_adopter(configure):

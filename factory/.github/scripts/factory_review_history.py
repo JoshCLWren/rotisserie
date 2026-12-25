@@ -257,7 +257,7 @@ def pr_source_review_state(repo: str, pr: int, fetch) -> dict[str, Any] | None:
         decisions = _source_comments(pr, comments, repo.split("/", 1)[0])
     except _READ_ERRORS:
         return None
-    formal = pr_level_review_state(reviews, author_login=author)
+    formal = pr_level_review_state(reviews, author_login=author, repo=repo)
     if formal:
         decisions.append({**formal, "source": "native_review"})
     # GitHub retains the original submitted_at when a review is dismissed.

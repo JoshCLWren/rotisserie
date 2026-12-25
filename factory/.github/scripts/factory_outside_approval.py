@@ -277,20 +277,29 @@ def commit_models(commits: Iterable[Mapping[str, Any]]) -> list[str]:
     ]
 
 
-def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> Approval:
-    """``diff`` reads the PR's own diff; without it an approval is never carried across a head change."""
+def evaluate(
+    fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None, repo: str = ""
+) -> Approval:
+    """Read outside review evidence for this target.
+
+    ``diff`` reads the PR's own diff; without it no approval carries across a
+    head change. An omitted target repository never opts into the alternate.
+    """
     pull = fetch(f"pulls/{pr}")
     pull = pull if isinstance(pull, dict) else {}
     head = str((pull.get("head") or {}).get("sha") or "")
     if pull.get("state") != "open" or pull.get("draft") or not head:
         return Approval(False, "the PR is not an open, ready pull request", head)
     try:
-        return _evaluate_history(fetch, pr, pull, head=head, owner=owner, diff=diff)
+        return _evaluate_history(fetch, pr, pull, head=head, owner=owner, diff=diff, repo=repo)
     except IncompleteHistory as exc:
         return Approval(False, f"outside approval history incomplete: {exc}", head)
 
 
-def _evaluate_history(fetch: Fetch, pr: int, pull: dict[str, Any], *, head: str, owner: str, diff: Diff | None) -> Approval:
+def _evaluate_history(
+    fetch: Fetch, pr: int, pull: dict[str, Any], *,
+    head: str, owner: str, diff: Diff | None, repo: str,
+) -> Approval:
     reviews = strict_paged_records(fetch, f"pulls/{pr}/reviews")
     comments = strict_paged_records(fetch, f"issues/{pr}/comments")
     # Formal lane: designated reviewer's APPROVED on exact head stands alone
@@ -298,6 +307,7 @@ def _evaluate_history(fetch: Fetch, pr: int, pull: dict[str, Any], *, head: str,
     formal = factory_approval.formal_approval(
         reviews, head=head,
         author_login=str((pull.get("user") or {}).get("login") or "") or None,
+        repo=repo,
     )
     if formal is not None:
         login = str((formal.get("user") or {}).get("login") or "")
@@ -374,7 +384,7 @@ def authorization(
     """The outside approval that authorizes merging ``head``, recorded in the store."""
     try:
         approval = evaluate(
-            fetch or _fetch(repo), pr, owner=repo.split("/", 1)[0], diff=_diff(repo)
+            fetch or _fetch(repo), pr, owner=repo.split("/", 1)[0], diff=_diff(repo), repo=repo
         )
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"outside approval for #{pr} unreadable: {exc}", file=sys.stderr)
@@ -428,7 +438,9 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
         return {"pr": pr, "promoted": False, "reason": "the PR is manual-only"}
     approval = native_promotion(repo, pr, read, later_veto=change_request)
     if approval is None:
-        approval = evaluate(read, pr, owner=repo.split("/", 1)[0], diff=_diff(repo)).to_dict()
+        approval = evaluate(
+            read, pr, owner=repo.split("/", 1)[0], diff=_diff(repo), repo=repo
+        ).to_dict()
     if not approval["approved"]:
         return {"pr": pr, "promoted": False, **approval}
     stages = {"factory:review", "factory:changes-requested", "factory:ci"}
