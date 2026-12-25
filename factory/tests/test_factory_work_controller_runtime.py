@@ -590,12 +590,45 @@ def test_required_ci_outcome_waits_for_all_terminal_checks(
 ) -> None:
     """Only terminal exact-head CI results can unlock a model assignment."""
     monkeypatch.setattr(
-        controller, "run_gh",
-        lambda *args, **kwargs: json.dumps(
-            [{"state": state} for state in states]
-        ),
+        controller, "required_check_rows",
+        lambda _pr: json.dumps([{"state": state} for state in states]),
     )
     assert controller.required_checks_outcome(1401) == outcome
+
+
+@pytest.mark.parametrize("stderr", ["HTTP 403: API rate limit exceeded", "HTTP 502: Bad Gateway", ""])
+def test_unreadable_required_inventory_cannot_admit_review(
+    controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch, stderr: str,
+) -> None:
+    """A green dispatched summary must not hide a failed required-inventory read."""
+    head = "a" * 40
+    response = subprocess.CompletedProcess([], 1, "", stderr)
+    monkeypatch.setattr(controller.claim_labels, "invoke", lambda *_args: response)
+    monkeypatch.setattr(controller.claim_labels.factory_gh_budget, "guard", lambda: types.SimpleNamespace(
+        check=lambda _args: None, record=lambda _args: None,
+    ))
+    monkeypatch.setattr(controller, "target_json", lambda _: {
+        "labels": [{"name": "factory:review"}],
+    })
+
+    def fetch(path: str) -> object:
+        if path.endswith("/pulls/44"):
+            return {"state": "open", "head": {"sha": head}}
+        if "check-runs" in path:
+            return {"total_count": 2, "check_runs": [
+                {"name": "Quick Checks", "id": 1, "status": "completed",
+                 "conclusion": "success", "app": {"slug": "github-actions"}},
+                {"name": "CI Summary", "id": 2, "status": "completed",
+                 "conclusion": "success", "app": {"slug": "github-actions"}},
+            ]}
+        if "actions/workflows/ci.yml/runs?" in path:
+            return {"total_count": 1, "workflow_runs": [{"status": "completed"}]}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(controller, "gh_json", lambda args: fetch(args[-1]))
+    candidate = controller.Candidate("pr", 44, 3, 0, "", stage="factory:review")
+    assert not controller.candidate_is_live_executable(candidate)
+    assert controller.required_checks_outcome(44) == "waiting"
 
 
 @pytest.mark.parametrize(

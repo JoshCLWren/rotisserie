@@ -61,6 +61,33 @@ def test_draft_preflight_uses_dependency_parser_and_never_writes(
     assert all("--method" not in call for call in fake.calls)
 
 
+@pytest.mark.parametrize("filed", [False, True])
+def test_lint_distinguishes_groom_links_from_dispatch_nonclosing_targets(
+    fake: FakeGitHub, tmp_path: Path, filed: bool
+) -> None:
+    _config(fake, "acme/widgets", "remote:urgent")
+    body = "Refs #5.\nPart of #7.\nDo not close #9.\nCloses #9.\nCloses #11.\n"
+    if filed:
+        fake.routes["issues/12$"] = {"number": 12, "state": "open", "body": body}
+        args = ["lint", "issue:12"]
+    else:
+        draft = tmp_path / "draft.md"
+        draft.write_text(body, encoding="utf-8")
+        args = ["lint", "--body-file", str(draft)]
+
+    code, out = invoke([*args, "--json"])
+    assert code == 0, out
+    report = json.loads(out)
+    assert report["parents"] == [5, 7]
+    assert (
+        report["dispatch_nonclosing"]
+        == sorted(runtime.module("factory_eligibility").nonclosing_issue_numbers(body))
+        == [7, 9]
+    )
+    assert report["closing"] == 11
+    assert all("--method" not in call for call in fake.calls)
+
+
 def test_filed_self_reference_and_not_planned_are_reported(fake: FakeGitHub) -> None:
     _config(fake, "acme/widgets", "remote:urgent")
     fake.routes["issues/9$"] = {"number": 9, "state": "open", "body": "Depends on #9, #8"}

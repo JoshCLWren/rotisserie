@@ -441,6 +441,14 @@ jobs:
           # An unreadable store grants no relief (full curve keeps).
           # This write is idempotent by (repo, run_id) in the store. A temporary
           # connection failure must not silently drop the terminal outcome.
+          persist_split_plan() {
+            if jq -e '.kind == "issue" and .action == "split"' <<< "${INPUT_ASSIGNMENT:-null}" >/dev/null 2>&1; then
+              python3 .github/scripts/factory_split_plan.py persist --repo "$GITHUB_REPOSITORY" \
+                --run-id "$GITHUB_RUN_ID" --worker "$INPUT_WORKER" --assignment "$INPUT_ASSIGNMENT" \
+                --log "$RUNNER_TEMP/factory-entry.log" \
+                --outcome "$RUNNER_TEMP/worker-outcome-attested.json" "$@" || echo "::warning::Split plan not recorded"
+            fi
+          }
           for attempt in 1 2 3 4; do
             if python3 .github/scripts/factory_state_ledger.py runtime-outcome \
               --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
@@ -449,6 +457,9 @@ jobs:
               break
             fi
             if (( attempt == 4 )); then
+              # Terminal failure remains visible, even if the independent
+              # write can preserve a previously accepted split plan.
+              persist_split_plan --accepted-only
               echo "::error::Unable to persist the store terminal outcome after 4 attempts"
               exit 1
             fi
@@ -469,14 +480,8 @@ jobs:
                   print("recorded=true", file=output)
           PY
           fi
-          # A split run's plan goes to the store once per parent; the dispatcher
-          # sweep creates the child issues from it (factory_self_heal_split).
-          if jq -e '.action == "split"' <<< "${INPUT_ASSIGNMENT:-null}" >/dev/null 2>&1; then
-            python3 .github/scripts/factory_split_plan.py persist --repo "$GITHUB_REPOSITORY" \
-              --run-id "$GITHUB_RUN_ID" --worker "$INPUT_WORKER" --assignment "$INPUT_ASSIGNMENT" \
-              --log "$RUNNER_TEMP/factory-entry.log" \
-              --outcome "$RUNNER_TEMP/worker-outcome-attested.json" || echo "::warning::Split plan not recorded"
-          fi
+          # Stored split plans are processed separately by the dispatcher sweep.
+          persist_split_plan
           # The trusted classifier, not the wrapper job's shell exit, owns
           # the Entry run's final meaning. Persist first, then fail visibly
           # when the coding attempt really failed. Idle is not delivery.
@@ -491,9 +496,9 @@ jobs:
           elif [[ "$classification" == no_work ]]; then
             verdict="idle"
             message="No code delivered; worker had no useful work to persist"
-          elif [[ "$classification" == no_capacity ]]; then
-            # Capacity exits are not worker failures: the run ends before any
-            # model starts, and the target stays queued for a later worker.
+          elif [[ "$classification" == no_capacity || ( "$saved" != true && ( "$classification" == provider_quota || "$classification" == provider_throttle ) ) ]]; then
+            # Capacity exits are not worker failures: no model could serve
+            # the assignment, and the target stays queued for a later worker.
             verdict="no_capacity"
             message="No capacity: $(jq -r '.detail // "no eligible model"' "$RUNNER_TEMP/worker-outcome-attested.json")"
           elif [[ "$classification" == success ]]; then

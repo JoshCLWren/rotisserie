@@ -83,14 +83,20 @@ def answer_once(
         # must inspect the receipt even if a reaction is already present.
         if environment.get("GITHUB_ACTIONS") != "true" and answered(github, comment):
             return {"status": "ignored", "reason": "already answered"}
-        if (
-            environment.get("GITHUB_ACTIONS") == "true"
-            and answered(github, comment)
-            and not comment_release.recorded(github, int(str(comment["id"])))
-        ):
-            # An old release superseded by a newer claim, not a pending handoff.
-            return {"status": "ignored", "reason": "already answered"}
+        if environment.get("GITHUB_ACTIONS") == "true" and answered(github, comment):
+            try:
+                recorded = comment_release.recorded(github, int(str(comment["id"])))
+            except Exception:
+                return {
+                    "status": "unknown",
+                    "reason": "could not verify the durable release receipt",
+                }
+            if not recorded:
+                # An old release superseded by a newer claim, not a pending handoff.
+                return {"status": "ignored", "reason": "already answered"}
         result = comment_release.answer(github, number, environment, comment, found[1])
+        if result["status"] == "unknown":
+            return result  # do not mark a release whose authoritative outcome is unknown
         if not answered(github, comment):
             if result["status"] == "refused":
                 _reply(github, number, [f"Nothing released: {result['reason']}."])

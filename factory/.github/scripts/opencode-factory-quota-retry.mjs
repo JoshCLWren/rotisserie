@@ -14,8 +14,8 @@ import { closeSync, openSync, writeSync } from "node:fs"
 // Same sources as CREDITS_RE, DAILY_RE and MONTHLY_RE in factory_quota_reset.py.
 // tests/test_opencode_quota_retry_plugin.py fails when they drift.
 export const QUOTA_PATTERNS = {
-  credits: String.raw`insufficient balance|no resource package|please recharge|add usage credits|out of credits|balance is too low|credits? (?:depleted|exhausted)`,
-  daily: String.raw`per[ -]day|\(RPD\)|free-models-per-day|(?:daily|free) (?:usage )?(?:limit|quota)|FreeUsageLimitError`,
+  credits: String.raw`insufficient balance|no resource package|please recharge|add usage credits|add credit\b|more than your (?:free )?balance|out of credits|balance is too low|credits? (?:depleted|exhausted)`,
+  daily: String.raw`per[ -]day|\(RPD\)|free-models-per-day|(?:daily|free) (?:usage )?(?:limit|quota)|used today|FreeUsageLimitError`,
   monthly: String.raw`monthly (?:usage )?limit|per month`,
 }
 const QUOTA_RES = Object.entries(QUOTA_PATTERNS).map(([kind, source]) => [kind, new RegExp(source, "i")])

@@ -7,6 +7,7 @@ acceptance record but not the findings line, so the review failed with
 model-written record visible to the controller, which still validates the exact
 head, diff anchors and blockers.
 """
+
 from __future__ import annotations
 
 import json
@@ -30,7 +31,7 @@ def _run(tmp_path: Path, log_text: str, record: object | None):
         "import sys\n"
         "path = sys.argv[sys.argv.index('--log') + 1]\n"
         "if 'FACTORY_REVIEW_FINDINGS_V1=' in open(path).read():\n"
-        "    print('{\"verdict\":\"approve\"}')\n"
+        '    print(\'{"verdict":"approve"}\')\n'
         "else:\n"
         "    sys.exit(3)\n",
         encoding="utf-8",
@@ -71,7 +72,9 @@ def test_model_written_record_is_visible_to_the_controller(tmp_path: Path) -> No
 
 
 def test_a_printed_record_is_not_duplicated(tmp_path: Path) -> None:
-    printed = f'FACTORY_REVIEW_FINDINGS_V1={json.dumps({"head": HEAD, "findings": [], "blockers": []})}\n'
+    printed = (
+        f"FACTORY_REVIEW_FINDINGS_V1={json.dumps({'head': HEAD, 'findings': [], 'blockers': []})}\n"
+    )
     record = {"head": HEAD, "findings": [], "blockers": []}
 
     completed, log = _run(tmp_path, printed + "FACTORY_GATE_READY\n", record)
@@ -92,8 +95,8 @@ def test_a_record_for_another_head_does_not_hide_the_assigned_head() -> None:
     import factory_review_findings as findings
 
     text = (
-        f'FACTORY_REVIEW_FINDINGS_V1={json.dumps({"head": "b" * 40, "findings": []})}\n'
-        f'FACTORY_REVIEW_FINDINGS_V1={json.dumps({"head": HEAD, "findings": []})}\n'
+        f"FACTORY_REVIEW_FINDINGS_V1={json.dumps({'head': 'b' * 40, 'findings': []})}\n"
+        f"FACTORY_REVIEW_FINDINGS_V1={json.dumps({'head': HEAD, 'findings': []})}\n"
     )
     record, error = findings.parse_record(text, head=HEAD)
 
@@ -108,9 +111,7 @@ def test_two_records_for_the_assigned_head_are_still_ambiguous() -> None:
     first = {"head": HEAD, "findings": []}
     second = {
         "head": HEAD,
-        "findings": [
-            {"path": "src/a.py", "line": 1, "severity": "blocking", "body": "fix"}
-        ],
+        "findings": [{"path": "src/a.py", "line": 1, "severity": "blocking", "body": "fix"}],
     }
     text = (
         f"FACTORY_REVIEW_FINDINGS_V1={json.dumps(first)}\n"
@@ -125,7 +126,7 @@ def test_two_records_for_the_assigned_head_are_still_ambiguous() -> None:
 def test_a_record_for_only_another_head_is_rejected() -> None:
     import factory_review_findings as findings
 
-    text = f'FACTORY_REVIEW_FINDINGS_V1={json.dumps({"head": "b" * 40, "findings": []})}\n'
+    text = f"FACTORY_REVIEW_FINDINGS_V1={json.dumps({'head': 'b' * 40, 'findings': []})}\n"
     record, error = findings.parse_record(text, head=HEAD)
 
     assert record is None

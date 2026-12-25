@@ -8,7 +8,7 @@ from dataclasses import asdict
 from typing import cast
 
 from _rotisserie_native import parse_declared_dependencies
-from rotisserie.domain.epic_preview import Child, prose, render
+from rotisserie.domain.epic_preview import Child, missing_link_plan, prose, render
 from rotisserie.factory_console.github import GitHub, Obj
 from rotisserie.factory_console.service.handoff_receipt import _PARTIAL_LINK, Link, links
 
@@ -81,6 +81,7 @@ def preview(github: GitHub, epic: int) -> dict[str, object]:
     parent = json.loads(github.gh("api", f"{route}/{epic}"))
     if not isinstance(parent, dict) or "pull_request" in parent or _number(parent) != epic:
         raise ValueError("Target is not the requested issue")
+    child_ids: dict[int, object] = {}
     children: list[Child] = []
     seen: set[int] = set()
     for row in _pages(github, f"{route}?state=all&per_page=100"):
@@ -99,6 +100,7 @@ def preview(github: GitHub, epic: int) -> dict[str, object]:
         state = row.get("state")
         if state not in ("open", "closed"):
             raise ValueError("Unknown child issue state")
+        child_ids[number] = row.get("id")
         children.append(
             Child(
                 number,
@@ -113,17 +115,22 @@ def preview(github: GitHub, epic: int) -> dict[str, object]:
     # satisfy a same-repository child. Preserve those links in the report.
     linked: set[int] = set()
     other_links: list[str] = []
+    link_rows: list[tuple[int, object, bool]] = []
     for item in existing:
         url = item.get("html_url")
         if not isinstance(url, str) or not url:
             raise ValueError("Malformed existing sub-issue link")
-        if url.lower() == f"https://github.com/{github.repo}/issues/{_number(item)}".lower():
-            linked.add(_number(item))
+        number = _number(item)
+        local = url.casefold() == f"https://github.com/{github.repo}/issues/{number}".casefold()
+        link_rows.append((number, item.get("id"), local))
+        if local:
+            linked.add(number)
         else:
             other_links.append(url)
     expected = {child.number for child in children}
     old = _body(parent)
     proposed = render(old, children)
+    plan = missing_link_plan(parent.get("id"), child_ids, link_rows)
     return {
         "repository": github.repo,
         "epic": epic,
@@ -131,7 +138,8 @@ def preview(github: GitHub, epic: int) -> dict[str, object]:
         "body_changed": old != proposed,
         "proposed_body": proposed,
         "children": [asdict(child) for child in children],
-        "missing_sub_issues": sorted(expected - linked),
+        "missing_sub_issues": [item["number"] for item in plan],
+        "missing_sub_issue_links": plan,
         "existing_unmanaged_sub_issues": sorted(linked - expected),
         "other_repository_links": sorted(other_links),
     }

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import GitHub, Obj, integer
-from rotisserie.factory_console.service import splits
+from rotisserie.factory_console.service import split_plan_inventory, splits
 from rotisserie.factory_console.service.alerts_model import Alert
 
 KEY_PREFIX = "split-plan:"
@@ -66,32 +64,13 @@ def _accepted(github: GitHub, now: datetime) -> list[int]:
     return accepted
 
 
-def _stored(repo: str, parents: list[int]) -> set[int]:
-    """Read exact trusted plan event keys, without initializing the schema."""
-    libsql = runtime.module("factory_libsql")
-    identity = runtime.module("factory_split_identity")
-    if not libsql.configured():
-        raise InventoryUnavailable
-    # A read-only check must not create a new SQLite store by opening a missing file.
-    if not os.environ.get(libsql.URL_ENV) and not Path(os.environ[libsql.FILE_ENV]).is_file():
-        raise InventoryUnavailable
-    ids = {f"split:plan:{number}": number for number in parents}
-    marks, params = libsql.placeholders("pid", list(ids))
-    rows = libsql.connect().read(
-        f"SELECT event_id FROM factory_state_events WHERE {identity.PLAN}"
-        f" AND event_id IN ({marks})",
-        {"repo": repo, **params},
-    )
-    return {ids[row["event_id"]] for row in rows}
-
-
 def check(github: GitHub, now: datetime) -> list[Alert]:
     """One alert per verified missing plan; uncertainty is a distinct alert."""
     try:
         parents = _accepted(github, now)
         if not parents:
             return []
-        stored = _stored(github.repo, parents)
+        stored = split_plan_inventory.stored_plans(github.repo, parents)
     except Exception:  # noqa: BLE001 - store/adapter failures cannot prove absence
         return [
             Alert(UNAVAILABLE_KEY, "check-unavailable", "accepted split plan check unavailable")

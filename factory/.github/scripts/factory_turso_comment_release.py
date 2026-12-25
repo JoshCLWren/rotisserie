@@ -11,7 +11,9 @@ import json
 import re
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 import factory_turso_core as core
 from factory_libsql import placeholders
@@ -34,7 +36,9 @@ def read(repo, comment_id):
     return json.loads(rows[0]["detail"]) if rows else None
 
 
-def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evidence, head, metadata=""):
+def begin(
+    *, repo, actor, client, number, comment_id, created_at, claim_id, evidence, head, metadata=""
+):
     """Release only an unexpired lease that already existed when this comment was posted."""
     event = _key(repo, comment_id)
     before = read(repo, comment_id)
@@ -110,18 +114,71 @@ def begin(*, repo, actor, client, number, comment_id, created_at, claim_id, evid
     )
 
 
-def publish(repo, receipt, pr, verify: Callable[[], object]):
+@dataclass(frozen=True, slots=True)
+class Publication:
+    state: Literal[
+        "published",
+        "already-published",
+        "refused",
+        "retryable",
+        "unknown",
+        "evidence-target-held",
+        "publication-fence-lost",
+    ]
+    reason: str = ""
+
+
+def _verification_failure(error: Exception) -> Publication:
+    # Never expose remote error bodies, credentials, or arbitrary exception text.
+    if isinstance(error, json.JSONDecodeError):
+        return Publication("retryable", "verification returned unreadable evidence")
+    if isinstance(error, ValueError):
+        message = str(error)
+        if message.startswith(
+            (
+                "evidence PR head changed",
+                "the pull request moved",
+                "head moved:",
+                "the PR moved",
+                "no new commit on the claimed PR",
+            )
+        ):
+            return Publication("refused", "the PR head does not match this release")
+        if message.startswith(("partial handoff metadata changed", "handoff metadata changed")):
+            return Publication("refused", "the PR metadata does not match this release")
+        if message.startswith(
+            (
+                "no Approve or Request changes",
+                "no current exact-head review summary",
+                "the evidence is not the claimant's latest decisive review",
+            )
+        ):
+            return Publication("refused", "no decisive review verdict matches this release")
+        return Publication("refused", "handoff evidence did not satisfy verification")
+    return Publication("retryable", "verification could not complete")
+
+
+def publish(repo, receipt, pr, verify: Callable[[], object]) -> Publication:
     """Publish the old receipt once without deleting or writing a successor's lease."""
+    try:
+        return _publish(repo, receipt, pr, verify)
+    except Exception:
+        # A store read/write may have failed after dispatch. A retry checks the
+        # durable event before invoking verification.
+        return Publication("unknown", "publication could not be confirmed in the store")
+
+
+def _publish(repo, receipt, pr, verify: Callable[[], object]) -> Publication:
     key = _key(repo, receipt["comment_id"])
     if (
         read(repo, receipt["comment_id"]) != receipt
         or receipt["evidence"] != f"https://github.com/{repo}/pull/{pr}"
     ):
-        raise ValueError("unbound release receipt")
+        return Publication("refused", "no matching durable release receipt")
     db = core.store()
     done = key + ":published"
     if core.event_exists(db, done):
-        return "already-published"
+        return Publication("already-published")
     target = _target_key(repo, pr)
     token = str(uuid.uuid4())
     free, fp = core.free_keys_guard([target])
@@ -132,7 +189,8 @@ def publish(repo, receipt, pr, verify: Callable[[], object]):
         + " AND NOT EXISTS (SELECT 1 FROM factory_state_events WHERE event_id=:done)"
     )
     params = {**fp, **sp, "repo": repo, "done": done}
-    own = core.held_guard(target, token)
+    own, own_params = core.held_guard(target, token)
+    own = own.removesuffix(")") + " AND expires_at > unixepoch())"
     reserved = core.lease_upsert(
         key=target,
         repo=repo,
@@ -146,14 +204,20 @@ def publish(repo, receipt, pr, verify: Callable[[], object]):
     )
     core.reconciled_batch(db, [reserved], lambda: core.claim_of(db, target) == token)
     if core.claim_of(db, target) != token:
-        return "already-published" if core.event_exists(db, done) else "evidence-target-held"
+        return (
+            Publication("already-published")
+            if core.event_exists(db, done)
+            else Publication("evidence-target-held", "the evidence PR is reserved by another job")
+        )
     cleanup = (
         "DELETE FROM factory_lease WHERE lease_key=:k AND claim_id=:t",
         {"k": target, "t": token},
     )
     try:
-        verify()
-        guard, gp = own
+        try:
+            verify()
+        except Exception as error:
+            return _verification_failure(error)
         stmt = core.event_insert(
             repo,
             ORIGIN,
@@ -161,9 +225,24 @@ def publish(repo, receipt, pr, verify: Callable[[], object]):
             {**receipt, "event_id": done},
             subject_type="target",
             subject_number=pr,
-            guard=(guard, gp),
+            guard=(own, own_params),
         )
         core.reconciled_batch(db, [stmt], lambda: core.event_exists(db, done))
-        return "published" if core.event_exists(db, done) else "publication-fence-lost"
+        return (
+            Publication("published")
+            if core.event_exists(db, done)
+            else Publication("publication-fence-lost", "the evidence PR reservation was lost")
+        )
     finally:
         db.batch([cleanup])
+
+
+def status_unowned(repo, number) -> bool:
+    """Deny a release projection when a new external or internal owner holds it."""
+    free, fp = core.free_keys_guard([_target_key(repo, number)])
+    slots, sp = core.free_slot_targets_guard([number])
+    return bool(
+        core.store().read(
+            f"SELECT 1 AS unowned WHERE {free} AND {slots}", {**fp, **sp, "repo": repo}
+        )
+    )

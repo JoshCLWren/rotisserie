@@ -32,10 +32,10 @@ def required_checks_outcome(
     """
     try:
         output = read_checks()
-        checks = json.loads(output) if output.strip() else None
+        checks = json.loads(output)
     except (RuntimeError, json.JSONDecodeError):
         return 'waiting'
-    if checks is None or checks == []:
+    if checks == []:
         full = dispatched_full_state()
         if full:
             return {'SUCCESS': 'passed', 'FAILURE': 'failed'}.get(full, 'waiting')

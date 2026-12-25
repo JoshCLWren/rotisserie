@@ -377,7 +377,7 @@ def test_dispatched_ci_summary_missing_from_gh_reaches_both_gates(
     assert controller.required_checks_gate(PR)["decision"] == decision
     assert (
         ci.required_checks_outcome(
-            lambda: "",
+            lambda: "[]",
             lambda: quick.dispatched_full_state(hub.fetch, PR),
         )
         == outcome

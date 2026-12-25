@@ -12,6 +12,7 @@ import json
 import re
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from factory_approval_evidence import _gh
 from factory_approval_policy import _READ_ERRORS, pr_level_review_state
@@ -34,7 +35,8 @@ def formal_approved_at_head(
                 "--paginate",
                 f"repos/{repo}/pulls/{pr}/reviews?per_page=100",
                 "--jq",
-                ".[] | {id, login: .user.login, state, commit_id, submitted_at, body, author_association}",
+                ".[] | {id, login: .user.login, state, commit_id, submitted_at, "
+                "body, author_association}",
             ]
         )
         reviews = [
@@ -134,6 +136,153 @@ def formal_pr_approval(
     return pr_level_review_state(
         rows, author_login=author or None, contributor_models=contributor_models
     )
+
+
+def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[dict]:
+    """Read authenticated review receipts; a marker quoted in prose is not a receipt."""
+    import factory_outside_verdict as verdicts
+    import factory_review_policy as semantic
+
+    seen: set[int] = set()
+    decisions: list[dict] = []
+    trusted: list[tuple[str, int, str]] = []
+    for row in rows:
+        rid, stamp, body = row.get("id"), row.get("created_at"), row.get("body")
+        user = row.get("user")
+        if (
+            type(rid) is not int
+            or rid <= 0
+            or rid in seen
+            or not isinstance(stamp, str)
+            or not _valid_review_timestamp(stamp)
+            or not isinstance(body, str)
+            or not isinstance(user, dict)
+            or not isinstance(user.get("login"), str)
+            or not user["login"].strip()
+        ):
+            raise ValueError("incomplete PR comment history")
+        seen.add(rid)
+        if semantic.controller_comment_bodies([row]):
+            if row.get("updated_at") != stamp and body.startswith(
+                (
+                    "<!-- " + semantic.MARKER_PREFIX + "-factory-semantic-",
+                    "<!-- " + semantic.MARKER_PREFIX + "-agent-model-",
+                )
+            ):
+                raise ValueError("edited controller receipt requires reconciliation")
+            trusted.append((stamp, rid, body))
+        elif (
+            verdicts.owner_authored(row, owner) and verdicts.verdict_of(body) == "changes-requested"
+        ):
+            # An outside approval is accepted through its controller-imported
+            # receipt, never by treating free-form owner prose as a native review.
+            if not semantic.performed_via_untrusted_app(row):
+                decisions.append(
+                    {
+                        "approved": False,
+                        "submitted_at": stamp,
+                        "review_id": rid,
+                        "source": "outside_comment",
+                        "reviewer": user["login"],
+                        "reviewed_sha": None,
+                    }
+                )
+    trusted.sort()
+    bodies = [body for _, _, body in trusted]
+    authors = semantic.known_author_models(bodies, pr=pr)
+    contributors = semantic.recorded_pr_contributors(bodies, pr=pr)
+    for stamp, rid, body in trusted:
+        marker = semantic.parse_review_marker(body.partition("\n")[0])
+        if not marker or int(marker["pr"]) != pr:
+            continue
+        verdict, head, reviewer = marker["verdict"], marker["head"], marker["reviewer"]
+        model = None
+        if verdict == "approve":
+            # The external bridge writes its validated approval before its
+            # reviewer-model marker. Bind those records by PR, revision AND
+            # actual reviewer; never borrow a different worker's attestation.
+            models = {
+                m
+                for m, a in semantic.head_reviewer_models(bodies, pr=pr, head=head)
+                if a == semantic.marker_model_token(reviewer)
+            }
+            # Missing model metadata is unknown, not proof of self-review.
+            # Conflicting attestations cannot identify an original model.
+            if len(models) > 1:
+                continue
+            model = next(iter(models), None)
+            if model is not None and any(semantic.same_actual_model(model, a) for a in authors):
+                continue
+            if model is None and (reviewer == marker["producer"] or reviewer in contributors):
+                continue
+        elif verdict not in {
+            "repair",
+            "reject",
+            "duplicate",
+            "delivered",
+            "superseded",
+            "obsolete",
+        }:
+            continue
+        decisions.append(
+            {
+                "approved": verdict == "approve",
+                "reviewed_sha": head,
+                "review_id": rid,
+                "reviewer": reviewer,
+                "submitted_at": stamp,
+                "model": model,
+                "provider": None,
+                "source": "controller_comment",
+            }
+        )
+    return decisions
+
+
+def pr_source_review_state(repo: str, pr: int, fetch) -> dict[str, Any] | None:
+    """Scheduling evidence only. Never use a semantic verdict as native merge authorization.
+
+    Preserve the original reviewed revision even through changed-patch
+    maintenance. Read complete native reviews and comments so a later veto
+    cannot be hidden. If distinct streams have the same second, veto wins.
+    """
+    history = _strict_review_history(pr, fetch)
+    if history is None:
+        return None
+    reviews, author = history
+    if not author.strip() or author.lower() == "null":
+        return None
+    try:
+        comments = strict_paged_records(fetch, f"issues/{pr}/comments")
+        decisions = _source_comments(pr, comments, repo.split("/", 1)[0])
+    except _READ_ERRORS:
+        return None
+    formal = pr_level_review_state(reviews, author_login=author)
+    if formal:
+        decisions.append({**formal, "source": "native_review"})
+    # GitHub retains the original submitted_at when a review is dismissed.
+    # A mirrored source marker on that same revision cannot override a
+    # dismissal whose transition time the reviews API does not supply.
+    dismissed = {
+        r["commit_id"]
+        for r in reviews
+        if r["state"] == "DISMISSED"
+        and (
+            r.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR")
+            or formal
+            and r["user"]["login"].lower() == formal["reviewer"]
+        )
+    }
+    decisions = [
+        d
+        for d in decisions
+        if not (
+            d["source"] == "controller_comment" and d["approved"] and d["reviewed_sha"] in dismissed
+        )
+    ]
+    if not decisions:
+        return None
+    return max(decisions, key=lambda d: (d["submitted_at"], not d["approved"], d["review_id"]))
 
 
 def formal_head_approval(repo: str, pr: int, head: str, fetch) -> bool:

@@ -86,3 +86,38 @@ def render(body: str, children: list[Child]) -> str:
         ):
             raise ValueError("Epic marker must be on its own line")
     return body[:first] + block + body[last + len(END) :]
+
+
+def issue_id(value: object) -> int:
+    """A GitHub issue database ID is not an issue number or a string."""
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError("Invalid issue ID in epic inventory")
+    return value
+
+
+def missing_link_plan(
+    parent_id: object,
+    children: dict[int, object],
+    existing: list[tuple[int, object, bool]],
+) -> list[dict[str, int]]:
+    """Plan only absent local links, refusing contradictory database identities."""
+    known = {number: issue_id(value) for number, value in children.items()}
+    identities = {issue_id(parent_id), *known.values()}
+    if len(identities) != len(known) + 1:
+        raise ValueError("Duplicate issue ID in epic inventory")
+    linked: set[int] = set()
+    existing_ids: set[int] = set()
+    for number, value, local in existing:
+        database_id = issue_id(value)
+        if database_id in existing_ids or (local and number in linked):
+            raise ValueError("Duplicate existing sub-issue ID or local issue number")
+        existing_ids.add(database_id)
+        if local and number in known and known[number] != database_id:
+            raise ValueError("Existing sub-issue ID disagrees with epic inventory")
+        if database_id in identities and (not local or known.get(number) != database_id):
+            raise ValueError("Existing sub-issue ID has conflicting identity")
+        if local:
+            linked.add(number)
+    return [
+        {"number": number, "issue_id": known[number]} for number in sorted(known.keys() - linked)
+    ]

@@ -266,7 +266,9 @@ def project_runtime(db: Any, repo: str, run_id: int, outcome: dict[str, Any]) ->
             unavailable_cap(_kept(db, repo, source, model, "model_unavailable") is not None),
         )
     for f_source, f_model, f_outcome, f_scope in failures:
-        if f_outcome in CAPACITY_OUTCOMES:
+        if f_outcome in CAPACITY_OUTCOMES or (
+            f_outcome == "provider_failure" and f_scope == "account"
+        ):
             statements += capacity_statements(
                 repo,
                 f_source,

@@ -279,9 +279,14 @@ def issue_has_open_blocker(number: int, *, live: bool = False) -> bool:
 
 
 def required_check_rows(pr: int) -> str:
-    return run_gh(['pr', 'checks', str(pr), '--repo', REPO, '--required', '--json', 'state'], check=False)
+    args = ['pr', 'checks', str(pr), '--repo', REPO, '--required', '--json', 'state']
+    return factory_quick_checks.required_check_output(claim_labels.run_result(args, None, GH_TIMEOUT_SECONDS))
+
+
 def repo_check_fetch(path: str) -> object | None:
     return gh_json(['api', f'repos/{REPO}/{path}'])
+
+
 def required_checks_outcome(pr_number: int) -> str:
     return factory_work_controller_ci.required_checks_outcome(lambda: required_check_rows(pr_number),
         lambda: factory_quick_checks.dispatched_full_state(repo_check_fetch, pr_number))

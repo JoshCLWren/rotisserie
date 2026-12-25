@@ -151,3 +151,6 @@ def cmd_burndown(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("burndown", cmd_burndown),)
+CONTROLS = {
+    "burndown": ("read:burndown",),
+}

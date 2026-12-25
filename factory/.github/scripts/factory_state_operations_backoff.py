@@ -182,7 +182,12 @@ def validate_intermediate_model_failures(
                 or (scope == "pool" and classification != "provider_quota")):
             raise ValueError("invalid trusted intermediate model failure identity")
         # Old account-labelled credit refusals must not suppress healthy peers.
-        seen[(failure_source, model)] = (classification, "pool" if scope == "pool" else "model")
+        # An account-scoped provider_failure is a rejected credential: every
+        # model at the source shares it, so the account scope survives.
+        kept = scope if scope == "pool" or (
+            scope == "account" and classification == "provider_failure"
+        ) else "model"
+        seen[(failure_source, model)] = (classification, kept)
     return [
         (s, model, *seen[(s, model)]) for s, model in sorted(seen)
     ]

@@ -211,7 +211,7 @@ def cmd_review(context: Context, arguments: argparse.Namespace) -> Outcome:
         for attempt in report.rounds:
             console.line(
                 f"  Factory {attempt.worker} round: {attempt.state} (SLA: {attempt.sla}). "
-                f"{attempt.detail} {attempt.receipt}"
+                f"Head {attempt.head}. {attempt.detail} {attempt.receipt}"
             )
         for line in code_review.describe(line_reviews.get(report.pr)):
             console.line(f"  {line}")

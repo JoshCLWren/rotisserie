@@ -132,3 +132,6 @@ def cmd_crashes(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("crashes", cmd_crashes),)
+CONTROLS = {
+    "crashes": ("read:crashes", "read:crash-trace"),
+}

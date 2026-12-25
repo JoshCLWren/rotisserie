@@ -20,7 +20,16 @@ import pytest
 from rotisserie import control_contract as contract
 from rotisserie import control_parity, web_ui_assets
 from rotisserie.control_parity import CLI_ONLY, CONTROLS
-from rotisserie.factory_console.commands import board, epic
+from rotisserie.factory_console.commands import (
+    alerts,
+    attempts,
+    board,
+    burndown,
+    crashes,
+    epic,
+    failures,
+    report,
+)
 from rotisserie.factory_console.commands.parser import add_parser
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,6 +100,21 @@ def test_registered_module_provides_browser_and_cli_only_metadata() -> None:
     assert exclusions["epic"] == (
         "read-only, explicit issue-body and link preview; no browser write control"
     )
+
+
+def test_diagnostic_controls_are_derived_from_owning_commands() -> None:
+    controls, exclusions = control_parity.collect_parity(
+        [alerts, attempts, burndown, crashes, failures, report], {}, {}
+    )
+    assert controls == {
+        "alerts": ("read:alerts",),
+        "attempts": ("read:attempts",),
+        "burndown": ("read:burndown",),
+        "crashes": ("read:crashes", "read:crash-trace"),
+        "failures": ("read:failures",),
+        "report": ("read:report",),
+    }
+    assert not exclusions
 
 
 def test_declaration_cannot_replace_existing_exclusion() -> None:

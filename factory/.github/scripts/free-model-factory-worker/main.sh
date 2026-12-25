@@ -230,7 +230,16 @@ if (( transient_failure == 1 )); then
 fi
 
 if (( agent_status != 0 )); then
-  release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE" "$(pr_agent_failure_reason "$ASSIGNED_PR_STAGE")"
+  # Mirror issue mode: a provider/infrastructure refusal says nothing about
+  # this PR's code, so it must not record a bounded review-agent-failed
+  # retry marker against the exact head. Only work/unknown failures do.
+  failure_class="$(cut -f1 "$TERMINAL_OUTCOME_FILE" 2>/dev/null || true)"
+  case "$failure_class" in
+    provider_quota|provider_throttle|provider_failure|model_unavailable|model_retired_410|model_policy_violation|environment_failure|control_plane_failure|agent_timeout)
+      release_reason=non-attributable-failure-handoff ;;
+    *) release_reason="$(pr_agent_failure_reason "$ASSIGNED_PR_STAGE")" ;;
+  esac
+  release_pr_and_issue "$NUMBER" "$BRANCH" "$ASSIGNED_PR_STAGE" "$release_reason"
   record_agent_failure_outcome "$agent_status"
   log "assignment complete; remaining budget $(remaining)s"
   exit 0

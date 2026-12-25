@@ -72,3 +72,6 @@ def cmd_alerts(context: Context, arguments: argparse.Namespace) -> Outcome:
 
 
 COMMANDS = (Command("alerts", cmd_alerts),)
+CONTROLS = {
+    "alerts": ("read:alerts",),
+}

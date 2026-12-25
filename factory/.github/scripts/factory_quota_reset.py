@@ -37,11 +37,7 @@ from zoneinfo import ZoneInfo
 from classify_fixed_model_patterns import provider_error_evidence, terminal_provider_retry_message
 
 DAILY, MONTHLY, NEEDS_CREDITS, THROTTLE, OVERSIZE = (
-    "daily",
-    "monthly",
-    "needs_credits",
-    "throttle",
-    "oversize",
+    "daily", "monthly", "needs_credits", "throttle", "oversize",
 )
 KINDS = frozenset({DAILY, MONTHLY, NEEDS_CREDITS, THROTTLE, OVERSIZE})
 CAPACITY_OUTCOMES = frozenset({"provider_quota", "provider_throttle"})
@@ -114,7 +110,8 @@ RESET_POLICIES: dict[str, ResetPolicy] = {
 
 CREDITS_RE = re.compile(
     r"insufficient balance|no resource package|please recharge|add usage credits|"
-    r"out of credits|balance is too low|credits? (?:depleted|exhausted)",
+    r"add credit\b|more than your (?:free )?balance|out of credits|balance is too low|"
+    r"credits? (?:depleted|exhausted)",
     re.I,
 )
 OVERSIZE_RE = re.compile(
@@ -122,13 +119,13 @@ OVERSIZE_RE = re.compile(
     re.I,
 )
 DAILY_RE = re.compile(
-    r"per[ -]day|\(RPD\)|free-models-per-day|(?:daily|free) (?:usage )?(?:limit|quota)|"
+    r"per[ -]day|\(RPD\)|free-models-per-day|(?:daily|free) (?:usage )?(?:limit|quota)|used today|"
     r"FreeUsageLimitError",
     re.I,
 )
 MONTHLY_RE = re.compile(r"monthly (?:usage )?limit|per month", re.I)
 WAIT_RE = re.compile(
-    r"(?:try again|retry) in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:(\d+(?:\.\d+)?)s)?",
+    r"(?:try again|retry|resets?) in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:(\d+(?:\.\d+)?)s)?",
     re.I,
 )
 STATED_RESET_RE = re.compile(

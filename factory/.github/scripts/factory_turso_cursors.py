@@ -8,6 +8,7 @@ sweep: the row's time moves inside the same statement that checks it.
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import factory_turso_core as core
@@ -63,3 +64,24 @@ def claim_interval(repo: str, name: str, seconds: int) -> bool:
         ]
     )
     return bool(found and found[0])
+
+
+def due(repo: str, name: str, seconds: int) -> bool:
+    """``claim_interval`` that skips the pass when the store cannot answer."""
+    try:
+        return claim_interval(repo, name, seconds)
+    except Exception as error:  # owner choice: an outage must not spend quota
+        print(f"cadence check failed, skipping the pass: {error}", file=sys.stderr)
+        return False
+
+
+def main() -> int:
+    repository, cursor, interval = sys.argv[1:4]
+    print(f"run={'true' if due(repository, cursor, int(interval)) else 'false'}")
+    return 0
+
+
+if __name__ == "__main__":
+    with __import__("contextlib").suppress(ImportError):
+        __import__("factory_crash").install()
+    raise SystemExit(main())

@@ -1,10 +1,13 @@
 """Tests for read-only live host-view acquisition."""
+
 from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".github" / "scripts" / "factory_rotisserie_capture.py"
@@ -119,8 +122,87 @@ def test_untrusted_authors_cannot_supply_contributor_provenance() -> None:
             ]
         if command[1:3] == ["pr", "view"]:
             return {"statusCheckRollup": []}
-        return [{"user": {"login": "somebody-else"}, "author_association": "CONTRIBUTOR", "body": marker}]
+        return [
+            {
+                "user": {"login": "somebody-else"},
+                "author_association": "CONTRIBUTOR",
+                "body": marker,
+            }
+        ]
 
     view = capture.capture_view(revision="b" * 40, captured_at=100, run_json=run_json)
 
     assert view["pull_requests"][0]["head_contributors"] == []
+
+
+def _capture_comments(capture: ModuleType, pages: Mapping[int, object]) -> dict[str, Any]:
+    def run_json(command: list[str]) -> object:
+        if command[1:3] == ["issue", "list"]:
+            return []
+        if command[1:3] == ["pr", "list"]:
+            return [
+                {
+                    "number": 20,
+                    "labels": [{"name": "factory"}],
+                    "headRefName": "factory/8-20-work",
+                    "headRefOid": "a" * 40,
+                }
+            ]
+        if command[1:3] == ["pr", "view"]:
+            return {"statusCheckRollup": []}
+        # The former single --paginate invocation parsed concatenated JSON
+        # as one array (and ignored malformed records inside any array).
+        if "--paginate" in command:
+            return pages[1]
+        assert "--paginate" not in command
+        page = int(command[-1].rsplit("page=", 1)[1])
+        return pages[page]
+
+    return capture.capture_view(revision="b" * 40, captured_at=100, run_json=run_json)
+
+
+def test_capture_includes_second_page_contributor() -> None:
+    capture = load_capture()
+    first_page = [{"body": "other comment"} for _ in range(100)]
+    second_page = [
+        {
+            "user": {"login": "github-actions[bot]"},
+            "author_association": "NONE",
+            "body": "<!-- widgets-factory-head-contributor-v1:pr-20:head-"
+            + ("a" * 40)
+            + ":worker-8:epoch-17 -->",
+        }
+    ]
+    view = _capture_comments(capture, {1: first_page, 2: second_page})
+    assert view["pull_requests"][0]["head_contributors"] == ["8"]
+
+
+def test_capture_rejects_malformed_or_unreadable_comment_pages() -> None:
+    capture = load_capture()
+    full = [{"body": "other comment"} for _ in range(100)]
+    for pages in ({1: ["bad row"]}, {1: full, 2: None}, {1: full, 2: ["bad row"]}):
+        try:
+            _capture_comments(capture, pages)
+        except capture.CaptureError:
+            continue
+        raise AssertionError("incomplete comment history was accepted")
+
+
+def test_capture_rejects_comment_history_beyond_cap() -> None:
+    capture = load_capture()
+    full = [{"body": "other comment"} for _ in range(100)]
+    pages = dict.fromkeys(range(1, 32), full)
+    try:
+        _capture_comments(capture, pages)
+    except capture.CaptureError:
+        return
+    raise AssertionError("over-cap comment history was accepted")
+
+
+def test_capture_accepts_empty_probe_at_cap() -> None:
+    capture = load_capture()
+    full = [{"body": "other comment"} for _ in range(100)]
+    pages = dict.fromkeys(range(1, 31), full)
+    pages[31] = []
+    view = _capture_comments(capture, pages)
+    assert len(view["pull_requests"]) == 1

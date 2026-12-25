@@ -200,6 +200,30 @@ def start_full_run(
     return FULL_RUN_DISPATCHED, f"started the full CI run; waiting for {FULL_CHECK}"
 
 
+def required_check_output(proc: subprocess.CompletedProcess[str]) -> str:
+    """Normalize a successful inventory; never turn transport failure into absence."""
+    raw, error = proc.stdout.strip(), proc.stderr.strip()
+    if proc.returncode == 0 and raw:
+        return raw
+    if proc.returncode == 1 and raw in ("", "[]") and re.fullmatch(
+        r"no (?:required )?checks(?: reported(?: on .+)?)?", error, re.IGNORECASE
+    ):
+        return "[]"
+    # gh checks exits 1 for a failed check and 8 for pending checks, even
+    # with valid JSON. Preserve those observations, but never a passing or
+    # empty inventory from a nonzero exit, or output accompanying an error.
+    if proc.returncode in (1, 8) and raw and not error:
+        try:
+            rows = json.loads(raw)
+        except ValueError:
+            rows = None
+        if isinstance(rows, list) and rows and all(
+            isinstance(row, dict) and isinstance(row.get("state"), str) for row in rows
+        ) and any(row["state"] not in {"SUCCESS", "SKIPPED", "NEUTRAL"} for row in rows):
+            return raw
+    raise RuntimeError("GitHub did not confirm the required check inventory")
+
+
 def review_ci_receipt(
     repo: str, pr: int, head: str | None, fetch: Fetch, read_required: Callable[[], str]
 ) -> dict[str, object] | None:
@@ -209,7 +233,7 @@ def review_ci_receipt(
         if pull.get("draft") is True or head not in (None, before):
             return None
         raw = read_required().strip()
-        required = json.loads(raw) if raw else []
+        required = json.loads(raw)
         if not isinstance(required, list) or any(
             not isinstance(row, dict) or row.get("state") != "SUCCESS" for row in required
         ):
@@ -251,10 +275,9 @@ def main(argv: list[str] | None = None) -> int:
         proc = subprocess.run(
             ["gh", *args], text=True, capture_output=True, check=False, timeout=60
         )
-        if proc.returncode and not (
-            args[:2] == ("pr", "checks")
-            and re.search(r"no checks reported|no required checks", proc.stderr, re.IGNORECASE)
-        ):
+        if args[:2] == ("pr", "checks"):
+            return required_check_output(proc)
+        if proc.returncode:
             raise RuntimeError(proc.stderr or "GitHub did not confirm the required checks")
         return proc.stdout
 

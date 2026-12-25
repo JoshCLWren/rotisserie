@@ -109,3 +109,25 @@ def test_capacity_cooldown_never_shortens_and_is_listed(env) -> None:
     assert datetime.fromisoformat(cooldown["until"]) > now + timedelta(hours=5)
     assert {f["model"] for f in listed["nvidia"]["fibonacci"]} == {"quota-pair", "real-pair"}
     assert [h["model"] for h in listed["groq-free"]["health"]] == ["m"]
+
+
+def test_account_scoped_auth_failure_pauses_the_whole_source(env) -> None:
+    """A rejected credential cools the source, not just the refused pair."""
+    from factory_state_operations_backoff import validate_intermediate_model_failures
+
+    db, repo = env
+    failures = validate_intermediate_model_failures(
+        [{"source": "nvidia", "model": "m", "outcome": "provider_failure", "scope": "account"}],
+        "nvidia",
+    )
+    assert failures == [("nvidia", "m", "provider_failure", "account")]
+    now = datetime.now(UTC)
+    db.batch(
+        backoff.capacity_statements(
+            repo, "nvidia", "m", "provider_failure", "account", None, now, 7, ("1", {})
+        )
+    )
+    listed = operations.export_backoffs(repo)["providers"]
+    (cooldown,) = listed["nvidia"]["capacity"]
+    assert cooldown["scope"] == "account"
+    assert datetime.fromisoformat(cooldown["until"]) > now

@@ -209,7 +209,7 @@ def test_conflicted_pr_without_published_required_checks_can_enter_repair(monkey
     }
     monkeypatch.setattr(controller, 'live_pr_state', lambda _: live)
     required = {'output': ''}  # gh pr checks can emit an error/no stdout for no CI.
-    monkeypatch.setattr(controller, 'run_gh', lambda *args, **kwargs: required['output'])
+    monkeypatch.setattr(controller, 'required_check_rows', lambda _pr: required['output'])
     check_runs = {'total_count': 2, 'check_runs': [
         {'name': 'Greptile Review', 'status': 'completed'},
         {'name': 'CodeRabbit', 'status': 'completed'},

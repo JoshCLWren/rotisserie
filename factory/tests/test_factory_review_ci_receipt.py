@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib
+import subprocess
 import sys
 from pathlib import Path
 
@@ -63,7 +64,7 @@ def test_non_green_required_checks_never_issue_receipt(state: str) -> None:
     assert origin.receipt('[{"state":"' + state + '"}]') is None
 
 
-@pytest.mark.parametrize("reported", [GREEN, "", "[]"])
+@pytest.mark.parametrize("reported", [GREEN, "[]"])
 def test_picked_only_checks_wait_for_the_owed_summary(reported: str) -> None:
     origin = Origin(check(quick.QUICK_CHECK))
     assert origin.receipt(reported) is None
@@ -95,3 +96,36 @@ def test_unreadable_or_moved_head_fails_closed() -> None:
         return GREEN
 
     assert quick.review_ci_receipt(REPO, PR, HEAD, origin.fetch, required) is None
+
+
+@pytest.mark.parametrize("status, stdout, stderr", [
+    (1, "", "HTTP 403"),
+    (1, "", "HTTP 502"),
+    (1, "[]", "HTTP 502"),
+    (1, GREEN, ""),
+    (1, "", ""),
+    (0, "", ""),
+])
+def test_unproven_inventory_never_mints_green_receipt(
+    status: int, stdout: str, stderr: str,
+) -> None:
+    origin = Origin(check(quick.QUICK_CHECK), check(quick.FULL_CHECK, ident=2))
+    response = subprocess.CompletedProcess([], status, stdout, stderr)
+    assert quick.review_ci_receipt(
+        REPO, PR, HEAD, origin.fetch, lambda: quick.required_check_output(response),
+    ) is None
+    assert origin.receipt("") is None
+
+
+def test_explicit_no_required_checks_preserves_dispatched_ci_fallback() -> None:
+    origin = Origin(check(quick.QUICK_CHECK), check(quick.FULL_CHECK, ident=2))
+    response = subprocess.CompletedProcess([], 1, "", "no required checks reported")
+    assert quick.review_ci_receipt(
+        REPO, PR, HEAD, origin.fetch, lambda: quick.required_check_output(response),
+    ) == {"repo": REPO, "pr": PR, "head": HEAD, "state": "passed"}
+
+
+@pytest.mark.parametrize("status, state", [(1, "FAILURE"), (8, "PENDING")])
+def test_nonzero_check_result_preserves_failure_or_pending(status: int, state: str) -> None:
+    raw = '[{"state":"' + state + '"}]'
+    assert quick.required_check_output(subprocess.CompletedProcess([], status, raw, "")) == raw
