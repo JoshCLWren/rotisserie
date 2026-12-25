@@ -14,8 +14,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # On a main push, reuse the merged PR's green CI only when the tested
+  # synthetic merge tree is verified identical to the landed tree and the
+  # green suite was created against the exact landed base. The script
+  # fails closed: any doubt leaves reuse=false and the full suites run.
+  tested-tree:
+    name: Tested-tree equivalence
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      reuse: ${{ steps.equivalence.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Verify tested-tree equivalence receipt
+        id: equivalence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/tested_tree_equivalence.py
+
   rotisserie-core:
     name: Python ${{ matrix.python-version }}
+    needs: tested-tree
+    if: >-
+      always() &&
+      (needs.tested-tree.result == 'skipped' ||
+       needs.tested-tree.outputs.reuse != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -71,6 +102,11 @@ jobs:
 
   factory-runtime:
     name: Factory runtime ${{ matrix.shard }}
+    needs: tested-tree
+    if: >-
+      always() &&
+      (needs.tested-tree.result == 'skipped' ||
+       needs.tested-tree.outputs.reuse != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
