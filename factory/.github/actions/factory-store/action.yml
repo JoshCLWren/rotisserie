@@ -40,23 +40,43 @@ runs:
           echo "::add-mask::$FALLBACK_TOKEN"
         fi
         if [[ -n "$FALLBACK_URL" && -n "$FALLBACK_TOKEN" ]]; then
-          answered=false
-          for attempt in 1 2 3; do
-            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${STORE_URL/#libsql:/https:}/health" || true)"
-            if [[ "$code" != 000 && "$code" != 5* ]]; then answered=true; break; fi
-            [[ "$attempt" == 3 ]] || sleep 5
-          done
-          if [[ "$answered" == false ]]; then
-            marker='{"requests":[{"type":"execute","stmt":{"sql":"CREATE TABLE IF NOT EXISTS factory_fallback (id INTEGER PRIMARY KEY CHECK (id = 1))"}},{"type":"execute","stmt":{"sql":"INSERT OR IGNORE INTO factory_fallback VALUES (1)"}},{"type":"close"}]}'
-            reply="$(curl -sf --max-time 20 -H @<(printf 'Authorization: Bearer %s' "$FALLBACK_TOKEN") \
-              -H 'Content-Type: application/json' -d "$marker" "${FALLBACK_URL/#libsql:/https:}/v2/pipeline")"
-            if [[ "$reply" == *'"type":"error"'* ]]; then
-              echo "::error::The fallback store refused the takeover marker"
-              exit 1
+          # One writer: the marker on the fallback names it, so read it first.
+          fallback_run() {
+            local body="" sql
+            for sql in "$@"; do body+="{\"type\":\"execute\",\"stmt\":{\"sql\":\"$sql\"}},"; done
+            curl -sf --max-time 20 -H @<(printf 'Authorization: Bearer %s' "$FALLBACK_TOKEN") \
+              -H 'Content-Type: application/json' -d "{\"requests\":[$body{\"type\":\"close\"}]}" \
+              "${FALLBACK_URL/#libsql:/https:}/v2/pipeline"
+          }
+          table="CREATE TABLE IF NOT EXISTS factory_fallback (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL, since INTEGER NOT NULL)"
+          state=unreadable
+          if reply="$(fallback_run "$table" "SELECT state FROM factory_fallback")"; then
+            state="$(jq -r 'if any(.results[]; .type == "error") then "unreadable" else .results[1].response.result.rows[0][0].value // "" end' <<< "$reply")"
+          fi
+          if [[ "$state" == "" ]]; then
+            answered=false
+            for attempt in 1 2 3; do
+              code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${STORE_URL/#libsql:/https:}/health" || true)"
+              if [[ "$code" != 000 && "$code" != 5* ]]; then answered=true; break; fi
+              [[ "$attempt" == 3 ]] || sleep 5
+            done
+            if [[ "$answered" == false ]]; then
+              reply="$(fallback_run "INSERT OR IGNORE INTO factory_fallback VALUES (1, 'active', unixepoch())")"
+              if [[ "$reply" == *'"type":"error"'* ]]; then
+                echo "::error::The fallback store refused the takeover marker"
+                exit 1
+              fi
+              state=active
             fi
+          fi
+          if [[ "$state" == draining ]]; then
+            echo "::error::The factory store is being handed back to the primary; run this again later"
+            exit 1
+          fi
+          if [[ "$state" == active ]]; then
             STORE_URL="$FALLBACK_URL"
             STORE_TOKEN="$FALLBACK_TOKEN"
-            echo "::warning::The primary factory store did not answer; using the fallback store"
+            echo "::warning::Using the fallback factory store"
           fi
         fi
         # Only trusted controller steps read this file. A final step of the
