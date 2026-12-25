@@ -190,7 +190,7 @@ baste reopen pr:N --yes  # undo a factory closure: release the park, re-age it, 
 baste parks       # what the factory parked: each head and the reason
 baste checks pr:N # why its checks fail, in one line each
 baste review pr:N # whose approval counts: known self-review vs missing metadata
-baste allow-self-review pr:N  # owner exception: the head author may review this head
+baste allow-self-review pr:N  # retired; does not grant a review exception
 baste groom inventory  # the whole open backlog, with evidence per item
 baste doctor      # is the factory itself healthy
 baste doctor --preflight  # is this console trustworthy before an agent's first read
@@ -917,58 +917,23 @@ excluded every model that authored any head.
   re-picks across the fleet before the session starts.
 
 `baste review pr:N` shows the head author (and the sync it was carried
-through), the models excluded from reviewing the head, earlier-head authors
-that may now review, the approvals and their recorded models, and the
+through), the models excluded across known contributors, the approvals and their recorded models, and the
 verdict. `--blocked` checks every open factory PR parked in
 `factory:blocked`. `--requeue` (confirm, or `--yes`) moves PRs parked there by the retired
 review check back to review, together with their linked issue. It
 refuses a PR blocked for any other reason, one a worker holds, or one whose
 head moved since it was inspected, and it never writes authorship markers.
 
-### The owner's self-review exception
+### Retired self-review exception
 
-When no other reviewer is available (for example during a production
-incident), a person may add `factory:allow-self-review` to one pull request.
-While the label stays on, the model that authored the current head may review
-and approve it. Every other gate still applies: the current commit, green CI,
-acceptance and main health.
-
-- Only a person can grant it. The most recent `labeled` event for the label
-  must come from a human GitHub account: not a bot, not a GitHub App and not
-  GitHub Actions. If the events cannot be read, the exception does not apply.
-- It covers one head. A head committed after the label was added, a
-  force-push after it, or a head other than the one the factory announced the
-  grant on is not covered.
-- The serialized runner that works through all ready PRs announces a new grant once on the PR ("Owner allowed
-  self-review on this PR (label added by LOGIN)") with a marker that binds the
-  head, and records a factory database event. The PR reconciler and the runner that works through all ready PRs removes the
-  label when the head changes or the PR closes.
-- Reviewer selection, the outside-review bridge and the required checks for merging all read it
-  through `factory_review_exclusion.resolve`. An approval it admits carries
-  "Self-review allowed by owner (label by LOGIN)" in its reason.
-
-`baste allow-self-review pr:N` (confirm, or `--yes`) adds the label as the
-signed-in person and checks that the factory accepts it. `baste review pr:N`
-shows "self-review allowed by owner (label by LOGIN)". The control rooms run
-the same command. The hosted control room runs it with the workflow's token,
-which cannot grant the exception, so add the label in GitHub or use the local
-console.
-
-The factory grants the same exception itself after a long wait
-(`factory_self_heal_self_review.py`). A review run that finds no eligible
-reviewer model, because every eligible model authored the current head, ends
-`no_capacity` with "No reviewer model". The trusted Entry persister stores that
-worker event with `no_reviewer`, the assigned PR and the assigned head (that
-run's log names no target), so the factory database dates the wait. When the first such event for the PR's current head is 6 hours old, the
-newest is at most 3 hours old, and the head author is still excluded, the
-self-heal periodic check-and-cleanup pass posts a trusted comment whose first line is a marker that
-binds that one head ("The factory allowed self-review on this PR: ..."); a
-marker quoted anywhere else in a comment never grants, and records a
-`self_review_allowed` factory database event marked `automatic` with its reason. No label
-is added. A new head is not covered. `factory:override`, a claim or an
-outside agent's label skips the PR, and one periodic check-and-cleanup pass grants at most two. An
-approval it admits carries "Self-review allowed by the factory: no eligible
-reviewer for 6 hours" in its reason.
+A known contributor cannot review the pull request they helped create, even
+when an earlier label or automatic grant names the current head. The
+`baste allow-self-review pr:N` command is retained for compatibility with
+the control rooms but refuses the request without changing GitHub.
+The factory's contributor exclusions do not depend on old grant labels or
+markers. Legacy grant bookkeeping may still be visible until its retirement
+is complete; it cannot lift the exclusion. Reviewers with unknown identity
+continue to follow the existing review policy.
 
 ## Why are its checks failing?
 
