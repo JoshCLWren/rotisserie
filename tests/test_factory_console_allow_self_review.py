@@ -19,7 +19,8 @@ REPO = "acme/widgets"
 HEAD, OLD = "a" * 40, "b" * 40
 KIMI = "nvidia/moonshotai/kimi-k3.1-pro"
 policy = runtime.module("factory_review_policy")
-LABEL = runtime.module("factory_self_review_allowance").LABEL
+# Historical GitHub input, not a module exposed by the console runtime.
+LABEL = "factory:allow-self-review"
 
 
 def bot(body: str) -> Obj:
