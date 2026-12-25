@@ -31,6 +31,7 @@ TABLES = {
     "factory_dep",
     "factory_memory",
     "factory_item_stage",
+    "factory_github_delivery",
 }
 
 
