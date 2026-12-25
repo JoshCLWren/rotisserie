@@ -1,0 +1,11 @@
+name: Factory Board Review Edited
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  signal:
+    # A skipped job completes the workflow without allocating a runner.
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'

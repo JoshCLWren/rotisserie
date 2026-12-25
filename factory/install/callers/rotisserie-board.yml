@@ -1,16 +1,14 @@
 name: Rotisserie Factory Board
 run-name: Factory board · ${{ github.event_name }}
-# The board is `baste board`, read from the claim database. Every tracked action
-# refreshes it as a side effect through event triggers and completing workflows.
+# The credentialed publisher runs from a trusted workflow definition. Controllers
+# already cover issue and PR lifecycle events, review verdicts, and new comments.
+# Only draft conversion and comment edits need direct wakes. Review text edits
+# signal via a secretless workflow completion rather than passing secrets from a PR.
 on:
-  issues:
-    types: [opened, closed, reopened, edited, labeled, unlabeled]
-  pull_request:
-    types: [opened, reopened, synchronize, closed, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
-  pull_request_review:
-    types: [submitted, edited, dismissed]
+  pull_request_target:
+    types: [converted_to_draft]
   issue_comment:
-    types: [created, edited]
+    types: [edited]
   workflow_run:
     workflows:
       - CI
@@ -20,6 +18,7 @@ on:
       - Fixed Model Factory Dispatcher
       - Fixed Model Factory Entry
       - Factory Ready Merge Drain
+      - Factory Board Review Edited
       - Factory Issue PR State Reconciler
       - Factory PR Review Wakeup
       - Factory Issue Wakeup
