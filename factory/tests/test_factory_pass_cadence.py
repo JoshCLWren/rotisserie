@@ -19,15 +19,15 @@ def test_due_follows_the_cursor(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cursors.due("o/r", "name", 60) is False
 
 
-def test_due_runs_the_pass_when_the_store_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_due_skips_the_pass_when_the_store_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*_: object) -> bool:
         raise RuntimeError("store down")
 
     monkeypatch.setattr(cursors, "claim_interval", broken)
-    assert cursors.due("o/r", "name", 60) is True
+    assert cursors.due("o/r", "name", 60) is False
 
 
 @pytest.mark.parametrize("ident", ["review_due", "self_heal_due"])
 def test_each_gate_is_checked_before_the_step_that_reads_it(ident: str) -> None:
     text = WORKFLOW.read_text()
-    assert text.index(f"id: {ident}\n") < text.index(f"steps.{ident}.outputs.run != 'false'")
+    assert text.index(f"id: {ident}\n") < text.index(f"steps.{ident}.outputs.run == 'true'")

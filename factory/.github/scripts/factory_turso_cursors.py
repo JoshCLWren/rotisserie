@@ -67,12 +67,12 @@ def claim_interval(repo: str, name: str, seconds: int) -> bool:
 
 
 def due(repo: str, name: str, seconds: int) -> bool:
-    """``claim_interval`` that runs the pass when the store cannot answer."""
+    """``claim_interval`` that skips the pass when the store cannot answer."""
     try:
         return claim_interval(repo, name, seconds)
-    except Exception as error:  # a skipped review pass would stall merges
-        print(f"cadence check failed, running the pass: {error}", file=sys.stderr)
-        return True
+    except Exception as error:  # owner choice: an outage must not spend quota
+        print(f"cadence check failed, skipping the pass: {error}", file=sys.stderr)
+        return False
 
 
 def main() -> int:
