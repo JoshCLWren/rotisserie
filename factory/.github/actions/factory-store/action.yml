@@ -48,10 +48,13 @@ runs:
               -H 'Content-Type: application/json' -d "{\"requests\":[$body{\"type\":\"close\"}]}" \
               "${FALLBACK_URL/#libsql:/https:}/v2/pipeline"
           }
+          read_state() {
+            jq -r 'if any(.results[]; .type == "error") then "unreadable" else .results[-2].response.result.rows[0][0].value // "" end' <<< "$1"
+          }
           table="CREATE TABLE IF NOT EXISTS factory_fallback (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL, since INTEGER NOT NULL)"
           state=unreadable
           if reply="$(fallback_run "$table" "SELECT state FROM factory_fallback")"; then
-            state="$(jq -r 'if any(.results[]; .type == "error") then "unreadable" else .results[1].response.result.rows[0][0].value // "" end' <<< "$reply")"
+            state="$(read_state "$reply")"
           fi
           if [[ "$state" == "" ]]; then
             answered=false
@@ -61,13 +64,18 @@ runs:
               [[ "$attempt" == 3 ]] || sleep 5
             done
             if [[ "$answered" == false ]]; then
-              reply="$(fallback_run "INSERT OR IGNORE INTO factory_fallback VALUES (1, 'active', unixepoch())")"
-              if [[ "$reply" == *'"type":"error"'* ]]; then
-                echo "::error::The fallback store refused the takeover marker"
-                exit 1
+              # Read back what the row says now: a handback may have started meanwhile.
+              state=unreadable
+              if reply="$(fallback_run "INSERT OR IGNORE INTO factory_fallback VALUES (1, 'active', unixepoch())" "SELECT state FROM factory_fallback")"; then
+                state="$(read_state "$reply")"
               fi
-              state=active
+              [[ -n "$state" ]] || state=unreadable
             fi
+          fi
+          # Unknown authority must never reach a store: another job may own the fallback.
+          if [[ -n "$state" && "$state" != active && "$state" != draining ]]; then
+            echo "::error::Cannot tell which factory store is in charge; not starting"
+            exit 1
           fi
           if [[ "$state" == draining ]]; then
             echo "::error::The factory store is being handed back to the primary; run this again later"

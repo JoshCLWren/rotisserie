@@ -19,6 +19,7 @@ class Server(ThreadingHTTPServer):
     """A store that runs pipeline statements on an in-memory database."""
 
     db: sqlite3.Connection
+    handback_before_insert = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -33,8 +34,12 @@ class Handler(BaseHTTPRequestHandler):
         results = []
         for request in sent["requests"]:
             if request["type"] != "execute":
+                results.append({"type": "ok", "response": {"type": "close"}})
                 continue
-            rows = self.server.db.execute(request["stmt"]["sql"]).fetchall()
+            sql = request["stmt"]["sql"]
+            if sql.startswith("INSERT") and self.server.handback_before_insert:
+                self.server.db.execute("INSERT INTO factory_fallback VALUES (1, 'draining', 0)")
+            rows = self.server.db.execute(sql).fetchall()
             cells = [[{"type": "text", "value": str(v)} for v in row] for row in rows]
             results.append({"type": "ok", "response": {"result": {"rows": cells}}})
         self.send_response(200)
@@ -119,3 +124,18 @@ def test_no_job_starts_while_the_store_is_handed_back(tmp_path: Path, server: Se
     server.db.execute("INSERT INTO factory_fallback VALUES (1, 'draining', 0)")
     with pytest.raises(subprocess.CalledProcessError):
         configure(tmp_path, f"{address(server)} {address(server)}", "one two")
+
+
+def test_unreadable_marker_stops_the_job(tmp_path: Path, server: Server) -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        configure(tmp_path, f"{address(server)} {DEAD}", "one two")
+    assert not (tmp_path / "factory-store-token").exists()
+
+
+def test_takeover_loses_to_a_handback_that_started_meanwhile(
+    tmp_path: Path, server: Server
+) -> None:
+    server.handback_before_insert = True
+    with pytest.raises(subprocess.CalledProcessError):
+        configure(tmp_path, f"{DEAD} {address(server)}", "one two")
+    assert not (tmp_path / "factory-store-token").exists()
