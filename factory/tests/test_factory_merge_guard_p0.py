@@ -51,7 +51,7 @@ def _gh_base(*, rows, check_rows=None, approved=True, compare_status="ahead", pr
         if "/check-runs" in args[1]:
             if check_rows is None:
                 return ""
-            return "\n".join("\t".join(r) for r in check_rows)
+            return "\n".join("CI Summary\t" + "\t".join(r) for r in check_rows)
         if "/compare/" in args[1]:
             return json.dumps({"status": compare_status})
         if args[1].startswith("repos/") and args[1].endswith("/commits/main"):
@@ -165,7 +165,7 @@ def test_never_arms_approved_green_pr() -> None:
         if args[:3] == ["pr", "view", "7"]:
             return "MERGEABLE"
         if "/check-runs" in args[1]:
-            return "completed\tsuccess"
+            return "CI Summary\tcompleted\tsuccess"
         if "/compare/" in args[1]:
             return json.dumps({"status": "ahead"})
         if args[1].endswith("/commits/main"):
