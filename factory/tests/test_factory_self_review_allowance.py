@@ -1,4 +1,4 @@
-"""The owner's allow-self-review label lifts the head-author rule for one head only."""
+"""Legacy self-review grants must not lift known contributor exclusions."""
 
 from __future__ import annotations
 
@@ -98,25 +98,73 @@ def gate(monkeypatch: pytest.MonkeyPatch):
     return verdict
 
 
-def test_a_person_labelled_pr_lets_the_head_author_pass_the_gate(gate) -> None:
-    result = gate(World(), comments())
-    assert result.eligible
-    assert "Self-review allowed by owner (label by JoshCLWren)" in result.reason
-    assert "42" in result.cleared_agents
-    assert policy.head_has_authorized_approval(
-        approvers={"42"}, contributors={"42"}, model_cleared=result.cleared_agents
+def resolve_verdict(world: World, rows: list[str]):
+    records = [{"user": {"login": "github-actions[bot]"}, "body": body} for body in rows]
+    found = exclusion.for_pull(world.fetch, PR, records=records)
+    return policy.evaluate_review_eligibility(
+        rows,
+        pr=PR,
+        head=HEAD,
+        approvers={"42"},
+        excluded=found.excluded,
+        author_unresolved=found.source == "unattributable",
     )
 
 
-def test_a_person_labelled_pr_lets_the_head_author_pass_reviewer_selection() -> None:
+@pytest.mark.parametrize("grant", [None, bound(HEAD), allowance.auto_marker(PR, HEAD)])
+def test_a_legacy_grant_cannot_let_the_head_author_pass_review_eligibility(
+    grant: str | None,
+) -> None:
+    rows = comments(grant) if grant is not None else comments()
+    result = resolve_verdict(World(), rows)
+    assert result.status == "self-review"
+    assert not result.eligible
+    assert not result.cleared_agents
+
+
+@pytest.mark.parametrize("head_model", ["human", None])
+def test_a_legacy_grant_does_not_override_an_earlier_known_author(head_model: str | None) -> None:
+    rows = [
+        policy.agent_model_author_marker(pr=PR, head=OTHER, model=KIMI, agent="17"),
+        policy.reviewer_model_marker(pr=PR, head=HEAD, reviewer_model=KIMI, reviewer_agent="42"),
+        bound(HEAD),
+    ]
+    if head_model is not None:
+        rows.append(
+            policy.agent_model_author_marker(pr=PR, head=HEAD, model=head_model, agent="18")
+        )
+    result = resolve_verdict(World(), rows)
+    assert result.status == "self-review"
+    assert not result.eligible
+    assert result.author_unresolved == (head_model is None)
+
+
+def test_unknown_author_still_allows_attested_review() -> None:
+    review = policy.reviewer_model_marker(
+        pr=PR, head=HEAD, reviewer_model=KIMI, reviewer_agent="42"
+    )
+    world = World()
+    result = resolve_verdict(world, [review])
+    assert result.eligible
+    assert result.author_unresolved
+    assert "42" in result.cleared_agents
+    assert EVENTS not in world.reads
+
+
+def test_a_person_labelled_pr_still_excludes_the_head_author_from_selection() -> None:
     records = [{"user": {"login": "github-actions[bot]"}, "body": body} for body in comments()]
-    unlabelled = exclusion.for_pull(World(label=False).fetch, PR, records=records)
-    assert guard.self_review(KIMI, list(unlabelled.excluded))
-    found = exclusion.for_pull(World().fetch, PR, records=records)
-    assert found.excluded == ()
-    assert found.allowed_by == "JoshCLWren"
-    assert guard.self_review(KIMI, list(found.excluded)) == []
-    assert "self-review allowed by owner (label by JoshCLWren)" in found.describe()
+    world = World()
+    found = exclusion.for_pull(world.fetch, PR, records=records)
+    assert found.excluded == (policy.model_record_token(KIMI),)
+    assert not found.allowed_by
+    assert guard.self_review(KIMI, list(found.excluded))
+    assert EVENTS not in world.reads
+
+
+def historical_grant(world: World, *rows: str):
+    pull = world.paths[f"pulls/{PR}"]
+    assert isinstance(pull, dict)
+    return allowance.check(world.fetch, PR, pull=pull, head=HEAD, comments=rows)
 
 
 @pytest.mark.parametrize(
@@ -129,53 +177,57 @@ def test_a_person_labelled_pr_lets_the_head_author_pass_reviewer_selection() -> 
         {**labeled(), "actor": None},
     ],
 )
-def test_a_label_not_added_by_a_person_changes_nothing(gate, actor: dict) -> None:
-    result = gate(World(actor=actor), comments())
-    assert result.status == "self-review"
+def test_legacy_label_not_added_by_a_person_does_not_count(actor: dict) -> None:
+    assert not historical_grant(World(actor=actor)).allowed
 
 
-def test_a_force_push_after_the_label_drops_the_exception(gate) -> None:
+def test_legacy_grant_audit_after_force_push() -> None:
     world = World()
     events = world.paths[EVENTS]
     assert isinstance(events, list)
     events.append({"id": 950, "event": "head_ref_force_pushed", "actor": {"login": "x"}})
-    assert gate(world, comments()).status == "self-review"
+    assert not historical_grant(world).allowed
 
 
-def test_a_head_committed_after_the_label_drops_the_exception(gate) -> None:
+def test_legacy_grant_audit_after_head_commit() -> None:
     world = World()
     head = world.paths[f"commits/{HEAD}"]
     assert isinstance(head, dict)
     head["commit"]["committer"]["date"] = "2026-11-25T16:00:00Z"
-    assert gate(world, comments()).status == "self-review"
+    assert not historical_grant(world).allowed
 
 
-def test_a_grant_bound_to_an_earlier_head_does_not_cover_a_new_one(gate) -> None:
-    assert gate(World(), comments(bound(OTHER))).status == "self-review"
-    assert gate(World(), comments(bound(HEAD))).eligible
-    assert gate(World(), comments(bound(OTHER, event_id=1))).eligible
+def test_legacy_grant_audit_respects_bound_head_and_event() -> None:
+    assert not historical_grant(World(), bound(OTHER)).allowed
+    assert historical_grant(World(), bound(HEAD)).allowed
+    assert historical_grant(World(), bound(OTHER, event_id=1)).allowed
 
 
-def test_unreadable_events_fail_closed(gate) -> None:
+def test_legacy_grant_audit_unreadable_events_fail_closed() -> None:
     world = World()
     world.paths[EVENTS] = None
-    assert gate(world, comments()).status == "self-review"
+    assert not historical_grant(world).allowed
 
 
-def test_an_unlabelled_pr_is_unchanged_and_reads_no_events(gate) -> None:
+def test_legacy_grant_audit_unlabelled_pr_reads_no_events() -> None:
     world = World(label=False)
-    result = gate(world, comments())
-    assert result.status == "self-review"
-    assert not any("events" in path for path in world.reads)
+    assert not historical_grant(world).allowed
+    assert EVENTS not in world.reads
 
 
-def test_a_closed_pr_is_not_covered() -> None:
+def test_legacy_grant_audit_closed_pr_not_covered() -> None:
     world = World()
     pull = world.paths[f"pulls/{PR}"]
     assert isinstance(pull, dict)
     pull["state"] = "closed"
-    grant = allowance.check(world.fetch, PR, pull=pull, head=HEAD, comments=[])
-    assert not grant.allowed
+    assert not historical_grant(world).allowed
+
+
+def test_controller_does_not_honor_legacy_self_review_grant(gate) -> None:
+    result = gate(World(), comments(bound(HEAD)))
+    assert result.status == "self-review"
+    assert not result.eligible
+    assert not result.cleared_agents
 
 
 class Recorder:
@@ -221,9 +273,7 @@ def test_settle_removes_the_label_when_the_pr_closes_or_the_head_changes(change:
     ]
 
 
-def test_a_grant_records_one_store_event(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_a_grant_records_one_store_event(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "store.sqlite"))
     monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
     core = importlib.import_module("factory_turso_core")
