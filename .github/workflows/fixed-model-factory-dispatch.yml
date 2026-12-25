@@ -818,8 +818,17 @@ jobs:
           [[ -z "$dispatched" ]] || echo "Dispatched product CI on main: ${dispatched}"
           echo "state=$(jq -r '.main.state' <<< "$result")" >> "$GITHUB_OUTPUT"
 
-      - name: Reconcile unowned factory CI PRs
+      # Each pass of this costs dozens of requests from the shared installation
+      # quota, and dispatcher passes can start every minute.
+      - name: Check whether review-reconcile is due
+        id: review_due
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
+        continue-on-error: true
+        shell: bash
+        run: python3 .github/scripts/factory_turso_cursors.py "$GITHUB_REPOSITORY" review-reconcile 300 >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile unowned factory CI PRs
+        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider) && steps.review_due.outputs.run == 'true'
         shell: bash
         env:
           # Outside-agent claims hold promotion; a configured but unconnected
@@ -830,6 +839,15 @@ jobs:
         run: |
           set -Eeuo pipefail
           python3 .github/scripts/factory-review-controller.py reconcile-ci
+
+      # Each pass of this costs dozens of requests from the shared installation
+      # quota, and dispatcher passes can start every minute.
+      - name: Check whether self-heal-sweep is due
+        id: self_heal_due
+        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
+        continue-on-error: true
+        shell: bash
+        run: python3 .github/scripts/factory_turso_cursors.py "$GITHUB_REPOSITORY" self-heal-sweep 900 >> "$GITHUB_OUTPUT"
 
       # Clear stalls the factory can clear by itself (factory_self_heal.py):
       # empty repair verdicts go back to review, answered bot threads are
@@ -846,7 +864,7 @@ jobs:
       # more than 5 heads by syncing, however the triggers divide the work.
       - name: Clear self-healable factory stalls
         id: self-heal
-        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
+        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider) && steps.self_heal_due.outputs.run == 'true'
         continue-on-error: true
         shell: bash
         env:
