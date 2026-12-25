@@ -8,6 +8,7 @@ from typing import Any
 
 import factory_approval
 import factory_review_policy as policy
+from factory_approval_policy import _reviewer_pair
 from factory_strict_pagination import Fetch, strict_paged_records, strict_pr_commits
 
 Veto = Callable[..., str]
@@ -51,12 +52,14 @@ def native_promotion(
             return {**receipt, "reason": "native review history or account independence unproven"}
         approved_at = str(state.get("submitted_at") or "")
         model = str(state.get("model") or "")
+        provider = state.get("provider")
         original = next((row for row in reviews if row.get("id") == state["review_id"]), {})
         receipt.update(
             reviewed_sha=state["reviewed_sha"],
             review_id=state["review_id"],
             login=state["reviewer"],
             model=model,
+            provider=provider,
             url=str(original.get("html_url") or ""),
         )
         if not state["approved"]:
@@ -65,30 +68,43 @@ def native_promotion(
         blocked = later_veto(
             [row for row in reviews if _later(row, approved_at, state["review_id"])],
             [row for row in comments if _later(row, approved_at)],
-            head=head,
+            head="",
             owner=repo.split("/", 1)[0],
+            pr=pr,
         )
         if blocked:
             return {**receipt, "reason": blocked}
-        if model:
-            authors = policy.known_author_models(policy.controller_comment_bodies(comments), pr=pr)
-            for commit in strict_pr_commits(read, pr, head=head, pull=pull):
-                authors.extend(factory_approval.commit_trailer_models(commit["commit"]["message"]))
-            reviewed = str(state["reviewed_sha"])
-            if reviewed != head:
-                original_commit = read(f"commits/{reviewed}")
+        # Read the complete contributor inventory even when identity is unknown:
+        # missing identity is allowed, incomplete authority is not.
+        authors = policy.known_author_models(policy.controller_comment_bodies(comments), pr=pr)
+        for commit in strict_pr_commits(read, pr, head=head, pull=pull):
+            authors.extend(factory_approval.commit_trailer_models(commit["commit"]["message"]))
+        reviewed = str(state["reviewed_sha"])
+        if reviewed != head:
+            original_commit = read(f"commits/{reviewed}")
+            if (
+                not isinstance(original_commit, dict)
+                or original_commit.get("sha") != reviewed
+                or not isinstance(original_commit.get("commit"), dict)
+                or not isinstance(original_commit["commit"].get("message"), str)
+            ):
+                return {**receipt, "reason": "reviewed revision author evidence unreadable"}
+            authors.extend(
+                factory_approval.commit_trailer_models(original_commit["commit"]["message"])
+            )
+        # Reuse the native receipt's named-pair parser. A legacy model-only
+        # token is not evidence of a provider; never reconstruct a prefix.
+        normalized_model = policy.canonical_model_identity(model)
+        if provider and normalized_model:
+            for author in authors:
+                pair = _reviewer_pair(f"Model: {author}")
+                author_model = pair["model"]
                 if (
-                    not isinstance(original_commit, dict)
-                    or original_commit.get("sha") != reviewed
-                    or not isinstance(original_commit.get("commit"), dict)
-                    or not isinstance(original_commit["commit"].get("message"), str)
+                    pair["provider"] == provider
+                    and author_model
+                    and normalized_model == policy.canonical_model_identity(author_model)
                 ):
-                    return {**receipt, "reason": "reviewed revision author evidence unreadable"}
-                authors.extend(
-                    factory_approval.commit_trailer_models(original_commit["commit"]["message"])
-                )
-            if any(policy.same_actual_model(model, author) for author in authors):
-                return {**receipt, "reason": f"{model} authored this PR"}
+                    return {**receipt, "reason": f"{provider}/{model} authored this PR"}
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
         return {**receipt, "reason": f"outside approval history incomplete: {exc}"}
     return {**receipt, "approved": True, "reason": "formal reviewer approval for this PR"}
