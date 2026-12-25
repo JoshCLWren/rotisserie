@@ -565,9 +565,6 @@ def test_doctor_never_labels_a_manual_only_item() -> None:
     assert report.holds == [{"target": "issue:7", "holds": ["manual-only"]}]
 
 
-# Outside review hand-off through the real external claim branch ---------------------
-
-
 class ReviewGitHub:
     repo = REPO
 
