@@ -121,26 +121,32 @@ def _receipt(
     for suite in suites.get("check_suites", []):
         if suite.get("app", {}).get("slug") != "github-actions":
             continue
-        for linked in suite.get("pull_requests", []):
-            if int(linked["number"]) != receipt.pr_number:
-                continue
-            if linked["base"]["sha"] != landed_parent:
-                continue
-            if linked["head"]["sha"] != receipt.head_sha:
-                continue
-            receipt.suite_base_sha = linked["base"]["sha"]
-            receipt.suite_head_sha = linked["head"]["sha"]
-            runs = _api(f"/repos/{repo}/check-suites/{suite['id']}/check-runs?per_page=100", token)
-            latest: dict[str, dict[str, Any]] = {}
-            for run in runs.get("check_runs", []):
-                name = str(run["name"])
-                if name not in latest or run["id"] > latest[name]["id"]:
-                    latest[name] = run
-            receipt.checks = {
-                name: str(run.get("conclusion") or run.get("status") or "")
-                for name, run in latest.items()
-            }
-            minutes = _check_minutes([latest[name] for name in REQUIRED_CHECKS if name in latest])
+        if suite.get("head_sha") != receipt.head_sha:
+            continue
+        # Check suites carry no pull-request link in this repository, so
+        # derive the base the suite tested against as the main tip at the
+        # moment the suite was created. Only an exact match with the
+        # landed parent proves CI tested this base; anything else, or a
+        # missing timestamp, fails closed in evaluate().
+        created = suite.get("created_at")
+        if not created:
+            continue
+        tip = _api(f"/repos/{repo}/commits?sha=main&until={created}&per_page=1", token)
+        if not tip or tip[0].get("sha") != landed_parent:
+            continue
+        receipt.suite_base_sha = landed_parent
+        receipt.suite_head_sha = receipt.head_sha
+        runs = _api(f"/repos/{repo}/check-suites/{suite['id']}/check-runs?per_page=100", token)
+        latest: dict[str, dict[str, Any]] = {}
+        for run in runs.get("check_runs", []):
+            name = str(run["name"])
+            if name not in latest or run["id"] > latest[name]["id"]:
+                latest[name] = run
+        receipt.checks = {
+            name: str(run.get("conclusion") or run.get("status") or "")
+            for name, run in latest.items()
+        }
+        minutes = _check_minutes([latest[name] for name in REQUIRED_CHECKS if name in latest])
     if receipt.suite_base_sha is not None:
         _git("fetch", "--no-tags", "origin", f"pull/{receipt.pr_number}/head")
         merged = _git("merge-tree", "--write-tree", landed_parent, receipt.head_sha)
