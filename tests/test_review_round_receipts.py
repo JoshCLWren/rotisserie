@@ -39,8 +39,8 @@ def claim(at: int, head: str = HEAD) -> Obj:
     )
 
 
-def verdict(at: int, who: str = "42", note: str = "") -> Obj:
-    marker = POLICY.review_marker(pr=5, head=HEAD, reviewer=who, producer="99", verdict="approve")
+def verdict(at: int, who: str = "42", note: str = "", *, head: str = HEAD) -> Obj:
+    marker = POLICY.review_marker(pr=5, head=head, reviewer=who, producer="99", verdict="approve")
     return row(marker + note, at)
 
 
@@ -74,9 +74,9 @@ def blocked_receipt(
     )
 
 
-def inspect(rows: list[Obj], now: int) -> tuple[review_rounds.Round, ...]:
+def inspect(rows: list[Obj], now: int, *, head: str = HEAD) -> tuple[review_rounds.Round, ...]:
     return review_rounds.rounds(
-        rows, pr=5, head=HEAD, owner="factory:42", stage="factory:review", now=now, ttl=TTL
+        rows, pr=5, head=head, owner="factory:42", stage="factory:review", now=now, ttl=TTL
     )
 
 
@@ -89,9 +89,10 @@ def test_exact_head_owner_round_and_trusted_receipt_required() -> None:
         verdict(START - 1),
         verdict(START, "9"),
     ]
-    (working,) = inspect(rows, START + 3)
+    former, working = inspect(rows, START + 3)
+    assert (former.head, former.state, former.sla) == ("2" * 40, "unknown", "missed")
     assert (working.state, working.sla) == ("working", "pending")
-    (missing,) = inspect(rows, START + TTL)
+    _, missing = inspect(rows, START + TTL)
     assert (missing.state, missing.sla, missing.receipt) == ("blocked", "missed", "claim")
 
 
@@ -216,7 +217,10 @@ def test_real_review_command_reports_exact_round_without_writes() -> None:
         argparse.Namespace(what=["pr:5"], blocked=False, requeue=False),
     )
     assert "round: verdict-posted (SLA: met)" in stream.getvalue()
-    assert json.loads(json.dumps(outcome.data))["reports"][0]["rounds"][0]["receipt"] == "receipt"
+    assert f"Head {HEAD}." in stream.getvalue()
+    round_data = json.loads(json.dumps(outcome.data))["reports"][0]["rounds"][0]
+    assert round_data["receipt"] == "receipt"
+    assert round_data["head"] == HEAD
 
 
 class CommentPages(Fixture):
@@ -266,3 +270,46 @@ def test_review_receipt_on_second_page_is_not_lost() -> None:
     report = review.inspect(CommentPages([page, [verdict(START + 2)]]), 5)
     (attempt,) = report.rounds
     assert (attempt.state, attempt.sla, attempt.receipt) == ("verdict-posted", "met", "receipt")
+
+
+def test_maintenance_keeps_original_review_round_receipt() -> None:
+    new_head = "2" * 40
+    (historical,) = inspect([claim(START), verdict(START + 1)], START + 5, head=new_head)
+    assert (historical.head, historical.state, historical.sla, historical.receipt) == (
+        HEAD,
+        "verdict-posted",
+        "met",
+        "receipt",
+    )
+
+
+def test_later_rejection_is_separate_from_original_approval_round() -> None:
+    new_head = "2" * 40
+    rejected = POLICY.review_marker(
+        pr=5, head=new_head, reviewer="42", producer="99", verdict="repair"
+    )
+    old, latest = inspect(
+        [claim(START), verdict(START + 1), claim(START + 3, new_head), row(rejected, START + 4)],
+        START + 5,
+        head=new_head,
+    )
+    assert (old.head, old.detail, old.sla) == (HEAD, "approve", "met")
+    assert (latest.head, latest.detail, latest.sla) == (new_head, "repair", "met")
+
+
+def test_historical_assignment_without_receipt_is_not_current_work() -> None:
+    new_head = "2" * 40
+    (historical,) = inspect([claim(START)], START + 2, head=new_head)
+    assert (historical.head, historical.state, historical.sla) == (HEAD, "unknown", "unknown")
+    old, new = inspect(
+        [claim(START), claim(START + 3, new_head), verdict(START + 4)],
+        START + 5,
+        head=new_head,
+    )
+    assert (old.state, old.sla) == ("unknown", "missed")
+    assert (new.head, new.state, new.sla) == (new_head, "working", "pending")
+
+
+def test_historical_assignment_still_misses_sla_when_deadline_passes() -> None:
+    (historical,) = inspect([claim(START)], START + TTL, head="2" * 40)
+    assert (historical.state, historical.sla) == ("unknown", "missed")
