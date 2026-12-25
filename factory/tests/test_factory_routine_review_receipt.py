@@ -174,7 +174,12 @@ def test_routine_dispatch_receipt_reaches_exact_head_review_round(controller, ha
     assert f":pr-5:{WORKER}:{START}:source=deterministic:action=review:head={HEAD} -->" in pr_marker
     (round_,) = inspect(harness)
     assert (round_.worker, round_.state, round_.sla) == (WORKER, "working", "pending")
-    assert inspect(harness, head="b" * 40) == ()
+    (historical,) = inspect(harness, head="b" * 40)
+    assert (historical.worker, historical.head) == (WORKER, HEAD)
+    assert (historical.state, historical.sla) == ("unknown", "unknown")
+    assert historical.receipt == "claim"
+    (historical_late,) = inspect(harness, head="b" * 40, now=START + 60)
+    assert (historical_late.state, historical_late.sla) == ("unknown", "missed")
     (late,) = inspect(harness, now=START + 60)
     assert (late.state, late.sla) == ("blocked", "missed")
     policy = runtime.module("factory_review_policy")

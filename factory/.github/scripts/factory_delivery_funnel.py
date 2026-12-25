@@ -6,15 +6,17 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from factory_review_policy import MODEL_TRAILER_RE
+from factory_strict_pagination import strict_pr_commits
 
 ADVANCE = re.compile(r'(?m)^\s*(?:\*\s*)?factory: advance (?:PR )?#\d+ with (.+)$')
 BRANCH = re.compile(r'^factory/(\d+)-\d+-')
 WORKER = re.compile(r'(?m)^Worker:\s*opencode-(?:free-model|nvidia|omniroute)-factory-(\d+)\s*$')
 Fetch = Callable[[str], object]
+CACHE_VERSION = 2  # Version 1 could cache credit from a capped commit history.
 
 
 def _body_model(body: str) -> str | None:
@@ -37,7 +39,7 @@ def timestamp(value: object) -> datetime | None:
     parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
     if parsed.tzinfo is None:
         raise ValueError('funnel event timestamp must include timezone')
-    return parsed.astimezone(timezone.utc)
+    return parsed.astimezone(UTC)
 
 
 def commit_credit(
@@ -74,17 +76,6 @@ def commit_credit(
     return counts
 
 
-def paginated(fetch: Fetch, endpoint: str) -> list[dict[str, object]]:
-    """Read every API page; errors propagate rather than imply a complete sample."""
-    rows: list[dict[str, object]] = []
-    for page in range(1, 101):
-        batch = records(fetch(f'{endpoint}?per_page=100&page={page}'))
-        rows.extend(batch)
-        if len(batch) < 100:
-            return rows
-    raise ValueError('funnel pagination budget exhausted')
-
-
 def collect_delivery_funnel(
     fetch: Fetch, pins: Sequence[Mapping[str, str]], *, now: datetime, cache_path: Path,
 ) -> list[dict[str, object]]:
@@ -97,7 +88,7 @@ def collect_delivery_funnel(
     cache: dict[str, object] = {}
     if cache_path.exists():
         loaded = json.loads(cache_path.read_text())
-        if isinstance(loaded, dict) and loaded.get('version') == 1:
+        if isinstance(loaded, dict) and loaded.get('version') == CACHE_VERSION:
             merges = loaded.get('merges', {})
             if not isinstance(merges, dict):
                 raise ValueError('invalid funnel cache')
@@ -106,9 +97,12 @@ def collect_delivery_funnel(
     cutoff = now - timedelta(days=30)
     prs: list[dict[str, object]] = []
     for page in range(1, 101):
-        batch = records(fetch(f'pulls?state=all&sort=updated&direction=desc&per_page=100&page={page}'))
+        batch = records(fetch(
+            f'pulls?state=all&sort=updated&direction=desc&per_page=100&page={page}',
+        ))
         prs.extend(pr for pr in batch if (timestamp(pr.get('updated_at')) or now) >= cutoff)
-        if len(batch) < 100 or any((timestamp(pr.get('updated_at')) or now) < cutoff for pr in batch):
+        older_page = any((timestamp(pr.get('updated_at')) or now) < cutoff for pr in batch)
+        if len(batch) < 100 or older_page:
             break
     else:
         raise ValueError('recent PR pagination budget exhausted')
@@ -163,7 +157,13 @@ def collect_delivery_funnel(
         if not re.fullmatch(r'[0-9a-f]{40}', sha):
             raise ValueError('merged PR has no immutable merge SHA')
         if sha not in cache:
-            commits = paginated(fetch, f"pulls/{pr['number']}/commits")
+            number = pr.get('number')
+            head_sha = head.get('sha') if isinstance(head, dict) else None
+            if type(number) is not int or number < 1:
+                raise ValueError('merged PR has no exact commit inventory identity')
+            if not isinstance(head_sha, str) or not head_sha:
+                raise ValueError('merged PR has no exact commit inventory identity')
+            commits = strict_pr_commits(fetch, number, head=head_sha)
             messages = []
             for commit in commits:
                 detail = commit.get('commit')
@@ -206,5 +206,7 @@ def collect_delivery_funnel(
         for days in (14, 30):
             add(group, name, days, 'opened', 0)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    cache_path.write_text(json.dumps({'version': 1, 'merges': retained}, separators=(',', ':')))
+    cache_path.write_text(json.dumps(
+        {'version': CACHE_VERSION, 'merges': retained}, separators=(',', ':'),
+    ))
     return [totals[key] for key in sorted(totals)]

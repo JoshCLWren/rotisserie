@@ -126,3 +126,6 @@ COMMANDS = (
     Command("attempts", cmd_attempts),
     Command("splits", cmd_splits),
 )
+CONTROLS = {
+    "attempts": ("read:attempts",),
+}
