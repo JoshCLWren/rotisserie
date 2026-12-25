@@ -204,7 +204,7 @@ def test_roster_completion_signals_reach_the_entry_without_cancelling_a_pass() -
 
     The deleted bridge handed completion signals to the dispatcher through one
     `queue: single` ingress group. They now arrive per completion source, so a
-    burst of signals starts no bridge and cancels no running pass; the roster
+    burst of signals leaves one running and one waiting pass, cancelling no running pass; the roster
     chain restarts only when no completion source is already pending (pinned in
     `test_factory_roster_successor_lock`). Nothing is cancelled into a race,
     because the store claim batch is the only serialized admission decision.
@@ -215,10 +215,7 @@ def test_roster_completion_signals_reach_the_entry_without_cancelling_a_pass() -
     first = resolved_group(group, {"mode": "roster", "source_run_id": "111"})
     second = resolved_group(group, {"mode": "roster", "source_run_id": "222"})
     scheduled = resolved_group(group, {"mode": "roster"}, github={"run_id": "333"})
-    assert first == "factory-completion-111"
-    assert first != second
-    assert second != scheduled
-    assert scheduled == "factory-dispatch-run-333"
+    assert first == second == scheduled == "factory-dispatch-roster"
     assert ingress["queue"] == "single"
     assert ingress["cancel-in-progress"] is False
 
