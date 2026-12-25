@@ -40,8 +40,15 @@ if [[ "$operator_forced" == true && -s "$forced_note" ]]; then
 fi
 jq -e 'type == "object"' <<< "$snapshot" >/dev/null
 echo "exclusions=$snapshot" >> "$GITHUB_OUTPUT"
-candidate_health="$(python3 .github/scripts/factory_state_operations.py export-candidate-health --repo "$GITHUB_REPOSITORY")"
+# Compact proven-only copy: this travels as a job output and then one
+# FACTORY_CANDIDATE_HEALTH env string, which Linux caps at 131072 bytes.
+# The full export outgrew that and bash could not start the reserve step.
+candidate_health="$(python3 .github/scripts/factory_state_operations.py export-candidate-health --compact-for-env --repo "$GITHUB_REPOSITORY")"
 jq -e '.models | type == "array"' <<< "$candidate_health" >/dev/null
+if [[ "${#candidate_health}" -ge 100000 ]]; then
+  echo '::warning::candidate health snapshot too large for env transport; dropping advisory proven-model evidence' >&2
+  candidate_health='{"models":[]}'
+fi
 echo "candidate_health=$candidate_health" >> "$GITHUB_OUTPUT"
 fleet_sources="$(python3 .github/scripts/factory_state_operations.py export-fleet-failover-sources --repo "$GITHUB_REPOSITORY" --worker "$FACTORY_WORKER")"
 jq -e 'type == "array" and all(.[]; type == "string")' <<< "$fleet_sources" >/dev/null
