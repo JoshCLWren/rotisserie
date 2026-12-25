@@ -153,7 +153,9 @@ def capacity_statements(
     reset = resolve(source, outcome, hint, observed)
     if reset.kind == OVERSIZE or reset.until is None:
         return []
-    where = "pool" if marker_scope == "pool" else scope(source, reset.kind)
+    # An attested account scope (rejected credential) pauses the whole
+    # source even though its reset kind alone would cool only the pair.
+    where = marker_scope if marker_scope in ("account", "pool") else scope(source, reset.kind)
     until = int(reset.until.timestamp())
     condition, guard_params = guard
     statements: list[tuple[str, dict[str, Any]]] = []

@@ -278,3 +278,22 @@ def test_lowered_cap_counts_claims_in_higher_slots(store, monkeypatch):
     assert not reservations.reserve(repo, "3", "replacement", "nvidia", "sample/only", 600)
     assert core.store().batch([reservations.release_statement("slot-one")])
     assert reservations.reserve(repo, "3", "replacement", "nvidia", "sample/only", 600)
+
+
+def test_fallback_pair_diversifies_to_another_source(
+    store: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Primary and fallback must not share one credential when another
+    source is eligible: an account-scoped refusal would burn both."""
+    catalogs = {
+        "nvidia": _catalog("sample/a", "sample/b"),
+        "openrouter-free": _catalog("sample/free-a:free", "sample/free-b:free"),
+    }
+    monkeypatch.setattr(selection, "discover_fleet_catalogs", lambda *a, **k: catalogs)
+    pairs = selection.reserve_pairs(
+        repo="acme/widgets", worker="1", claim_id="claim-a", source="nvidia",
+        fleet_sources=["nvidia", "openrouter-free"], exclusions={}, authors=[],
+        catalog_cache=Path("/tmp/x"), count=2,
+    )
+    assert pairs[0]["source"] == "nvidia"
+    assert pairs[1]["source"] == "openrouter-free"

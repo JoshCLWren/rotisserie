@@ -71,7 +71,7 @@ def _classify(tmp_path: Path, text: str, status: int = 1) -> str:
         ("HTTP 429 Too Many Requests", "provider_throttle"),
         ("! retrying (attempt 3): HTTP 429 Too Many Requests", "provider_throttle"),
         ("! retrying (attempt 3): HTTP 429 Too Many Requests\n$ git status\ntests failed", "unknown_failure"),
-        ("HTTP 401 Unauthorized: invalid api key", "unknown_failure"),
+        ("HTTP 401 Unauthorized: invalid api key", "provider_failure"),
         ("HTTP 410 Gone", "model_retired_410"),
         ("Error: unknown model synthetic/paid", "model_unavailable"),
         ("tests failed: 3 assertions", "unknown_failure"),
@@ -91,7 +91,7 @@ def test_out_of_credits_is_quota_and_other_classes_stay_distinct(
 
 def test_zero_exit_out_of_credits_is_an_account_refusal() -> None:
     text = entry_plus_modules(WORKER, "free-model-factory-worker")
-    assert "ACCOUNT_REFUSAL_RE='out of credits|" in text
+    assert "out of credits|" in text and "authentication (failed|error)|" in text
 
 
 def _trip(

@@ -61,6 +61,8 @@ record_agent_failure_outcome() {
     record_terminal_outcome provider_quota "pinned provider/model account quota or budget is exhausted (agent exit ${status})"
   elif grep -Eqi '(^|[^0-9A-Za-z_])(429|413)([^0-9]|$)|too many requests|request too large|rate.?limit|\bquota\b|throttl|capacity[^\n]*(exceeded|exhausted|unavailable)|(exceeded|exhausted|unavailable)[^\n]*capacity|tokens per minute|\btpm\b' <<< "$provider_log"; then
     record_terminal_outcome provider_throttle "pinned provider/model session was throttled (agent exit ${status})"
+  elif grep -Eqi 'authentication (failed|error)|auth(entication)? (failed|error|rejected)|invalid api[ _-]?key|api[ _-]?key (is )?(invalid|rejected|expired|revoked)|HTTP[^0-9]*(401|403)|(^|[^0-9A-Za-z_])(401|403)([^0-9]|$)|unauthorized|forbidden' <<< "$provider_log"; then
+    record_terminal_outcome provider_failure "provider rejected the account credential (auth); the whole source is paused (agent exit ${status})"
   elif grep -Eqi 'HTTP[^0-9]*410|410 Gone' <<< "$provider_log"; then
     if [[ "$SOURCE" == nvidia ]]; then
       printf 'NVIDIA permanently retired model: %s\n' "$MODEL"
@@ -103,6 +105,14 @@ trip_exhausted_credit_pool() {
 trip_exhausted_capacity() {
   local failed_source="$1" failed_model="$2" outcome="$3" elapsed="$4" account
   failure_scope=model
+  # A rejected credential is account-scoped: block the whole source for the
+  # rest of this run so failover never burns a same-source sibling pair.
+  if [[ "$outcome" == provider_failure ]] && grep -Eqi 'authentication (failed|error)|auth(entication)? (failed|error|rejected)|invalid api[ _-]?key|api[ _-]?key (is )?(invalid|rejected|expired|revoked)|HTTP[^0-9]*(401|403)|(^|[^0-9A-Za-z_])(401|403)([^0-9]|$)|unauthorized|forbidden' <<< "$(python3 "$FACTORY_TRUSTED_FAILOVER_DIR/classify_fixed_model_patterns.py" "/tmp/opencode-factory-$WORKER.log" 2>/dev/null)"; then
+    failure_scope=account
+    blocked_providers+=("$failed_source")
+    log "FACTORY_ACCOUNT_AUTH_REJECTED: source=$failed_source model=$failed_model"
+    return 0
+  fi
   if [[ "$outcome" == provider_quota ]] \
     && trip_exhausted_credit_pool "$failed_source" "$failed_model" "$elapsed"; then
     failure_scope=pool

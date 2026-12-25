@@ -265,6 +265,7 @@ def select_next_fleet(
     proven: set[tuple[str, str]] | None = None,
     exhausted_credit_pools: frozenset[str] = frozenset(),
     exhausted_accounts: frozenset[str] = frozenset(),
+    avoid_sources: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Select the next provider/model from canonical catalogs, not one source.
 
@@ -308,12 +309,13 @@ def select_next_fleet(
     # before considering another source at all. An eager offer changes which
     # source is assigned (factory_worker_slots.offer), never the assigned
     # source's models.
-    groups: list[list[str]] = []
-    if original_source in sources:
-        groups.append([original_source])
-    others = [source for source in sources if source != original_source]
-    if others:
-        groups.append(others)
+    # avoid_sources (reservation fallback): another source survives an
+    # account-scoped refusal at the primary's source, so it beats a sibling;
+    # avoided sources stay the last resort. Otherwise the assigned leads.
+    first = [s for s in sources if s not in avoid_sources] if avoid_sources else (
+        [original_source] if original_source in sources else []
+    )
+    groups = [g for g in (first, [s for s in sources if s not in first]) if g]
     for group in groups:
         for proven_only in (True, False):
             for source in group:

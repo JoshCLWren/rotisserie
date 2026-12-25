@@ -386,8 +386,11 @@ def test_worker_never_blocks_provider_for_model_credit_error():
     trip = (ROOT / ".github/scripts/factory-worker-outcome.sh").read_text()
     trip = trip.split("trip_exhausted_capacity() {", 1)[1].split("\n}\n", 1)[0]
     assert "failure_scope=model" in trip
-    assert "failure_scope=account" not in trip
-    assert 'blocked_providers+=("$SOURCE")' not in clause + trip
+    # Account scope is reserved for a rejected credential, never a credit
+    # or quota refusal on one model.
+    assert trip.count("failure_scope=account") == 1
+    assert '"$outcome" == provider_failure' in trip.split("failure_scope=account")[0]
+    assert 'blocked_providers+=("$SOURCE")' not in clause
 
 
 def _go_catalog(*models: str) -> dict:

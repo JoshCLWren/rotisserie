@@ -42,6 +42,18 @@ select_next_eligible_model() {
       reserved_index=$((reserved_index + 1)); export FACTORY_RESERVED_INDEX="$reserved_index"
       [[ -n "$reserved_json" ]] || { log "No further reserved provider/model pairs"; return 1; }
       [[ "$(jq -r '.mode' <<< "$reserved_json")" == exact ]] || continue
+      # An account-scoped refusal (auth, account quota) blocks the whole
+      # source: never burn a reserved same-source sibling on it.
+      local reserved_source blocked_source
+      reserved_source="$(jq -r '.source' <<< "$reserved_json")"
+      for blocked_source in "${blocked_providers[@]}" "${exhausted_accounts[@]}"; do
+        if [[ "$reserved_source" == "$blocked_source" ]]; then
+          log "Skipping reserved $reserved_source pair: source blocked by an account-scoped refusal"
+          reserved_json=""
+          break
+        fi
+      done
+      [[ -n "$reserved_json" ]] || continue
       next_json="$reserved_json"
     else
       if [[ -n "${OPENCODE_GO_CLIENT_ID:-}" ]]; then
