@@ -9,7 +9,7 @@ from rotisserie.factory_console.tracker import EXIT_CODES, Result
 HELP = """\
 This retired command cannot permit a contributor to review their pull request.
 
-  baste allow-self-review pr:N
+  baste allow-self-review pr:N  Report that the command makes no changes.
 
 Known contributors may not review their PR. Neither a person nor an
 automatic grant can remove this exclusion. The command does not change
@@ -26,7 +26,7 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     parser.add_argument("what", help="pr:N")
     parser.add_argument(
-        "--yes", "-y", action="store_true", help="accepted for compatibility; no changes are made"
+        "--yes", "-y", action="store_true", help="accepted for compatibility. No changes are made"
     )
     parser.add_argument("--repo", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     for flag in ("--json", "--verbose"):

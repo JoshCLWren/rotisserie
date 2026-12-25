@@ -45,7 +45,9 @@ class FakeGitHub(GitHub):
             self.writes.append((method, path))
             self.labelled = True
             return None
-        labels = [{"name": "factory"}] + ([{"name": LABEL}] if self.labelled else [])
+        labels: list[JSON] = [{"name": "factory"}]
+        if self.labelled:
+            labels.append({"name": LABEL})
         rows: dict[str, JSON] = {
             "pulls/7": {
                 "number": 7, "state": "open", "head": {"sha": HEAD, "ref": "factory/42-3-x"},
