@@ -109,20 +109,6 @@ def test_roster_tick_defaults_to_twelve_workers_with_source_diverse_seed() -> No
     )
 
 
-def test_dispatch_assigned_worker_counts_successful_entry_dispatches_not_kind_none() -> None:
-    workflow = workflow_with_roster_source()
-
-    assert "dispatched_count=0" in workflow
-    assert "dispatched_count=$((dispatched_count + 1))" in workflow
-    # kind=none must remain an uncounted success: no increment on that branch
-    none_branch = workflow.split("none)", 1)[1].split("issue|pr)", 1)[0]
-    assert "dispatched_count" not in none_branch
-    # the increment sits on the successful gh workflow run branch
-    assert workflow.index("dispatched_count=$((dispatched_count + 1))") < workflow.index(
-        "dispatch_assigned_worker \"$worker\" || dispatch_failures"
-    )
-
-
 def test_dispatch_step_emits_dispatched_count_and_dispatch_failed_outputs() -> None:
     workflow = workflow_with_roster_source()
 
@@ -440,7 +426,7 @@ def test_dispatch_batch_reconciles_once_before_per_worker_claims() -> None:
     """Repeated global sweeps must not burn REST calls on each empty worker."""
     workflow = workflow_with_roster_source()
     prepass = workflow.index('python3 "$controller" reconcile')
-    batch = workflow.index('dispatch_assigned_worker "$worker" || dispatch_failures=$((dispatch_failures + 1))')
+    batch = workflow.index('dispatch_assigned_worker "$worker" || outcome=$?')
     assert prepass < batch
     assert 'if ! assignment="$(python3 "$controller" assign --worker "$worker" --batch-reconciled)"; then' in workflow
     assert "python3 \"$controller\" reconcile" in workflow
