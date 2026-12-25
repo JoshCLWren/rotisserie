@@ -275,14 +275,18 @@ def test_budget_unreadable_with_invalid_reset_epoch_dispatches_nothing(tmp_path:
     assert calls == []
 
 
-def test_caller_ingress_roster_runs_get_distinct_lanes() -> None:
-    """The adopter caller must not re-serialize roster passes at ingress."""
+def test_caller_ingress_roster_runs_share_one_lane() -> None:
+    """Plain passes share one lane so they cannot pile up on the GitHub limit."""
     workflow = load_workflow(DISPATCHER_PATH)
     group = workflow["concurrency"]["group"]
     first = resolved_group(group, {"mode": "roster"}, github={"run_id": "111"})
     second = resolved_group(group, {"mode": "roster"}, github={"run_id": "222"})
-    assert first != second
-    assert OLD_GLOBAL_GROUP != first
+    assert first == second == "factory-dispatch-roster"
+    assert resolved_group(group, {}, github={"event_name": "schedule"}) == first
+    assert resolved_group(group, {"source_run_id": "9"}) == first
+    # A run that queues no successor must not replace a pending chain run.
+    for other, event in (({"mode": "smoke"}, "workflow_dispatch"), ({}, "push")):
+        assert resolved_group(group, other, github={"event_name": event}) != first
     provider = resolved_group(group, {"provider": "openai", "model": "auto"})
     assert provider == resolved_group(
         group, {"provider": "openai", "model": "auto"}, github={"run_id": "999"}

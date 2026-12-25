@@ -52,6 +52,7 @@ _review_exclusion = importlib.import_module("factory_review_exclusion")
 _outside_approval = importlib.import_module("factory_outside_approval")
 _carry = importlib.import_module("factory_semantic_carry")
 line_gate = importlib.import_module("factory_review_line_gate")
+factory_formal_post = importlib.import_module("factory_formal_post")
 approval_can_promote = _review_policy.approval_can_promote
 current_head_approvers = _review_policy.current_head_approvers
 current_head_contributors = _review_policy.current_head_contributors
@@ -981,7 +982,7 @@ def _checks_payload(
 def required_checks_gate(pr_number: int) -> GateResult:
     """Required checks must pass, and no other reported check may be red or pending."""
     valid, checks, proc = _checks_payload(
-        ["pr", "checks", str(pr_number), "--repo", REPO, "--required", "--json", "state"]
+        ["pr", "checks", str(pr_number), "--repo", REPO, "--required", "--json", "name,state"]
     )
     if not valid:
         return gate_result("retry", "required checks returned invalid JSON")
@@ -1236,8 +1237,7 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     full = start_full_ci(pr_number, head) if quick and status == "retry-ci" else None
     if full is not None:
         return {"pr": pr_number, "status": full[0], "head": head, "reason": full[1]}
-    if status == "ready" and not formal_head_approval(pr_number, head):
-        # Park at factory:ci until the formal approval posts; never ready without it.
+    if status == "ready" and not factory_formal_post.ensure(SimpleNamespace(**globals()), pr_number, head, approvers):
         status = "approved-awaiting-formal"
     elif status == "ready":
         replace_factory_labels(pr_number, "factory:unowned", "factory:ready")

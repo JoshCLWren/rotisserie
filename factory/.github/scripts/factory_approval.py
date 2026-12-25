@@ -19,7 +19,6 @@ from factory_approval_policy import (
     commit_trailer_models,
     formal_approval,
     formal_reviewer,
-    formal_reviewer_for_author,
     pr_level_review_state,
 )
 from factory_review_history import (
@@ -38,7 +37,6 @@ __all__ = [
     "formal_head_approval",
     "formal_pr_approval",
     "formal_reviewer",
-    "formal_reviewer_for_author",
     "pr_level_review_state",
     "strip_stale_approved",
 ]

@@ -392,12 +392,10 @@ def persist(
     record: Any,
     run: str,
     note: Any = None,
+    *,
+    accepted_only: bool = False,
 ) -> str:
-    """Record a split run's plan once per parent, or why its plan failed; returns what happened.
-
-    A rejected plan is a store event the sweep reads to retry at once, and a
-    trusted comment on the parent that the next split run reads.
-    """
+    """Record a split plan once per parent, or a verified rejection during normal persistence."""
     if assignment.get("kind") != "issue" or assignment.get("action") != "split":
         return "not a split run"
     issue = assignment.get("number")
@@ -405,6 +403,8 @@ def persist(
         return "assignment does not match this worker"
     ended = outcome.get("outcome_class")
     handoff = handoffs.accepted(log, comments, issue, worker)
+    if accepted_only and handoff is None:
+        return "no trusted accepted split handoff"
     if ended not in ("success", "work_failure") and handoff is None:
         return f"split run ended {ended or 'without an outcome'}"
     if not _claimed_for_split(comments, issue, worker):
@@ -445,6 +445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         keep.add_argument(name, required=True)
     keep.add_argument("--log", type=Path, required=True)
     keep.add_argument("--outcome", type=Path, required=True)
+    keep.add_argument("--accepted-only", action="store_true", help="require accepted plan custody")
     args = parser.parse_args(argv)
     if args.command == "mission":
         print(mission(args.parent))
@@ -483,6 +484,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             lambda body: heal.GhCli(args.repo).api(
                 f"issues/{issue}/comments", "--method", "POST", payload={"body": body}
             ),
+            accepted_only=args.accepted_only,
         )
     except PlanError as exc:
         result = f"split plan rejected: {exc}"

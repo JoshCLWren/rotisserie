@@ -346,11 +346,13 @@ def target_lease(repo: str, number: int) -> dict[str, Any] | None:
     if not core.enabled():
         raise RuntimeError("factory store is not configured")
     rows = core.store().read(
-        "SELECT *, 1 AS active FROM factory_lease"
-        " WHERE lease_key = :k AND expires_at > unixepoch()",
+        "SELECT *, 1 AS active, expires_at - unixepoch() AS remaining_seconds"
+        " FROM factory_lease WHERE lease_key = :k AND expires_at > unixepoch()",
         {"k": _target_key(repo, number)},
     )
-    return core.lease_row(rows[0]) if rows else None
+    if not rows:
+        return None
+    return {**core.lease_row(rows[0]), "remaining_seconds": int(rows[0]["remaining_seconds"])}
 
 
 def list_leases(repo: str) -> list[dict[str, Any]]:

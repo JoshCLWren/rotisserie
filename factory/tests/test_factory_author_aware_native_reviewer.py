@@ -1,49 +1,57 @@
-"""The formal native reviewer is selected by trusted configuration, never by PR data."""
+"""Recognition and publishing agree on the owner-authorized collision exception."""
 
 from __future__ import annotations
 
+import json
+
 import factory_approval_policy as policy
+import factory_review_history as history
 import pytest
 
 HEAD = "a" * 40
-PRIMARY = "primary-reviewer"
-ALT = "standby-reviewer"
+PRIMARY = "RotisserieOven"
+ALT = "JoshCLWren"
+AUTHORIZED_REPO = "JoshCLWren/comic-pile"
 ALT_ENV = "FACTORY_ALTERNATE_FORMAL_REVIEWER"
 
 
 def native(login, state="APPROVED", body=""):
     return {
-        "id": 9, "user": {"login": login}, "commit_id": HEAD, "state": state,
-        "submitted_at": "2026-12-24T00:00:00Z", "body": body,
+        "id": 9,
+        "user": {"login": login},
+        "commit_id": HEAD,
+        "state": state,
+        "submitted_at": "2026-12-24T00:00:00Z",
+        "body": body,
     }
 
 
 @pytest.mark.parametrize("gate", ["exact", "pr"])
 @pytest.mark.parametrize(
-    ("alternate", "author", "who", "state", "approved"),
+    ("repo", "primary", "alternate", "author", "who", "state", "approved"),
     [
-        (None, PRIMARY, ALT, "APPROVED", False),
-        (ALT, PRIMARY.upper(), ALT.upper(), "APPROVED", True),
-        (ALT, PRIMARY, PRIMARY, "APPROVED", False),
-        (ALT, "unrelated", ALT, "APPROVED", False),
-        (ALT, "unrelated", PRIMARY, "APPROVED", True),
-        (ALT, ALT, ALT, "APPROVED", False),
-        (ALT, ALT, PRIMARY, "APPROVED", True),
-        (PRIMARY.upper(), PRIMARY, PRIMARY, "APPROVED", False),
-        ("", PRIMARY, ALT, "APPROVED", False),
-        ("K", PRIMARY, "k", "APPROVED", False),
-        ("alt--account", PRIMARY, "alt--account", "APPROVED", False),
-        ("a,b", PRIMARY, "a,b", "APPROVED", False),
-        ("null", PRIMARY, "null", "APPROVED", False),
-        (ALT, None, ALT, "APPROVED", False),
-        (ALT, "null", ALT, "APPROVED", False),
-        (ALT, PRIMARY, ALT, "COMMENTED", False),
+        (AUTHORIZED_REPO, PRIMARY, None, PRIMARY.upper(), ALT.upper(), "APPROVED", True),
+        (AUTHORIZED_REPO, PRIMARY, ALT, PRIMARY, ALT, "APPROVED", True),
+        (AUTHORIZED_REPO, PRIMARY, "other", PRIMARY, "other", "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, None, PRIMARY, PRIMARY, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, ALT, "unrelated", ALT, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, ALT, "unrelated", PRIMARY, "APPROVED", True),
+        (AUTHORIZED_REPO, PRIMARY, None, ALT, ALT, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, None, ALT, PRIMARY, "APPROVED", True),
+        ("JoshCLWren/other", PRIMARY, None, PRIMARY, ALT, "APPROVED", False),
+        ("JoshCLWren/other", PRIMARY, ALT, PRIMARY, ALT, "APPROVED", False),
+        ("acme/widgets", PRIMARY, "acme", PRIMARY, "acme", "APPROVED", False),
+        (AUTHORIZED_REPO, "other-primary", None, "other-primary", ALT, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, None, None, ALT, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, None, "null", ALT, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, ALT, PRIMARY, ALT, "COMMENTED", False),
     ],
 )
 def test_single_designated_native_identity(
-    monkeypatch, gate, alternate, author, who, state, approved
+    monkeypatch, gate, repo, primary, alternate, author, who, state, approved
 ):
-    monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", PRIMARY)
+    monkeypatch.setenv("GITHUB_REPOSITORY", repo)
+    monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", primary)
     if alternate is not None:
         monkeypatch.setenv(ALT_ENV, alternate)
     else:
@@ -58,12 +66,43 @@ def test_single_designated_native_identity(
 
 
 def test_alternate_does_not_erase_veto_or_model_conflict(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", AUTHORIZED_REPO)
     monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", PRIMARY)
-    monkeypatch.setenv(ALT_ENV, ALT)
+    monkeypatch.delenv(ALT_ENV, raising=False)
     approval = native(ALT, body="Model: example/model-a")
-    assert policy.pr_level_review_state(
-        [approval], author_login=PRIMARY, contributor_models=["example/model-a"]
-    ) is None
-    reject = dict(native("maintainer", "CHANGES_REQUESTED"), id=10, author_association="OWNER")
+    assert (
+        policy.pr_level_review_state(
+            [approval], author_login=PRIMARY, contributor_models=["example/model-a"]
+        )
+        is None
+    )
+    reject = dict(
+        native("maintainer", "CHANGES_REQUESTED"),
+        id=10,
+        author_association="OWNER",
+        commit_id="b" * 40,
+    )
     result = policy.pr_level_review_state([approval, reject], author_login=PRIMARY)
     assert result and result["status"] == "changes_requested"
+
+
+@pytest.mark.parametrize(("target", "approved"), [(AUTHORIZED_REPO, True), ("acme/widgets", False)])
+def test_history_readers_use_target_repository(monkeypatch, target, approved):
+    # The ambient adopter is not proof that this target permits the alternate.
+    monkeypatch.setenv("GITHUB_REPOSITORY", "JoshCLWren/other")
+    monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", PRIMARY)
+    row = native(ALT)
+
+    def fetch(path):
+        if "/reviews?" in path:
+            return [row] if path.endswith("page=1") else []
+        return {"user": {"login": PRIMARY}}
+
+    def gh(args):
+        if "/reviews?" in " ".join(args):
+            return json.dumps({**row, "login": ALT})
+        return PRIMARY
+
+    result = history.formal_pr_approval(target, 42, fetch)
+    assert bool(result and result["approved"]) is approved
+    assert history.formal_approved_at_head(target, 42, HEAD, gh=gh) is approved

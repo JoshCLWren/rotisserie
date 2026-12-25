@@ -98,6 +98,7 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
     policy = runtime.module("factory_eligibility")
     dependencies = sorted(policy.parse_declared_dependencies(body, repository=context.github.repo))
     parents = list(groom._numbers(groom.PART_OF, body, not_self=number))
+    dispatch_nonclosing = sorted(policy.nonclosing_issue_numbers(body))
     closing = policy.explicit_closing_issue(body)
     # GitHub recognizes literal closing keywords independently of the factory's
     # affirmative closure parser. A negation does not cancel that native link.
@@ -152,7 +153,8 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
     )
     console = context.console
     console.line(f"Priority configuration revision: {revision}")
-    console.line(f"Parent/partial references: {parents or 'none'}")
+    console.line(f"Groom parent/link references: {parents or 'none'}")
+    console.line(f"Dispatch nonclosing references: {dispatch_nonclosing or 'none'}")
     console.line(f"Affirmative closing target: {closing or 'none'}")
     for dependency, status in states.items():
         console.line(f"Dependency #{dependency}: {status}")
@@ -170,6 +172,7 @@ def cmd_lint(context: Context, arguments: argparse.Namespace) -> Outcome:
         EXIT_OK,
         {
             "parents": parents,
+            "dispatch_nonclosing": dispatch_nonclosing,
             "dependencies": [{"issue": n, "state": s} for n, s in states.items()],
             "closing": closing,
             "labels": sorted(labels),

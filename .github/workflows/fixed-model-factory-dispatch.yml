@@ -48,6 +48,8 @@ on:
     secrets:
       FACTORY_REVIEWER_TOKEN:
         required: false
+      FACTORY_OWNER_REVIEWER_TOKEN:
+        required: false
       AION_API_KEY:
         required: false
       AI_GATEWAY_API_KEY:
@@ -816,17 +818,36 @@ jobs:
           [[ -z "$dispatched" ]] || echo "Dispatched product CI on main: ${dispatched}"
           echo "state=$(jq -r '.main.state' <<< "$result")" >> "$GITHUB_OUTPUT"
 
-      - name: Reconcile unowned factory CI PRs
+      # Each pass of this costs dozens of requests from the shared installation
+      # quota, and dispatcher passes can start every minute.
+      - name: Check whether review-reconcile is due
+        id: review_due
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
+        continue-on-error: true
+        shell: bash
+        run: python3 .github/scripts/factory_turso_cursors.py "$GITHUB_REPOSITORY" review-reconcile 300 >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile unowned factory CI PRs
+        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider) && steps.review_due.outputs.run == 'true'
         shell: bash
         env:
           # Outside-agent claims hold promotion; a configured but unconnected
           # claim store holds it closed.
           GH_TOKEN: ${{ github.token }}
           FACTORY_REVIEWER_TOKEN: ${{ secrets.FACTORY_REVIEWER_TOKEN }}
+          FACTORY_OWNER_REVIEWER_TOKEN: ${{ secrets.FACTORY_OWNER_REVIEWER_TOKEN }}
         run: |
           set -Eeuo pipefail
           python3 .github/scripts/factory-review-controller.py reconcile-ci
+
+      # Each pass of this costs dozens of requests from the shared installation
+      # quota, and dispatcher passes can start every minute.
+      - name: Check whether self-heal-sweep is due
+        id: self_heal_due
+        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
+        continue-on-error: true
+        shell: bash
+        run: python3 .github/scripts/factory_turso_cursors.py "$GITHUB_REPOSITORY" self-heal-sweep 900 >> "$GITHUB_OUTPUT"
 
       # Clear stalls the factory can clear by itself (factory_self_heal.py):
       # empty repair verdicts go back to review, answered bot threads are
@@ -843,7 +864,7 @@ jobs:
       # more than 5 heads by syncing, however the triggers divide the work.
       - name: Clear self-healable factory stalls
         id: self-heal
-        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
+        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider) && steps.self_heal_due.outputs.run == 'true'
         continue-on-error: true
         shell: bash
         env:
@@ -895,8 +916,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          # The drain's own cron timer is chronically starved by GitHub's
-          # scheduler, so every healthy dispatcher tick drags it along.
+          # Reserve this adopter's fallback window before any GitHub call. A failed
+          # probe or dispatch can try again at the next window, never on every tick.
+          admission="$(python3 .github/scripts/factory_drain_cadence.py)"
+          if [[ "$admission" == coalesced ]]; then
+            echo "Merge drain fallback already checked in this window"
+            exit 0
+          fi
+          [[ "$admission" == due ]]
+          since="$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+          pending="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/factory-ready-merge-drain.yml/runs" \
+            -f branch=main -f "created=>=$since" -f per_page=100 \
+            --jq '[.workflow_runs[] | select((.event == "workflow_dispatch" or .event == "schedule") and .status != "completed")] | length')"
+          [[ "$pending" =~ ^[0-9]+$ ]]
+          if (( pending > 0 )); then
+            echo "Recent merge drain already queued or running; skipping fallback"
+            exit 0
+          fi
           gh workflow run factory-ready-merge-drain.yml \
             --repo "$GITHUB_REPOSITORY" --ref main
 

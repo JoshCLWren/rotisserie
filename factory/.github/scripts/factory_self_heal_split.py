@@ -36,11 +36,12 @@ import factory_self_heal as heal
 import factory_split_plan as plans
 from factory_adopter import MARKER_PREFIX
 from factory_split_completion import complete_parent
+from factory_split_retry import MAX_SENDS as MAX_SENDS
+from factory_split_retry import RETRY_SECONDS as RETRY_SECONDS
+from factory_split_retry import START_SECONDS as START_SECONDS
+from factory_split_retry import retry_due
 
 DISPATCH_WORKFLOW = "fixed-model-factory-dispatch.yml"
-RETRY_SECONDS = 6 * 3600
-START_SECONDS = 20 * 60
-MAX_SENDS = 12
 MAX_DISPATCHES = plans.MAX_DISPATCHES
 TRACKING = "tracking"
 EVENT = "factory_split"
@@ -172,12 +173,19 @@ def splittable(issue: Mapping[str, Any]) -> bool:
 
 
 def due(
-    github: heal.GitHub, number: int, tries: Sequence[datetime], rejected: int, now: datetime
+    github: heal.GitHub,
+    number: int,
+    tries: Sequence[datetime],
+    rejected: int,
+    now: datetime,
+    *,
+    authoritative_snapshot: bool = False,
 ) -> tuple[bool, int]:
     """Whether the issue gets another split run now.
 
     Only a dispatch that started a split run (a controller split claim) counts
-    toward ``MAX_DISPATCHES``, except an exact trusted failed-store receipt.
+    toward ``MAX_DISPATCHES``, except a trusted failed-store receipt or an
+    accepted historical handoff whose plan absence is verified after one hour.
     A dispatch the dispatcher deferred, for example
     to a cooling provider, is sent again after ``START_SECONDS``, to another
     provider when one has a proven split record. A run whose plan was rejected
@@ -187,15 +195,30 @@ def due(
     """
     if len(tries) >= MAX_SENDS:
         return False, 0
-    runs = plans.history(github.comments(number), number)["runs"]
-    if sum(run["end"] != "store-failed" for run in runs) >= MAX_DISPATCHES:
-        return False, len(runs)
-    since = now - tries[-1]
-    if len(tries) > len(runs):
-        return since >= timedelta(seconds=START_SECONDS), len(runs)
-    retryable = bool(runs) and runs[-1].get("end") in {"rejected", "store-failed"}
-    retry = retryable or rejected >= len(runs) or since >= timedelta(seconds=RETRY_SECONDS)
-    return retry, len(runs)
+    history = plans.history(github.comments(number), number)
+    normal = retry_due(history, tries, rejected, now, max_dispatches=MAX_DISPATCHES)
+    if normal[0] or not authoritative_snapshot:
+        return normal
+    # Only after the dispatcher has read authoritative split state and
+    # found no plan/children may a historical handoff regain its attempt.
+    recovered = retry_due(
+        history, tries, rejected, now, max_dispatches=MAX_DISPATCHES, accepted_absent=True
+    )
+    if recovered[0] and _accepted_plan_missing(github.repo, number):
+        return recovered
+    return normal
+
+
+def _accepted_plan_missing(repo: str, parent: int) -> bool:
+    """Recheck the exact trusted plan key, not a derived mirror or missing comment."""
+    from factory_split_identity import PLAN
+    from factory_turso_core import store
+
+    rows = store().read(
+        f"SELECT event_id FROM factory_state_events WHERE {PLAN} AND event_id = :split_id",
+        {"repo": repo, "split_id": f"split:plan:{parent}"},
+    )
+    return rows == []
 
 
 def dispatch_splits(
@@ -204,6 +227,8 @@ def dispatch_splits(
     found: Mapping[int, Mapping[str, Any]],
     budget: Any,
     now: datetime,
+    *,
+    authoritative_snapshot: bool = False,
 ) -> list[dict[str, Any]]:
     """One split run per pass, for the oldest held issue with no plan."""
     listed: dict[int, Mapping[str, Any]] = {}
@@ -212,12 +237,18 @@ def dispatch_splits(
         listed |= {int(row["number"]): row for row in (rows if isinstance(rows, list) else [])}
     for number, issue in sorted(listed.items()):
         entry = found.get(number, {})
-        if entry.get("at") is not None or not splittable(issue):
+        if (
+            entry.get("at") is not None or entry.get("plan") is not None
+            or entry.get("children") or entry.get("done") or not splittable(issue)
+        ):
             continue
         tries = entry.get("dispatches", [])
         started = 0
         if tries:
-            ready, started = due(github, number, tries, len(entry.get("rejected", [])), now)
+            ready, started = due(
+                github, number, tries, len(entry.get("rejected", [])), now,
+                authoritative_snapshot=authoritative_snapshot,
+            )
             if not ready:
                 continue
         skip = {source for source in entry.get("sources", [])[started:] if source}
@@ -428,5 +459,7 @@ def advance_splits(
             row = complete_parent(github, store, parent, entry, budget)
             if row:
                 done.append(row)
-    done += dispatch_splits(github, store, found, budget, now or datetime.now(UTC))
+    done += dispatch_splits(
+        github, store, found, budget, now or datetime.now(UTC), authoritative_snapshot=True
+    )
     return done

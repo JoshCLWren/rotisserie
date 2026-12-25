@@ -215,6 +215,7 @@ jobs:
           }
 
       - name: Reconcile serialized migration finalization lane
+        id: migration_lane
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -222,14 +223,26 @@ jobs:
           set -Eeuo pipefail
           result="$(python3 .github/scripts/factory_migration_lane.py reconcile)"
           printf '%s\n' "$result"
-          # An empty, malformed, or deferred result cannot release the next step.
+          # A rate-limit deferral is not a failure of this run or of any
+          # change waiting on it: skip every merge-mutation step below and
+          # let the next drain retry. Failing the job here would report
+          # rotisserie / merge-ready red on approved, green heads.
+          if jq -e 'type == "object" and .status == "deferred" and .reason == "github_api_rate_limit"' <<< "$result" >/dev/null 2>&1; then
+            echo "::warning::Migration reconciliation deferred (github_api_rate_limit); skipping merge mutations this run, retrying on the next drain."
+            echo "Migration reconciliation deferred (github_api_rate_limit). No merge attempt; the next drain retries." >> "$GITHUB_STEP_SUMMARY"
+            echo "deferred=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "deferred=false" >> "$GITHUB_OUTPUT"
+          # An empty or malformed result still cannot release the next step.
           if ! jq -e 'type == "object" and (.lanes | type == "object") and (has("status") | not)' <<< "$result" >/dev/null; then
-            echo "::error::Migration reconciliation incomplete (including github_api_rate_limit); stop before merge mutations."
+            echo "::error::Migration reconciliation incomplete; stop before merge mutations."
             echo "Migration reconciliation incomplete; see the result above. No merge attempt." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
       - name: Recover held or missing workflow runs on factory PR heads
+        if: steps.migration_lane.outputs.deferred != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN || github.token }}
@@ -344,6 +357,7 @@ jobs:
       # so this same run can drain them. Both are idempotent sweeps; the
       # drain's own authorization re-verifies every gate before merging.
       - name: Strip stale approved labels and promote formal approvals
+        if: steps.migration_lane.outputs.deferred != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -361,6 +375,7 @@ jobs:
       # other red -- several jobs, a spent rerun, uncertain classification --
       # stays red and keeps the main-repair lane. Never merge into red main.
       - name: Check main health before merging
+        if: steps.migration_lane.outputs.deferred != 'true'
         id: main_health
         shell: bash
         env:
@@ -403,6 +418,7 @@ jobs:
       # drain before the resulting main is verified. The drain lands them
       # only after health verification, one at a time.
       - name: Reconcile factory auto-merge requests
+        if: steps.migration_lane.outputs.deferred != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -415,7 +431,7 @@ jobs:
         # otherwise preview-validates an authorized ready candidate's merged tree
         # before landing it as a main repair. Pending/unverified main waits,
         # including a red main whose one bounded flake rerun is in flight.
-        if: steps.main_health.outputs.state == 'green' || steps.main_health.outputs.state == 'red'
+        if: steps.migration_lane.outputs.deferred != 'true' && (steps.main_health.outputs.state == 'green' || steps.main_health.outputs.state == 'red')
         shell: bash
         env:
           # FACTORY_STATE_REQUIRED (workflow env): an unconnected required store holds merges closed.

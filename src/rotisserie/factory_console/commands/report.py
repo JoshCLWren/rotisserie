@@ -200,3 +200,6 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
 
 COMMANDS = (Command("report", cmd_report),)
+CONTROLS = {
+    "report": ("read:report",),
+}

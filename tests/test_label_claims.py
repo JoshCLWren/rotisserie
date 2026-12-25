@@ -23,6 +23,7 @@ CALLERS = Path(__file__).resolve().parents[1] / "factory/install/callers"
 
 class FakeGitHub:
     repo = REPO
+    timeout = 60.0
 
     def __init__(self, items: dict[int, set[str]] | None = None) -> None:
         self.items: dict[int, set[str]] = items or {}
@@ -562,9 +563,6 @@ def test_doctor_never_labels_a_manual_only_item() -> None:
     )
     assert github.writes == []
     assert report.holds == [{"target": "issue:7", "holds": ["manual-only"]}]
-
-
-# Outside review hand-off through the real external claim branch ---------------------
 
 
 class ReviewGitHub:

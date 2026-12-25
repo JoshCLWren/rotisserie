@@ -334,6 +334,23 @@ CREATE TABLE IF NOT EXISTS factory_item_stage (
     PRIMARY KEY (repo, number)
 ) STRICT;
 
+-- Schema v12: GitHub webhook deliveries as received (factory_github_webhook.py).
+-- Record only until the stored state is proven to match GitHub. delivery_id is
+-- GitHub's own id, so a redelivery is stored once. Rows older than 7 days are
+-- deleted when a new one arrives.
+CREATE TABLE IF NOT EXISTS factory_github_delivery (
+    delivery_id TEXT PRIMARY KEY, -- external-id
+    repo TEXT NOT NULL,
+    event TEXT NOT NULL,
+    action TEXT NOT NULL DEFAULT '',
+    number INTEGER CHECK (number IS NULL OR number > 0),
+    head_sha TEXT NOT NULL DEFAULT '',
+    received_at INTEGER NOT NULL,
+    payload TEXT NOT NULL CHECK (json_valid(payload))
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_factory_github_delivery_received
+    ON factory_github_delivery (received_at);
+
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (1, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (2, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (3, unixepoch());
@@ -345,3 +362,4 @@ INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (8, unixepoch
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (9, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (10, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (11, unixepoch());
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (12, unixepoch());
