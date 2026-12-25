@@ -20,6 +20,8 @@ on:
       - Fixed Model Factory Entry
       - Factory Ready Merge Drain
     types: [completed]
+  issue_comment:
+    types: [created]
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
