@@ -28,7 +28,7 @@ import factory_libsql as libsql
 RETENTION_SECONDS = 7 * 86400
 MAX_BYTES = 25 * 1024 * 1024  # GitHub's own payload cap
 # Repeated in every payload and never needed to rebuild item state.
-DROPPED = ("repository", "organization", "enterprise", "installation", "sender")
+DROPPED = ("repository", "organization", "enterprise", "installation")
 
 
 def signed(secret: bytes, body: bytes, signature: str) -> bool:
