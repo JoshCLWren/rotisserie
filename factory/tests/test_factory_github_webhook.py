@@ -29,14 +29,20 @@ PAYLOAD = {
 def server(tmp_path: Path) -> Iterator[webhook.Server]:
     store = libsql.FileStore(tmp_path / "store.sqlite")
     libsql.ensure_schema(store)
-    running = webhook.Server(("127.0.0.1", 0), SECRET, store)
+    running = webhook.Server(("127.0.0.1", 0), SECRET, store, "o/r")
     threading.Thread(target=running.serve_forever, daemon=True).start()
     yield running
     running.shutdown()
 
 
-def send(server: webhook.Server, secret: bytes, delivery: str = "d1") -> int:
-    body = json.dumps(PAYLOAD).encode()
+def send(
+    server: webhook.Server,
+    secret: bytes,
+    delivery: str = "d1",
+    *,
+    payload: dict[str, object] | None = None,
+) -> int:
+    body = json.dumps(PAYLOAD if payload is None else payload).encode()
     signature = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
     request = urllib.request.Request(
         f"http://127.0.0.1:{server.server_address[1]}/",
@@ -78,3 +84,31 @@ def test_old_rows_are_deleted(server: webhook.Server, monkeypatch: pytest.Monkey
     monkeypatch.setattr(webhook.time, "time", lambda: 1_000.0 + webhook.RETENTION_SECONDS + 1)
     assert send(server, SECRET, "new") == 204
     assert [row["delivery_id"] for row in rows(server)] == ["new"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "status"),
+    [
+        (PAYLOAD | {"repository": {"full_name": "another/repo"}}, 403),
+        ({"pull_request": PAYLOAD["pull_request"]}, 400),
+        (PAYLOAD | {"repository": {"full_name": 7}}, 400),
+        (PAYLOAD | {"repository": "o/r"}, 400),
+    ],
+)
+def test_valid_signature_does_not_authorize_unscoped_delivery(
+    server: webhook.Server, payload: dict[str, object], status: int
+) -> None:
+    assert send(server, SECRET, payload=payload) == status
+    assert rows(server) == []
+
+
+def test_repository_identity_matches_case_insensitively(server: webhook.Server) -> None:
+    assert send(server, SECRET, payload=PAYLOAD | {"repository": {"full_name": "O/R"}}) == 204
+    assert [row["repo"] for row in rows(server)] == ["o/r"]
+
+
+@pytest.mark.parametrize("repo", ["", "o", "o/r/extra", "https://o/r", "o/.."])
+def test_invalid_allowed_repository_refuses_startup(tmp_path: Path, repo: str) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    with pytest.raises(ValueError, match="allowed repository"):
+        webhook.Server(("127.0.0.1", 0), SECRET, store, repo)
