@@ -23,6 +23,7 @@ CALLERS = Path(__file__).resolve().parents[1] / "factory/install/callers"
 
 class FakeGitHub:
     repo = REPO
+    timeout = 60.0
 
     def __init__(self, items: dict[int, set[str]] | None = None) -> None:
         self.items: dict[int, set[str]] = items or {}

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
+import time
 from collections.abc import Callable, Mapping
 from types import ModuleType
 from typing import Literal
 
-from rotisserie.factory_console.github import JSON, GitHub, obj, string
+from rotisserie.factory_console.github import JSON, GitHub, GitHubError, obj, string
 
 STATUS_MARKER = "<!-- rotisserie-label-claim-status-v1 -->"
 BOT = "github-actions[bot]"
@@ -132,6 +134,28 @@ def project_release_status(
         live = ledger.target_lease(github.repo, number)
         return isinstance(live, dict) and live.get("claim_id") == token
 
+    uncertain = False
+    write_admitted = False
+
+    def can_write() -> bool:
+        nonlocal write_admitted
+        started = time.monotonic()
+        live = ledger.target_lease(github.repo, number)
+        if not isinstance(live, dict) or live.get("claim_id") != token:
+            return False
+        remaining = live.get("remaining_seconds")
+        timeout = github.timeout
+        # Use the store's clock, conservatively subtract the entire read
+        # round-trip and whole-second timestamp rounding, plus a small guard
+        # for starting and reaping the bounded GitHub subprocess.
+        write_admitted = (
+            type(remaining) is int
+            and math.isfinite(timeout)
+            and timeout > 0
+            and remaining - (time.monotonic() - started) - 5 > timeout
+        )
+        return write_admitted
+
     try:
         status = status_comment(
             github,
@@ -139,8 +163,17 @@ def project_release_status(
             lines,
             expected_claim=expected_claim,
             expected_release=expected_release,
-            write_allowed=owns_fence,
+            write_allowed=can_write,
         )
         return status if owns_fence() else "fence-lost"
+    except GitHubError:
+        # A failed HTTP transport is not proof of mutation failure. Keep the
+        # operation lease until its bounded expiry rather than immediately
+        # admitting a successor into an ambiguous write window. The durable
+        # release receipt remains authoritative; do not replay the PATCH
+        # against a possible successor.
+        uncertain = write_admitted
+        raise
     finally:
-        ledger.release_operation_lease(github.repo, number, token, "release status projected")
+        if not uncertain:
+            ledger.release_operation_lease(github.repo, number, token, "release status projected")
