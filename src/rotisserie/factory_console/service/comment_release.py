@@ -192,6 +192,7 @@ def answer(
             else "Retry this release in the trusted controller after the blocker clears."
         )
         lines.append(f"Handoff {published}: {reason}. {action}")
+    status: str
     try:
         status = status_comment(
             github,

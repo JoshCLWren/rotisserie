@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,8 @@ class LocalGitHub(CommentGitHub):  # type: ignore[misc]
         return super().repo_api(route)
 
     def gh(self, *args: str, **kwargs: Any) -> str:
+        if args == ("api", f"repos/{REPO}"):
+            return json.dumps({"full_name": REPO})
         if args[1].endswith("/reactions"):
             self.react(int(args[1].split("/")[-2]), "sam")
             return "{}"
@@ -324,8 +327,6 @@ def test_local_release_runs_without_an_actions_job(
             return str(pr.gh(*args, **kwargs))
         if any("/pulls/9/" in arg or "/issues/9/" in arg for arg in args):
             if args[:3] == ("api", "--paginate", "--slurp") and "comments?" in args[3]:
-                import json
-
                 return json.dumps(
                     [
                         [
@@ -436,11 +437,16 @@ def test_unreadable_release_receipt_never_projects_released(
     github = LocalGitHub(comment(61, "/release dot-abcd"))
     status_comment(github, 7, ["Accepted, no release verified"])
 
-    def unavailable(*_args: object) -> None:
+    receipt_reads: list[tuple[object, ...]] = []
+
+    def unavailable(*args: object) -> None:
+        receipt_reads.append(args)
         raise RuntimeError("private store detail")
 
     monkeypatch.setattr(comment_release, "_receipt", unavailable)
     result = comment_release.answer(github, 7, {"GITHUB_ACTOR": "sam"}, github.rows[61], "dot-abcd")
+    assert len(receipt_reads) == 1
+    assert receipt_reads[0][2:4] == (7, "sam")
     assert result["status"] == "unknown"
     assert "private store detail" not in str(result)
     assert "Accepted, no release verified" in github.comments[7][0]["body"]
