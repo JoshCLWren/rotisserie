@@ -46,6 +46,8 @@ on:
         type: string
         required: false
     secrets:
+      FACTORY_REVIEWER_TOKEN:
+        required: false
       AION_API_KEY:
         required: false
       AI_GATEWAY_API_KEY:
@@ -821,6 +823,7 @@ jobs:
           # Outside-agent claims hold promotion; a configured but unconnected
           # claim store holds it closed.
           GH_TOKEN: ${{ github.token }}
+          FACTORY_REVIEWER_TOKEN: ${{ secrets.FACTORY_REVIEWER_TOKEN }}
         run: |
           set -Eeuo pipefail
           python3 .github/scripts/factory-review-controller.py reconcile-ci

@@ -166,3 +166,32 @@ def test_invalid_attempted_deploy_job_rejected(
     monkeypatch.setenv("ROTISSERIE_CONFIG", str(write_config(tmp_path, f"[deploy]\nattempted_job = {value}\n")))
     with pytest.raises(factory_adopter.AdopterConfigError, match="attempted_job"):
         factory_adopter.attempted_deploy_job()
+
+
+def test_identities_must_differ(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(write_config(
+        tmp_path, '[identities]\nwriter = "acme-writer"\nreviewer = "acme-reviewer"\n')))
+    assert factory_adopter.identities() == {"writer": "acme-writer", "reviewer": "acme-reviewer"}
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(write_config(
+        tmp_path, '[identities]\nwriter = "same"\nreviewer = "Same"\n')))
+    factory_adopter.load_config.cache_clear()
+    with pytest.raises(factory_adopter.AdopterConfigError):
+        factory_adopter.identities()
+
+
+def test_reviewer_token_reaches_review_jobs_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ROTISSERIE_CONFIG", str(write_config(
+        tmp_path, '[identities]\nwriter = "w"\nreviewer = "r"\n')))
+    base = {"GH_TOKEN": "ambient", "FACTORY_WRITER_TOKEN": "writer-secret",
+            "FACTORY_REVIEWER_TOKEN": "reviewer-secret"}
+    review = factory_adopter.credential_env("review", dict(base))
+    assert review["GH_TOKEN"] == "reviewer-secret"
+    assert "FACTORY_WRITER_TOKEN" not in review and "FACTORY_REVIEWER_TOKEN" not in review
+    for kind in ("implement", "repair"):
+        env = factory_adopter.credential_env(kind, dict(base))
+        assert env["GH_TOKEN"] == "writer-secret"
+        assert "reviewer-secret" not in env.values()
+    with pytest.raises(factory_adopter.AdopterConfigError):
+        factory_adopter.credential_env("review", {"GH_TOKEN": "ambient"})

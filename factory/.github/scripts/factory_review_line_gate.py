@@ -11,6 +11,7 @@ token, repository and redaction.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -241,10 +242,15 @@ def post(
     payload["body"] = ctl.redact_review_text(payload["body"])
     for comment in payload["comments"]:
         comment["body"] = ctl.redact_review_text(comment["body"])
+    # Formal review posts as the reviewer identity when configured; the
+    # reviewer token is injected for this command only, never logged.
+    from factory_adopter import credential_env
+
     created = ctl.json_object(
         ctl.gh_json(
             ["api", "--method", "POST", f"repos/{ctl.REPO}/pulls/{pr}/reviews", "--input", "-"],
             input_json=payload,
+            env=credential_env("review", dict(os.environ)),
         )
     )
     review_id = created.get("id") if created else None

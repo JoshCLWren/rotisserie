@@ -63,3 +63,26 @@ as `RotisserieOven` with a per-command token, never printed or logged, and
 verify author, state, and commit afterwards. The approval event triggers the
 merge drain; the drain re-verifies head, approval, checks, mergeability, and
 green main immediately before merging, serialized one PR at a time.
+
+## Separate writer and reviewer identities
+
+Adopters name both logins in `.rotisserie/config.toml`; they must differ:
+
+```toml
+[identities]
+writer = "your-writer-account"
+reviewer = "your-reviewer-account"
+```
+
+Invite the reviewer account as a collaborator with write access (formal
+reviews need it), log it in once locally, and store its token as the
+`FACTORY_REVIEWER_TOKEN` Actions secret (writer token:
+`FACTORY_WRITER_TOKEN`). The reviewer token is injected per command only
+into review jobs, where it becomes `GH_TOKEN` for posting the formal
+`APPROVED` / `CHANGES_REQUESTED` review; implementation and repair jobs
+have it stripped and can never post as the reviewer, and review jobs never
+push code. Tokens are never printed or logged. A configured reviewer with
+no token fails closed. Review bodies still carry the reviewer model line
+and lane receipt, so the human/model behind the reviewer account stays
+transparent. Credential separation is not model independence: the
+provider/model-pair exclusion still decides who may review.

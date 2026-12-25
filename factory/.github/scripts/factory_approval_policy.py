@@ -36,7 +36,15 @@ def _final_verdict(body: str) -> str | None:
 
 def formal_reviewer() -> str:
     """The only login whose formal APPROVED review authorizes a merge."""
-    return os.environ.get("FACTORY_FORMAL_REVIEWER") or FORMAL_REVIEWER_DEFAULT
+    named = os.environ.get("FACTORY_FORMAL_REVIEWER")
+    if named:
+        return named
+    try:
+        from factory_adopter import identities
+
+        return identities()["reviewer"] or FORMAL_REVIEWER_DEFAULT
+    except Exception:
+        return FORMAL_REVIEWER_DEFAULT
 
 
 def formal_approval(

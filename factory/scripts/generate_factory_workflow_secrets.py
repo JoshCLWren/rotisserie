@@ -41,6 +41,7 @@ INFRASTRUCTURE_SECRETS: dict[str, frozenset[str]] = {
         {
             "FACTORY_READER_APP_ID",
             "FACTORY_READER_APP_PRIVATE_KEY",
+            "FACTORY_REVIEWER_TOKEN",
             "FACTORY_TURSO_API_TOKEN",
             "FACTORY_TURSO_TOKEN",
             "FACTORY_TURSO_URL",

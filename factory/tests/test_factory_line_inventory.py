@@ -11,7 +11,7 @@ class Inventory(FakeGitHub):
         super().__init__()
         self.count, self.pages, self.head = count, pages, head
 
-    def __call__(self, args: list[str], *, input_json: object | None = None) -> object:
+    def __call__(self, args: list[str], *, input_json: object = None, **_kw: object) -> object:
         path = args[-1]
         if path.endswith("/pulls/7"):
             return {"head": {"sha": self.head}, "changed_files": self.count}
@@ -54,7 +54,7 @@ def test_complete_two_page_inventory_preserves_review(monkeypatch: pytest.Monkey
 
 def test_head_change_during_pagination_stops_publication(monkeypatch: pytest.MonkeyPatch) -> None:
     class MovingHead(Inventory):
-        def __call__(self, args: list[str], *, input_json: object | None = None) -> object:
+        def __call__(self, args: list[str], *, input_json: object = None, **_kw: object) -> object:
             result = super().__call__(args, input_json=input_json)
             if "/files?" in args[-1]:
                 self.head = "b" * 40

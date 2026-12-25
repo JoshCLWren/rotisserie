@@ -222,7 +222,7 @@ class FakeGitHub:
         self.posted: list[Any] = []
         self.resolved: list[str] = []
 
-    def __call__(self, args: list[str], *, input_json: object | None = None) -> object:
+    def __call__(self, args: list[str], *, input_json: object = None, **_kw: object) -> object:
         path = next(
             (arg for arg in args if arg.startswith("repos/") or arg.startswith("query=")), ""
         )
