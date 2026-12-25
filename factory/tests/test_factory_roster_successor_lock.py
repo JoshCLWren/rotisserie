@@ -36,12 +36,10 @@ def timer_step() -> dict:
 def test_dispatcher_releases_both_locks_before_roster_delay() -> None:
     dispatcher = load_workflow(DISPATCHER_PATH)
     job = dispatcher["jobs"]["dispatch"]
-    # Roster passes are run-unique: two passes never share a job group, so
-    # their read phases overlap and only the store claim batches serialize.
-    first = resolved_group(job["concurrency"]["group"], {"mode": "roster"}, github={"run_id": "111"})
-    second = resolved_group(job["concurrency"]["group"], {"mode": "roster"}, github={"run_id": "222"})
-    assert first.startswith("fixed-model-factory-dispatch-run-")
-    assert first != second != OLD_GLOBAL_GROUP
+    # One lane for plain passes; the caller's delay never holds it.
+    group = resolved_group(job["concurrency"]["group"], {"mode": "roster"}, github={"run_id": "111"})
+    assert group == "fixed-model-factory-dispatch-roster" != OLD_GLOBAL_GROUP
+    assert job["concurrency"]["queue"] == "single"
 
     steps = own_steps(job)
     cadence = next(

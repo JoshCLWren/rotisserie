@@ -18,7 +18,7 @@ def test_explicit_measurement_cannot_be_evicted_by_unrelated_ingress():
     assert resolved_group(group, {"mode": "roster"}, github={"run_id": "111"}) != resolved_group(
         group, {"mode": "roster"}, github={"run_id": "222"}
     )
-    assert resolved_group(job_group, {}) == "fixed-model-factory-dispatch-run-0"
+    assert resolved_group(job_group, {}) == "fixed-model-factory-dispatch-roster"
     assert resolved_group(job_group, {"measure": "true"}, github={"run_id": "7"}) == (
         "fixed-model-factory-dispatch-measure-7"
     )
