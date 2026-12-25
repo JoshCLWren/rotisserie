@@ -22,6 +22,7 @@ PINS = [
 ]
 NOW = datetime(2026, 11, 7, tzinfo=UTC)
 SHA = 'a' * 40
+HEAD = 'b' * 40
 ADVANCES = ['factory: advance #7 with Z.AI GLM 4.5 Flash',
             'factory: advance PR #8 with Kilo Auto Free · Forge']
 
@@ -41,7 +42,7 @@ def test_squash_bullets_and_served_models_have_distinct_credit() -> None:
 def test_event_windows_closed_outcomes_retired_workers_and_cache(tmp_path: Path) -> None:
     """Separate event windows and normalized credit cannot duplicate squash copies."""
     prs = [
-        {'number': 1, 'head': {'ref': 'factory/54-7-z-ai'}, 'labels': [],
+        {'number': 1, 'head': {'ref': 'factory/54-7-z-ai', 'sha': HEAD}, 'labels': [],
          'body': 'Model: glm-4.5-flash', 'created_at': '2026-10-01T00:00:00Z',
          'updated_at': '2026-11-06T00:00:00Z', 'merged_at': '2026-11-06T00:00:00Z',
          'closed_at': '2026-11-06T00:00:00Z', 'merge_commit_sha': SHA},
@@ -57,8 +58,13 @@ def test_event_windows_closed_outcomes_retired_workers_and_cache(tmp_path: Path)
         calls.append(endpoint)
         if endpoint.startswith('pulls?'):
             return prs
+        if endpoint == 'pulls/1':
+            return {'head': {'sha': HEAD}, 'commits': 2}
         if endpoint.startswith('pulls/1/commits?'):
-            return [{'commit': {'message': message}} for message in ADVANCES]
+            return [
+                {'sha': sha, 'commit': {'message': message}}
+                for sha, message in zip(('c' * 40, HEAD), ADVANCES, strict=True)
+            ]
         if endpoint == f'commits/{SHA}':
             return {'commit': {'message': 'Squashed\n' + '\n'.join('* ' + m for m in ADVANCES)}}
         raise AssertionError(endpoint)
@@ -78,18 +84,88 @@ def test_event_windows_closed_outcomes_retired_workers_and_cache(tmp_path: Path)
     assert len(calls) == 1  # No repeat commit reads on a five-minute refresh.
 
 
+def merged_pr() -> dict[str, object]:
+    return {
+        'number': 1, 'head': {'ref': 'factory/54-7-z-ai', 'sha': HEAD}, 'labels': [],
+        'body': 'Model: glm-4.5-flash', 'created_at': '2026-11-06T00:00:00Z',
+        'updated_at': '2026-11-06T00:00:00Z', 'merged_at': '2026-11-06T00:00:00Z',
+        'closed_at': '2026-11-06T00:00:00Z', 'merge_commit_sha': SHA,
+    }
+
+
+def commit_rows(count: int) -> list[dict[str, object]]:
+    return [
+        {'sha': f'{index:040x}', 'commit': {'message': ADVANCES[0]}}
+        for index in range(count)
+    ]
+
+
 def test_original_commit_pagination_is_complete(tmp_path: Path) -> None:
     """More than one hundred advances cannot disappear behind a first-page limit."""
     calls: list[str] = []
 
     def fetch(endpoint: str) -> object:
         calls.append(endpoint)
-        if endpoint.endswith('page=1'):
-            return [{'commit': {'message': ADVANCES[0]}}] * 100
-        return [{'commit': {'message': ADVANCES[1]}}]
+        if endpoint.startswith('pulls?'):
+            return [merged_pr()]
+        if endpoint == 'pulls/1':
+            return {'head': {'sha': HEAD}, 'commits': 101}
+        if endpoint == 'pulls/1/commits?per_page=100&page=1':
+            return commit_rows(100)
+        if endpoint == 'pulls/1/commits?per_page=100&page=2':
+            return [{'sha': HEAD, 'commit': {'message': ADVANCES[1]}}]
+        if endpoint == f'commits/{SHA}':
+            return {'commit': {'message': 'Squash'}}
+        raise AssertionError(endpoint)
 
-    assert len(funnel.paginated(fetch, 'pulls/1/commits')) == 101
-    assert len(calls) == 2
+    cache = tmp_path / 'cache.json'
+    funnel.collect_delivery_funnel(fetch, PINS, now=NOW, cache_path=cache)
+    assert calls.count('pulls/1/commits?per_page=100&page=2') == 1
+    rows = json.loads(cache.read_text())['merges'][SHA]
+    assert sorted(row['count'] for row in rows) == [1, 100]
+
+
+@pytest.mark.parametrize(('declared', 'served'), [(251, 250), (102, 101)])
+def test_incomplete_commit_inventory_cannot_be_cached(
+    tmp_path: Path, declared: int, served: int,
+) -> None:
+    """A valid-looking short page can be capped or omit commits."""
+    commits = commit_rows(served - 1) + [{'sha': HEAD, 'commit': {'message': ADVANCES[1]}}]
+
+    def fetch(endpoint: str) -> object:
+        if endpoint.startswith('pulls?'):
+            return [merged_pr()]
+        if endpoint == 'pulls/1':
+            return {'head': {'sha': HEAD}, 'commits': declared}
+        if endpoint.startswith('pulls/1/commits?'):
+            page = int(endpoint.rsplit('page=', 1)[1])
+            return commits[(page - 1) * 100:page * 100]
+        if endpoint == f'commits/{SHA}':
+            return {'commit': {'message': 'Squash'}}
+        raise AssertionError(endpoint)
+
+    cache = tmp_path / 'cache.json'
+    with pytest.raises(ValueError, match='declares'):
+        funnel.collect_delivery_funnel(fetch, PINS, now=NOW, cache_path=cache)
+    assert not cache.exists()
+
+
+def test_legacy_credit_without_inventory_proof_is_not_reused(tmp_path: Path) -> None:
+    """A v1 cache may have stored incomplete credit; re-verify it or report unavailable."""
+    cache = tmp_path / 'cache.json'
+    legacy = {'version': 1, 'merges': {SHA: [{'worker': '54', 'model': 'old', 'count': 1}]}}
+    cache.write_text(json.dumps(legacy))
+
+    def fetch(endpoint: str) -> object:
+        if endpoint.startswith('pulls?'):
+            return [merged_pr()]
+        if endpoint == 'pulls/1':
+            return {'head': {'sha': HEAD}, 'commits': 251}
+        raise AssertionError(endpoint)
+
+    with pytest.raises(ValueError, match='declares'):
+        funnel.collect_delivery_funnel(fetch, PINS, now=NOW, cache_path=cache)
+    assert json.loads(cache.read_text()) == legacy
 
 
 def test_invalid_api_history_is_not_a_zero_success_sample() -> None:
@@ -129,7 +205,7 @@ def test_invalid_cached_count_is_not_a_zero_success_sample(
 ) -> None:
     """Non-finite or non-positive cached counts fail closed for the dashboard."""
     prs = [
-        {'number': 1, 'head': {'ref': 'factory/54-7-z-ai'}, 'labels': [],
+        {'number': 1, 'head': {'ref': 'factory/54-7-z-ai', 'sha': HEAD}, 'labels': [],
          'body': 'Model: glm-4.5-flash', 'created_at': '2026-11-06T00:00:00Z',
          'updated_at': '2026-11-06T00:00:00Z', 'merged_at': '2026-11-06T00:00:00Z',
          'closed_at': '2026-11-06T00:00:00Z', 'merge_commit_sha': SHA},
@@ -142,7 +218,7 @@ def test_invalid_cached_count_is_not_a_zero_success_sample(
 
     cache = tmp_path / 'cache.json'
     cache.write_text(json.dumps({
-        'version': 1,
+        'version': 2,
         'merges': {SHA: [{'worker': '54', 'model': 'glm-4.5-flash', 'count': count}]},
     }))
     with pytest.raises(ValueError, match='invalid funnel cache count'):
@@ -152,7 +228,7 @@ def test_invalid_cached_count_is_not_a_zero_success_sample(
 def test_merged_pr_without_advance_commits_keeps_delivery_counts(tmp_path: Path) -> None:
     """Missing advance metadata means zero contributor credit, not a broken dashboard."""
     pr = {
-        'number': 1, 'head': {'ref': 'factory/54-7-z-ai'}, 'labels': [],
+        'number': 1, 'head': {'ref': 'factory/54-7-z-ai', 'sha': HEAD}, 'labels': [],
         'body': 'Model: glm-4.5-flash', 'created_at': '2026-11-06T00:00:00Z',
         'updated_at': '2026-11-06T00:00:00Z', 'merged_at': '2026-11-06T00:00:00Z',
         'closed_at': '2026-11-06T00:00:00Z', 'merge_commit_sha': SHA,
@@ -161,8 +237,10 @@ def test_merged_pr_without_advance_commits_keeps_delivery_counts(tmp_path: Path)
     def fetch(endpoint: str) -> object:
         if endpoint.startswith('pulls?'):
             return [pr]
+        if endpoint == 'pulls/1':
+            return {'head': {'sha': HEAD}, 'commits': 1}
         if endpoint.startswith('pulls/1/commits?'):
-            return [{'commit': {'message': 'implementation with no factory advance'}}]
+            return [{'sha': HEAD, 'commit': {'message': 'implementation with no factory advance'}}]
         if endpoint == f'commits/{SHA}':
             return {'commit': {'message': 'Merge ordinary implementation'}}
         raise AssertionError(endpoint)
