@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Capture a read-only adopter host view for Rotisserie decision shadowing."""
+
 from __future__ import annotations
 
 import argparse
@@ -13,13 +14,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from factory_adopter import repository
 from factory_review_policy import (
     parse_review_marker,
     recorded_pr_contributors,
     trusted_comment_bodies,
 )
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 from factory_work_policy import FIXED_LEASE_TTL_SECONDS, LOCAL_LEASE_TTL_SECONDS, owner_of
-from factory_adopter import repository
 
 REPOSITORY = repository()
 FACTORY_OWNER_RE = re.compile(r"^factory:(?P<worker>local|[1-9]|[1-9][0-9])$")
@@ -88,14 +90,32 @@ def capture_view(
     """Acquire one immutable view using only read-only GitHub CLI operations."""
     issues_raw = run_json(
         [
-            "gh", "issue", "list", "--repo", REPOSITORY, "--state", "open", "--limit", "500",
-            "--json", "number,title,body,state,labels,createdAt,updatedAt",
+            "gh",
+            "issue",
+            "list",
+            "--repo",
+            REPOSITORY,
+            "--state",
+            "open",
+            "--limit",
+            "500",
+            "--json",
+            "number,title,body,state,labels,createdAt,updatedAt",
         ]
     )
     prs_raw = run_json(
         [
-            "gh", "pr", "list", "--repo", REPOSITORY, "--state", "open", "--limit", "200",
-            "--json", "number,title,body,state,isDraft,labels,createdAt,updatedAt,headRefName,headRefOid",
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            REPOSITORY,
+            "--state",
+            "open",
+            "--limit",
+            "200",
+            "--json",
+            "number,title,body,state,isDraft,labels,createdAt,updatedAt,headRefName,headRefOid",
         ]
     )
     if not isinstance(issues_raw, list) or not isinstance(prs_raw, list):
@@ -122,10 +142,16 @@ def capture_view(
         detail = run_json(
             ["gh", "pr", "view", str(number), "--repo", REPOSITORY, "--json", "statusCheckRollup"]
         )
-        comments = run_json(
-            ["gh", "api", f"repos/{REPOSITORY}/issues/{number}/comments", "--paginate"]
-        )
-        if not isinstance(detail, dict) or not isinstance(comments, list):
+        try:
+            comments = strict_paged_records(
+                lambda path: run_json(["gh", "api", path]),
+                f"repos/{REPOSITORY}/issues/{number}/comments",
+            )
+        except IncompleteHistory as exc:
+            raise CaptureError(
+                f"incomplete pull request comment history for #{number}: {exc}"
+            ) from exc
+        if not isinstance(detail, dict):
             raise CaptureError(f"incomplete pull request detail for #{number}")
         pr = dict(raw)
         pr["labels"] = _labels(raw)
@@ -139,13 +165,12 @@ def capture_view(
             if isinstance(check, dict)
         ]
         head = str(pr.get("headRefOid") or "")
-        rows = [comment for comment in comments if isinstance(comment, dict)]
-        pr["reviews"] = _reviews(rows, pr=number, head=head)
+        pr["reviews"] = _reviews(comments, pr=number, head=head)
         # Contributor provenance must be captured under the identical trusted
         # filter the review controller applies, otherwise the shadow decision
         # and the real controller would disagree about who authored a head.
         pr["head_contributors"] = sorted(
-            recorded_pr_contributors(trusted_comment_bodies(rows), pr=number)
+            recorded_pr_contributors(trusted_comment_bodies(comments), pr=number)
         )
         lease = _lease(raw)
         if lease:
@@ -177,7 +202,13 @@ def main() -> int:
         else:
             sys.stdout.write(rendered)
         return 0
-    except (CaptureError, OSError, subprocess.CalledProcessError, ValueError, json.JSONDecodeError) as error:
+    except (
+        CaptureError,
+        OSError,
+        subprocess.CalledProcessError,
+        ValueError,
+        json.JSONDecodeError,
+    ) as error:
         print(f"factory-rotisserie-capture: {error}", file=sys.stderr)
         return 2
 
