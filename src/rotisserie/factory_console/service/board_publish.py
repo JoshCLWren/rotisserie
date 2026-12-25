@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError, Obj, items, obj, string
@@ -251,7 +251,8 @@ def publish(github: GitHub, number: int, data: Obj) -> Obj:
         raise GitHubError(f"Discussion #{number} was not found in {github.repo}")
     current = published_snapshot(string(found, "body"))
     taken = datetime.strptime(str(data["snapshot_at"]), SNAPSHOT_FORMAT)
-    if current is not None and current >= taken:
+    # A stamp later than now came from a wrong clock; honouring it would freeze the board.
+    if current is not None and taken <= current <= datetime.now(UTC).replace(tzinfo=None):
         return {"published": False, "url": string(found, "url"), "reason": "a newer board is up"}
     mutation = (
         "mutation($id: ID!, $body: String!) { updateDiscussion(input: {discussionId: $id, "
