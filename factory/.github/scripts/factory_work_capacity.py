@@ -149,7 +149,7 @@ def worker_skip_reason(ctx, worker: str, *, operator_force: bool=False, named: b
     budget_reason = ctx.budget_block_reason(worker)
     if budget_reason is not None:
         return budget_reason
-    snapshot = ctx.entry_capacity()
+    snapshot = factory_work_lease_reconcile.shared_entry_capacity(ctx)
     if snapshot['remaining'] <= 0:
         return f'Entry capacity reached (in_flight={snapshot['in_flight']} cap={snapshot['cap']})'
     return None

@@ -7,7 +7,7 @@ from typing import Any, Iterator
 
 # Set only while one handout screens many workers: one listing answers every
 # "is this worker busy?" instead of one request per worker.
-_SHARED_BUSY: ContextVar[dict[str, frozenset[str]] | None] = ContextVar('factory_busy_workers', default=None)
+_SHARED_BUSY: ContextVar[dict[str, Any] | None] = ContextVar('factory_busy_workers', default=None)
 
 
 @contextmanager
@@ -17,6 +17,16 @@ def shared_busy_read() -> Iterator[None]:
         yield
     finally:
         _SHARED_BUSY.reset(token)
+
+
+def shared_entry_capacity(ctx) -> dict[str, int]:
+    """One occupancy snapshot per handout: nothing it dispatches is counted before it returns."""
+    shared = _SHARED_BUSY.get()
+    if shared is None:
+        return ctx.entry_capacity()
+    if 'capacity' not in shared:
+        shared['capacity'] = ctx.entry_capacity()
+    return shared['capacity']
 
 
 def worker_looks_busy(ctx, worker: str) -> bool:

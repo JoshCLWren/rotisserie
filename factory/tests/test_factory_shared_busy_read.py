@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github" / "scripts"))
 
+import factory_gh_budget  # noqa: E402
+import factory_item_isolation  # noqa: E402
 import factory_work_lease_reconcile as leases  # noqa: E402
 
 
@@ -50,3 +52,25 @@ def test_outside_a_handout_the_check_stays_live_and_fresh() -> None:
     with leases.shared_busy_read():
         leases.worker_looks_busy(ctx, "7")
     assert len(calls) == 2
+
+
+def test_one_handout_takes_one_capacity_snapshot() -> None:
+    taken: list[int] = []
+
+    def capacity() -> dict[str, int]:
+        taken.append(1)
+        return {"remaining": 4}
+
+    ctx = SimpleNamespace(entry_capacity=capacity)
+    with leases.shared_busy_read():
+        for _ in range(50):
+            assert leases.shared_entry_capacity(ctx) == {"remaining": 4}
+    assert len(taken) == 1
+    leases.shared_entry_capacity(ctx)
+    assert len(taken) == 2
+
+
+def test_a_spent_budget_stops_the_pass_instead_of_skipping_one_worker() -> None:
+    spent = factory_gh_budget.GitHubBudgetExhausted("API rate limit exceeded")
+    assert factory_item_isolation.classify(spent) == "GitHubBudgetExhausted"
+    assert factory_item_isolation.classify(RuntimeError("one odd item")) is None

@@ -52,7 +52,7 @@ GLOBAL_ERROR_NAMES = frozenset(
 def classify(exc: BaseException) -> str | None:
     """Name the global fault class, or ``None`` when only this item failed."""
     name = type(exc).__name__
-    if name in GLOBAL_ERROR_NAMES:
+    if name in GLOBAL_ERROR_NAMES or getattr(exc, "pass_level", False):
         return name
     try:  # The adopter/config and store errors are the authoritative boundary.
         from factory_adopter import AdopterConfigError
