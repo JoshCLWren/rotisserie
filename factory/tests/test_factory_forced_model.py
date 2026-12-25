@@ -127,7 +127,9 @@ def test_only_a_verified_operator_claim_marks_the_assignment_forced(
         "live_pr_state",
         lambda _: {"head": {"sha": "a" * 40, "ref": "b"}, "labels": [{"name": "factory:review"}]},
     )
-    monkeypatch.setattr(controller, "candidate_is_live_executable", lambda _: True)
+    monkeypatch.setattr(
+        controller.factory_quick_checks, "review_ci_receipt", lambda *a: {"state": "passed"},
+    )
     monkeypatch.setattr(controller, "operator_forced_claim", lambda *_: operator_claim)
     found = controller.validate_assignment("54", json.dumps(assignment))
     assert found["operator_forced"] is operator_claim

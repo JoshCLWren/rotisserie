@@ -51,7 +51,7 @@ def _pin_live_pr(monkeypatch, controller):
 def test_waiting_pr_returns_a_skip_instead_of_raising(monkeypatch):
     controller = load_controller(monkeypatch, 'factory_controller_not_executable')
     _pin_live_pr(monkeypatch, controller)
-    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: False)
+    monkeypatch.setattr(controller.factory_quick_checks, 'review_ci_receipt', lambda *a: None)
     monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
 
     result = controller.validate_assignment('9', json.dumps(_context()))
@@ -59,17 +59,17 @@ def test_waiting_pr_returns_a_skip_instead_of_raising(monkeypatch):
     assert result['kind'] == 'none'
     assert result['reason'] == 'assignment_not_executable'
     assert result['number'] == 77
-    assert 'waiting or no longer executable' in str(result['detail'])
+    assert 'required CI is not proven green' in str(result['detail'])
 
 
-def test_operator_forced_claim_still_validates(monkeypatch):
+def test_operator_forced_claim_cannot_bypass_source_review_ci(monkeypatch):
     controller = load_controller(monkeypatch, 'factory_controller_not_executable_forced')
     _pin_live_pr(monkeypatch, controller)
-    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: False)
+    monkeypatch.setattr(controller.factory_quick_checks, 'review_ci_receipt', lambda *a: None)
     monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: True)
-    context = _context()
+    context = {**_context(), 'review_ci': {'state': 'passed'}}
 
-    assert controller.validate_assignment('9', json.dumps(context)) == context
+    assert controller.validate_assignment('9', json.dumps(context))['kind'] == 'none'
 
 
 def test_expired_claim_is_a_skip_not_a_crash(monkeypatch):
@@ -156,13 +156,13 @@ def test_malformed_context_still_raises(monkeypatch):
 def test_matching_head_and_stage_returns_full_assignment(monkeypatch):
     controller = load_controller(monkeypatch, 'factory_controller_matching')
     _pin_live_pr(monkeypatch, controller)
-    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _c: True)
-    monkeypatch.setattr(controller, 'operator_forced_claim', lambda *a: False)
-    context = _context()
+    receipt = {'repo': controller.REPO, 'pr': 77, 'head': 'a' * 40, 'state': 'passed'}
+    monkeypatch.setattr(controller.factory_quick_checks, 'review_ci_receipt', lambda *a: receipt)
+    context = {**_context(), 'review_ci': {'state': 'fake'}}
 
     result = controller.validate_assignment('9', json.dumps(context))
 
-    assert result == context
+    assert result == _context() | {'review_ci': receipt}
 
 
 def test_workflow_releases_and_skips_without_starting_a_model():

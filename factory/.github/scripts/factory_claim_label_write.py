@@ -378,7 +378,8 @@ def reconcile_blocked_labels(
     return {"released": released, "applied": applied}
 
 
-def run(args: list[str], input_json: object, check: bool, timeout: int) -> str:
+def run_result(args: list[str], input_json: object, timeout: int) -> subprocess.CompletedProcess[str]:
+    """Keep transport status and stderr for readers that distinguish absence from error."""
     command, stdin = ['gh', *args], None if input_json is None else json.dumps(input_json)
     # The shared guard refuses a bulk read before it spends anything; writes and
     # single-target reads always proceed, so a refused pass keeps its work.
@@ -389,13 +390,18 @@ def run(args: list[str], input_json: object, check: bool, timeout: int) -> str:
         factory_gh_budget.guard().record(args)
         raise factory_crash.GitHubCallError(f"{' '.join(command)} timed out") from exc
     factory_gh_budget.guard().record(args)
+    return proc
+
+
+def run(args: list[str], input_json: object, check: bool, timeout: int) -> str:
+    proc = run_result(args, input_json, timeout)
     if check and proc.returncode:
         # A spent installation quota is one explicit, non-fatal outcome with its
         # reset time. The rejected call did nothing, so no write is replayed.
         spent = factory_gh_budget.detect(proc.stderr)
         if spent is not None:
             raise spent
-        raise factory_crash.GitHubCallError(f"{' '.join(command)} failed ({proc.returncode}): {proc.stderr.strip()}")
+        raise factory_crash.GitHubCallError(f"{' '.join(['gh', *args])} failed ({proc.returncode}): {proc.stderr.strip()}")
     return proc.stdout
 
 

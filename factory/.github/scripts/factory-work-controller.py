@@ -278,13 +278,14 @@ def issue_has_open_blocker(number: int, *, live: bool = False) -> bool:
     return any(str(item.get('state') or '').lower() == 'open' for item in blockers)
 
 
+def required_check_rows(pr: int) -> str:
+    return factory_quick_checks.required_check_output(claim_labels.run_result(
+        ['pr', 'checks', str(pr), '--repo', REPO, '--required', '--json', 'state'], None, GH_TIMEOUT_SECONDS))
+def repo_check_fetch(path: str) -> object | None:
+    return gh_json(['api', f'repos/{REPO}/{path}'])
 def required_checks_outcome(pr_number: int) -> str:
-    return factory_work_controller_ci.required_checks_outcome(
-        lambda: run_gh(
-            ['pr', 'checks', str(pr_number), '--repo', REPO, '--required', '--json', 'state'],
-            check=False,
-        ), *factory_quick_checks.outcome_probes(lambda path: gh_json(['api', f'repos/{REPO}/{path}']), pr_number),
-    )
+    return factory_work_controller_ci.required_checks_outcome(lambda: required_check_rows(pr_number),
+        lambda: factory_quick_checks.dispatched_full_state(repo_check_fetch, pr_number))
 
 
 def required_checks_failed(pr_number: int) -> bool:
@@ -310,10 +311,10 @@ def candidate_is_live_executable(candidate: Candidate) -> bool:
     labels = {label['name'] for label in target.get('labels', [])}
     if 'factory:ready' in labels and not ready_conflict_is_live(candidate, live_pr_state):
         return False
-    outcome = required_checks_outcome(candidate.number)
-    # Serial (#887): review only after required CI passes; conflict is repair.
     if candidate.stage == 'factory:review' and not candidate.conflicted:
-        return outcome == 'passed'
+        return factory_quick_checks.review_ci_receipt(
+            REPO, candidate.number, None, repo_check_fetch, lambda: required_check_rows(candidate.number)) is not None
+    outcome = required_checks_outcome(candidate.number)
     if outcome == 'waiting':
         return (candidate.conflicted and 'factory:ci' not in labels
                 and conflicted_head_without_published_ci(candidate.number))
@@ -1165,6 +1166,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
     context = json.loads(raw)
     if not isinstance(context, dict) or context.get('worker') != worker:
         raise ValueError('Assignment worker mismatch')
+    context.pop('review_ci', None)
     kind, number = context.get('kind'), context.get('number')
     if kind not in ('issue', 'pr') or type(number) is not int or number <= 0:
         raise ValueError('Invalid assignment target')
@@ -1180,19 +1182,17 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
             return assignment_skip('Assignment PR head moved', number)
         if live_pr_stage(live) != context.get('stage'):
             return assignment_skip('Assignment PR stage changed', number)
-        # Match dispatch-time eligibility against the *live* merge state.
-        # Reconstructing a Candidate without conflicted=True previously
-        # rejected the very repair job that dispatch had just leased.
-        live_conflicted = (
-            live.get('mergeable') is False
-            or str(live.get('mergeable_state') or '').upper() == 'DIRTY'
-        )
-        candidate = Candidate(
-            'pr', number, 3, 0, '',
-            stage=str(context.get('stage') or ''),
-            conflicted=live_conflicted,
-        )
-        if not candidate_is_live_executable(candidate) and not operator_forced_claim(number, worker):
+        conflicted = live.get('mergeable') is False or str(live.get('mergeable_state') or '').upper() == 'DIRTY'
+        stage = live_pr_stage(live)
+        if stage == 'factory:review' and not conflicted:
+            receipt = factory_quick_checks.review_ci_receipt(REPO, number, live['head']['sha'],
+                repo_check_fetch, lambda: required_check_rows(number))
+            if receipt is None:
+                return assignment_skip('PR required CI is not proven green', number)
+            context['review_ci'] = receipt
+        elif not candidate_is_live_executable(Candidate(
+            'pr', number, 3, 0, '', stage=stage, conflicted=conflicted,
+        )) and not operator_forced_claim(number, worker):
             return assignment_skip('PR is waiting or no longer executable', number)
     return context | ({'operator_forced': operator_forced_claim(number, worker)} if context.get('operator_forced') is True else {})
 

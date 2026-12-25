@@ -590,10 +590,8 @@ def test_required_ci_outcome_waits_for_all_terminal_checks(
 ) -> None:
     """Only terminal exact-head CI results can unlock a model assignment."""
     monkeypatch.setattr(
-        controller, "run_gh",
-        lambda *args, **kwargs: json.dumps(
-            [{"state": state} for state in states]
-        ),
+        controller, "required_check_rows",
+        lambda _pr: json.dumps([{"state": state} for state in states]),
     )
     assert controller.required_checks_outcome(1401) == outcome
 

@@ -42,8 +42,9 @@ def test_assignment_validation_reads_only_target(controller, assignment, monkeyp
     monkeypatch.setattr(controller, 'live_pr_state', lambda _: {
         'head': {'sha': 'a' * 40, 'ref': 'local/continue'},
         'labels': [{'name': 'factory:review'}]})
-    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _: True)
-    assert controller.validate_assignment('54', json.dumps(assignment)) == assignment
+    receipt = {'repo': controller.REPO, 'pr': 9001, 'head': 'a' * 40, 'state': 'passed'}
+    monkeypatch.setattr(controller.factory_quick_checks, 'review_ci_receipt', lambda *a: receipt)
+    assert controller.validate_assignment('54', json.dumps(assignment)) == assignment | {'review_ci': receipt}
 
 
 @pytest.mark.parametrize('change', ['worker', 'claim', 'head', 'ci', 'owner', 'stage'])
@@ -56,7 +57,7 @@ def test_assignment_rejects_stale_or_ineligible_context(controller, assignment, 
     monkeypatch.setattr(controller, 'live_pr_state', lambda _: {
         'head': {'sha': ('b' if change == 'head' else 'a') * 40, 'ref': 'local/continue'},
         'labels': [{'name': 'factory:changes-requested' if change == 'stage' else 'factory:review'}]})
-    monkeypatch.setattr(controller, 'candidate_is_live_executable', lambda _: change != 'ci')
+    monkeypatch.setattr(controller.factory_quick_checks, 'review_ci_receipt', lambda *a: None)
     if change != 'worker':
         skipped = controller.validate_assignment('54', json.dumps(assignment))
         assert skipped['kind'] == 'none'

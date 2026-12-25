@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -57,10 +58,17 @@ def outcome(hub: Hub) -> str:
 
 
 @pytest.mark.parametrize("required", ["", "[]"])
-def test_green_picked_checks_are_review_ready(required: str) -> None:
-    assert outcome(Hub(run("Quick Checks"), required=required)) == "review-ready"
+def test_green_picked_checks_are_not_review_ready(required: str) -> None:
+    assert outcome(Hub(run("Quick Checks"), required=required)) == "waiting"
     assert outcome(Hub(run("Quick Checks", "skipped"), required=required)) == "waiting"
     assert outcome(Hub(run("Lint"), required=required)) == "waiting"
+
+
+@pytest.mark.parametrize("state", ["FAILURE", "SKIPPED", "NEUTRAL"])
+def test_review_does_not_reserve_without_successful_required_checks(state: str) -> None:
+    hub = Hub(required=f'[{{"state":"{state}"}}]')
+    allowed, _ = external_checks.live_now(cast(GitHub, hub), "pr:44", "review", HEAD)
+    assert not allowed
 
 
 def test_a_reported_full_check_decides_and_errors_wait() -> None:
@@ -72,6 +80,39 @@ def test_a_reported_full_check_decides_and_errors_wait() -> None:
             raise GitHubError("HTTP 502")
 
     assert outcome(Down(run("Quick Checks"))) == "waiting"
+
+
+@pytest.mark.parametrize(
+    ("status", "stdout", "stderr", "expected"),
+    [
+        (1, "", "no required checks reported", "[]"),
+        (1, "", "HTTP 403: access denied", None),
+        (1, "", "HTTP 502: unavailable", None),
+        (1, "[]", "HTTP 502: unavailable", None),
+        (0, "", "", None),
+        (1, '[{"state":"FAILURE"}]', "", '[{"state":"FAILURE"}]'),
+        (8, '[{"state":"PENDING"}]', "", '[{"state":"PENDING"}]'),
+    ],
+)
+def test_console_required_check_lookup_preserves_transport_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    stdout: str,
+    stderr: str,
+    expected: str | None,
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda _: "gh")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess([], status, stdout, stderr),
+    )
+    github = GitHub("acme/widgets")
+    if expected is None:
+        with pytest.raises(RuntimeError):
+            external_checks._required_check_rows(github, 44)
+    else:
+        assert external_checks._required_check_rows(github, 44) == expected
 
 
 def test_a_handoff_on_picked_checks_goes_to_review_unverified() -> None:

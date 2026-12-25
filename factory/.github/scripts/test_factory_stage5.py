@@ -148,8 +148,8 @@ def test_action_required_is_retry_later_not_failure(monkeypatch: pytest.MonkeyPa
     controller = load_controller()
     monkeypatch.setattr(
         controller,
-        "run_gh",
-        lambda *args, **kwargs: json.dumps([{"state": "ACTION_REQUIRED"}]),
+        "required_check_rows",
+        lambda _pr: json.dumps([{"state": "ACTION_REQUIRED"}]),
     )
     assert controller.required_checks_failed(123) is False
 
@@ -158,8 +158,8 @@ def test_stage4_hard_failure_states_still_fail(monkeypatch: pytest.MonkeyPatch) 
     controller = load_controller()
     monkeypatch.setattr(
         controller,
-        "run_gh",
-        lambda *args, **kwargs: json.dumps([{"state": "STALE"}]),
+        "required_check_rows",
+        lambda _pr: json.dumps([{"state": "STALE"}]),
     )
     assert controller.required_checks_failed(123) is True
 

@@ -107,6 +107,10 @@ def test_free_model_run_only_invokes_extracted_steps() -> None:
     ({"FACTORY_ASSIGNMENT": '{"kind":"pr","stage":"factory:review","number":7,"claim_id":"fixture-claim"}'},
      0, {"exclusions": '{"excluded":[]}', "candidate_health": '{"models":[]}',
          "fleet_sources": '["opencode-free"]', "review_authors": '["model-a","model-b"]'}),
+    ({"VALIDATED": '{"kind":"pr","review_ci":{"repo":"owner/fixture","pr":7,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"passed"}}'},
+     0, {"exclusions": '{"excluded":[]}', "candidate_health": '{"models":[]}',
+         "fleet_sources": '["opencode-free"]', "review_authors": "[]",
+         "review_ci": '{"repo":"owner/fixture","pr":7,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"passed"}'}),
     ({"REQUESTED_PROVIDER":"wrong-source"}, 1, {}),
 ])
 def test_validate_assignment_step(tmp_path: Path, overrides: dict[str,str], expected_code: int,

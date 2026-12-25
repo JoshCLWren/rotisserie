@@ -55,7 +55,7 @@ def test_review_not_dispatched_until_required_ci_passes(
     monkeypatch.setattr(
         work, "target_json", lambda n: {"labels": [{"name": "factory:review"}]}
     )
-    monkeypatch.setattr(work, "required_checks_outcome", lambda n: outcome)
+    monkeypatch.setattr(work.factory_quick_checks, "review_ci_receipt", lambda *_: None)
     assert not work.candidate_is_live_executable(review_candidate(work))
 
 
@@ -65,7 +65,7 @@ def test_review_dispatched_after_required_ci_passes(
     monkeypatch.setattr(
         work, "target_json", lambda n: {"labels": [{"name": "factory:review"}]}
     )
-    monkeypatch.setattr(work, "required_checks_outcome", lambda n: "passed")
+    monkeypatch.setattr(work.factory_quick_checks, "review_ci_receipt", lambda *_: {"state": "passed"})
     assert work.candidate_is_live_executable(review_candidate(work))
 
 
