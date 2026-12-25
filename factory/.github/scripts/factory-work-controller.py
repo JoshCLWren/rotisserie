@@ -771,6 +771,10 @@ def worker_has_active_lease(worker: str) -> bool:
     return _factory_work_lease_reconcile.worker_has_active_lease(_lease_deps(), worker)
 
 
+def worker_looks_busy(worker: str) -> bool:
+    return _factory_work_lease_reconcile.worker_looks_busy(_lease_deps(), worker)
+
+
 
 
 
@@ -2000,6 +2004,12 @@ def dispatch_next(
 
 
 def dispatch_target(kind: str, number: int, action: str, model: str = 'auto') -> dict[str, object]:
+    """Screen every candidate worker against one ownership listing."""
+    with _factory_work_lease_reconcile.shared_busy_read():
+        return _dispatch_target(kind, number, action, model)
+
+
+def _dispatch_target(kind: str, number: int, action: str, model: str = 'auto') -> dict[str, object]:
     """Allocate one worker to the selected target through the normal lease policy.
 
     Targets that are currently ineligible or waiting on checks are deferred, not

@@ -140,7 +140,7 @@ def worker_skip_reason(ctx, worker: str, *, operator_force: bool=False, named: b
             return f'Factory {worker} has unknown provider configuration'
     except Exception as exc:
         return f'credential eligibility unavailable for Factory {worker} ({type(exc).__name__})'
-    if ctx.worker_has_active_lease(worker):
+    if ctx.worker_looks_busy(worker):
         return f'Factory {worker} already has an active lease'
     if operator_force:
         return None

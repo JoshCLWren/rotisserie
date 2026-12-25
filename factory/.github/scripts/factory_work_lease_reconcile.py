@@ -1,6 +1,39 @@
 """Lease and contradictory-label reconciliation for the work controller (rotisserie #900). Controller passes its live namespace as ctx so behavior and test seams stay identical."""
 from __future__ import annotations
-from typing import Any
+from contextlib import contextmanager
+from contextvars import ContextVar
+import re
+from typing import Any, Iterator
+
+# Set only while one handout screens many workers: one listing answers every
+# "is this worker busy?" instead of one request per worker.
+_SHARED_BUSY: ContextVar[dict[str, frozenset[str]] | None] = ContextVar('factory_busy_workers', default=None)
+
+
+@contextmanager
+def shared_busy_read() -> Iterator[None]:
+    token = _SHARED_BUSY.set({})
+    try:
+        yield
+    finally:
+        _SHARED_BUSY.reset(token)
+
+
+def worker_looks_busy(ctx, worker: str) -> bool:
+    """Early screening only. The claim path rechecks its one worker live."""
+    shared = _SHARED_BUSY.get()
+    if shared is None:
+        return ctx.worker_has_active_lease(worker)
+    if 'workers' not in shared:
+        pages = ctx.gh_json(['api', '--paginate', '--slurp', f'repos/{ctx.REPO}/issues?state=open&per_page=100'])
+        if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+            raise RuntimeError('worker ownership lookup unavailable')
+        shared['workers'] = frozenset(
+            match.group(1)
+            for page in pages for row in page for label in row.get('labels') or []
+            if (match := re.fullmatch(r'factory:([0-9]+)', str(label.get('name') or '')))
+        )
+    return worker in shared['workers']
 
 
 def owned_targets(ctx, issues: list[dict[str, ctx.Any]] | None=None, prs: list[dict[str, ctx.Any]] | None=None) -> list[tuple[int, str]]:
