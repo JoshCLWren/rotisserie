@@ -268,7 +268,7 @@ def _reconcile_fake(
         if "/check-runs" in joined:
             head = re.search(r"commits/([0-9a-f]+)/check-runs", joined).group(1)
             pr = next(n for n, h in heads.items() if h == head)
-            return "\n".join(f"{s}\t{c}" for s, c in checks.get(pr, []))
+            return "\n".join(f"CI Summary\t{s}\t{c}" for s, c in checks.get(pr, []))
         if "actions/runs?head_sha=" in joined:
             return "99\tCI\tcompleted\tcancelled"
         if "commits/main" in joined:

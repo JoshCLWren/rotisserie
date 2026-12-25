@@ -981,7 +981,7 @@ def _checks_payload(
 def required_checks_gate(pr_number: int) -> GateResult:
     """Required checks must pass, and no other reported check may be red or pending."""
     valid, checks, proc = _checks_payload(
-        ["pr", "checks", str(pr_number), "--repo", REPO, "--required", "--json", "state"]
+        ["pr", "checks", str(pr_number), "--repo", REPO, "--required", "--json", "name,state"]
     )
     if not valid:
         return gate_result("retry", "required checks returned invalid JSON")

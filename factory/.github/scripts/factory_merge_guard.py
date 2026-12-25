@@ -237,9 +237,22 @@ def disarm(repo: str, gh=_gh) -> dict[str, object]:
     return {"disarmed": disarmed, "errors": errors}
 
 def _check_run_rows(repo: str, head: str, gh=_gh) -> list[tuple[str, str]]:
+    """``(status, conclusion)`` rows for the change's own checks at this head.
+
+    Reusable factory workflows report as ``rotisserie/<job>`` (the drain is
+    ``rotisserie/merge-ready``); those are the factory's jobs, not the
+    change's CI, so they are filtered out before interpretation. A failed
+    drain must not read as this head's checks failing.
+    """
     out = gh(["api", f"repos/{repo}/commits/{head}/check-runs?per_page=100", "--jq",
-              '.check_runs[] | [.status, (.conclusion // "")] | @tsv'])
-    return [(p[0], p[1] if len(p) > 1 else "") for line in out.splitlines() if (p := line.split("\t")) and p[0]]
+              '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'])
+    rows: list[tuple[str, str]] = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or not parts[1] or parts[0].startswith("rotisserie/"):
+            continue
+        rows.append((parts[1], parts[2] if len(parts) > 2 else ""))
+    return rows
 
 def _workflow_run_rows(repo: str, head: str, gh=_gh) -> list[tuple[int, str, str, str]]:
     out = gh(["api", f"repos/{repo}/actions/runs?head_sha={head}&per_page=20", "--jq",
