@@ -226,7 +226,7 @@ jobs:
           # A rate-limit deferral is not a failure of this run or of any
           # change waiting on it: skip every merge-mutation step below and
           # let the next drain retry. Failing the job here would report
-          # rotisserie/merge-ready red on approved, green heads.
+          # rotisserie / merge-ready red on approved, green heads.
           if jq -e 'type == "object" and .status == "deferred" and .reason == "github_api_rate_limit"' <<< "$result" >/dev/null 2>&1; then
             echo "::warning::Migration reconciliation deferred (github_api_rate_limit); skipping merge mutations this run, retrying on the next drain."
             echo "Migration reconciliation deferred (github_api_rate_limit). No merge attempt; the next drain retries." >> "$GITHUB_STEP_SUMMARY"

@@ -239,8 +239,8 @@ def disarm(repo: str, gh=_gh) -> dict[str, object]:
 def _check_run_rows(repo: str, head: str, gh=_gh) -> list[tuple[str, str]]:
     """``(status, conclusion)`` rows for the change's own checks at this head.
 
-    Reusable factory workflows report as ``rotisserie/<job>`` (the drain is
-    ``rotisserie/merge-ready``); those are the factory's jobs, not the
+    Reusable factory workflows report as ``rotisserie / <job>`` (the drain
+    is ``rotisserie / merge-ready``); those are the factory's jobs, not the
     change's CI, so they are filtered out before interpretation. A failed
     drain must not read as this head's checks failing.
     """
@@ -249,7 +249,7 @@ def _check_run_rows(repo: str, head: str, gh=_gh) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for line in out.splitlines():
         parts = line.split("\t")
-        if len(parts) < 2 or not parts[1] or parts[0].startswith("rotisserie/"):
+        if len(parts) < 2 or not parts[1] or parts[0].startswith("rotisserie / "):
             continue
         rows.append((parts[1], parts[2] if len(parts) > 2 else ""))
     return rows
