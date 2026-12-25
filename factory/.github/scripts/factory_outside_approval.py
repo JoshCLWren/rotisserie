@@ -9,7 +9,6 @@ merge. The merge controller independently enforces its current-revision gates.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -24,6 +23,8 @@ import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
+from factory_outside_patch import patch_identity, patch_of
+from factory_outside_patch import patch_lines as patch_lines
 from factory_outside_promotion import native_promotion
 from factory_strict_pagination import IncompleteHistory, strict_paged_records, strict_pr_commits
 
@@ -32,8 +33,6 @@ Diff = Callable[[int], str]
 ORIGIN = "outside-approval"
 MODEL_VALUE = re.compile(r"(?m)^Model:[ \t]*(?P<value>\S.*?)[ \t]*$")
 LEGACY_REPAIR = re.compile(r"-factory-review-v\d+:(?P<head>[0-9a-f]{40}):changes-required -->")
-PATCH_ID = re.compile(r"(?m)^Patch-Id:[ \t]*(?P<value>[0-9a-f]{40})[ \t]*$")
-PATCH_DIGEST = re.compile(r"(?m)^Patch-Digest:[ \t]*(?P<value>[0-9a-f]{64})[ \t]*$")
 UNTRUSTED_REVIEWERS = frozenset({"coderabbitai", "coderabbitai[bot]"})
 HELD = frozenset(
     {
@@ -59,44 +58,6 @@ class Approval:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
-
-
-def patch_identity(diff: str) -> tuple[str, str] | None:
-    """The identity of a PR's own patch: ``git patch-id --stable`` plus a whitespace-exact digest.
-
-    The patch-id ignores line numbers, context and whitespace, so it survives a rebase.
-    The digest covers every added and removed line byte for byte (and the file headers),
-    so an indentation-only edit, which patch-id cannot see, still changes the identity.
-    ``None`` when either cannot be computed: the caller then carries nothing.
-    """
-    if not diff.strip():
-        return None
-    try:
-        proc = subprocess.run(
-            ["git", "patch-id", "--stable"], input=diff, text=True, capture_output=True, check=True
-        )
-    except OSError, subprocess.CalledProcessError:
-        return None
-    fields = proc.stdout.split()
-    if not fields or not re.fullmatch(r"[0-9a-f]{40}", fields[0]):
-        return None
-    changed = "\n".join(
-        line
-        for line in diff.split("\n")
-        if line and line[0] != " " and not line.startswith(("@@", "index "))
-    )
-    return fields[0], hashlib.sha256(changed.encode()).hexdigest()
-
-
-def patch_lines(identity: tuple[str, str]) -> str:
-    """The two body lines that bind an approval to a patch."""
-    return f"Patch-Id: {identity[0]}\nPatch-Digest: {identity[1]}"
-
-
-def patch_of(body: str) -> tuple[str, str] | None:
-    unfenced = "\n".join(line for line, fenced in verdicts.lines(body) if not fenced)
-    ids, digests = PATCH_ID.findall(unfenced), PATCH_DIGEST.findall(unfenced)
-    return (ids[-1], digests[-1]) if ids and digests else None
 
 
 def _rows(value: object) -> list[dict[str, Any]]:
@@ -277,20 +238,29 @@ def commit_models(commits: Iterable[Mapping[str, Any]]) -> list[str]:
     ]
 
 
-def evaluate(fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None) -> Approval:
-    """``diff`` reads the PR's own diff; without it an approval is never carried across a head change."""
+def evaluate(
+    fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None, repo: str = ""
+) -> Approval:
+    """Read outside review evidence for this target.
+
+    ``diff`` reads the PR's own diff; without it no approval carries across a
+    head change. An omitted target repository never opts into the alternate.
+    """
     pull = fetch(f"pulls/{pr}")
     pull = pull if isinstance(pull, dict) else {}
     head = str((pull.get("head") or {}).get("sha") or "")
     if pull.get("state") != "open" or pull.get("draft") or not head:
         return Approval(False, "the PR is not an open, ready pull request", head)
     try:
-        return _evaluate_history(fetch, pr, pull, head=head, owner=owner, diff=diff)
+        return _evaluate_history(fetch, pr, pull, head=head, owner=owner, diff=diff, repo=repo)
     except IncompleteHistory as exc:
         return Approval(False, f"outside approval history incomplete: {exc}", head)
 
 
-def _evaluate_history(fetch: Fetch, pr: int, pull: dict[str, Any], *, head: str, owner: str, diff: Diff | None) -> Approval:
+def _evaluate_history(
+    fetch: Fetch, pr: int, pull: dict[str, Any], *,
+    head: str, owner: str, diff: Diff | None, repo: str,
+) -> Approval:
     reviews = strict_paged_records(fetch, f"pulls/{pr}/reviews")
     comments = strict_paged_records(fetch, f"issues/{pr}/comments")
     # Formal lane: designated reviewer's APPROVED on exact head stands alone
@@ -298,6 +268,7 @@ def _evaluate_history(fetch: Fetch, pr: int, pull: dict[str, Any], *, head: str,
     formal = factory_approval.formal_approval(
         reviews, head=head,
         author_login=str((pull.get("user") or {}).get("login") or "") or None,
+        repo=repo,
     )
     if formal is not None:
         login = str((formal.get("user") or {}).get("login") or "")
@@ -374,7 +345,7 @@ def authorization(
     """The outside approval that authorizes merging ``head``, recorded in the store."""
     try:
         approval = evaluate(
-            fetch or _fetch(repo), pr, owner=repo.split("/", 1)[0], diff=_diff(repo)
+            fetch or _fetch(repo), pr, owner=repo.split("/", 1)[0], diff=_diff(repo), repo=repo
         )
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"outside approval for #{pr} unreadable: {exc}", file=sys.stderr)
@@ -428,7 +399,9 @@ def promote(repo: str, pr: int, fetch: Fetch | None = None) -> dict[str, object]
         return {"pr": pr, "promoted": False, "reason": "the PR is manual-only"}
     approval = native_promotion(repo, pr, read, later_veto=change_request)
     if approval is None:
-        approval = evaluate(read, pr, owner=repo.split("/", 1)[0], diff=_diff(repo)).to_dict()
+        approval = evaluate(
+            read, pr, owner=repo.split("/", 1)[0], diff=_diff(repo), repo=repo
+        ).to_dict()
     if not approval["approved"]:
         return {"pr": pr, "promoted": False, **approval}
     stages = {"factory:review", "factory:changes-requested", "factory:ci"}
@@ -488,7 +461,8 @@ def main(argv: list[str] | None = None) -> int:
         result = promote(args.repo, args.pr)
     else:
         result = evaluate(
-            _fetch(args.repo), args.pr, owner=args.repo.split("/", 1)[0], diff=_diff(args.repo)
+            _fetch(args.repo), args.pr, owner=args.repo.split("/", 1)[0],
+            diff=_diff(args.repo), repo=args.repo,
         ).to_dict()
     print(json.dumps(result, sort_keys=True))
     return int(result.get("error") is True)

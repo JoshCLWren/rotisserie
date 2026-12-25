@@ -8,7 +8,7 @@ from typing import Any
 
 import factory_approval
 import factory_review_policy as policy
-from factory_approval_policy import _reviewer_pair
+from factory_approval_policy import _reviewer_pair, reviewer_for
 from factory_strict_pagination import Fetch, strict_paged_records, strict_pr_commits
 
 Veto = Callable[..., str]
@@ -39,7 +39,14 @@ def native_promotion(
 
     try:
         reviews = strict_paged_records(read, f"pulls/{pr}/reviews")
-        reviewer = factory_approval.formal_reviewer().lower()
+        user = pull.get("user")
+        author = str(user.get("login") or "") if isinstance(user, dict) else ""
+        selected = reviewer_for(author, repo=repo)
+        # If the primary cannot approve, preserve the old fail-closed receipt
+        # for its attempted native decision rather than fall back to a comment.
+        # This fallback never grants approval: formal_pr_approval still uses
+        # the same author-aware selector and refuses an unproven account.
+        reviewer = selected if selected is not None else factory_approval.formal_reviewer().lower()
         if not any(
             isinstance(row.get("user"), dict)
             and str(row["user"].get("login") or "").lower() == reviewer
@@ -47,7 +54,9 @@ def native_promotion(
             for row in reviews
         ):
             return None
-        state = factory_approval.formal_pr_approval(repo, pr, read)
+        state = (
+            factory_approval.formal_pr_approval(repo, pr, read) if selected is not None else None
+        )
         if not state:
             return {**receipt, "reason": "native review history or account independence unproven"}
         approved_at = str(state.get("submitted_at") or "")

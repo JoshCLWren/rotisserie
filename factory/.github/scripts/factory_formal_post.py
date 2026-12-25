@@ -33,8 +33,8 @@ def submit(ctl: Any, pr: int, head: str, approvers: Iterable[str]) -> bool:
     author = str((live.get("author") or {}).get("login") or "")
     if not author or live.get("headRefOid") != head:
         return False
-    login = reviewer_for(author)
-    if login.lower() == author.lower():
+    login = reviewer_for(author, repo=ctl.REPO)
+    if login is None:
         return False
     standing = ctl.factory_approval.formal_pr_approval(ctl.REPO, pr, ctl.repo_fetch)
     if standing and not standing["approved"] and standing["reviewed_sha"] == head:
@@ -52,6 +52,10 @@ def submit(ctl: Any, pr: int, head: str, approvers: Iterable[str]) -> bool:
     }
     env = {**os.environ, "GH_TOKEN": token}
     try:
+        if owner_approves:
+            identity = ctl.json_object(ctl.gh_json(["api", "user"], env=env))
+            if str(identity.get("login") or "").lower() != login:
+                return False
         posted = ctl.gh_json(
             ["api", "--method", "POST", f"repos/{ctl.REPO}/pulls/{pr}/reviews", "--input", "-"],
             input_json=payload,

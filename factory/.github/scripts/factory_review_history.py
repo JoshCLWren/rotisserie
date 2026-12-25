@@ -60,7 +60,7 @@ def formal_approved_at_head(
     except _READ_ERRORS:
         return False
     state = pr_level_review_state(
-        reviews, reviewer=reviewer, author_login=author or None
+        reviews, reviewer=reviewer, author_login=author or None, repo=repo
     )
     return bool(state and state["approved"])
 
@@ -134,7 +134,7 @@ def formal_pr_approval(
         return None
     rows, author = history
     return pr_level_review_state(
-        rows, author_login=author or None, contributor_models=contributor_models
+        rows, author_login=author or None, contributor_models=contributor_models, repo=repo
     )
 
 
@@ -257,7 +257,7 @@ def pr_source_review_state(repo: str, pr: int, fetch) -> dict[str, Any] | None:
         decisions = _source_comments(pr, comments, repo.split("/", 1)[0])
     except _READ_ERRORS:
         return None
-    formal = pr_level_review_state(reviews, author_login=author)
+    formal = pr_level_review_state(reviews, author_login=author, repo=repo)
     if formal:
         decisions.append({**formal, "source": "native_review"})
     # GitHub retains the original submitted_at when a review is dismissed.

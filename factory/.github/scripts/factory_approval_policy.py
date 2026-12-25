@@ -35,7 +35,7 @@ def _final_verdict(body: str) -> str | None:
 
 
 def formal_reviewer() -> str:
-    """The only login whose formal APPROVED review authorizes a merge."""
+    """The primary login designated for formal APPROVED reviews."""
     named = os.environ.get("FACTORY_FORMAL_REVIEWER")
     if named:
         return named
@@ -47,21 +47,26 @@ def formal_reviewer() -> str:
         return FORMAL_REVIEWER_DEFAULT
 
 
-def reviewer_for(author_login: str | None) -> str:
-    """The login that may approve this PR: never its own author.
+def reviewer_for(
+    author_login: str | None, reviewer: str | None = None, *, repo: str | None = None
+) -> str | None:
+    """Select the one authorized native reviewer for recognition AND publication.
 
-    Normally the formal reviewer; the repository owner when the formal
-    reviewer opened the PR.
+    An unknown author never proves independence. Only an explicit trusted
+    adopter opt-in for its own repository owner authorizes the collision
+    exception (#744). Other adopters keep their primary and fail closed when
+    that account opened the PR.
     """
-    reviewer = formal_reviewer()
-    if (author_login or "").strip().lower() != reviewer.lower():
-        return reviewer
-    from factory_adopter import AdopterConfigError, repository
+    author = (author_login or "").strip().lower()
+    primary = (reviewer or formal_reviewer()).lower()
+    if not author or author == "null":
+        return None
+    if author != primary:
+        return primary
+    from factory_adopter import alternate_formal_reviewer
 
-    try:
-        return repository().split("/", 1)[0]
-    except AdopterConfigError:
-        return reviewer
+    alternate = alternate_formal_reviewer(repo)
+    return alternate if alternate != primary else None
 
 
 def formal_approval(
@@ -70,6 +75,7 @@ def formal_approval(
     head: str,
     reviewer: str | None = None,
     author_login: str | None = None,
+    repo: str | None = None,
 ) -> dict[str, object] | None:
     """The formal reviewer's APPROVED review on ``head``, or None.
 
@@ -79,9 +85,8 @@ def formal_approval(
     the reviewer must not be the PR author (head-author != reviewer).
     A missing or unreadable author never proves independence.
     """
-    author = (author_login or "").strip().lower()
-    expected = (reviewer or reviewer_for(author_login)).lower()
-    if not author or author == expected or author == "null":
+    expected = reviewer_for(author_login, reviewer, repo=repo)
+    if expected is None:
         return None
     best: tuple[str, dict[str, object]] | None = None
     for row in reviews if isinstance(reviews, list) else []:
@@ -139,6 +144,7 @@ def pr_level_review_state(
     author_login: str | None = None,
     reviewer: str | None = None,
     contributor_models: Sequence[str] = (),
+    repo: str | None = None,
 ) -> dict[str, object] | None:
     """Canonical PR-level independent review state, or None if unproven.
 
@@ -152,9 +158,8 @@ def pr_level_review_state(
     (owner call, Dec 24: do not belabor provenance). The returned state
     names the original reviewed SHA, never the current head.
     """
-    author = (author_login or "").strip().lower()
-    expected = (reviewer or reviewer_for(author_login)).lower()
-    if not author or author == expected or author == "null":
+    expected = reviewer_for(author_login, reviewer, repo=repo)
+    if expected is None:
         return None
     deciding: list[tuple[str, int, dict]] = []
     for row in reviews if isinstance(reviews, list) else []:
