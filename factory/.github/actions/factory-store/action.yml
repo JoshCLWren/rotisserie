@@ -27,8 +27,38 @@ runs:
           echo "::warning::The factory store is not configured; this job runs without it"
           exit 0
         fi
+        # Optional fallback: each secret may hold "primary fallback". With one
+        # value nothing changes. Cloud jobs move to the fallback only when the
+        # primary does not answer, and leave a marker so the primary's owner
+        # copies the work back before writing over it.
+        read -r STORE_URL FALLBACK_URL <<<"$STORE_URL"
+        read -r STORE_TOKEN FALLBACK_TOKEN <<<"$STORE_TOKEN"
         echo "::add-mask::$STORE_URL"
         echo "::add-mask::$STORE_TOKEN"
+        if [[ -n "$FALLBACK_URL$FALLBACK_TOKEN" ]]; then
+          echo "::add-mask::$FALLBACK_URL"
+          echo "::add-mask::$FALLBACK_TOKEN"
+        fi
+        if [[ -n "$FALLBACK_URL" && -n "$FALLBACK_TOKEN" ]]; then
+          answered=false
+          for attempt in 1 2 3; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${STORE_URL/#libsql:/https:}/health" || true)"
+            if [[ "$code" != 000 && "$code" != 5* ]]; then answered=true; break; fi
+            [[ "$attempt" == 3 ]] || sleep 5
+          done
+          if [[ "$answered" == false ]]; then
+            marker='{"requests":[{"type":"execute","stmt":{"sql":"CREATE TABLE IF NOT EXISTS factory_fallback (id INTEGER PRIMARY KEY CHECK (id = 1))"}},{"type":"execute","stmt":{"sql":"INSERT OR IGNORE INTO factory_fallback VALUES (1)"}},{"type":"close"}]}'
+            reply="$(curl -sf --max-time 20 -H @<(printf 'Authorization: Bearer %s' "$FALLBACK_TOKEN") \
+              -H 'Content-Type: application/json' -d "$marker" "${FALLBACK_URL/#libsql:/https:}/v2/pipeline")"
+            if [[ "$reply" == *'"type":"error"'* ]]; then
+              echo "::error::The fallback store refused the takeover marker"
+              exit 1
+            fi
+            STORE_URL="$FALLBACK_URL"
+            STORE_TOKEN="$FALLBACK_TOKEN"
+            echo "::warning::The primary factory store did not answer; using the fallback store"
+          fi
+        fi
         # Only trusted controller steps read this file. A final step of the
         # job removes it; the token never becomes a job output or env value.
         umask 077
