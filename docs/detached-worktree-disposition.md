@@ -21,7 +21,9 @@ its cadence are follow-on work. This slice enables no scheduler.
   identities in these cases.
 - **Keep:** dirty, locked, prunable, primary (non-removable), or recent
   worktrees. Dirty covers staged, untracked, and ignored files. Also keep
-  worktrees with hidden index entries or worktree-local refs. The same rule
+  worktrees with hidden index entries or worktree-local refs. Also keep
+  worktrees with `submodule` index entries. The parent repository report does
+  not verify ignored files or history in the nested repository. The same rule
   covers reflogs and operation state. It also covers an absent, malformed, or
   unsupported reflog. Also keep shallow, partial, or grafted history. Keep
   the worktree if git evidence is not available or HEAD changed. Resolve the
