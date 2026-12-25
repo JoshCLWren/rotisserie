@@ -23,11 +23,11 @@ permissions:
   contents: read
 jobs:
   publish:
-    # Runs only where the adopter named a board. A review from a fork carries no secrets.
+    # Older installed callers may still be triggered from a candidate PR revision.
+    # Only accept trusted publisher events; never read upstream artifacts or PR code.
     if: >-
       vars.FACTORY_BOARD_DISCUSSION != '' &&
-      (github.event_name != 'pull_request_review' ||
-       github.event.pull_request.head.repo.full_name == github.repository)
+      contains(fromJSON('["workflow_run","workflow_dispatch","schedule","issues","issue_comment","pull_request_target"]'), github.event_name)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

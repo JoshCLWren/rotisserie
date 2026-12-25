@@ -1,14 +1,14 @@
 name: Rotisserie Factory Board
 run-name: Factory board · ${{ github.event_name }}
-# The board is `baste board`, read from the claim database. Label and comment events made
-# by the factory's own token start no workflow, so every job that changes a claim is
-# followed through workflow_run. Pull request events arrive the same way: the claim
-# controller runs on them. The schedule only covers a claim that expired in silence.
+# The credentialed publisher runs from a trusted workflow definition. Controllers
+# already cover issue and PR lifecycle events, review verdicts, and new comments.
+# Only draft conversion and comment edits need direct wakes. Review text edits
+# signal via a secretless workflow completion rather than passing secrets from a PR.
 on:
-  issues:
-    types: [opened, closed, reopened, edited, labeled, unlabeled]
-  pull_request_review:
-    types: [submitted, dismissed]
+  pull_request_target:
+    types: [converted_to_draft]
+  issue_comment:
+    types: [edited]
   workflow_run:
     workflows:
       - CI
@@ -18,9 +18,13 @@ on:
       - Fixed Model Factory Dispatcher
       - Fixed Model Factory Entry
       - Factory Ready Merge Drain
+      - Factory Board Review Edited
+      - Factory Issue PR State Reconciler
+      - Factory PR Review Wakeup
+      - Factory Issue Wakeup
+      - Production Deploy Recovery
+      - Production Deploy Wakeup
     types: [completed]
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
