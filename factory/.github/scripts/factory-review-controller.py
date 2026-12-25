@@ -114,6 +114,7 @@ def run_gh(
     *,
     input_json: object | None = None,
     check: bool = True,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run one bounded GitHub CLI command."""
     if _mutates(args):
@@ -123,7 +124,7 @@ def run_gh(
     try:
         proc = factory_crash.gh_with_retry(command, lambda: subprocess.run(
             command, input=stdin, text=True, capture_output=True, check=False,
-            timeout=GH_TIMEOUT_SECONDS,
+            timeout=GH_TIMEOUT_SECONDS, env=env,
         ), stdin=stdin)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"{' '.join(command)} timed out") from exc
@@ -132,16 +133,13 @@ def run_gh(
     return proc
 
 
-def gh_json(args: list[str], *, input_json: object | None = None) -> object | None:
+def gh_json(args: list[str], *, input_json: object | None = None,
+            env: dict[str, str] | None = None) -> object | None:
     """Run GitHub CLI and decode JSON stdout.
 
-    Returns untyped ``object`` because GitHub payloads are arbitrary JSON.
-    Every consumer must narrow through :func:`json_object` / :func:`json_array`
-    rather than casting blindly - those helpers document the one invariant
-    that makes the narrowing sound (RFC 8259 objects are str-keyed) in a
-    single place.
+    Returns untyped ``object``; consumers narrow via json_object/json_array.
     """
-    output = run_gh(args, input_json=input_json).stdout
+    output = run_gh(args, input_json=input_json, env=env).stdout
     return json.loads(output) if output.strip() else None
 
 

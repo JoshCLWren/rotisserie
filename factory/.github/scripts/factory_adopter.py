@@ -19,6 +19,9 @@ from typing import Any
 
 SLUG_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 MARKER_PREFIX_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+LOGIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
+REVIEWER_TOKEN_ENV = "FACTORY_REVIEWER_TOKEN"
+WRITER_TOKEN_ENV = "FACTORY_WRITER_TOKEN"
 
 
 class AdopterConfigError(RuntimeError):
@@ -91,6 +94,45 @@ def attempted_deploy_job() -> str:
     if not isinstance(name, str) or not name.strip() or "\n" in name or "\r" in name:
         raise AdopterConfigError("expected [deploy] attempted_job to be a nonempty single-line string")
     return name
+
+
+def identities() -> dict[str, str | None]:
+    """Writer/reviewer GitHub logins from [identities], distinct when both named."""
+    section = load_config().get("identities", {})
+    if not isinstance(section, dict):
+        raise AdopterConfigError("expected [identities] to be a table")
+    out: dict[str, str | None] = {}
+    for key in ("writer", "reviewer"):
+        value = section.get(key)
+        if value is not None and (not isinstance(value, str) or not LOGIN_RE.fullmatch(value)):
+            raise AdopterConfigError(f"[identities] {key} must be a GitHub login")
+        out[key] = value
+    if out["writer"] and out["reviewer"] and out["writer"].lower() == out["reviewer"].lower():
+        raise AdopterConfigError("[identities] writer and reviewer must differ")
+    return out
+
+
+def credential_env(kind: str, environ: dict[str, str]) -> dict[str, str]:
+    """Environment for one job kind; reviewer token reaches review jobs only.
+
+    Review jobs get the reviewer token as GH_TOKEN and never the writer
+    token. Other jobs get the writer token (or the ambient GH_TOKEN) with
+    the reviewer token stripped, so implementation cannot post reviews as
+    the reviewer. Values are copied, never printed.
+    """
+    env = dict(environ)
+    reviewer = env.pop(REVIEWER_TOKEN_ENV, "")
+    writer = env.pop(WRITER_TOKEN_ENV, "")
+    if kind == "review":
+        if identities()["reviewer"] and not reviewer:
+            raise AdopterConfigError(
+                f"reviewer identity configured but {REVIEWER_TOKEN_ENV} is absent"
+            )
+        if reviewer:
+            env["GH_TOKEN"] = reviewer
+    elif writer:
+        env["GH_TOKEN"] = writer
+    return env
 
 
 def reserved_issues() -> frozenset[int]:
