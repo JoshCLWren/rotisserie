@@ -2,6 +2,8 @@
 from __future__ import annotations
 from typing import Any
 
+import factory_work_lease_reconcile
+
 
 def entry_unit_cap(ctx) -> int:
     """Return the effective Entry cap: enabled OmniRoute's free pool, else
@@ -140,7 +142,7 @@ def worker_skip_reason(ctx, worker: str, *, operator_force: bool=False, named: b
             return f'Factory {worker} has unknown provider configuration'
     except Exception as exc:
         return f'credential eligibility unavailable for Factory {worker} ({type(exc).__name__})'
-    if ctx.worker_looks_busy(worker):
+    if factory_work_lease_reconcile.worker_looks_busy(ctx, worker):
         return f'Factory {worker} already has an active lease'
     if operator_force:
         return None
