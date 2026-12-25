@@ -283,10 +283,13 @@ def test_the_owner_comment_is_the_one_status_comment() -> None:
     assert len(github.comments[7]) == 2
 
 
-@pytest.mark.parametrize("successor", ["dot-abcd", "other-wxyz"])
+@pytest.mark.parametrize("successor", ["dot-abcd", "other-wxyz", None])
 @pytest.mark.parametrize("move_after_receipt_check", [False, True])
 def test_local_release_runs_without_an_actions_job(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, successor: str, move_after_receipt_check: bool
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    successor: str | None,
+    move_after_receipt_check: bool,
 ) -> None:
     """Actual local answer, issue-comment dispatch, disposable ledger and trusted replay."""
     from test_external_agent_claims import GitHubDouble  # type: ignore[import-not-found]
@@ -363,9 +366,12 @@ def test_local_release_runs_without_an_actions_job(
         results = answer.answer(github, now=now)
         assert [row["handoff"] for row in results] == ["waiting-for-job"]
         assert not pr.comments and "agent:dot-abcd" not in github.items[7]
-        new = take(successor)
-        assert new["status"] == "reserved"
-        github.items[7].add(f"agent:{successor}")
+        new = take(successor) if successor else None
+        if new:
+            assert new["status"] == "reserved"
+            github.items[7].add(f"agent:{successor}")
+            status_comment(github, 7, [f"Accepted successor: `{new['claim_id']}`"])
+        before_status = github.comments[7][0]["body"]
         payload = {
             "action": "created",
             "sender": {"login": "sam", "type": "User"},
@@ -389,22 +395,52 @@ def test_local_release_runs_without_an_actions_job(
                 return row
 
             monkeypatch.setattr(github, "repo_api", moving_read)
-            with pytest.raises(ValueError, match="head changed since release"):
-                labelclaims.handle(github, "issue_comment", payload, env)
+            rejected = labelclaims.handle(github, "issue_comment", payload, env)
+            assert rejected["status"] == "released"
+            assert rejected["handoff"] == "refused"
+            assert rejected["reason"] == "the PR head does not match this release"
+            assert rejected["status_projection"] == ("fence-lost" if successor else "written")
             receipt_store = runtime.module("factory_turso_comment_release")
             receipt = receipt_store.read(REPO, 12)
             assert receipt["evidence_head"] == "a" * 40
             assert not core.event_exists(core.store(), receipt["event_id"] + ":published")
             assert not pr.comments and pr.label_writes == 0
-            assert state.external_holder(REPO, 7)["claim_id"] == new["claim_id"]
-            assert f"agent:{successor}" in github.items[7]
-            return
+            if not successor:
+                assert "Released" in github.comments[7][0]["body"]
+                assert "Handoff refused" in github.comments[7][0]["body"]
+                assert "Handed off" not in github.comments[7][0]["body"]
+            monkeypatch.setattr(github, "repo_api", before)
+            pr.head = "a" * 40
+
         assert labelclaims.handle(github, "issue_comment", payload, env)["handoff"] == "published"
         again = labelclaims.handle(github, "issue_comment", payload, env)
         assert again["handoff"] == "already-published"
         assert len(pr.comments) == 1
         assert set(pr.review_labels) == {"factory", "factory:unowned", "factory:review"}
-        assert state.external_holder(REPO, 7)["claim_id"] == new["claim_id"]
-        assert f"agent:{successor}" in github.items[7]
+        if new:
+            assert state.external_holder(REPO, 7)["claim_id"] == new["claim_id"]
+            assert f"agent:{successor}" in github.items[7]
+            assert github.comments[7][0]["body"] == before_status
+        else:
+            assert state.external_holder(REPO, 7) is None
+            assert "Handed off" in github.comments[7][0]["body"]
     finally:
         core.use_store(None)
+
+
+def test_unreadable_release_receipt_never_projects_released(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rotisserie.factory_console.service import comment_release
+
+    github = LocalGitHub(comment(61, "/release dot-abcd"))
+    status_comment(github, 7, ["Accepted, no release verified"])
+
+    def unavailable(*_args: object) -> None:
+        raise RuntimeError("private store detail")
+
+    monkeypatch.setattr(comment_release, "_receipt", unavailable)
+    result = comment_release.answer(github, 7, {"GITHUB_ACTOR": "sam"}, github.rows[61], "dot-abcd")
+    assert result["status"] == "unknown"
+    assert "private store detail" not in str(result)
+    assert "Accepted, no release verified" in github.comments[7][0]["body"]

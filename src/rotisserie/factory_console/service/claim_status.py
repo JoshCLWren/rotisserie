@@ -26,6 +26,7 @@ def status_comment(
     lines: list[str],
     *,
     expected_claim: str | None = None,
+    expected_release: str | None = None,
     write_allowed: Callable[[], bool] | None = None,
 ) -> Literal["written", "unchanged", "absent", "claim-mismatch", "fence-lost"]:
     """Distinguish an exact no-op from refusing an unattributed status write."""
@@ -57,10 +58,11 @@ def status_comment(
     if existing is not None and string(existing, "body") == body:
         return "unchanged"
     if expected_claim is not None:
-        if existing is None:
+        if existing is None and expected_release is None:
             return "absent"
-        if not any(
+        if existing is not None and not any(
             line.startswith(f"Claim: `{expected_claim}`,")
+            or (expected_release is not None and line == expected_release)
             for line in string(existing, "body").splitlines()
         ):
             return "claim-mismatch"
