@@ -158,6 +158,10 @@ def main() -> int:
     parser.add_argument("--operator-forced", default="false")
     parser.add_argument("--include-retired", action="store_true")
     parser.add_argument(
+        "--compact-for-env", action="store_true",
+        help="export-candidate-health: proven rows only, byte-capped for env transport",
+    )
+    parser.add_argument(
         "--quota-only",
         action="store_true",
         help="clear only quota/throttle backoffs; cap real-failure streaks",
@@ -196,7 +200,14 @@ def main() -> int:
             parser.error("--file must hold a JSON array of availability objects")
         print(_compact(record_availability(args.repo, found)))
     elif args.command == "export-candidate-health":
-        print(_compact(export_candidate_health(args.repo)))
+        snapshot = export_candidate_health(args.repo)
+        if args.compact_for_env:
+            # Only this copy travels as FACTORY_CANDIDATE_HEALTH env / job
+            # output; the full export stays for dashboard consumers.
+            from factory_model_failover import compact_candidate_health
+
+            snapshot = compact_candidate_health(snapshot)
+        print(_compact(snapshot))
     elif args.command == "filter":
         try:
             workers = parse_workers(sys.stdin.read())

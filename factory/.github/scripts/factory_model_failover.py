@@ -54,6 +54,77 @@ def proven_models(health_json: str | None = None) -> set[tuple[str, str]]:
     }
 
 
+# The snapshot reaches runner steps as one FACTORY_CANDIDATE_HEALTH env
+# string (via a job output). Linux caps a single env/argv string at
+# MAX_ARG_STRLEN (131072 bytes including the name); the full health export
+# grew past that, so bash could not even start the reserve step
+# ("Argument list too long") and every assignment aborted pre-session.
+# proven_models is the only env consumer, so the env copy keeps only the
+# rows and fields it reads, most recent first, under a hard byte cap well
+# below the kernel limit. The dashboard keeps the full export.
+CANDIDATE_HEALTH_ENV_MAX_BYTES = 65536
+
+
+def _updated_key(value: Any) -> tuple[int, float, str]:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (1, float(value), "")
+    if isinstance(value, str):
+        try:
+            return (1, float(value), "")
+        except ValueError:
+            return (1, 0.0, value)
+    return (0, 0.0, "")
+
+
+def compact_candidate_health(
+    snapshot: Any, max_bytes: int = CANDIDATE_HEALTH_ENV_MAX_BYTES
+) -> dict[str, Any]:
+    """Bound a health snapshot for env/job-output transport.
+
+    Keeps exactly the proven rows proven_models would read (same outcome
+    and status filter), only source/model/outcome/status per row, deduped
+    by pair keeping the most recent, then most recent first until the
+    compact JSON encoding would exceed ``max_bytes``. Providers and every
+    other field are dropped: no env consumer reads them.
+    """
+    rows = snapshot.get("models") if isinstance(snapshot, dict) else None
+    if not isinstance(rows, list):
+        return {"models": []}
+    best: dict[tuple[str, str], tuple[tuple[int, float, str], dict[str, Any]]] = {}
+    for row in rows:
+        if not (
+            isinstance(row, dict)
+            and isinstance(row.get("source"), str) and row["source"]
+            and isinstance(row.get("model"), str) and row["model"]
+            and row.get("outcome") in PROVEN_OUTCOMES
+            and row.get("status") not in {"retired", "unavailable"}
+        ):
+            continue
+        kept: dict[str, Any] = {
+            "source": row["source"], "model": row["model"], "outcome": row["outcome"],
+        }
+        if isinstance(row.get("status"), str):
+            kept["status"] = row["status"]
+        key = (row["source"], row["model"])
+        stamp = _updated_key(row.get("updated"))
+        if key not in best or stamp > best[key][0]:
+            best[key] = (stamp, kept)
+    ordered = sorted(
+        best.values(), key=lambda item: (item[0], item[1]["source"], item[1]["model"]),
+        reverse=True,
+    )
+    models: list[dict[str, Any]] = []
+    size = len('{"models":[]}')
+    for _stamp, kept in ordered:
+        encoded = json.dumps(kept, sort_keys=True, separators=(",", ":"))
+        extra = len(encoded.encode()) + (1 if models else 0)
+        if size + extra > max_bytes:
+            continue
+        models.append(kept)
+        size += extra
+    return {"models": models}
+
+
 def _catalog_ids(
     source: str, catalog_text: str | None, catalog_json: Mapping[str, Any] | None,
 ) -> tuple[set[str], Mapping[str, Any] | None]:
