@@ -75,10 +75,10 @@ def _trip(
         'log() { printf "LOG %s\\n" "$*"; }\n'
         f'WORKER="{worker}"; RUNNER_TEMP="{runner}"; FACTORY_TRUSTED_FAILOVER_DIR="{SCRIPTS}"\n'
         "FAST_FAILOVER_SECONDS=180\n"
-        "exhausted_pools=() exhausted_accounts=() exhausted_account_details=()\n"
+        "exhausted_pools=() exhausted_accounts=() exhausted_account_details=() blocked_providers=()\n"
         f'trip_exhausted_capacity {source} "{model}" {outcome} {elapsed}\n'
         'echo "scope=$failure_scope pools=${exhausted_pools[*]:-} '
-        'accounts=${exhausted_accounts[*]:-}"\n'
+        'accounts=${exhausted_accounts[*]:-} blocked=${blocked_providers[*]:-}"\n'
         'echo "details=${exhausted_account_details[*]:-}"\n'
     )
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
@@ -103,21 +103,32 @@ def test_openrouter_daily_refusal_trips_the_whole_account(
     tmp_path: Path, outcome: str, text: str
 ) -> None:
     out = _trip(tmp_path, "openrouter-free", OPENROUTER[0], outcome, text)
-    assert "scope=model pools= accounts=openrouter-free" in out
+    assert "scope=model pools= accounts=openrouter-free blocked=" in out
     assert (
         f"FACTORY_ACCOUNT_QUOTA_EXHAUSTED: source=openrouter-free kind=daily model={OPENROUTER[0]}"
     ) in out
 
 
+def test_auth_rejection_blocks_the_whole_source(tmp_path: Path) -> None:
+    """A rejected credential is account-scoped: no same-source sibling retry."""
+    out = _trip(
+        tmp_path, "ovh", "generated/ovh-model", "provider_failure",
+        "Error: Authentication failed (HTTP 403)\n",
+    )
+    assert "scope=account" in out
+    assert "blocked=ovh" in out
+    assert "FACTORY_ACCOUNT_AUTH_REJECTED: source=ovh" in out
+
+
 def test_throttle_stays_on_the_exact_model(tmp_path: Path) -> None:
     out = _trip(tmp_path, "openrouter-free", OPENROUTER[0], "provider_throttle", THROTTLE)
-    assert "scope=model pools= accounts=\n" in out
+    assert "scope=model pools= accounts= blocked=\n" in out
 
 
 def test_model_scoped_daily_quota_stays_on_the_exact_model(tmp_path: Path) -> None:
     text = "Error: Rate limit reached for model on requests per day (RPD): Limit 1000\n"
     out = _trip(tmp_path, "groq-free", "generated/groq-model", "provider_quota", text)
-    assert "scope=model pools= accounts=\n" in out
+    assert "scope=model pools= accounts= blocked=\n" in out
 
 
 def test_opencode_go_daily_quota_stays_on_the_exact_model(tmp_path: Path) -> None:
@@ -129,7 +140,7 @@ def test_opencode_go_daily_quota_stays_on_the_exact_model(tmp_path: Path) -> Non
         "provider_quota",
         DAILY_REFUSAL,
     )
-    assert "scope=model pools= accounts=\n" in out
+    assert "scope=model pools= accounts= blocked=\n" in out
 
 
 def test_credit_pool_keeps_the_234_path(tmp_path: Path) -> None:
@@ -142,7 +153,7 @@ def test_credit_pool_keeps_the_234_path(tmp_path: Path) -> None:
         OUT_OF_CREDITS,
         {"orcarouter": catalog},
     )
-    assert "scope=pool pools=orcarouter accounts=\n" in out
+    assert "scope=pool pools=orcarouter accounts= blocked=\n" in out
 
 
 ANSI_OUT_OF_CREDITS = "\x1b[91m\x1b[1mError: \x1b[0m" + OUT_OF_CREDITS
@@ -165,13 +176,13 @@ def test_credit_refusal_never_trips_the_account(tmp_path: Path, model: str, elap
         {"orcarouter": catalog},
         elapsed=elapsed,
     )
-    assert "scope=model pools= accounts=\n" in out
+    assert "scope=model pools= accounts= blocked=\n" in out
 
 
 def test_quota_without_readable_refusal_keeps_per_model_failover(tmp_path: Path) -> None:
     text = "The docs say the daily quota exceeded message means a free-models-per-day limit.\n"
     out = _trip(tmp_path, "openrouter-free", OPENROUTER[0], "provider_quota", text)
-    assert "scope=model pools= accounts=\n" in out
+    assert "scope=model pools= accounts= blocked=\n" in out
 
 
 def test_probe_supplies_only_the_reset_time(tmp_path: Path) -> None:
@@ -187,7 +198,7 @@ def test_probe_supplies_only_the_reset_time(tmp_path: Path) -> None:
     out = _trip(
         tmp_path, "openrouter-free", OPENROUTER[0], "provider_quota", DAILY_REFUSAL, probe=cache
     )
-    assert "accounts=openrouter-free" in out
+    assert "accounts=openrouter-free blocked=" in out
     assert f"details=daily\t{probed + 600}\tOpenRouter daily free allowance used up" in out
 
 

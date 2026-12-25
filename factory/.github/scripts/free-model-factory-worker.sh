@@ -282,7 +282,7 @@ ORIGINAL_SOURCE="$SOURCE"
 attempted_pairs=()
 blocked_providers=()
 exhausted_pools=() exhausted_accounts=() exhausted_account_details=()
-ACCOUNT_REFUSAL_RE='out of credits|insufficient balance or no resource package|please recharge|add usage credits or subscribe|api key budget (limit )?exceeded|account (credits|balance) (depleted|exhausted)|billing_api_budget_exhausted|payment required|no resource package|(does|do)(n.t| not) have enough credits'
+ACCOUNT_REFUSAL_RE='authentication (failed|error)|invalid api[ _-]?key|unauthorized|forbidden|out of credits|insufficient balance or no resource package|please recharge|add usage credits or subscribe|api key budget (limit )?exceeded|account (credits|balance) (depleted|exhausted)|billing_api_budget_exhausted|payment required|no resource package|(does|do)(n.t| not) have enough credits'
 
 # shellcheck source=/dev/null
 source "$_factory_worker_dir/main.sh"

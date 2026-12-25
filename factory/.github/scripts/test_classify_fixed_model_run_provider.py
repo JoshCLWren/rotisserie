@@ -51,6 +51,20 @@ class ClassifierProviderTests(ClassifierCase):
                          "unknown_failure")
         self.assertEqual(classify(start + candidate + refusal + fail).outcome_class, "provider_quota")
 
+    def test_auth_rejection_is_provider_failure_not_unknown(self) -> None:
+        """OVH-style authentication failure: account-scoped provider failure."""
+        for error in (
+            "Error: Authentication failed (HTTP 403)",
+            "Error: invalid api key",
+            "HTTP 401 Unauthorized",
+        ):
+            with self.subTest(error=error):
+                log = (self.BASE + "[factory:32] checked out issue #437 on branch\n"
+                       + error + "\n[factory:32] agent exit status 1 for issue #437\n")
+                result = classify(log)
+                self.assertEqual(result.outcome_class, "provider_failure")
+                self.assertIn("credential", result.detail)
+
     def test_mistral_budget_exhausted_is_provider_quota(self) -> None:
         """Mistral 402 budget exhaustion is quota, not unknown_failure or throttle."""
         result = classify(

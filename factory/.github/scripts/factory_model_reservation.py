@@ -196,6 +196,10 @@ def reserve_pairs(
                 worker, source, attempted | (full if sharing else occupied.keys()),
                 blocked, exclusions, catalogs, set(eligible),
                 rotation=rotation,
+                # Diversify the fallback: a same-source pair shares the
+                # primary's credential, so an account-scoped refusal burns
+                # both. Prefer another source; same source is last resort.
+                avoid_sources=frozenset(pair["source"] for pair in pairs),
             )
         except ExhaustedCandidatesError:
             if not sharing and full != occupied.keys():

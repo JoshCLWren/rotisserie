@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from classify_fixed_model_patterns import (  # noqa: E402
     AGENT_TIMEOUT_RE,
+    AUTH_RE,
     BACKING_UNAVAILABLE_RE,
     CANCEL_RE,
     CANONICAL_OUTCOME_CLASSES,
@@ -280,6 +281,15 @@ def classify(log: str) -> Result:
             outcome="PROVIDER THROTTLE",
             outcome_class="provider_throttle",
             detail="runtime evidence contains a provider rate-limit, quota, TPM, or capacity response",
+        )
+
+    # A rejected credential fails every model at the source, not this pair.
+    if not succeeded and AUTH_RE.search(provider_log):
+        return Result(
+            **common,
+            outcome="PROVIDER FAILURE",
+            outcome_class="provider_failure",
+            detail="provider rejected the account credential (auth); the whole source is paused",
         )
 
     # Prose and tool output often mention 404/410 or a missing model.

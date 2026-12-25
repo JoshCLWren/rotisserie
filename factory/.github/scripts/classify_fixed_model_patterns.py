@@ -55,6 +55,15 @@ RATE_LIMIT_RE = re.compile(
     r"request too large|tokens per minute|\btpm\b",
     re.I,
 )
+# A rejected credential is account-scoped: every model at the source shares
+# it, so a sibling model cannot succeed until the credential is fixed.
+AUTH_RE = re.compile(
+    r"authentication (?:failed|error)|auth(?:entication)? (?:failed|error|rejected)|"
+    r"invalid api[ _-]?key|api[ _-]?key (?:is )?(?:invalid|rejected|expired|revoked)|"
+    r"(?:http(?: status)?|status(?: code)?|error(?: code)?)[\s:=]+(?:401|403)\b|"
+    r"\b(?:401 unauthorized|403 forbidden)\b|unauthorized|forbidden",
+    re.I,
+)
 MODEL_MISSING_RE = re.compile(
     r"pinned .*model is not currently (?:exposed|invokable)|unknown model|model .*not found|"
     r"model .*not available|"
@@ -181,6 +190,8 @@ _ERROR_PREFIX = re.compile(
     r"^(?:(?-i:Error: )|(?-i:(?:AI_APICallError|APIError)\b)|provider request failed\b|"
     r"(?:http(?: status)?|status(?: code)?)[ :]+[45]\d\d\b|"
     r"(?:402 payment required|429 too many requests|413 request too large)\b|"
+    r"(?:401 unauthorized|403 forbidden|authentication (?:failed|error)|"
+    r"invalid api[ _-]?key)\b|"
     r"rate limit exceeded: free-models-per-day\b|"
     r"the model is at capacity\s*$|"
     r"the account behind this API key (?:doesn't|doesn\u2019t|does not) have enough credits\b|"
