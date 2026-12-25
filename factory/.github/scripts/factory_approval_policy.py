@@ -35,7 +35,7 @@ def _final_verdict(body: str) -> str | None:
 
 
 def formal_reviewer() -> str:
-    """The only login whose formal APPROVED review authorizes a merge."""
+    """The primary login designated for formal APPROVED reviews."""
     named = os.environ.get("FACTORY_FORMAL_REVIEWER")
     if named:
         return named
@@ -45,6 +45,27 @@ def formal_reviewer() -> str:
         return identities()["reviewer"] or FORMAL_REVIEWER_DEFAULT
     except Exception:
         return FORMAL_REVIEWER_DEFAULT
+
+
+def formal_reviewer_for_author(author_login: str | None, reviewer: str | None = None) -> str | None:
+    """Return one trusted native reviewer login, or None when no distinct login exists.
+
+    Only the trusted gate process may opt in via FACTORY_ALTERNATE_FORMAL_REVIEWER.
+    Never take the alternate from PR files, labels, comments, or requested reviewers.
+    This selects an existing native review; it neither posts reviews nor grants credentials.
+    """
+    author = (author_login or "").strip().lower()
+    primary = (reviewer or formal_reviewer()).lower()
+    if not author or author == "null":
+        return None
+    if author != primary:
+        return primary
+    alternate = os.environ.get("FACTORY_ALTERNATE_FORMAL_REVIEWER", "")
+    if alternate.lower() in {primary, "null"} or not re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}", alternate, flags=re.ASCII | re.IGNORECASE
+    ):
+        return None
+    return alternate.lower()
 
 
 def formal_approval(
@@ -62,9 +83,8 @@ def formal_approval(
     the reviewer must not be the PR author (head-author != reviewer).
     A missing or unreadable author never proves independence.
     """
-    author = (author_login or "").strip().lower()
-    expected = (reviewer or formal_reviewer()).lower()
-    if not author or author == expected or author == "null":
+    expected = formal_reviewer_for_author(author_login, reviewer)
+    if expected is None:
         return None
     best: tuple[str, dict[str, object]] | None = None
     for row in reviews if isinstance(reviews, list) else []:
@@ -135,9 +155,8 @@ def pr_level_review_state(
     (owner call, Dec 24: do not belabor provenance). The returned state
     names the original reviewed SHA, never the current head.
     """
-    author = (author_login or "").strip().lower()
-    expected = (reviewer or formal_reviewer()).lower()
-    if not author or author == expected or author == "null":
+    expected = formal_reviewer_for_author(author_login, reviewer)
+    if expected is None:
         return None
     deciding: list[tuple[str, int, dict]] = []
     for row in reviews if isinstance(reviews, list) else []:
