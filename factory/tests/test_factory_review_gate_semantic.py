@@ -204,12 +204,12 @@ def test_current_head_review_gate_never_authorizes_from_approved(
     }
     assert any("reviews?per_page=100" in " ".join(call) for call in calls)
 
-    source = (SCRIPTS / "factory-review-controller.py").read_text(encoding="utf-8")
+    source = (SCRIPTS / "factory_review_merge_gates.py").read_text(encoding="utf-8")
     gate_src = source[
         source.index("def current_head_review_gate") : source.index("def poll_mergeable_gate")
     ]
-    assert '== "APPROVED"' not in gate_src
-    assert '== "CHANGES_REQUESTED"' in gate_src
+    assert "== 'APPROVED'" not in gate_src
+    assert "== 'CHANGES_REQUESTED'" in gate_src
 
 
 def test_trusted_native_changes_requested_routes_to_repair_only() -> None:

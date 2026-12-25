@@ -222,12 +222,12 @@ def test_completion_dispatch_persists_real_worker_outcomes() -> None:
 def test_verified_lease_renewal_is_only_called_after_actions_liveness() -> None:
     import inspect
 
-    controller = (Path(__file__).resolve().parents[1] / ".github/scripts/factory-work-controller.py").read_text()
-    assert "factory_lease_owners.reconcile(REPO, " in controller
+    controller = (Path(__file__).resolve().parents[1] / ".github/scripts/factory_work_lease_reconcile.py").read_text()
+    assert "ctx.factory_lease_owners.reconcile(ctx.REPO, " in controller
     assert "renew_verified_workers" not in controller
-    assert "prior_claims[worker_id] = worker_claim(REPO, worker_id)" in controller
-    assert "release_lease(REPO, worker_id, token, 'stale-lease-reconciled')" in controller
-    assert "not target_owned_by(number, f'factory:{worker_id}')" in controller
+    assert "prior_claims[worker_id] = ctx.worker_claim(ctx.REPO, worker_id)" in controller
+    assert "ctx.release_lease(ctx.REPO, worker_id, token, 'stale-lease-reconciled')" in controller
+    assert "not ctx.target_owned_by(number, f'factory:{worker_id}')" in controller
     assert ledger.LIFECYCLE_STATUSES == {
         "started": "worker_started",
         "finished": "worker_outcome_signal",

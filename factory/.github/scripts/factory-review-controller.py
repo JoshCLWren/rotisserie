@@ -29,6 +29,8 @@ from factory_review_controller_checks import (  # noqa: E402
 from factory_review_findings import advisory_review_thread  # noqa: E402
 import factory_approval  # noqa: E402
 import factory_serial_review as _serial  # noqa: E402
+import factory_review_merge_gates as _factory_review_merge_gates  # noqa: E402
+import factory_review_terminal as _factory_review_terminal  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
 import factory_merge_authority  # noqa: E402
@@ -1275,99 +1277,25 @@ def reconcile_ci() -> list[dict[str, Any]]:
     return results
 
 
+def _gate_deps():
+    return SimpleNamespace(**globals())
+
+
 def interpret_review_threads(
     nodes: object | None,
     *,
     head: str,
     has_next_page: bool = False,
 ) -> GateResult:
-    """Delegate exact-head unresolved-thread evidence to the line-review helper."""
-    return line_gate.interpret_review_threads(
-        nodes,
-        head=head,
-        has_next_page=has_next_page,
-        gate_result=gate_result,
-        advisory_review_thread=advisory_review_thread,
-    )
+    return _factory_review_merge_gates.interpret_review_threads(_gate_deps(), nodes, head=head, has_next_page=has_next_page)
 
 
 def review_thread_query_required(comments: object | None, *, head: str) -> GateResult | None:
-    """Delegate the exact-head REST prefilter while retaining the pagination adapter."""
-    return line_gate.review_thread_query_required(
-        comments,
-        head=head,
-        gate_result=gate_result,
-        flatten_pages=flatten_pages,
-    )
+    return _factory_review_merge_gates.review_thread_query_required(_gate_deps(), comments, head=head)
 
 
 def current_head_review_gate(pr_number: int, head: str) -> GateResult:
-    try:
-        pages = gh_json(
-            ["api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{pr_number}/reviews?per_page=100"]
-        )
-    except RuntimeError as exc:
-        detail = redact_review_text(str(exc))[-500:]
-        return gate_result("retry", f"review submissions could not be inspected: {detail}")
-    for review in flatten_pages(pages):
-        author = (review.get("user") or {}).get("login")
-        if author in {"coderabbitai", "coderabbitai[bot]"}:
-            continue
-        if review.get("state") == "CHANGES_REQUESTED" and review.get("commit_id") == head:
-            return gate_result("deny", "current head has CHANGES_REQUESTED")
-
-    try:
-        comment_pages = gh_json(
-            [
-                "api",
-                "--paginate",
-                "--slurp",
-                f"repos/{REPO}/pulls/{pr_number}/comments?per_page=100",
-            ]
-        )
-    except RuntimeError as exc:
-        detail = redact_review_text(str(exc))[-500:]
-        return gate_result("retry", f"review comments could not be inspected: {detail}")
-
-    rest_result = review_thread_query_required(comment_pages, head=head)
-    if rest_result is not None:
-        return rest_result
-
-    owner, name = REPO.split("/", 1)
-    try:
-        result = cast(
-            dict[str, Any],
-            gh_json(
-                [
-                    "api",
-                    "graphql",
-                    "-F",
-                    f"owner={owner}",
-                    "-F",
-                    f"name={name}",
-                    "-F",
-                    f"number={pr_number}",
-                    "-f",
-                    (
-                        "query=query($owner:String!,$name:String!,$number:Int!){"
-                        "repository(owner:$owner,name:$name){pullRequest(number:$number){"
-                        "reviewThreads(first:100){nodes{isResolved comments(first:100){"
-                        "nodes{commit{oid} author{login} body} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}"
-                    ),
-                ]
-            ),
-        )
-    except RuntimeError as exc:
-        detail = redact_review_text(str(exc))[-500:]
-        return gate_result("retry", f"review threads could not be inspected: {detail}")
-    threads = (
-        result.get("data", {}).get("repository", {}).get("pullRequest", {}).get("reviewThreads", {})
-    )
-    return interpret_review_threads(
-        threads.get("nodes"),
-        head=head,
-        has_next_page=bool((threads.get("pageInfo") or {}).get("hasNextPage")),
-    )
+    return _factory_review_merge_gates.current_head_review_gate(_gate_deps(), pr_number, head)
 
 
 def poll_mergeable_gate(
@@ -1377,277 +1305,45 @@ def poll_mergeable_gate(
     poll_attempts: int = MERGEABLE_POLL_ATTEMPTS,
     poll_interval: float = MERGEABLE_POLL_INTERVAL_SECONDS,
 ) -> GateResult:
-    """Poll GitHub's asynchronous mergeability computation for an exact head."""
-    for attempt in range(max(1, poll_attempts)):
-        try:
-            info = pr_json(pr_number)
-        except RuntimeError:
-            return gate_result("retry", "pull request state could not be read")
-        if str(info.get("state")) != "OPEN":
-            return gate_result("deny", "pull request is not open")
-        if bool(info.get("isDraft")):
-            return gate_result("deny", "pull request is a draft")
-        head = str(info.get("headRefOid") or "")
-        if head != expected_head:
-            return gate_result("deny", "pull request head changed after semantic review")
-        mergeable = str(info.get("mergeable") or "UNKNOWN").upper()
-        if mergeable == "MERGEABLE":
-            return gate_result("pass", "pull request is mergeable")
-        if mergeable == "CONFLICTING":
-            return gate_result("deny", "pull request has merge conflicts")
-        if mergeable != "UNKNOWN":
-            return gate_result("retry", f"unrecognized mergeable state: {mergeable}")
-        if attempt + 1 < max(1, poll_attempts):
-            time.sleep(poll_interval)
-    return gate_result("retry", "mergeability remained UNKNOWN after bounded polling")
-
+    return _factory_review_merge_gates.poll_mergeable_gate(_gate_deps(), pr_number, expected_head, poll_attempts=poll_attempts, poll_interval=poll_interval)
 
 
 def implementation_delivery_gate(
     pr_number: int, expected_head: str, issue_body: str
 ) -> GateResult:
-    """Require behavioral source changes on implementation issues.
-
-    Args:
-        pr_number: PR whose implementation is being checked.
-        expected_head: Immutable reviewed commit SHA.
-        issue_body: Authoritative linked issue contract.
-
-    Returns:
-        Pass for behavioral delivery, deny for non-delivery, or retry on read failure.
-    """
-    if not HEAD_RE.fullmatch(expected_head):
-        return gate_result("deny", "reviewed commit SHA is missing or invalid")
-    try:
-        files, patch = implementation_delivery.complete_pr_diff(
-            pr_number, expected_head, REPO, lambda args: run_gh(args).stdout, issue_body
-        )
-    except (RuntimeError, ValueError, KeyError, TypeError) as exc:
-        return gate_result("retry", f"implementation diff unavailable: {exc}")
-    current_head = str(pr_json(pr_number).get("headRefOid") or "")
-    if current_head != expected_head:
-        return gate_result("retry", "PR head changed during implementation inspection")
-    try:
-        delivered, reason = implementation_delivery.pr_delivers_implementation(
-            issue_body, files, patch
-        )
-    except RuntimeError as exc:
-        return gate_result("retry", f"implementation parser unavailable: {exc}")
-    return gate_result("pass" if delivered else "deny", reason)
+    return _factory_review_merge_gates.implementation_delivery_gate(_gate_deps(), pr_number, expected_head, issue_body)
 
 
 def issue_acceptance_gate(pr_number: int, expected_head: str) -> GateResult:
-    """Require controller-bot attestation for the current issue body and head."""
-    pr = pr_json(pr_number)
-    issue_number = linked_issue_for_pr(pr_number, str(pr.get("headRefName") or ""))
-    if issue_number is None:
-        return gate_result("pass", "owner-authored PR with no linked issue: the line review decides") if owner_pr_exempt(pr_number, pr) else gate_result("deny", "factory PR has no linked issue acceptance contract")
-    issue = target_json(issue_number)
-    body = issue.get("body")
-    if not isinstance(body, str):
-        return gate_result("retry", "linked issue body could not be read")
-    executable = implementation_delivery_gate(pr_number, expected_head, body)
-    if executable["decision"] != "pass":
-        return executable
-    if not issue_acceptance.attested(
-        model_comment_bodies(pr_number), issue_number, expected_head, body
-    ):
-        return gate_result("deny", "no valid current-head, current-issue acceptance attestation")
-    return gate_result("pass", "all issue acceptance criteria attested")
+    return _factory_review_merge_gates.issue_acceptance_gate(_gate_deps(), pr_number, expected_head)
 
 
 def open_native_blockers(issue_number: int) -> list[int]:
-    """Return open issues GitHub records as blocking one issue natively.
-
-    Reads the native blocked-by dependency endpoint (the sub-issue blocker
-    graph), not the issue body, so blockers recorded through GitHub's own
-    relationship links are honored alongside declared text. Mirror of the
-    bounded ``?per_page=100`` read in ``factory-work-controller.py`` and
-    ``stale_pr_decay.py`` intake.
-
-    Args:
-        issue_number: The target issue whose blocked-by links are read.
-
-    Returns:
-        Issue numbers whose native blocked-by state is not closed.
-
-    Raises:
-        RuntimeError: When the blocked-by state cannot be read or a payload
-            item is malformed, so callers fail closed instead of treating
-            unknown state as permission.
-    """
-    payload = gh_json(
-        ["api", f"repos/{REPO}/issues/{issue_number}/dependencies/blocked_by?per_page=100"]
-    )
-    items = json_array(payload)
-    if items is None:
-        raise RuntimeError(f"native blocked-by payload for #{issue_number} was not an array")
-    open_numbers: list[int] = []
-    for item in items:
-        obj = json_object(item)
-        if obj is None:
-            raise RuntimeError(f"native blocked-by item for #{issue_number} was not an object")
-        number = obj.get("number")
-        if not isinstance(number, int):
-            raise RuntimeError(f"native blocked-by item for #{issue_number} had no issue number")
-        if str(obj.get("state", "")).lower() != "closed":
-            open_numbers.append(number)
-    return open_numbers
+    return _factory_review_merge_gates.open_native_blockers(_gate_deps(), issue_number)
 
 
 def dependency_block_marker(pr_number: int, issue_number: int, blockers: list[int]) -> str:
-    """Build the stable dedupe marker for one dependency-block reason.
-
-    Args:
-        pr_number: The pull request whose merge is blocked.
-        issue_number: The issue the merge would deliver.
-        blockers: The open prerequisite issue numbers.
-
-    Returns:
-        An HTML comment marker unique to this PR, issue, and blocker set.
-    """
-    deps = "-".join(str(number) for number in sorted(blockers))
-    return (
-        f"<!-- {DEPENDENCY_BLOCK_MARKER_PREFIX}:pr-{pr_number}:"
-        f"issue-{issue_number}:deps-{deps} -->"
-    )
+    return _factory_review_merge_gates.dependency_block_marker(_gate_deps(), pr_number, issue_number, blockers)
 
 
 def record_dependency_block(
     pr_number: int, issue_number: int, blockers: list[int]
 ) -> None:
-    """Leave one durable, deduplicated dependency-block reason on the pull request.
-
-    The drain and every other auto-merge route evaluate this gate repeatedly,
-    so an exact marker keeps the reason visible to repair workers without
-    turning a long dependency wait into comment spam. A failed write is
-    swallowed: recording the reason must never decide whether a merge happens.
-
-    Args:
-        pr_number: The pull request whose merge is blocked.
-        issue_number: The issue the merge would deliver.
-        blockers: The open prerequisite issue numbers.
-    """
-    marker = dependency_block_marker(pr_number, issue_number, blockers)
-    try:
-        if any(marker in body for body in review_comment_bodies(pr_number)):
-            return
-    except (RuntimeError, ValueError):
-        return
-    listed = ", ".join(f"#{number}" for number in sorted(blockers))
-    body = "\n\n".join(
-        [
-            marker,
-            f"Blocked by scheduling or declared dependencies for issue #{issue_number}: "
-            f"{listed}. This pull request and its linked issue stay open "
-            "until every declared dependency is closed; the check runs again "
-            "automatically afterwards.",
-        ]
-    )
-    try:
-        run_gh(
-            ["issue", "comment", str(pr_number), "--repo", REPO, "--body", body]
-        )
-    except RuntimeError:
-        return
+    return _factory_review_merge_gates.record_dependency_block(_gate_deps(), pr_number, issue_number, blockers)
 
 
 def declared_dependency_gate(pr_number: int) -> GateResult:
-    """Block merge while any declared issue dependency is still open.
-
-    Resolves the delivered issue through the same post-merge closure rule
-    (explicit closing reference first, then the factory branch number), so the
-    check covers the issue the merge actually closes. Dependencies are read
-    through the shared ``## Dependencies``/``Depends on #N`` parser plus
-    GitHub's native blocked-by links, at their current open/closed states.
-
-    Fails closed on API errors.
-    """
-    try:
-        pr = pr_json(pr_number)
-    except RuntimeError:
-        return gate_result("retry", "pull request state could not be read for dependency check")
-    issue_number = _post_merge_closure.linked_issue(
-        str(pr.get("headRefName") or ""), str(pr.get("body") or "")
-    )
-    if issue_number is None:
-        return gate_result("pass", "no linked issue for dependency check")
-    try:
-        issue = target_json(issue_number)
-    except RuntimeError:
-        return gate_result("retry", "linked issue could not be read for dependency check")
-    body = issue.get("body")
-    if not isinstance(body, str):
-        return gate_result("retry", "linked issue body could not be read")
-    try:
-        declared = eligibility.parse_declared_dependencies(body, REPO)
-    except Exception:
-        return gate_result("retry", "dependency parse failed")
-    open_deps: list[int] = []
-    for dep in sorted(declared):
-        try:
-            dep_issue = target_json(dep)
-        except RuntimeError:
-            return gate_result("retry", f"dependency state unavailable for #{dep}")
-        if str(dep_issue.get("state", "")).upper() != "CLOSED":
-            open_deps.append(dep)
-    try:
-        open_deps.extend(open_native_blockers(issue_number))
-    except RuntimeError:
-        return gate_result(
-            "retry", f"native blocked-by state unavailable for #{issue_number}"
-        )
-    blockers = sorted(set(open_deps))
-    if blockers:
-        record_dependency_block(pr_number, issue_number, blockers)
-        return gate_result(
-            "retry",
-            "declared dependencies still open: " + ", ".join(f"#{n}" for n in blockers),
-        )
-    return gate_result("pass", "all declared dependencies closed")
+    return _factory_review_merge_gates.declared_dependency_gate(_gate_deps(), pr_number)
 
 
 def mechanical_merge_gate(
     pr_number: int, expected_head: str, *, skip_checks: bool = False
 ) -> GateResult:
-    """Exact-head mechanical gates used only through the single authority."""
-    # A hold label is authoritative at fire time: ready+blocked can coexist
-    # during a multi-controller label race, and GitHub auto-merge never sees
-    # labels at all. Nothing lands while one is present.
-    held = factory_merge_guard.hold_labels(labels_of(pr_json(pr_number)))
-    if held:
-        return gate_result("deny", f"hold labels present: {', '.join(held)}")
-    mergeable = poll_mergeable_gate(pr_number, expected_head)
-    if mergeable["decision"] != "pass":
-        return mergeable
-    if not skip_checks:
-        checks = required_checks_gate(pr_number)
-        if checks["decision"] != "pass":
-            return checks
-    reviews = current_head_review_gate(pr_number, expected_head)
-    if reviews["decision"] != "pass":
-        return reviews
-    if "factory" in labels_of(pr_json(pr_number)):
-        acceptance = issue_acceptance_gate(pr_number, expected_head)
-        # Owner decision 2026-11-25: an outside approval merges without an acceptance record.
-        if acceptance["decision"] != "pass" and _outside_approval.authorization(
-            REPO, pr_number, head=expected_head, fetch=repo_fetch, store=False
-        ) is None:
-            return acceptance
-    for later in (lambda: declared_dependency_gate(pr_number), lambda: __import__("factory_migration_versions").merge_gate(REPO, pr_number, expected_head, gh_json)):
-        if (result := later())["decision"] != "pass":
-            return result
-    return gate_result("pass", "all exact-head mechanical gates passed")
+    return _factory_review_merge_gates.mechanical_merge_gate(_gate_deps(), pr_number, expected_head, skip_checks=skip_checks)
 
 
 def target_owned_by_worker(number: int, worker: str) -> bool:
-    """Return whether exactly this fixed worker currently owns a target."""
-    active = {
-        label
-        for label in labels_of(target_json(number))
-        if OWNER_RE.fullmatch(label) and label != "factory:unowned"
-    }
-    return active == {f"factory:{worker}"}
+    return _factory_review_merge_gates.target_owned_by_worker(_gate_deps(), number, worker)
 
 
 def transition_pr_and_linked_issue(
@@ -1658,18 +1354,33 @@ def transition_pr_and_linked_issue(
     pr_stage: str,
     issue_stage: str | None = None,
 ) -> None:
-    """Release a reviewed PR and its linked issue to controller-owned state."""
-    replace_factory_labels(pr_number, "factory:unowned", pr_stage)
-    issue = linked_issue_for_pr(pr_number, branch)
-    if issue is None:
-        return
-    try:
-        state = target_json(issue)
-    except RuntimeError:
-        return
-    if state.get("state") != "open" or not target_owned_by_worker(issue, worker):
-        return
-    replace_factory_labels(issue, "factory:unowned", issue_stage or pr_stage)
+    return _factory_review_merge_gates.transition_pr_and_linked_issue(_gate_deps(), pr_number=pr_number, branch=branch, worker=worker, pr_stage=pr_stage, issue_stage=issue_stage)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 def validate_review_lease(
@@ -2212,94 +1923,18 @@ def handle_review(
     }
 
 
+def _terminal_deps():
+    return SimpleNamespace(**globals())
+
+
 def demote_ready(pr_number: int) -> dict[str, Any]:
-    """Demote a stuck factory:ready PR so its merge slot is released."""
-    pr = pr_json(pr_number)
-    if str(pr.get("state")) != "OPEN":
-        raise RuntimeError(f"PR #{pr_number} is not open")
-    if "factory:ready" not in labels_of(pr):
-        raise RuntimeError(f"PR #{pr_number} is not in factory:ready")
-
-    branch = str(pr.get("headRefName") or "")
-    replace_factory_labels(pr_number, "factory:unowned", "factory:changes-requested")
-    issue = linked_issue_from_branch(branch)
-    if issue is not None:
-        try:
-            issue_target = target_json(issue)
-        except RuntimeError:
-            issue_target = None
-        if (
-            issue_target
-            and issue_target.get("state") == "open"
-            and "factory:ready" in labels_of(issue_target)
-        ):
-            replace_factory_labels(issue, "factory:unowned", "factory:changes-requested")
-
-    return {"status": "demoted", "pr": pr_number}
+    return _factory_review_terminal.demote_ready(_terminal_deps(), pr_number)
 
 
 def reconcile_terminal_pr(pr_number: int) -> dict[str, Any]:
-    """Reconcile one terminal PR using authoritative semantic review results."""
-    pr = pr_json(pr_number)
-    labels = labels_of(pr)
-    # Skip if PR is not open or doesn't have factory labels
-    if str(pr.get("state")) != "OPEN" or "factory" not in labels:
-        return {"pr": pr_number, "status": "skipped"}
-    # Check for existing terminal verdict markers
-    comments = review_comment_bodies(pr_number)
-    terminal_verdict = None
-    terminal_head = None
-    terminal_reason = None
-    
-    for comment in comments:
-        first_line = str(comment or "").splitlines()[0] if comment else ""
-        marker = parse_review_marker(first_line)
-        if marker and marker["verdict"] in {"obsolete", "duplicate", "superseded", "delivered"}:
-            terminal_verdict = marker["verdict"]
-            terminal_head = marker["head"]
-            terminal_reason = f"Terminal {terminal_verdict} verdict"
-            break
-    
-    # No terminal verdict found, skip
-    if terminal_verdict is None:
-        return {"pr": pr_number, "status": "no-terminal-verdict"}
-    
-    # Verify the terminal verdict still applies to the current head
-    current_head = str(pr.get("headRefOid") or "")
-    if current_head != terminal_head:
-        return {"pr": pr_number, "status": "stale-terminal-verdict", "current_head": current_head, "terminal_head": terminal_head}
-    
-    # Close the PR with terminal state reconciliation
-    try:
-        run_gh(["pr", "close", str(pr_number), "--repo", REPO])
-        
-        # Remove incompatible factory state
-        replace_factory_labels(pr_number, "factory:unowned", "factory:unowned")
-        
-        # Record durable terminal reason marker
-        terminal_marker = (
-            f"<!-- {MARKER_PREFIX}-factory-terminal-state-v1:"
-            f"pr-{pr_number}:head-{current_head}:"
-            f"verdict-{terminal_verdict}:reason-{terminal_reason} -->"
-        )
-        run_gh([
-            "issue", 
-            "comment", 
-            str(linked_issue_from_branch(pr.get("headRefName")) or pr_number),
-            "--repo", 
-            REPO,
-            "--body", 
-            terminal_marker,
-        ])
-        
-        return {"pr": pr_number, "status": "terminal-closed", "verdict": terminal_verdict,
-                "reason": terminal_reason, "head": current_head}
-        
-    except RuntimeError as exc:
-        return {"pr": pr_number, "status": "reconciliation-failed", "error": str(exc)}
+    return _factory_review_terminal.reconcile_terminal_pr(_terminal_deps(), pr_number)
 
 
-@comment_snapshot
 def authorize_ready(
     pr_number: int,
     expected_head: str | None = None,
@@ -2307,108 +1942,19 @@ def authorize_ready(
     skip_checks: bool = False,
     demote: bool = True,
 ) -> dict[str, Any]:
-    """Validate one ready PR through the single exact-head authority."""
-    # review_comment_bodies and model_comment_bodies are read only by
-    # factory_merge_authority; this wrapper never derives its own approval.
-    result = factory_merge_authority.evaluate(
-        globals(), pr_number, expected_head,
-        require_ready=True, skip_checks=skip_checks,
-    )
-    early = result.pop("_early", None)
-    public = factory_merge_authority.without_internal(result)
-    if early == "hold":
-        return {"authorized": False, "head": public["head"], "reason": public["reason"]}
-    if early == "claim":
-        return {"authorized": False, "head": public["head"],
-                "reason": public["reason"], "outside_claim": True}
-    if early is None and public.get("authorized") is True:
-        fields = ("authorized", "decision", "reason", "head", "producer", "contributors",
-                  "provenance_complete", "approvers", "cross_model_review", "outside_approval",
-                  "formal_approval")
-        return {key: public[key] for key in fields if key in public}
-    if demote and early is None and public.get("reason") in FULL_RUN_OWED_REASONS:
-        # Approved, but its checks are undecided: the full run may still be owed.
-        full = start_full_ci(pr_number, str(public["head"]))
-        public["reason"] = full[1] if full else public.get("reason")
-    if demote and public.get("decision") == "deny":
-        pr = pr_json(pr_number)
-        if str(pr.get("state")) == "OPEN" and "factory:ready" in labels_of(pr):
-            stage = factory_merge_authority.demote_stage(str(public.get("reason") or ""))
-            replace_factory_labels(pr_number, "factory:unowned", stage)
-            issue = linked_issue_for_pr(pr_number, str(pr.get("headRefName") or ""))
-            if issue is not None:
-                try:
-                    issue_target = target_json(issue)
-                except RuntimeError:
-                    issue_target = None
-                if (
-                    issue_target
-                    and issue_target.get("state") == "open"
-                    and "factory:ready" in labels_of(issue_target)
-                ):
-                    replace_factory_labels(issue, "factory:unowned", stage)
-    fields = ("authorized", "head", "producer", "contributors", "provenance_complete",
-              "approvers", "cross_model_review", "outside_approval", "formal_approval",
-              "decision", "reason")
-    return {key: public[key] for key in fields if key in public}
+    return _factory_review_terminal.authorize_ready(_terminal_deps(), pr_number, expected_head, skip_checks=skip_checks, demote=demote)
 
 
 def record_contribution(*, worker: str, pr_number: int, head: str) -> dict[str, Any]:
-    """Record one factory worker's contribution to one exact PR head.
+    return _factory_review_terminal.record_contribution(_terminal_deps(), worker=worker, pr_number=pr_number, head=head)
 
-    Worker wrappers call this immediately after every push that changes a PR
-    head. The controller re-reads the authoritative PR head, refuses to record a
-    stale SHA, and writes the marker as the entire comment body so worker PR
-    body text, commit messages, resume packets, and review prose can never be
-    read as trusted contributor provenance.
 
-    A worker records the commit its own push just created, and GitHub publishes
-    the new ref asynchronously, so the first read can still report the previous
-    head. That lag is transient rather than a genuine stale push, so the head
-    match is retried a bounded number of times before the record is abandoned.
-    Losing the record entirely is survivable (the head then needs two distinct
-    reviewers), but losing it to normal ref propagation would quietly halve
-    review throughput on every repaired pull request.
-    """
-    if not FIXED_WORKER_RE.fullmatch(worker):
-        raise RuntimeError(f"unsupported fixed-model worker: {worker}")
-    if not HEAD_RE.fullmatch(head):
-        raise RuntimeError("head must be a full lowercase Git SHA")
 
-    mismatch = f"PR #{pr_number} head did not reach expected {head}"
-    for attempt in range(CONTRIBUTION_HEAD_SYNC_ATTEMPTS):
-        pr = pr_json(pr_number)
-        if str(pr.get("state")) != "OPEN":
-            raise RuntimeError(f"PR #{pr_number} is not open")
-        if "factory" not in labels_of(pr):
-            raise RuntimeError(f"PR #{pr_number} is not a factory pull request")
-        current_head = str(pr.get("headRefOid") or "")
-        if current_head == head:
-            epoch = int(time.time())
-            marker = head_contributor_marker(
-                pr=pr_number,
-                head=head,
-                worker=worker,
-                epoch=epoch,
-            )
-            run_gh(["issue", "comment", str(pr_number), "--repo", REPO, "--body", marker])
-            author_marker = persist_author_model_marker(
-                pr_number=pr_number,
-                head=head,
-                worker=worker,
-            )
-            return {
-                "status": "recorded",
-                "pr": pr_number,
-                "head": head,
-                "worker": worker,
-                "epoch": epoch,
-                "author_model_marker": author_marker,
-            }
-        mismatch = f"PR #{pr_number} head {current_head} does not match expected {head}"
-        if attempt + 1 < CONTRIBUTION_HEAD_SYNC_ATTEMPTS:
-            time.sleep(CONTRIBUTION_HEAD_SYNC_INTERVAL_SECONDS)
-    raise RuntimeError(mismatch)
+
+
+@comment_snapshot
+
+
 
 
 def main() -> int:

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 sys.path.insert(0, os.path.dirname(__file__))
 # OmniRoute enable gate: FACTORY_OMNIROUTE_ENABLED (default off). The
@@ -51,6 +52,8 @@ import factory_deps
 import factory_dispatch_holds
 import factory_quick_checks, factory_ready, factory_verification_controller
 import factory_work_controller_ci
+import factory_work_lease_reconcile as _factory_work_lease_reconcile
+import factory_work_capacity as _factory_work_capacity
 import factory_unstaged_pr
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, graphql_merge_state_reader, ready_conflict_is_live
@@ -734,464 +737,105 @@ def active_fixed_workers() -> ActiveWorkerResult:
                                                  live=lambda run, now: unresolved_run_has_credible_liveness(run, now_epoch=now))
 
 
+def _lease_deps():
+    return SimpleNamespace(**globals())
+
+
 def owned_targets(issues: list[dict[str, Any]] | None=None, prs: list[dict[str, Any]] | None=None) -> list[tuple[int, str]]:
-    """List open targets that currently have an active factory owner."""
-    targets: list[tuple[int, str]] = []
-    issue_items = list_issues() if issues is None else issues
-    pr_items = list_prs() if prs is None else prs
-    for item in [*issue_items, *pr_items]:
-        owner = owner_of(labels_of(item))
-        if owner and owner != 'factory:unowned':
-            targets.append((int(item['number']), owner))
-    return targets
+    return _factory_work_lease_reconcile.owned_targets(_lease_deps(), issues, prs)
 
 
 def reconcile_contradictory_labels(
     issues: list[dict[str, Any]] | None=None,
     prs: list[dict[str, Any]] | None=None,
 ) -> list[int]:
-    """Repair contradictory states and route eligible stage-less PRs, not backlog issues, to review."""
-    issue_items = list_issues() if issues is None else issues
-    pr_items = [pr for pr in (list_prs() if prs is None else prs)
-                if factory_unstaged_pr.inventory_labels(pr) is not None]
-    repaired: list[int] = []
-    from factory_work_policy import normalize_target_state
-
-    pr_numbers = {int(pr['number']) for pr in pr_items}
-    for item in [*issue_items, *pr_items]:
-        # Manual-only PRs are operator-managed. Do not manufacture
-        # factory / factory:unowned / factory:blocked from a hold label.
-        if is_manual_only(item.get("body")) or agent_hold(labels_of(item)):
-            continue
-        current_labels = labels_of(item)
-        owner = external_claim_owner(current_labels) or owner_of(current_labels)
-        current_stage = stage_of(current_labels)
-        number = int(item['number'])
-        if number in pr_numbers and current_stage is None and factory_unstaged_pr.eligible(item):
-            if factory_crash.item(
-                f'unstaged PR #{number}', factory_unstaged_pr.repair, REPO, number,
-                target_json, live_pr_state, replace_factory_labels, GH_TIMEOUT_SECONDS,
-            ) is True:
-                repaired.append(number)
-            continue  # Never bypass a refused fenced projection via ordinary repair.
-        # All other rows retain the existing enrollment and contradiction normalization.
-        # Operator holds such as ralph-status:blocked with no live factory:NN
-        # lease must not be rewritten to factory:unowned + factory:blocked.
-        if current_labels & BLOCKED_LABELS and (owner is None or owner == 'factory:unowned'):
-            continue
-
-        norm_owner, norm_stage = normalize_target_state(current_labels, owner)
-        
-        is_contradictory = owner != norm_owner or current_stage != norm_stage
-
-        # Special case: if it's unowned but still has a building label, it's contradictory
-        if owner == 'factory:unowned' and 'factory:building' in current_labels:
-            is_contradictory = True
-
-        # Drop a redundant unowned marker, but never guess between active owners.
-        active_owners = {
-            label for label in current_labels
-            if (OWNER_RE.fullmatch(label) or owner == label == 'factory:claimed')
-            and label != 'factory:unowned'
-        }
-        if len(active_owners) == 1 and 'factory:unowned' in current_labels:
-            is_contradictory = True
-        elif len(active_owners) > 1 and 'factory:unowned' in current_labels:
-            is_contradictory = False
-
-        # Executable work must never masquerade as in-progress without a real owner.
-        if 'ralph-status:in-progress' in current_labels and owner == 'factory:unowned':
-            is_contradictory = True
-            
-        if not is_contradictory:
-            continue
-            
-        if factory_crash.item(f'contradictory labels #{number}', replace_factory_labels, number, norm_owner, norm_stage) is factory_crash.SKIPPED:
-            continue
-        repaired.append(number)
-        print(
-            f'[factory-controller] repaired contradictory state on #{number}: {owner}/{current_stage} -> {norm_owner}/{norm_stage}',
-            file=sys.stderr,
-        )
-    return repaired
+    return _factory_work_lease_reconcile.reconcile_contradictory_labels(_lease_deps(), issues, prs)
 
 
 def paired_owned_targets(
     issues: list[dict[str, Any]], prs: list[dict[str, Any]]
 ) -> dict[int, int]:
-    """Find issue/PR pairs holding the same live owner lease.
-
-    A local PR repair may update the PR without commenting on its issue.
-    Treat that as activity for both halves of the same canonical work item.
-    Ambiguous multi-PR links are ignored rather than guessing.
-    """
-    issue_map = {int(issue["number"]): issue for issue in issues}
-    linked_by_issue: dict[int, list[int]] = {}
-    for pr in prs:
-        issue_number = linked_issue_from_pr(pr)
-        if issue_number is None or issue_number not in issue_map:
-            continue
-        owner = owner_of(labels_of(pr))
-        if owner in (None, "factory:unowned"):
-            continue
-        if owner != owner_of(labels_of(issue_map[issue_number])):
-            continue
-        linked_by_issue.setdefault(issue_number, []).append(int(pr["number"]))
-    pairs: dict[int, int] = {}
-    for issue_number, pr_numbers in linked_by_issue.items():
-        if len(pr_numbers) != 1:
-            continue
-        pr_number = pr_numbers[0]
-        pairs[issue_number] = pr_number
-        pairs[pr_number] = issue_number
-    return pairs
+    return _factory_work_lease_reconcile.paired_owned_targets(_lease_deps(), issues, prs)
 
 
 def _label_outlived_claim(worker: str, number: int) -> bool:
-    """Return True only when the factory store proves the worker holds no claim on the target."""
-    if not ledger_enabled():
-        return False
-    try:
-        claim = worker_claim(REPO, worker)
-    except Exception as exc:
-        print(f'[factory-controller] claim check unavailable ({type(exc).__name__})', file=sys.stderr)
-        return False
-    return claim is None or number not in claim[1]
+    return _factory_work_lease_reconcile._label_outlived_claim(_lease_deps(), worker, number)
 
 
 def reconcile_stale_leases(now_epoch: int | None = None) -> list[int]:
-    """Expire inactive leases even when trusted progress markers are absent.
-
-    GitHub updatedAt is the conservative liveness fallback for local sessions
-    (and inactive fixed workers). Recheck the live owner and update time in the
-    label writer to avoid taking over a newly refreshed lease.
-    """
-    now_epoch = int(time.time()) if now_epoch is None else now_epoch
-    active_result = active_fixed_workers()
-    if isinstance(active_result, tuple):
-        active, unresolved_runs = active_result
-    else:
-        active, unresolved_runs = active_result, set()
-    if unresolved_runs:
-        print(
-            '[factory-controller] retaining fixed leases because active run identity is unresolved: '
-            + ', '.join(sorted(unresolved_runs)),
-            file=sys.stderr,
-        )
-    try:
-        factory_lease_owners.reconcile(REPO, lambda path: gh_json(['api', f'repos/{REPO}/{path}']), active_result, factory_state_ledger)
-    except Exception as exc:
-        print(f'[factory-controller] claim owner reconciliation deferred ({type(exc).__name__})', file=sys.stderr)
-    issue_items, pr_items = list_issues(), list_prs()
-    targets = {
-        int(item["number"]): item
-        for item in [*issue_items, *pr_items]
-    }
-    pairs = paired_owned_targets(issue_items, pr_items)
-    released: list[int] = []
-    prior_claims: dict[str, tuple[str, list[int]] | None] = {}
-    released_workers: set[str] = set()
-    for number, owner in owned_targets(issue_items, pr_items):
-        # Manual-only holds cannot be changed by replace_factory_labels.
-        # Avoid paginating their comment histories on every dispatch pass.
-        if is_manual_only(targets[number].get('body')) or agent_hold(labels_of(targets[number])):
-            continue
-        fixed_owner = FIXED_OWNER_RE.fullmatch(owner)
-        if fixed_owner and (unresolved_runs or int(fixed_owner.group("worker")) in active):
-            continue
-        paired_number = pairs.get(number)
-        if fixed_owner and _label_outlived_claim(fixed_owner.group('worker'), number):
-            # Assignment claims the factory store before labelling and every release clears
-            # labels first, so a label with no claim is a failed release.
-            if factory_crash.item(
-                f'stale lease #{number}', replace_factory_labels, number, 'factory:unowned',
-                expected_owner=owner,
-                observed_at_epoch=now_epoch,
-                related_owner_target=paired_number,
-            ):
-                released.append(number)
-                print(
-                    f'[factory-controller] released {owner} label on #{number}: no store claim',
-                    file=sys.stderr,
-                )
-            continue
-        marker_epoch = latest_lease_activity_epoch(number)
-        # A malformed future timestamp cannot extend ownership indefinitely.
-        if marker_epoch is not None and marker_epoch > now_epoch:
-            marker_epoch = None
-        updated_epoch = last_github_update_epoch(targets[number], now_epoch=now_epoch)
-        if updated_epoch is None:
-            # A partial list response must not turn an old *issue creation*
-            # timestamp into evidence that a freshly claimed lease is stale.
-            try:
-                updated_epoch = last_github_update_epoch(
-                    target_json(number), now_epoch=now_epoch
-                )
-            except RuntimeError:
-                updated_epoch = None
-        paired_update = (
-            last_github_update_epoch(targets[paired_number], now_epoch=now_epoch)
-            if paired_number is not None
-            else None
-        )
-        observed = [
-            epoch
-            for epoch in (marker_epoch, updated_epoch, paired_update)
-            if epoch is not None
-        ]
-        last_activity = max(observed) if observed else None
-        if not lease_is_stale(
-            owner,
-            active_fixed_workers=active,
-            has_unresolved_active_runs=bool(unresolved_runs),
-            latest_activity_epoch=last_activity,
-            now_epoch=now_epoch,
-        ):
-            continue
-        ttl = FIXED_LEASE_TTL_SECONDS if fixed_owner else LOCAL_LEASE_TTL_SECONDS
-        if fixed_owner:
-            worker_id = fixed_owner.group('worker')
-            if worker_id not in prior_claims:
-                try:
-                    prior_claims[worker_id] = worker_claim(REPO, worker_id)
-                except Exception as exc:
-                    prior_claims[worker_id] = None
-                    print(f'[factory-controller] claim snapshot unavailable ({type(exc).__name__})', file=sys.stderr)
-        if not factory_crash.item(
-            f'stale lease #{number}', replace_factory_labels, number, 'factory:unowned',
-            expected_owner=owner,
-            inactive_before_epoch=now_epoch - ttl,
-            observed_at_epoch=now_epoch,
-            related_owner_target=paired_number,
-        ):
-            continue
-        released.append(number)
-        if fixed_owner:
-            released_workers.add(fixed_owner.group('worker'))
-        print(f'[factory-controller] released stale {owner} lease on #{number}', file=sys.stderr)
-    for worker_id in released_workers:
-        snapshot = prior_claims.get(worker_id)
-        if snapshot is None:
-            continue
-        token, claim_numbers = snapshot
-        try:
-            # Every target of the original token must have relinquished its
-            # label. A newer store claim never matches this captured token.
-            if all(
-                not target_owned_by(number, f'factory:{worker_id}')
-                for number in claim_numbers
-            ):
-                release_lease(REPO, worker_id, token, 'stale-lease-reconciled')
-        except Exception as exc:
-            print(f'[factory-controller] stale store release deferred ({type(exc).__name__})', file=sys.stderr)
-    return released
+    return _factory_work_lease_reconcile.reconcile_stale_leases(_lease_deps(), now_epoch)
 
 
 def worker_has_active_lease(worker: str) -> bool:
-    """Check this worker's GitHub ownership independently of candidate discovery."""
-    if not worker.isdecimal():
-        raise ValueError('invalid worker')
-    rows = gh_json(['api', f'repos/{REPO}/issues?state=open&labels=factory%3A{worker}&per_page=1'])
-    if not isinstance(rows, list):
-        raise RuntimeError('worker ownership lookup unavailable')
-    return bool(rows)
+    return _factory_work_lease_reconcile.worker_has_active_lease(_lease_deps(), worker)
+
+
+
+
+
+
+
+
+
+
+
+
+
+def _capacity_deps():
+    return SimpleNamespace(**globals())
 
 
 def entry_unit_cap() -> int:
-    """Return the effective Entry cap: enabled OmniRoute's free pool, else
-    the operator-configured ``FACTORY_ENTRY_CAP`` setting.
-    """
-    if omniroute_enabled():
-        return env_positive_int('FACTORY_OMNIROUTE_FREE_ENTRY_CAP', DEFAULT_OMNIROUTE_FREE_ENTRY_CAP)
-    return entry_cap()
+    return _factory_work_capacity.entry_unit_cap(_capacity_deps(), )
 
 
 def in_flight_entry_units() -> int:
-    """Count Entry runs and equivalent leases occupying Entry capacity.
-
-    Occupied units are workers with a queued/in-progress Fixed Model Factory
-    Entry or an active fixed-model lease. Unresolved numeric run identities
-    each consume one extra unit; an unprovable run listing fails closed at
-    the effective Entry cap.
-    """
-    cap = entry_unit_cap()
-    active_result = active_fixed_workers()
-    workers, unresolved = active_result[0], active_result[1]
-    if any(not item.isdigit() for item in unresolved):
-        return cap
-    leased: set[int] = set()
-    for _, owner in owned_targets():
-        match = FIXED_OWNER_RE.fullmatch(owner)
-        if match:
-            leased.add(int(match.group('worker')))
-    return len(set(workers) | leased) + len(unresolved)
+    return _factory_work_capacity.in_flight_entry_units(_capacity_deps(), )
 
 
 def entry_capacity() -> dict[str, int]:
-    """Return the vendor-neutral Entry occupancy snapshot for dispatch.
-
-    ``cap`` is OmniRoute's free pool while that source is enabled and
-    ``FACTORY_ENTRY_CAP`` otherwise.
-    """
-    enabled = omniroute_enabled()
-    in_flight = in_flight_entry_units()
-    cap = entry_unit_cap()
-    return {
-        'enabled': int(enabled),
-        'in_flight': in_flight,
-        'cap': cap,
-        'remaining': remaining_entry_slots(
-            in_flight,
-            cap=cap,
-            enabled=enabled,
-        ),
-    }
+    return _factory_work_capacity.entry_capacity(_capacity_deps(), )
 
 
 def entry_has_capacity() -> bool:
-    """Return whether a new Entry session may start."""
-    return entry_capacity()['remaining'] > 0
+    return _factory_work_capacity.entry_has_capacity(_capacity_deps(), )
 
 
 def signal_completion_mode(*, now_epoch: int | None = None) -> dict[str, object]:
-    """Signal dispatcher completion mode without directly assigning or launching.
-
-    The entry completion signal wakes dispatcher roster mode and does not
-    directly assign or launch Factory entries. Demand-driven completion
-    allocation runs inside the dispatcher serialization boundary.
-    """
-    now_epoch = int(time.time()) if now_epoch is None else now_epoch
-    reconcile_stale_leases(now_epoch=now_epoch)
-    issues = list_issues()
-    prs = list_prs()
-    from factory_work_policy import factory_review_backlog_count
-    backlog = factory_review_backlog_count(prs)
-    snapshot = entry_capacity()
-    from factory_capacity_policy import completion_worker_target, FleetDemand
-    demand = FleetDemand(
-        completion=sum(
-            1 for pr in prs
-            if pr.get('state') == 'OPEN' and not pr.get('isDraft')
-        ),
-        production=len(issues),
-        idle_workers=0,
-    )
-    target = completion_worker_target(demand)
-    return {
-        "signal": "completion",
-        "backlog": backlog,
-        "completion_target": target,
-        "capacity": {
-            'enabled': int(snapshot['enabled']),
-            'in_flight': snapshot['in_flight'],
-            'cap': snapshot['cap'],
-            'remaining': snapshot['remaining'],
-        },
-        "assignments": [],
-    }
+    return _factory_work_capacity.signal_completion_mode(_capacity_deps(), now_epoch=now_epoch)
 
 
 def signal_roster_mode(*, now_epoch: int | None = None) -> dict[str, object]:
-    """Signal roster mode for broad bootstrap dispatch.
-
-    Broad bootstrap signals roster mode that cannot create a
-    self-perpetuating roster chain.
-    """
-    now_epoch = int(time.time()) if now_epoch is None else now_epoch
-    reconcile_stale_leases(now_epoch=now_epoch)
-    snapshot = entry_capacity()
-    return {
-        "signal": "roster",
-        "capacity": {
-            'enabled': int(snapshot['enabled']),
-            'in_flight': snapshot['in_flight'],
-            'cap': snapshot['cap'],
-            'remaining': snapshot['remaining'],
-        },
-        "assignments": [],
-    }
+    return _factory_work_capacity.signal_roster_mode(_capacity_deps(), now_epoch=now_epoch)
 
 
 def runtime_quota_block_reason(worker: str) -> str | None:
-    """Pause a shared free account until quota reset after a trusted quota error."""
-    sources = worker_sources()
-    source = sources.get(worker)
-    if source not in {'z-ai', 'kilo-auto', 'mistral', 'ollama-cloud'}:
-        return None
-    # Share availability/cooldowns instead of reparsing thousands of comments
-    # for every worker. On DB outage, retain the old trusted evidence path.
-    try:
-        from factory_state_operations import enabled as store_enabled, filter_workers
-        if store_enabled():
-            allowed, blocked = filter_workers(REPO, [worker])
-            return None if allowed else "; ".join(blocked)
-    except Exception as exc:
-        print(f"[factory-controller] store health unavailable: {type(exc).__name__}", file=sys.stderr)
-    # Provider status is mandatory; an outage is not permission to spend.
-    return f"Factory {worker} deferred: shared provider health unavailable"
+    return _factory_work_capacity.runtime_quota_block_reason(_capacity_deps(), worker)
 
 
 def is_authorized_fixed_worker(worker: str) -> bool:
-    """Accept canonical worker IDs only when the roster actually contains them.
-
-    Owner-label parsers deliberately recognize any positive decimal ID to
-    preserve existing lease state, but assignment is restricted to the roster.
-    """
-    return (
-        re.fullmatch(r'(?:[6-9]|[1-9][0-9]+)', worker) is not None
-        and worker in worker_sources()
-    )
+    return _factory_work_capacity.is_authorized_fixed_worker(_capacity_deps(), worker)
 
 
 def worker_skip_reason(worker: str, *, operator_force: bool = False, named: bool = False) -> str | None:
-    """Return why this worker itself cannot take work now, or None.
+    return _factory_work_capacity.worker_skip_reason(_capacity_deps(), worker, operator_force=operator_force, named=named)
 
-    These checks are about the worker (switch, pause, credentials, lease, budget,
-    entry capacity), not the shared work pool: a reason is not evidence of no work.
-    Operator force skips the factory's own pacing (quota pauses, cooldowns, daily
-    budgets, entry caps), never missing credentials or a running worker. A turned-off
-    provider (factory_fleet_switch) holds even under force unless the request
-    ``named`` that provider.
-    """
-    if not operator_force:
-        quota_pause = quota_pause_for(worker)
-        if quota_pause is not None:
-            return describe_quota_pause(quota_pause)
-        runtime_pause = runtime_quota_block_reason(worker)
-        if runtime_pause is not None:
-            return runtime_pause
-    try:
-        sources = worker_sources()
-        source = sources.get(str(worker), "")
-        from factory_fleet_switch import provider_reason
-        if not named and (switched_off := provider_reason(source)):
-            return f'Factory {worker}: {switched_off}'
-        from factory_dispatch_credential_filter import ANONYMOUS, TRUTHY, source_requirements
-        needs = source_requirements(source)
-        if source not in ANONYMOUS and needs is not None:
-            env = dict(os.environ)
-            if not all(env.get(key, "").lower() in TRUTHY for key in needs):
-                return f'Factory {worker} missing provider credentials'
-        elif source and source not in ANONYMOUS and needs is None:
-            # Unknown non-anonymous source: cannot prove credentials/configuration.
-            return f'Factory {worker} has unknown provider configuration'
-    except Exception as exc:
-        # Never lease an unproven worker when credential eligibility cannot be evaluated.
-        return f'credential eligibility unavailable for Factory {worker} ({type(exc).__name__})'
-    if worker_has_active_lease(worker):
-        return f'Factory {worker} already has an active lease'
-    if operator_force:
-        return None
-    budget_reason = budget_block_reason(worker)
-    if budget_reason is not None:
-        return budget_reason
-    snapshot = entry_capacity()
-    if snapshot['remaining'] <= 0:
-        return (
-            'Entry capacity reached '
-            f'(in_flight={snapshot["in_flight"]} cap={snapshot["cap"]})'
-        )
-    return None
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 def assign(worker: str, kinds: tuple[str, ...] | None = None,

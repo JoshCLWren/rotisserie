@@ -131,7 +131,8 @@ def test_generated_slot_ids_are_authorized_without_widening_to_unknown_workers()
 
     # The controller checks both canonical decimal spelling and roster membership.
     source = (SCRIPTS / "factory-work-controller.py").read_text(encoding="utf-8")
-    assert "worker in worker_sources()" in source
+    capacity_source = (SCRIPTS / "factory_work_capacity.py").read_text(encoding="utf-8")
+    assert "worker in ctx.worker_sources()" in capacity_source
     assert "unsupported fixed-model worker" in source
     assert "is_authorized_fixed_worker(worker)" in source
 
