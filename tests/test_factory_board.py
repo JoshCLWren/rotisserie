@@ -400,6 +400,15 @@ def test_a_board_read_earlier_never_replaces_one_read_later(scripted: Any) -> No
     assert sent == []
 
 
+def test_a_board_stamped_in_the_future_does_not_block_publishing(scripted: Any) -> None:
+    sent = scripted(current=published_at(datetime.now(UTC) + timedelta(days=1)))
+
+    code, _ = invoke(["board", "--refresh", "--discussion", "12"])
+
+    assert code == 0
+    assert len(sent) == 1
+
+
 def test_the_snapshot_is_stamped_when_the_work_list_was_read(scripted: Any) -> None:
     taken = START - timedelta(minutes=9)
     sent = scripted(current=published_at(START - timedelta(minutes=20)), frontier_at=taken)
