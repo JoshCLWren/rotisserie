@@ -612,7 +612,7 @@ def test_semantic_repair_rejects_non_actionable_findings(monkeypatch):
     assert transitions[0]["pr_stage"] == "factory:review"
 
 
-def test_reconcile_ci_returns_changed_head_to_review(monkeypatch):
+def test_reconcile_ci_waits_on_changed_head_without_redispatching_review(monkeypatch):
     """Require fresh authorization when the head changes during reconciliation."""
     controller = load_controller()
     head = "c" * 40
@@ -656,8 +656,8 @@ def test_reconcile_ci_returns_changed_head_to_review(monkeypatch):
 
     result = controller.reconcile_ci_pr(123)
 
-    assert result == {"pr": 123, "status": "review", "head": changed_head}
-    assert writes == [(123, "factory:unowned", "factory:review")]
+    assert result == {"pr": 123, "status": "retry-ci", "head": changed_head}
+    assert writes == []
 
 
 def test_reconcile_ci_propagates_github_failures(monkeypatch, capsys):

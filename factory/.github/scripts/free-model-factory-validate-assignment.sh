@@ -13,7 +13,7 @@ if [[ "$(jq -r '.kind // empty' <<< "$validated")" == none ]]; then
 fi
 # A review's CI receipt is a trusted output, never copied from the raw input.
 review_ci="$(jq -c '.review_ci // empty' <<< "$validated")"
-echo "review_ci=$review_ci" >> "$GITHUB_OUTPUT"
+if [[ -n "$review_ci" ]]; then echo "review_ci=$review_ci" >> "$GITHUB_OUTPUT"; fi
 # Only a verified operator claim (baste run --force, baste unstick) is forced.
 operator_forced="$(jq -r 'if .operator_forced == true then "true" else "false" end' <<< "$validated" 2>/dev/null || echo false)"
 if [[ "$REQUESTED_MODEL" != auto || "$REQUESTED_PROVIDER" != auto ]]; then

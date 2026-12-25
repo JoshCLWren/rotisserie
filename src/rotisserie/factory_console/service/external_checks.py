@@ -63,8 +63,15 @@ def _linked_open_issue(github: GitHub, number: int, pr: dict[str, Any]) -> int |
 def _required_check_rows(github: GitHub, number: int) -> str:
     try:
         return github.gh(
-            "pr", "checks", str(number), "--repo", github.repo,
-            "--required", "--json", "state", allow_exit_one=True,
+            "pr",
+            "checks",
+            str(number),
+            "--repo",
+            github.repo,
+            "--required",
+            "--json",
+            "state",
+            allow_exit_one=True,
         )
     except GitHubError as exc:
         raise RuntimeError(str(exc)) from exc
@@ -74,17 +81,27 @@ def _required_checks_outcome(github: GitHub, number: int) -> str:
     """Use the same required-CI classification as the trusted dispatcher."""
     quick = runtime.module("factory_quick_checks")
     controller = runtime.module("factory_work_controller_ci")
-    return str(controller.required_checks_outcome(
-        lambda: _required_check_rows(github, number),
-        lambda: quick.dispatched_full_state(github.repo_api, number),
-    ))
+    return str(
+        controller.required_checks_outcome(
+            lambda: _required_check_rows(github, number),
+            lambda: quick.dispatched_full_state(github.repo_api, number),
+        )
+    )
 
 
 def _review_ci_passed(github: GitHub, number: int, head: str | None) -> bool:
     quick = runtime.module("factory_quick_checks")
-    return head is not None and quick.review_ci_receipt(
-        github.repo, number, head, github.repo_api, lambda: _required_check_rows(github, number),
-    ) is not None
+    return (
+        head is not None
+        and quick.review_ci_receipt(
+            github.repo,
+            number,
+            head,
+            github.repo_api,
+            lambda: _required_check_rows(github, number),
+        )
+        is not None
+    )
 
 
 def _conflict_without_ci(github: GitHub, number: int, head: str | None) -> bool:
@@ -158,8 +175,13 @@ def live_now(github: GitHub, target: str, action: str, head_sha: str | None) -> 
             return False, problem or "issue dependencies changed"
         return True, ""
     if action == "review":
-        return (True, "") if _review_ci_passed(github, number, head_sha) else (
-            False, "required CI is not proven green for this PR head",
+        return (
+            (True, "")
+            if _review_ci_passed(github, number, head_sha)
+            else (
+                False,
+                "required CI is not proven green for this PR head",
+            )
         )
     checks = _required_checks_outcome(github, number)
     if checks == "waiting" and not (
@@ -278,7 +300,8 @@ def _post_claim_change(
         ):
             return "required CI is no longer proven green for this PR head"
         checks = (
-            "passed" if offer.action == "review"
+            "passed"
+            if offer.action == "review"
             else _required_checks_outcome(github, int(number_text))
         )
         if checks == "waiting" and not (

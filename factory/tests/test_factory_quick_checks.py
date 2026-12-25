@@ -337,20 +337,13 @@ def test_ready_stage_starts_the_owed_run_but_never_authorizes(
     assert hub.dispatched == [BRANCH] and controller.stages == []
 
 
-def test_reviewer_note_comes_from_the_live_head(
+def test_legacy_reviewer_note_cannot_supply_a_ci_receipt(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def notes(hub: Hub) -> str:
-        def run(args: list[str], **_kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(stdout=json.dumps(hub.fetch(args[-1].split("/", 3)[-1])))
-
-        monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
-        monkeypatch.setattr(subprocess, "run", run)
-        assert quick.main(["review-note", "--pr", str(PR)]) == 0
-        return capsys.readouterr().out
-
-    assert HEAD in notes(Hub(check("Quick Checks")))
-    assert notes(Hub(check("CI Summary"))) == ""
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_k: pytest.fail("legacy review note read CI"))
+    assert quick.main(["review-note", "--pr", str(PR)]) == 0
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize(
