@@ -86,3 +86,25 @@ no token fails closed. Review bodies still carry the reviewer model line
 and lane receipt, so the human/model behind the reviewer account stays
 transparent. Credential separation is not model independence: the
 provider/model-pair exclusion still decides who may review.
+
+
+### Optional native approval on a reviewer-authored PR
+
+The designated primary reviewer cannot native-approve its own PR. An adopter
+may explicitly authorize its repository owner as the alternate in the trusted
+main-branch `.rotisserie/config.toml`:
+
+```toml
+[identities]
+alternate_reviewer = "your-repository-owner"
+```
+
+The same selector is used for recognizing and publishing native approvals.
+The config's `[repository]` owner/name must identify the actual target and the
+alternate must equal that repository owner, not an arbitrary login. It applies
+only when the primary reviewer opened the PR. Without that opt-in, collisions
+fail closed. The existing trusted publisher uses `FACTORY_OWNER_REVIEWER_TOKEN`
+only in this case and verifies its authenticated login before publishing; no
+new credential is required when the owner token is already configured. Ordinary
+approval must still use the primary, with independent source review and current
+CI gates unchanged. Environment-only alternate names are not authorization.

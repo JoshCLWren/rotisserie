@@ -52,10 +52,10 @@ def reviewer_for(
 ) -> str | None:
     """Select the one authorized native reviewer for recognition AND publication.
 
-    An unknown author never proves independence. The owner-authorized collision
-    exception (#744) is restricted to the deployed ComicPile repository and
-    Oven/Josh account pair; neither arbitrary adopter ownership nor an alternate
-    environment value grants authorization. General adopters keep their primary.
+    An unknown author never proves independence. Only an explicit trusted
+    adopter opt-in for its own repository owner authorizes the collision
+    exception (#744). Other adopters keep their primary and fail closed when
+    that account opened the PR.
     """
     author = (author_login or "").strip().lower()
     primary = (reviewer or formal_reviewer()).lower()
@@ -63,16 +63,10 @@ def reviewer_for(
         return None
     if author != primary:
         return primary
-    if repo is None:
-        from factory_adopter import AdopterConfigError, repository
+    from factory_adopter import alternate_formal_reviewer
 
-        try:
-            repo = repository()
-        except AdopterConfigError:
-            return None
-    if repo.lower() == "joshclwren/comic-pile" and primary == "rotisserieoven":
-        return "joshclwren"
-    return None
+    alternate = alternate_formal_reviewer(repo)
+    return alternate if alternate != primary else None
 
 
 def formal_approval(

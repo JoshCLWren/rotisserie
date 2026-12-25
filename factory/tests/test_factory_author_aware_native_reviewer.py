@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 
+import factory_adopter
 import factory_approval_policy as policy
 import factory_review_history as history
 import pytest
 
 HEAD = "a" * 40
-PRIMARY = "RotisserieOven"
-ALT = "JoshCLWren"
-AUTHORIZED_REPO = "JoshCLWren/comic-pile"
+PRIMARY = "primary-reviewer"
+ALT = "owner"
+AUTHORIZED_REPO = "owner/widgets"
 ALT_ENV = "FACTORY_ALTERNATE_FORMAL_REVIEWER"
 
 
@@ -26,36 +27,53 @@ def native(login, state="APPROVED", body=""):
     }
 
 
+@pytest.fixture
+def configure(monkeypatch, tmp_path):
+    def configure(repo, primary=PRIMARY, alternate=None, config_repo=None):
+        monkeypatch.setenv("GITHUB_REPOSITORY", repo)
+        monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", primary)
+        owner, name = (config_repo or repo).split("/")
+        path = tmp_path / "config.toml"
+        text = f'[repository]\nowner = "{owner}"\nname = "{name}"\n'
+        if alternate is not None:
+            text += f'[identities]\nalternate_reviewer = "{alternate}"\n'
+        path.write_text(text)
+        monkeypatch.setenv("ROTISSERIE_CONFIG", str(path))
+        factory_adopter.load_config.cache_clear()
+
+    yield configure
+    factory_adopter.load_config.cache_clear()
+
+
 @pytest.mark.parametrize("gate", ["exact", "pr"])
 @pytest.mark.parametrize(
     ("repo", "primary", "alternate", "author", "who", "state", "approved"),
     [
-        (AUTHORIZED_REPO, PRIMARY, None, PRIMARY.upper(), ALT.upper(), "APPROVED", True),
-        (AUTHORIZED_REPO, PRIMARY, ALT, PRIMARY, ALT, "APPROVED", True),
+        (AUTHORIZED_REPO, PRIMARY, None, PRIMARY.upper(), ALT.upper(), "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, ALT, PRIMARY.upper(), ALT.upper(), "APPROVED", True),
         (AUTHORIZED_REPO, PRIMARY, "other", PRIMARY, "other", "APPROVED", False),
-        (AUTHORIZED_REPO, PRIMARY, None, PRIMARY, PRIMARY, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, ALT, PRIMARY, PRIMARY, "APPROVED", False),
         (AUTHORIZED_REPO, PRIMARY, ALT, "unrelated", ALT, "APPROVED", False),
         (AUTHORIZED_REPO, PRIMARY, ALT, "unrelated", PRIMARY, "APPROVED", True),
         (AUTHORIZED_REPO, PRIMARY, None, ALT, ALT, "APPROVED", False),
         (AUTHORIZED_REPO, PRIMARY, None, ALT, PRIMARY, "APPROVED", True),
-        ("JoshCLWren/other", PRIMARY, None, PRIMARY, ALT, "APPROVED", False),
-        ("JoshCLWren/other", PRIMARY, ALT, PRIMARY, ALT, "APPROVED", False),
-        ("acme/widgets", PRIMARY, "acme", PRIMARY, "acme", "APPROVED", False),
-        (AUTHORIZED_REPO, "other-primary", None, "other-primary", ALT, "APPROVED", False),
-        (AUTHORIZED_REPO, PRIMARY, None, None, ALT, "APPROVED", False),
-        (AUTHORIZED_REPO, PRIMARY, None, "null", ALT, "APPROVED", False),
+        ("owner/other", PRIMARY, None, PRIMARY, ALT, "APPROVED", False),
+        ("acme/widgets", PRIMARY, ALT, PRIMARY, ALT, "APPROVED", False),
+        ("acme/widgets", PRIMARY, "acme", PRIMARY, "acme", "APPROVED", True),
+        (AUTHORIZED_REPO, ALT, ALT, ALT, ALT, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, "null", PRIMARY, "null", "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, "a,b", PRIMARY, "a,b", "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, ALT, None, ALT, "APPROVED", False),
+        (AUTHORIZED_REPO, PRIMARY, ALT, "null", ALT, "APPROVED", False),
         (AUTHORIZED_REPO, PRIMARY, ALT, PRIMARY, ALT, "COMMENTED", False),
     ],
 )
 def test_single_designated_native_identity(
-    monkeypatch, gate, repo, primary, alternate, author, who, state, approved
+    monkeypatch, configure, gate, repo, primary, alternate, author, who, state, approved
 ):
-    monkeypatch.setenv("GITHUB_REPOSITORY", repo)
-    monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", primary)
-    if alternate is not None:
-        monkeypatch.setenv(ALT_ENV, alternate)
-    else:
-        monkeypatch.delenv(ALT_ENV, raising=False)
+    configure(repo, primary, alternate)
+    # An ambient variable never authorizes the alternate.
+    monkeypatch.setenv(ALT_ENV, repo.split("/")[0])
     rows = [native(who, state, "Verdict: approve")]
     if gate == "exact":
         result = policy.formal_approval(rows, head=HEAD, author_login=author)
@@ -65,10 +83,8 @@ def test_single_designated_native_identity(
         assert bool(result and result["approved"]) == approved
 
 
-def test_alternate_does_not_erase_veto_or_model_conflict(monkeypatch):
-    monkeypatch.setenv("GITHUB_REPOSITORY", AUTHORIZED_REPO)
-    monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", PRIMARY)
-    monkeypatch.delenv(ALT_ENV, raising=False)
+def test_alternate_does_not_erase_veto_or_model_conflict(configure):
+    configure(AUTHORIZED_REPO, alternate=ALT)
     approval = native(ALT, body="Model: example/model-a")
     assert (
         policy.pr_level_review_state(
@@ -87,10 +103,8 @@ def test_alternate_does_not_erase_veto_or_model_conflict(monkeypatch):
 
 
 @pytest.mark.parametrize(("target", "approved"), [(AUTHORIZED_REPO, True), ("acme/widgets", False)])
-def test_history_readers_use_target_repository(monkeypatch, target, approved):
-    # The ambient adopter is not proof that this target permits the alternate.
-    monkeypatch.setenv("GITHUB_REPOSITORY", "JoshCLWren/other")
-    monkeypatch.setenv("FACTORY_FORMAL_REVIEWER", PRIMARY)
+def test_history_readers_use_target_repository(configure, target, approved):
+    configure(AUTHORIZED_REPO, alternate=ALT)
     row = native(ALT)
 
     def fetch(path):
@@ -106,3 +120,8 @@ def test_history_readers_use_target_repository(monkeypatch, target, approved):
     result = history.formal_pr_approval(target, 42, fetch)
     assert bool(result and result["approved"]) is approved
     assert history.formal_approved_at_head(target, 42, HEAD, gh=gh) is approved
+
+
+def test_opt_in_config_cannot_be_reused_for_other_adopter(configure):
+    configure("owner/other", alternate=ALT, config_repo=AUTHORIZED_REPO)
+    assert policy.reviewer_for(PRIMARY, repo="owner/other") is None

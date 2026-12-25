@@ -92,7 +92,9 @@ def attempted_deploy_job() -> str:
         raise AdopterConfigError("expected [deploy] to be a table")
     name = section.get("attempted_job", "Migrate Neon and deploy exact main SHA")
     if not isinstance(name, str) or not name.strip() or "\n" in name or "\r" in name:
-        raise AdopterConfigError("expected [deploy] attempted_job to be a nonempty single-line string")
+        raise AdopterConfigError(
+            "expected [deploy] attempted_job to be a nonempty single-line string"
+        )
     return name
 
 
@@ -110,6 +112,39 @@ def identities() -> dict[str, str | None]:
     if out["writer"] and out["reviewer"] and out["writer"].lower() == out["reviewer"].lower():
         raise AdopterConfigError("[identities] writer and reviewer must differ")
     return out
+
+
+def alternate_formal_reviewer(repo: str | None = None) -> str | None:
+    """The explicitly opted-in repository owner, bound to this adopter's config.
+
+    Trusted gate processes load the adopter's main-branch config; never infer
+    authorization from a PR, its author, owner credentials, or ambient alternate
+    environment variables. A different target cannot reuse this adopter's opt-in.
+    """
+    try:
+        current = repository()
+        if repo is not None and current.lower() != repo.lower():
+            return None
+        config = load_config()
+    except (AdopterConfigError, OSError):
+        return None
+    declared = config.get("repository")
+    identities_section = config.get("identities")
+    if not isinstance(declared, dict) or not isinstance(identities_section, dict):
+        return None
+    owner, name = declared.get("owner"), declared.get("name")
+    if not isinstance(owner, str) or not isinstance(name, str):
+        return None
+    if f"{owner}/{name}".lower() != current.lower():
+        return None
+    alternate = identities_section.get("alternate_reviewer")
+    if (
+        not isinstance(alternate, str)
+        or not LOGIN_RE.fullmatch(alternate)
+        or alternate.lower() != owner.lower()
+    ):
+        return None
+    return alternate.lower()
 
 
 def credential_env(kind: str, environ: dict[str, str]) -> dict[str, str]:
