@@ -48,6 +48,8 @@ on:
     secrets:
       FACTORY_REVIEWER_TOKEN:
         required: false
+      FACTORY_OWNER_REVIEWER_TOKEN:
+        required: false
       AION_API_KEY:
         required: false
       AI_GATEWAY_API_KEY:
@@ -824,6 +826,7 @@ jobs:
           # claim store holds it closed.
           GH_TOKEN: ${{ github.token }}
           FACTORY_REVIEWER_TOKEN: ${{ secrets.FACTORY_REVIEWER_TOKEN }}
+          FACTORY_OWNER_REVIEWER_TOKEN: ${{ secrets.FACTORY_OWNER_REVIEWER_TOKEN }}
         run: |
           set -Eeuo pipefail
           python3 .github/scripts/factory-review-controller.py reconcile-ci

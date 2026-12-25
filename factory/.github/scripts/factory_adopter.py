@@ -123,6 +123,7 @@ def credential_env(kind: str, environ: dict[str, str]) -> dict[str, str]:
     env = dict(environ)
     reviewer = env.pop(REVIEWER_TOKEN_ENV, "")
     writer = env.pop(WRITER_TOKEN_ENV, "")
+    env.pop("FACTORY_OWNER_REVIEWER_TOKEN", None)
     if kind == "review":
         if identities()["reviewer"] and not reviewer:
             raise AdopterConfigError(

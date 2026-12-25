@@ -47,6 +47,7 @@ review .github/scripts/factory_review_findings.py
 review .github/scripts/factory_review_history.py
 review .github/scripts/factory_review_lease.py
 review .github/scripts/factory_review_line_gate.py
+review .github/scripts/factory_formal_post.py
 review .github/scripts/factory_review_merge_gates.py
 review .github/scripts/factory_review_terminal.py
 review .github/scripts/factory_review_policy.py
