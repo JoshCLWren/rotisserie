@@ -154,6 +154,26 @@ def test_a_claim_waits_only_for_a_release_that_could_still_act(
     assert waiting(github) == expected
 
 
+@pytest.mark.parametrize(
+    ("later", "holder", "expected"),
+    [
+        ("oc-8091", None, [1]),
+        ("oc-8091", {"claim_id": "oc"}, []),
+        ("buffy-h4tx", None, []),
+    ],
+    ids=["another agent, item free", "another agent, still held", "the claimant"],
+)
+def test_a_later_release_by_another_agent_ends_no_claim_on_a_free_item(
+    monkeypatch: pytest.MonkeyPatch,
+    later: str,
+    holder: dict[str, str] | None,
+    expected: list[int],
+) -> None:
+    monkeypatch.setattr(labelclaims, "_holder", lambda *_: holder)
+    github = LocalGitHub(comment(1, "/claim buffy-h4tx"), comment(2, f"/release {later}"))
+    assert waiting(github) == expected
+
+
 def test_an_agent_can_claim_again_before_the_job_answers_its_release(neon: Neon) -> None:
     github = reclaimed()
 
