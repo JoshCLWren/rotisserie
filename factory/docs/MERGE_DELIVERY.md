@@ -20,6 +20,31 @@ main history.
 - **Manual merges** use the repository's squash settings. There is no route
   that silently falls back to GitHub's default commit message.
 
+## Idle merge drain
+
+For request reduction under #950, `factory_drain_idle.py` reads one live,
+paginated open-PR inventory before the expensive review and recovery sweeps.
+After a successful full pass, an unchanged idle inventory skips those sweeps
+for at most 15 minutes. The existing Actions read-cache carries only its
+fingerprint and timestamp between runs; the probe never accesses the factory
+store. Cold, missing, corrupt, expired, cross-repository or different-runtime
+memos require a full pass. Idle ticks do not renew the deadline.
+
+Ready or approved factory PRs, migration waiters and attached native auto-merge
+requests always run the full path, including held PRs that need auto-merge
+disarmed. A changed PR timestamp, head, labels or base wakes maintenance,
+including promotion of reviews missed by event delivery. Periodic maintenance
+also retries CI recovery and approvals whose changes were absent from the
+inventory. Unrelated nested repository metadata does not invalidate the memo.
+
+The stranded-issue closure sweep and usage report still run every tick. Thus
+a warm idle tick uses one request per open-PR page, the closure sweep's two
+listings (plus any actual closure work), and the usage report's budget probe.
+App-token setup and per-PR review, check and commit reads are skipped. A failed
+inventory read stops the job. The memo grants no merge authority: live review,
+lease, hold, exact-head CI, main-health and expected-head merge gates remain
+unchanged. Production request-count observation for #950 remains separate.
+
 ## Red-main repairs
 
 A red default branch admits ready PRs carrying `main-breakage` on the direct
