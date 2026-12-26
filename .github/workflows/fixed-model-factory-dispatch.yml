@@ -778,15 +778,6 @@ jobs:
           fi
           echo "::notice::Targeted dispatch deferred without a claim, work attempt, or lease mutation"
 
-      - name: Reconcile serialized migration finalization lane
-        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -Eeuo pipefail
-          python3 .github/scripts/factory_migration_lane.py reconcile
-
       - name: End incidents whose issue closed
         if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
         continue-on-error: true

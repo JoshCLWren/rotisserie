@@ -1,7 +1,7 @@
 """Auto-merge on a factory PR can only bypass the factory's own landing gates.
 
 An auto-merge request armed while a PR was ``factory:ready`` keeps firing after
-the PR is moved to blocked/migration-wait/changes-requested: GitHub never reads
+the PR is moved to blocked/changes-requested: GitHub never reads
 factory labels. The drain therefore reconciles every attached request after
 verifying exact-main health: held/failed/stale pieces are disarmed, and
 every eligible approval-gated piece queues for the serialized drain
@@ -52,7 +52,6 @@ def load_controller() -> ModuleType:
     "label",
     [
         "factory:blocked",
-        "factory:migration-wait",
         "factory:changes-requested",
         "factory:parked",
         "needs-human",
@@ -125,7 +124,7 @@ def test_disarm_disables_only_stale_factory_auto_merges_and_reports_errors() -> 
                         "number": 3,
                         "node_id": "PR_3",
                         "head_ref": "factory/3-4-y",
-                        "labels": ["factory", "factory:blocked", "factory:migration-wait"],
+                        "labels": ["factory", "factory:blocked"],
                         "auto_merge": True,
                     },
                     {
@@ -366,7 +365,7 @@ def test_a_hold_label_refuses_the_mechanical_gate_before_mergeability(
     monkeypatch.setattr(
         ctrl,
         "pr_json",
-        lambda _pr: {"labels": [{"name": "factory:ready"}, {"name": "factory:migration-wait"}]},
+        lambda _pr: {"labels": [{"name": "factory:ready"}, {"name": "do-not-merge"}]},
     )
     monkeypatch.setattr(
         ctrl,
@@ -377,4 +376,4 @@ def test_a_hold_label_refuses_the_mechanical_gate_before_mergeability(
     result = ctrl.mechanical_merge_gate(1, "a" * 40)
 
     assert result["decision"] == "deny"
-    assert result["reason"] == "hold labels present: factory:migration-wait"
+    assert result["reason"] == "hold labels present: do-not-merge"

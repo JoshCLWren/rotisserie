@@ -12,8 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT.parent / ".github" / "workflows"
 CALLERS = ROOT / "install" / "callers"
 READ_ONLY = {"rotisserie-operator-read.yml", "rotisserie-external-frontier.yml",
-             "factory-pr-review-wakeup.yml", "factory-migration-lane-release.yml",
-             "factory-checkpoint-reconcile.yml"}
+             "factory-pr-review-wakeup.yml", "factory-checkpoint-reconcile.yml"}
 STORE_STEP = "./.github/actions/factory-store"
 
 

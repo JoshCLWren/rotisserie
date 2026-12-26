@@ -3,7 +3,7 @@
 Two factory pull requests can each add ``V9__x.sql`` while main has only
 ``V8``. This module is the pure half of ``baste migrations``: it validates
 the adopter's declared ``[[migrations]]`` families (the same tables
-``factory_migration_families`` validates in the migration lane) and, for
+``factory_migration_families`` validates for the merge gate) and, for
 one snapshot of main's files and open PR claims, computes every collision
 and the renumber target for each colliding PR. No GitHub, no writes.
 

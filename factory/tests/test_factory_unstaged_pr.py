@@ -158,7 +158,6 @@ def test_issue_same_labels_unchanged(controller, harness) -> None:
         pr("factory", "factory:42"),
         pr("factory:unowned"),
         pr("factory", "factory:unowned", "needs-human"),
-        pr("factory", "factory:unowned", "factory:migration-wait"),
         pr("factory", "factory:unowned", "factory:cooling"),
         pr("factory", "factory:unowned", "factory:duplicate"),
         pr("factory", "factory:unowned", "factory:review"),

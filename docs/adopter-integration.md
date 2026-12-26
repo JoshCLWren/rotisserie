@@ -11,7 +11,7 @@ The first repository using Rotisserie retains product policy and host translatio
 
 - Factory labels, stages, priority labels, branch conventions, and closing-keyword parsing;
 - worker-number labels, local-worker identity, and legacy claim activity markers;
-- no-diff retry windows and repair or migration lanes specific to a repository using Rotisserie;
+- no-diff retry windows and repair lanes specific to a repository using Rotisserie;
 - model/provider routes, health rules, prompts, skills, and agent commands;
 - GitHub workflow triggers, repository variables, credentials, and rollback controls.
 

@@ -478,7 +478,7 @@ bounded pass, oldest first, and can arm them all:
   `SKIP-checks-failed` with the check names.
 - **skips**: numeric `factory:<digits>` owners (the cloud factory owns those;
   `--include-owned` overrides), `factory:local`, hold labels such as
-  `factory:blocked` and `factory:migration-wait`, drafts, and a PR GitHub does
+  `factory:blocked`, drafts, and a PR GitHub does
   not call mergeable.
 
 Dry run is the default: it prints PR, title, age, verdict, check buckets and
@@ -1561,9 +1561,8 @@ baste migrations --json      # the same view for scripts
 ```
 
 Two factory PRs can each add `V9__x.sql` while main has only `V8`. The
-required checks for merging then denies the second one and the migration lane parks it in
-`factory:migration-wait` until someone renumbers it by hand — discovered
-late, in CI, instead of up front. Run `baste migrations` before choosing
+required checks for merging then deny the second one until someone
+renumbers it by hand — discovered late, in CI, instead of up front. Run `baste migrations` before choosing
 a version for a new migration. It reads the repository using Rotisserie's `[[migrations]]`
 families from `.rotisserie/config.toml` on the default branch (the
 Alembic default applies, and says so, when none are declared), lists
@@ -1577,12 +1576,11 @@ each); a PR whose files cannot be read is named in place instead of
 failing the view. Read-only.
 
 Why allocate at landing instead? The audit behind this command found
-landing-time renumbering is the wrong layer for this factory: the
-migration lane is a label-only controller whose workflow holds
-`contents: read`, so it cannot push a rename to a worker branch without a
-permission escalation; any push changes the head and invalidates the
-review of the current commit and checks that gate the merge; and regenerating a
-schema fixture at landing needs a database the lane does not run. The
+landing-time renumbering is the wrong layer for this factory: any push
+changes the head and invalidates the review of the current commit and
+checks that gate the merge, and regenerating a schema fixture at landing
+needs a database the merge job does not run. Migration PRs therefore merge
+like any other PR; there is no per-family hold. The
 resource is also avoidable in the first place: refinery (and tools like
 it) can apply unversioned migrations (`U<epoch-seconds>__slug.sql`) in any
 landing order, with only uniqueness required — the scheme on the repository-using-Rotisserie side

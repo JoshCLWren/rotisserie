@@ -11,7 +11,6 @@ import pytest
 import yaml
 from factory_branch_sync import HubError
 from factory_merge_linkage import linkage
-from factory_migration_lane import MigrationPr, plan_lane
 from factory_review_policy import review_marker
 from tests.re_age_fakes import HEAD, MAIN, REPO, ROOT, Hub, Leases, ager
 
@@ -56,7 +55,6 @@ def test_the_change_becomes_one_commit_on_main_in_a_new_pull_request(hub) -> Non
         ({"body": "<!-- factory-execution:manual-only -->"}, "manual-only"),
         ({"labels": [{"name": "factory:blocked"}]}, "on hold"),
         ({"labels": [{"name": "factory:ready"}]}, "approved"),
-        ({"labels": [{"name": "factory:migration-wait"}]}, "on hold"),
         ({"labels": [{"name": "needs-human"}]}, "on hold"),
         ({"labels": [{"name": "do-not-merge"}]}, "on hold"),
         ({"labels": [{"name": "security-review"}]}, "on hold"),
@@ -368,16 +366,6 @@ def test_long_findings_are_cut_to_what_github_accepts(hub) -> None:
     body = hub.pulls[8]["body"]
     assert len(body) <= re_age_text.BODY_LIMIT and "Cut to fit" in body
     assert linkage("x", body).issue == 5
-
-
-def test_a_re_aged_migration_keeps_its_place_before_a_later_one(hub) -> None:
-    hub.add(labels=[{"name": "factory:review"}])
-    ager(hub).run(7)
-    first = MigrationPr(8, "2026-12-21T00:00:00Z", frozenset(hub.labels(8)), "a",
-                        versions=(("db", 1),))  # fmt: skip
-    later = MigrationPr(6, "2026-12-02T00:00:00Z", frozenset({"factory:review"}), "b",
-                        versions=(("db", 2),))  # fmt: skip
-    assert plan_lane([later, first])[0] == 8
 
 
 def test_the_scheduled_run_takes_the_oldest_first_and_stops_at_its_limit(

@@ -20,7 +20,7 @@ migrations`` shows it, so workers never hand-edit a generated fixture.
 
 With no ``[[migrations]]`` table the one family is Alembic under
 ``alembic/versions/``, whose revision ids are not ordered numbers, so it has no
-version pattern. An invalid table is an error: the lane must not guess.
+version pattern. An invalid table is an error: the reader must not guess.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class Family:
 
 @dataclass(frozen=True)
 class Change:
-    """One migration file a PR touches; ``ambiguous`` when the lane cannot tell its version."""
+    """One migration file a PR touches; ``ambiguous`` when its version cannot be read."""
 
     family: str
     path: str

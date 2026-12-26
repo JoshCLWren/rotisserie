@@ -188,7 +188,7 @@ def test_private_rotisserie_secret_has_safe_ssh_preflight() -> None:
 def test_dispatch_fails_closed_when_actions_installation_budget_is_low_or_unreadable() -> None:
     workflow = adopter_view(WORKFLOW.name)
     gate = workflow.split("Gate factory dispatch on Actions REST quota", 1)[1].split(
-        "Reconcile serialized migration finalization lane", 1
+        "Configure the factory store", 1
     )[0]
     assert "gh api rate_limit" in gate
     assert "GH_TOKEN: ${{ github.token }}" in gate
@@ -197,7 +197,6 @@ def test_dispatch_fails_closed_when_actions_installation_budget_is_low_or_unread
     assert 'echo "allow=true" >> "$GITHUB_OUTPUT"' in gate
 
     for step in (
-        "Reconcile serialized migration finalization lane",
         "Check main health (block merges onto red main)",
         "Reconcile unowned factory CI PRs",
         "Trigger merge drain on dispatcher cadence",
@@ -220,7 +219,7 @@ def test_targeted_dispatch_defers_without_fake_worker_failure_when_rest_quota_is
 
     deferred = workflow.split(
         "- name: Report quota-deferred targeted dispatch", 1
-    )[1].split("- name: Reconcile serialized migration finalization lane", 1)[0]
+    )[1].split("- name: End incidents whose issue closed", 1)[0]
     assert "if: (inputs.target || inputs.provider) && steps.api_budget.outputs.allow != 'true'" in deferred
     assert "was NOT executed" in deferred
     assert "GITHUB_STEP_SUMMARY" in deferred
@@ -298,7 +297,7 @@ def test_quota_deferred_roster_chains_once_after_verified_reset_without_polling(
 
     workflow = adopter_view(WORKFLOW.name)
     gate = workflow.split("Gate factory dispatch on Actions REST quota", 1)[1].split(
-        "Reconcile serialized migration finalization lane", 1
+        "Configure the factory store", 1
     )[0]
     assert 'echo "reset_epoch=${reset}" >> "$GITHUB_OUTPUT"' in gate
     assert 'echo "quota_deferred=true" >> "$GITHUB_OUTPUT"' in gate

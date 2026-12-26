@@ -49,7 +49,6 @@ LABEL_FAMILIES = {
     "factory:split-user-bug",
     "factory:incident",
     "factory:allow-self-review",
-    "factory:migration-wait",
     "factory:unowned",
     "factory:local",
     "factory:<worker id>",

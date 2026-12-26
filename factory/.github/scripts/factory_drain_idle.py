@@ -1,7 +1,7 @@
 """Skip repeated idle-drain maintenance, never authorize a merge.
 
 One live, fully paginated PR inventory invalidates a memo of the last completed
-pass. Ready/approved pieces, migration waiters and native auto-merge always
+pass. Ready/approved pieces and native auto-merge always
 require the full drain. Everything else is rechecked at least every 15 minutes,
 including approval promotion and CI recovery. No factory store access is needed.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 from factory_merge_guard import is_factory_pr
 
 MAINTENANCE_SECONDS = 15 * 60
-ALWAYS_FULL = frozenset({"factory:ready", "factory:approved", "factory:migration-wait"})
+ALWAYS_FULL = frozenset({"factory:ready", "factory:approved"})
 
 
 def inventory(repo: str) -> list[dict]:

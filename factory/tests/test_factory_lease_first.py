@@ -200,72 +200,12 @@ def test_checkpoint_unavailable_store_fails_closed_and_unconfigured_uses_labels(
     assert not _check_write(monkeypatch, plain, ["factory", "factory:42"])
 
 
-def _lane() -> ModuleType:
-    lane = load_module("factory_migration_lane_lease_first", "factory_migration_lane.py")
-    lane.waiting_issues = lambda: []
-    return lane
-
-
-def _migration_pr(lane: ModuleType, number: int, stage: str, owner: str = "factory:unowned") -> Any:
-    return lane.MigrationPr(
-        number=number,
-        created_at="2026-08-28T12:00:00Z",
-        labels=frozenset({"factory", owner, stage}),
-        branch=f"factory/43-{number}-test",
-    )
-
-
-def test_migration_store_only_claim_wins_the_lane() -> None:
-    lane = _lane()
-    leased = _migration_pr(lane, 1971, "factory:review")
-    ready = _migration_pr(lane, 1980, "factory:ready")
-    holders = {1971: {"worker": "", "operation": "external:agent/label"}, 1980: None}
-    holder, park, _ = lane.plan_lane([ready, leased], holders)
-    assert holder == 1971 and park == (1980,)
-
-
-def test_migration_label_only_claim_leases_nothing_when_store_empty() -> None:
-    lane = _lane()
-    stale_labelled = _migration_pr(lane, 1971, "factory:review", owner="factory:57")
-    ready = _migration_pr(lane, 1980, "factory:ready")
-    holder, park, _ = lane.plan_lane([stale_labelled, ready], {1971: None, 1980: None})
-    assert holder == 1980 and park == (1971,)
-    # Without store evidence the label fallback is unchanged.
-    holder, park, _ = lane.plan_lane([ready, stale_labelled])
-    assert holder == 1971 and park == (1980,)
-
-
-def test_migration_two_store_holders_fail_closed() -> None:
-    lane = _lane()
-    first = _migration_pr(lane, 1971, "factory:review")
-    second = _migration_pr(lane, 1980, "factory:ci")
-    holders = {1971: {"worker": "57"}, 1980: {"worker": "", "operation": "external:a/b"}}
-    with pytest.raises(lane.LaneConflictError, match="multiple migration finalizers"):
-        lane.plan_lane([first, second], holders)
-
-
-def test_migration_reconcile_unavailable_store_refuses_to_move_labels(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    lane = _lane()
-    monkeypatch.setattr(lane, "current_migration_prs", lambda: [_migration_pr(lane, 1971, "factory:review")])
-    monkeypatch.setattr(
-        lane.lease_first, "store_holders",
-        lambda *a, **k: (lease_first.UNAVAILABLE, {}, "RuntimeError: down"),
-    )
-    monkeypatch.setattr(lane, "replace_labels", lambda *a: pytest.fail("no label moves"))
-    monkeypatch.setattr(lane, "ensure_wait_label", lambda: pytest.fail("no label moves"))
-    with pytest.raises(lane.LaneConflictError, match="lease read unavailable"):
-        lane.reconcile()
-
-
 @pytest.mark.parametrize(
     "workflow",
     [
         "fixed-model-factory-dispatch.yml",
         "factory-pr-review-wakeup.yml",
         "factory-check-projection.yml",
-        "factory-migration-lane-release.yml",
         "factory-checkpoint-reconcile.yml",
     ],
 )

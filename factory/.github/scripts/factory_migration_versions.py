@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Reject a PR whose new migration versions collide with the base branch or with each other.
 
-Two PRs can each add ``V9__x.sql`` while main has only ``V8``. The migration lane
-serializes them, but after the first merges the second still carries ``V9``. This
-check runs in the exact-head merge gate against the current base branch, so the
-second PR goes back to repair with the reason instead of merging a duplicate.
+Two PRs can each add ``V9__x.sql`` while main has only ``V8``. After the first
+merges the second still carries ``V9``. This check runs in the exact-head merge
+gate against the current base branch, so the second PR goes back to repair with
+the reason instead of merging a duplicate.
 """
 
 from __future__ import annotations
