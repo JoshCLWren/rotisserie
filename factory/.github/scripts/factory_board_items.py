@@ -141,7 +141,11 @@ def verdict_statement(repo: str, number: int, verdict: str, head: str, source: s
 
 
 def withdraw_statement(repo: str, number: int, source: str) -> Statement:
-    """Forget a verdict whose own review or comment was taken back. Any other verdict stays."""
+    """Forget the newest verdict when its own review or comment was taken back.
+
+    The board keeps only the newest verdict. Without it, the pull request gets a fresh
+    review, on purpose: an older verdict that somebody already answered must not return.
+    """
     return (
         "UPDATE factory_board_item SET verdict = '', verdict_head = '', verdict_source = ''"
         " WHERE repo = :repo AND number = :number AND verdict_source = :source",

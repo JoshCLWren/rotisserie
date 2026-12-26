@@ -72,6 +72,15 @@ def test_taking_back_an_old_review_keeps_a_newer_approval(board: Board) -> None:
     assert board.todo() == []
 
 
+def test_taking_back_the_newest_verdict_asks_for_a_fresh_review(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "success")
+    board.review(9, "", state="changes_requested")
+    newest = board.review(9, "", state="approved")
+    board.review(9, "", state="dismissed", action="dismissed", review_id=newest)
+    assert board.todo() == [(9, "review")], "an older verdict does not come back"
+
+
 def test_a_strangers_verdict_does_not_count(board: Board) -> None:
     board.pr(9)
     board.check(A, "success")
