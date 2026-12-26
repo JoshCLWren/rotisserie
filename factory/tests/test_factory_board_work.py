@@ -42,6 +42,13 @@ def test_a_check_without_a_result_blocks_review_until_it_runs(
     assert board.todo() == [(9, "review")]
 
 
+def test_a_change_whose_checks_are_all_skipped_still_gets_a_review(board: Board) -> None:
+    board.pr(9)
+    assert board.todo() == [], "no check has reported yet"
+    board.check(A, "skipped")
+    assert board.todo() == [(9, "review")]
+
+
 def test_optional_and_housekeeping_checks_do_not_block_review(board: Board) -> None:
     board.pr(9)
     board.check(A, "success", name="tests")

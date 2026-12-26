@@ -21,8 +21,10 @@ does not call GitHub, and git pushes do not use the API limit.
 
 After that, the webhook receiver keeps the items current.
 
-4. Create the branch `board` in the repository, and add `push` to the webhook's events.
-   Make sure that no workflow runs for pushes to that branch.
+4. Create the branch `board` in the repository.
+5. Set the webhook's events to `push`, `issues`, `issue_comment`, `pull_request`,
+   `pull_request_review` and `check_run`. The board learns everything from these.
+6. Make sure that no workflow runs for pushes to that branch.
 
 ## What an agent does
 

@@ -128,7 +128,7 @@ def pr_action(item: Mapping[str, Any], checks: Mapping[str, str]) -> str | None:
         return "ci-repair"
     if item["verdict"] == "changes-requested" and item["verdict_head"] == item["head"]:
         return "review-findings"
-    if item["verdict"] == "approve" or "running" in states or "passed" not in states:
+    if item["verdict"] == "approve" or "running" in states or not states:
         return None
     return "review"
 
@@ -282,7 +282,7 @@ def _finished(repo: str, claim: Mapping[str, Any]) -> str:
                 {"repo": repo, "head": item["head"]},
             )
         }
-        return FINISHED[action] if "passed" in states and not states & {"failed", "running"} else ""
+        return FINISHED[action] if states and not states & {"failed", "running"} else ""
     if action == "merge-conflict" and not item["conflict"]:
         return FINISHED[action]
     if action == "review-findings" and item["verdict"] == "approve":
