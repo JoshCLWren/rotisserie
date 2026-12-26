@@ -161,3 +161,5 @@ def test_a_load_drops_items_that_closed_unseen(board: Board) -> None:
     board.items.load(board.repo, [kept | {"labels": [{"name": "factory"}]}])
     numbers = sorted(job.number for job in board.jobs.jobs(board.repo))
     assert numbers == [6, 7], "5 closed unseen; 6 changed after the list was made"
+    board.items.load(board.repo, [])
+    assert board.jobs.jobs(board.repo) == [], "an empty list means that nothing is open"

@@ -287,10 +287,11 @@ def load(repo: str, subjects: list[dict[str, Any]]) -> int:
         if "pull_request" not in subject:
             statements += item_statements(repo, subject, "pr" if "head" in subject else "issue")
     # An item missing from the list closed before the list's newest change was made.
+    # An empty list says that nothing is open, so every item goes: "9" sorts after any date.
     gone = {
         "repo": repo,
         "open": json.dumps([int(subject["number"]) for subject in subjects]),
-        "newest": max((str(subject.get("updated_at") or "") for subject in subjects), default=""),
+        "newest": max((str(subject.get("updated_at") or "") for subject in subjects), default="9"),
     }
     statements += [
         (
