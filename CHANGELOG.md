@@ -75,6 +75,8 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
+- An outside claim that expired more than 2 hours ago no longer blocks new claims
+  when the hourly label doctor does not run. The next claim replaces it.
 - Tests cannot open a real factory store: under pytest or unittest the store refuses remote
   servers, fixed local ports and files outside the temporary directory.
 - The dispatcher's per-source cap stage no longer crashes with an uncaught

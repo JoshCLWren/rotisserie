@@ -1,9 +1,9 @@
 """Expired outside claims: a claim nobody renewed stops holding its item.
 
-An outside claim keeps its target after it expires, because the store cannot tell
-a slow worker from a dead one. An expired claim can never be renewed, so without
-this step it held its item, and kept its label on it, until a person revoked it.
-The hourly label doctor gives it a short quiet period to finish, then revokes it
+An outside claim keeps its target for a quiet period after it expires, because the
+store cannot tell a slow worker from a dead one. After that the store lets the next
+claim replace it, but the item keeps its old label until somebody claims it. The
+hourly label doctor waits for the same quiet period, then revokes the claim
 before the audit, so the same pass clears ``factory:claimed`` or ``agent:NAME``.
 """
 
@@ -20,7 +20,7 @@ REASON = "The claim expired more than 2 hours ago and an expired claim cannot be
 
 
 def abandoned(leases: dict[int, dict[str, object]], now: datetime) -> dict[str, list[int]]:
-    """Outside claims that expired at least a day ago, with the items each one holds."""
+    """Outside claims whose quiet period is over, with the items each one holds."""
     found: dict[str, list[int]] = {}
     for number, lease in sorted(leases.items()):
         if lease.get("active") is True or not str(lease.get("operation", "")).startswith(
