@@ -237,11 +237,15 @@ def _allowed(repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]]) ->
 
 
 def current(repo: str, agent: str, worker: str) -> dict[str, Any] | None:
+    """The claim this worker still owns. It may have run out: nobody else has it yet."""
     rows = core.store().read(
         "SELECT claim_id, detail ->> 'target' AS target, detail ->> 'action' AS action,"
-        " coalesce(detail ->> 'head', '') AS head, expires_at FROM factory_lease"
-        " WHERE repo = :repo AND kind = 'external' AND expires_at > unixepoch()"
-        " AND detail ->> 'client' = :agent AND detail ->> 'actor' = :worker",
+        " coalesce(detail ->> 'head', '') AS head, expires_at,"
+        " expires_at > unixepoch() AS live, EXISTS (SELECT 1 FROM factory_board_outcome o"
+        " WHERE o.claim_id = factory_lease.claim_id) AS reported FROM factory_lease"
+        " WHERE repo = :repo AND kind = 'external'"
+        " AND detail ->> 'client' = :agent AND detail ->> 'actor' = :worker"
+        " ORDER BY live DESC, expires_at DESC LIMIT 1",
         {"repo": repo, "agent": agent, "worker": worker},
     )
     return rows[0] if rows else None
@@ -252,6 +256,12 @@ def next_job(repo: str, agent: str, worker: str) -> tuple[Job, dict[str, Any]] |
     items.refresh(repo)
     listed = jobs(repo)
     mine = current(repo, agent, worker)
+    if mine and (mine["reported"] or not mine["live"]):
+        # A report that stopped before its release, or a claim that ran out: let it go.
+        note = "already reported" if mine["reported"] else "ran out; the worker asked again"
+        claim_id = str(mine["claim_id"])
+        external_lease_action(repo, worker, agent, claim_id, operation="release", evidence=note)
+        mine = None
     if mine:
         kind, number = str(mine["target"]).split(":")
         for job in listed:
@@ -310,14 +320,12 @@ def finish(
         reason = "a review needs a verdict: approve or changes-requested"
         return {"status": "invalid", "reason": reason}
     number = int(str(mine["target"]).split(":")[1])
-    ended = external_lease_action(repo, worker, agent, claim_id, operation="release", evidence=note)
-    if ended["status"] == "conflict":
-        return ended
     statements: list[items.Statement] = [
         (
             "INSERT OR IGNORE INTO factory_board_outcome"
-            " (claim_id, repo, agent, number, action, head, result, note, at) VALUES"
-            " (:claim, :repo, :agent, :number, :action, :head, :result, :note, unixepoch())",
+            " (claim_id, repo, agent, number, action, head, result, note, at)"
+            " SELECT :claim, :repo, :agent, :number, :action, :head, :result, :note, unixepoch()"
+            " WHERE EXISTS (SELECT 1 FROM factory_lease WHERE claim_id = :claim)",
             {
                 "claim": claim_id,
                 "repo": repo,
@@ -332,7 +340,10 @@ def finish(
     ]
     if review:
         statements.append(items.verdict_statement(repo, number, verdict, str(mine["head"])))
+    # Record first, release second: if this stops in between, the report is kept and the
+    # same request, or the worker's next one, releases the claim.
     core.store().batch(statements)
+    external_lease_action(repo, worker, agent, claim_id, operation="release", evidence=note)
     items.prune(repo)
     return {"status": result}
 

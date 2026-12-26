@@ -124,6 +124,43 @@ def test_an_agent_gets_does_and_reports_a_job(board: Board) -> None:
     assert "no job for you" in board.post("/next", key=key)[1], "it does not get the same job again"
 
 
+def test_a_claim_that_ran_out_can_still_be_reported(board: Board) -> None:
+    key = board.jobs.new_key(board.repo, "dot")
+    board.issue(5, "factory")
+    claim = claim_of(board.post("/next", key=key)[1])
+    support.expire(board.db, board.repo, claim)
+    status, text = board.post("/renew", key=key, claim=claim)
+    assert status == 409 and "Not saved" in text
+    report = {"claim": claim, "result": "done", "note": "opened it late"}
+    assert board.post("/report", key=key, **report)[0] == 200
+    assert board.db.read("SELECT result FROM factory_board_outcome")[0]["result"] == "done"
+
+
+def test_a_worker_whose_claim_ran_out_gets_a_fresh_one(board: Board) -> None:
+    key = board.jobs.new_key(board.repo, "dot")
+    board.issue(5, "factory")
+    old = claim_of(board.post("/next", key=key)[1])
+    support.expire(board.db, board.repo, old)
+    text = board.post("/next", key=key)[1]
+    assert "Issue 5" in text and claim_of(text) != old
+
+
+def test_a_report_survives_a_failed_release(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = board.jobs.new_key(board.repo, "dot")
+    board.issue(5, "factory")
+    claim = claim_of(board.post("/next", key=key)[1])
+
+    def broken(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise ValueError("the store went away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(board.jobs, "external_lease_action", broken)
+        assert board.post("/report", key=key, claim=claim, result="done", note="did it")[0] == 400
+    assert len(board.db.read("SELECT 1 AS x FROM factory_board_outcome")) == 1
+    assert "no job for you" in board.post("/next", key=key)[1], "it is not handed out again"
+    assert board.db.read("SELECT 1 AS x FROM factory_lease WHERE claim_id = :c", {"c": claim}) == []
+
+
 def test_unknown_keys_get_nothing_and_a_new_key_replaces_the_old(board: Board) -> None:
     board.issue(5, "factory")
     assert board.post("/next", key="wrong")[0] == 401
