@@ -16,7 +16,6 @@ such change must be called out here and in its release notes.
   followed how long pull requests normally took, so a slow week hid old work,
   and pull requests without a factory label were never re-aged.
 
-||||||| bc34e3f30
 ### Fixed
 
 - `baste pause` now also records the pause in the factory store, and the
