@@ -144,7 +144,8 @@ def board_approval(
     factory:ci, so without this its formal approval is never posted.
 
     A standing trusted rejection reopens review: no earlier approval, marker or
-    review, may answer it. Only an independent exact-head verdict submitted after it does.
+    review, may answer it. A later independent verdict of the repaired patch
+    may survive a subsequent content-preserving rebase.
     """
     if standing is None:
         readable, standing = factory_review_history.review_state_snapshot(repo, pr_number, fetch)
@@ -158,8 +159,8 @@ def board_approval(
     if found is None:
         return refused
     if rejected and (
-        found.get("carried_patch_id")
-        or (standing or {}).get("reviewed_sha") == head
+        (standing or {}).get("reviewed_sha") == head
+        or (found.get("carried_patch_id") and not _carried_repaired_head(found, standing or {}))
         or not _submitted_after(found, standing or {})
     ):
         return refused
@@ -187,4 +188,20 @@ def _submitted_after(found: dict[str, Any], standing: dict[str, Any]) -> bool:
         or not isinstance(stamp, str) or not isinstance(theirs, str)
     ):
         return False
+    if found.get("carried_patch_id"):
+        return stamp > theirs
     return stamp > theirs or (source == "review" and stamp == theirs and rid > their_id)
+
+
+def _carried_repaired_head(found: dict[str, Any], standing: dict[str, Any]) -> bool:
+    """A carried approval must name a revision distinct from the rejected one."""
+    receipt = found.get("submission")
+    refs = receipt.get("head_refs") if isinstance(receipt, dict) else None
+    rejected = standing.get("reviewed_sha")
+    return bool(
+        isinstance(rejected, str) and len(rejected) == 40
+        and isinstance(refs, list) and refs
+        and all(isinstance(ref, str) and 7 <= len(ref) <= 40
+                and all(c in "0123456789abcdef" for c in ref.lower())
+                and not rejected.lower().startswith(ref.lower()) for ref in refs)
+    )

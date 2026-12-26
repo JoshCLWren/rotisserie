@@ -155,7 +155,15 @@ def _submission(row: Mapping[str, Any]) -> dict[str, object] | None:
         return None
     if source == "comment" and row.get("updated_at") != stamp:
         return None
-    return {"source": source, "id": rid, "at": stamp}
+    # Native reviews bind to commit_id; conversation verdicts name a head
+    # in unfenced prose. A patch-id is not a revision identifier.
+    body = str(row.get("body") or "")
+    refs = [str(row.get("commit_id") or "")] if source == "review" else [
+        ref for line, fenced in verdicts.lines(body)
+        if not fenced and not line.startswith(("Patch-Id:", "Patch-Digest:"))
+        for ref in verdicts.SHA.findall(line)
+    ]
+    return {"source": source, "id": rid, "at": stamp, "head_refs": refs}
 
 
 def carried_approval(
