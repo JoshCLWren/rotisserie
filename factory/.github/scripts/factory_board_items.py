@@ -29,7 +29,7 @@ ASK = re.compile(
 OWN_CHECKS = "rotisserie / "  # the factory's own housekeeping says nothing about the code
 # Every other conclusion, known or not, means the check did not pass.
 CHECK_STATE = {"success": "passed", "neutral": "skipped", "skipped": "skipped"}
-_LOCK = threading.Lock()
+LOCK = threading.RLock()
 
 _SUBJECT_EVENTS = ("issues", "pull_request", "pull_request_review", "issue_comment")
 _READ = """
@@ -245,7 +245,7 @@ def refresh(repo: str) -> int:
     db = core.store()
     applied = 0
     where = {"repo": repo, "ref": f"refs/heads/{ask_branch()}", "page": PAGE}
-    with _LOCK:
+    with LOCK:
         found = cursors.get(repo, CURSOR)
         after = found[0] if found else 0
         last = int(

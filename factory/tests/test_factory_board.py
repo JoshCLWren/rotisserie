@@ -209,6 +209,9 @@ def test_a_failed_release_is_tried_again(board: Board, monkeypatch: pytest.Monke
         board.jobs.settle(board.repo)
         held = board.db.read("SELECT 1 AS x FROM factory_lease WHERE kind = 'external'")
         assert len(held) == 1, "no second job while the first is still held"
+        board.db.batch([("UPDATE factory_board_ask SET at = at - 900 WHERE answered = 0", {})])
+        board.jobs.settle(board.repo)
+        assert board.db.read("SELECT 1 AS x FROM factory_board_ask WHERE answered = 0"), "kept"
     assert "Issue 6" in board.get("/dot-1")[1]
     assert board.outcomes() == [("dot", 5, "done")]
 

@@ -5,7 +5,7 @@ Everything is read from the factory store. Nothing here calls GitHub.
 
 from __future__ import annotations
 
-import threading
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -22,7 +22,6 @@ from factory_work_policy_base import BLOCKED_LABELS
 from factory_work_policy_priority import priority_rank
 
 ASK_SECONDS = 300  # an ask made while the last job is still ending waits this long
-_LOCK = threading.Lock()
 OUT_OF_TIME = "The time ran out."
 FINISHED = {
     "implement": "The pull request is open.",
@@ -34,6 +33,7 @@ FINISHED = {
 # The cloud factory parks database changes behind one another before they merge. A parked
 # change can still be reviewed and repaired, so on a pull request this pair is not a hold.
 MIGRATION_WAIT = "factory:migration-wait"
+PART_OF = re.compile(r"\b(?:part of|refs) #(\d+)", re.IGNORECASE)
 HELD_LABELS = BLOCKED_LABELS | {
     "blocked",
     "epic",
@@ -181,6 +181,8 @@ def jobs(repo: str) -> list[Job]:
         linked = _linked(row, labels[number])
         if linked is not None:
             delivered.add(linked)
+        # A change that says "Part of #5" keeps issue 5 to itself while it is open.
+        delivered.update(int(found) for found in PART_OF.findall(str(row["body"])))
         results = checks.get(head, {})
         action = pr_action(row, results)
         if action and not held:
@@ -387,11 +389,12 @@ def _answer(repo: str, ask: Mapping[str, Any]) -> str:
 
 def settle(repo: str) -> None:
     """Take in every new delivery, end the jobs whose work arrived, then answer the asks."""
-    with _LOCK:
+    with items.LOCK:
         items.refresh(repo)
+        releasing = set()
         for claim in claims(repo):
-            if note := _finished(repo, claim):
-                _end(repo, claim, "done", note)
+            if (note := _finished(repo, claim)) and not _end(repo, claim, "done", note):
+                releasing.add((str(claim["agent"]), str(claim["worker"])))
         db = core.store()
         for ask in db.read(
             # A worker that said it is stuck no longer wants what it asked before that.
@@ -403,6 +406,8 @@ def settle(repo: str) -> None:
             " ORDER BY delivery, position",
             {"repo": repo},
         ):
+            if (str(ask["agent"]), str(ask["worker"])) in releasing:
+                continue  # its last job is over but not released yet: answer on the next pass
             if (answer := _answer(repo, ask)) != "wait":
                 # An answer also settles what this worker asked before it.
                 db.batch(

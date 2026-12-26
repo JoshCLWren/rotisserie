@@ -42,6 +42,15 @@ def test_a_check_without_a_result_blocks_review_until_it_runs(
     assert board.todo() == [(9, "review")]
 
 
+def test_an_issue_waits_while_a_change_for_part_of_it_is_open(board: Board) -> None:
+    board.issue(5, "factory")
+    board.issue(6, "factory")
+    board.pr(9, body="Part of #5.")
+    assert board.todo() == [(6, "implement")]
+    board.pr(9, body="Part of #5.", action="closed", state="closed")
+    assert board.todo() == [(5, "implement"), (6, "implement")]
+
+
 def test_a_parked_database_change_still_gets_its_review(board: Board) -> None:
     blocked, waits = {"name": "factory:blocked"}, {"name": "factory:migration-wait"}
     board.pr(9, labels=[blocked, waits])
