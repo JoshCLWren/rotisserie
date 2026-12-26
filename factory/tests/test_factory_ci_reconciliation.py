@@ -25,7 +25,7 @@ def _readable_review_history(monkeypatch: MonkeyPatch) -> None:
     """These tests have no review history; read it as complete and undecided."""
     import factory_review_history
 
-    monkeypatch.setattr(factory_review_history, "review_history_readable", lambda *_a: True)
+    monkeypatch.setattr(factory_review_history, "review_state_snapshot", lambda *_a: (True, None))
 
 
 def load_review_controller() -> ModuleType:
@@ -484,10 +484,34 @@ def test_unreadable_review_history_never_posts_an_approval(monkeypatch: MonkeyPa
     module = load_review_controller()
     writes = _green_review_stage(module, monkeypatch, _approval())
     history = module._serial.factory_review_history
-    monkeypatch.setattr(history, "review_history_readable", lambda *_a: False)
+    monkeypatch.setattr(history, "review_state_snapshot", lambda *_a: (False, None))
     monkeypatch.setattr(module, "head_has_authorized_approval", lambda **_k: True)
     monkeypatch.setattr(
         module.factory_formal_post, "ensure", lambda *_a: pytest.fail("history unreadable")
+    )
+
+    assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"
+    assert writes == []
+
+
+def test_a_rejection_seen_on_the_second_read_still_stands(monkeypatch: MonkeyPatch) -> None:
+    """The standing-state read failed; the snapshot read then shows a rejection. That
+    rejection must hold, not be discarded because the first read came back empty."""
+    module = load_review_controller()
+    writes = _green_review_stage(module, monkeypatch, None)
+    rejection = {"approved": False, "status": "changes_requested", "review_id": 500,
+                 "submitted_at": REJECTED_AT}
+    history = module._serial.factory_review_history
+    monkeypatch.setattr(history, "review_state_snapshot", lambda *_a: (True, rejection))
+    monkeypatch.setattr(module, "head_has_authorized_approval", lambda **_k: True)
+    monkeypatch.setattr(
+        module, "review_eligibility",
+        lambda *_a, **_k: ReviewEligibility(
+            eligible=True, status="eligible", author_models=(), qualifying=(), self_reviews=(),
+            cleared_agents=(), reason="", author_unresolved=False),
+    )
+    monkeypatch.setattr(
+        module.factory_formal_post, "ensure", lambda *_a: pytest.fail("rejection stands")
     )
 
     assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"

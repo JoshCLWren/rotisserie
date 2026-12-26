@@ -44,7 +44,7 @@ def _readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fake GitHub here serves no review history; read it as complete and undecided."""
     import factory_review_history
 
-    monkeypatch.setattr(factory_review_history, "review_history_readable", lambda *_a: True)
+    monkeypatch.setattr(factory_review_history, "review_state_snapshot", lambda *_a: (True, None))
 
 
 def marker(
