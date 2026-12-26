@@ -30,7 +30,7 @@ fingerprint and timestamp between runs; the probe never accesses the factory
 store. Cold, missing, corrupt, expired, cross-repository or different-runtime
 memos require a full pass. Idle ticks do not renew the deadline.
 
-Ready or approved factory PRs, migration waiters and attached native auto-merge
+Ready or approved factory PRs and attached native auto-merge
 requests always run the full path, including held PRs that need auto-merge
 disarmed. A changed PR timestamp, head, labels or base wakes maintenance,
 including promotion of reviews missed by event delivery. Periodic maintenance

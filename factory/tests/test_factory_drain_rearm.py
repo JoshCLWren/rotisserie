@@ -230,7 +230,7 @@ def _reconcile_fake(
     labels = {
         1: ["factory", "factory:ready"],
         2: ["factory", "factory:ready"],
-        3: ["factory", "factory:blocked", "factory:migration-wait"],
+        3: ["factory", "factory:blocked"],
         4: ["factory", "factory:ready"],
         5: ["factory", "factory:ready"],
         6: ["factory", "factory:ready", "factory:57"],

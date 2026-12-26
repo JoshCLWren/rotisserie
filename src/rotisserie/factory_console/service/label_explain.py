@@ -32,8 +32,6 @@ def next_step(labels: Iterable[str], *, closed: bool = False) -> str | None:
     agent = work.agent_hold(names)
     if agent:
         return f"outside agent: {agent} works on it; the factory sends no worker"
-    if "factory:migration-wait" in names:
-        return "waiting: another PR of the same migration family finishes first"
     blocked = sorted(names & work.BLOCKED_LABELS)
     if blocked:
         return f"blocked: no worker while {', '.join(blocked)} is on"

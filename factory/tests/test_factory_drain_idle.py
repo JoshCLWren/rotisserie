@@ -72,10 +72,10 @@ def test_unchanged_idle_ticks_use_one_inventory_and_no_per_pr_reads(tmp_path, mo
 
 
 @pytest.mark.parametrize("labels", [
-    ("factory:ready",), ("factory:approved",), ("factory:migration-wait",),
+    ("factory:ready",), ("factory:approved",),
     ("factory:ready", "do-not-merge"),
 ])
-def test_merge_and_migration_signals_always_require_full_checks(tmp_path, labels):
+def test_merge_signals_always_require_full_checks(tmp_path, labels):
     memo = tmp_path / "memo"
     rows = [pull(1, *labels)]
     saved(memo, rows)
@@ -166,7 +166,7 @@ def test_workflow_skips_expensive_idle_sweeps_but_keeps_closure_and_reporting():
     named = {step.get("name"): step for step in steps}
     gated = (
         "Resolve existing read-only App client ID", "Verify merge drain API budgets",
-        "Settle owner self-review exceptions", "Reconcile serialized migration finalization lane",
+        "Settle owner self-review exceptions",
         "Recover held or missing workflow runs on factory PR heads",
         "Strip stale approved labels and promote formal approvals",
         "Check main health before merging", "Reconcile factory auto-merge requests",

@@ -91,12 +91,6 @@ def test_label_claim_serialises_per_target_and_never_cancels() -> None:
     assert "github.event.pull_request.number" in concurrency["group"]
 
 
-def test_migration_lane_is_a_serial_writer_that_keeps_every_pending_pass() -> None:
-    concurrency = _job_concurrency("factory-migration-lane-release.yml", "release-waiter")
-    assert concurrency["cancel-in-progress"] is False
-    assert concurrency["queue"] == "max"
-
-
 def test_no_event_driven_lane_reintroduces_one_global_group() -> None:
     """Every caller keyed by an event uses an expression, not one shared string."""
     names = {

@@ -51,15 +51,6 @@ def test_an_issue_waits_while_a_change_for_part_of_it_is_open(board: Board) -> N
     assert board.todo() == [(5, "implement"), (6, "implement")]
 
 
-def test_a_parked_database_change_still_gets_its_review(board: Board) -> None:
-    blocked, waits = {"name": "factory:blocked"}, {"name": "factory:migration-wait"}
-    board.pr(9, labels=[blocked, waits])
-    board.pr(10, head=B, labels=[blocked])
-    board.check(A, "success")
-    board.check(B, "success")
-    assert board.todo() == [(9, "review")], "a real block still holds"
-
-
 def test_a_change_whose_checks_are_all_skipped_still_gets_a_review(board: Board) -> None:
     board.pr(9)
     assert board.todo() == [], "no check has reported yet"

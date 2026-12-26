@@ -42,7 +42,6 @@ SKIP = "SKIP"
 # Labels that mean "do not land this now", matching the merge guard's holds.
 HOLD_LABELS = (
     "factory:blocked",
-    "factory:migration-wait",
     "factory:changes-requested",
     "factory:parked",
     "needs-human",
@@ -344,7 +343,7 @@ def _classify(github: GitHub, pull: pull_backlog.Pull, *, include_owned: bool) -
         )
     hold = hold_label(pull.labels)
     if hold:
-        code = "blocked" if hold in ("factory:blocked", "factory:migration-wait") else "held"
+        code = "blocked" if hold == "factory:blocked" else "held"
         return _skip(pull, code, f"{hold} holds it; clear the hold first")
     if pull.draft:
         return _skip(pull, "draft", "it is a draft; mark it ready for review")

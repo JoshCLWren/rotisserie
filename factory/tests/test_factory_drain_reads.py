@@ -25,16 +25,6 @@ SHIM = SCRIPTS / "factory-gh-rest-shim.sh"
 REPO = "acme/widgets"
 
 
-def _lane() -> object:
-    path = SCRIPTS / "factory_migration_lane.py"
-    spec = importlib.util.spec_from_file_location("drain_reads_lane", path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["drain_reads_lane"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
     monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "store.sqlite"))
@@ -93,45 +83,6 @@ def test_a_failed_count_dispatches_nothing_and_is_asked_again(
     assert _drain(heads, {}, asked) == []
     assert _drain(heads, {}, asked) == []
     assert len(asked) == 4
-
-
-def test_migration_files_are_read_once_per_head(
-    store: object, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lane = _lane()
-    reads: list[int] = []
-    pulls = [
-        {
-            "number": 5,
-            "labels": [{"name": "factory"}, {"name": "factory:ready"}],
-            "head": {"sha": "c" * 40, "ref": "f/5"},
-            "created_at": "2026-11-25T00:00:00Z",
-        },
-        {
-            "number": 6,
-            "labels": [{"name": "factory"}, {"name": "factory:ready"}],
-            "head": {"sha": "d" * 40, "ref": "f/6"},
-            "created_at": "2026-11-25T00:00:00Z",
-        },
-    ]
-    files = {5: [{"filename": "yoyo/migrations/0001.sql"}], 6: [{"filename": "README.md"}]}
-    monkeypatch.setattr(lane, "REPO", REPO)
-    monkeypatch.setattr(lane, "FINALIZATION_STAGES", ("factory:ready",))
-    monkeypatch.setattr(lane, "open_pull_requests", lambda: pulls)
-    monkeypatch.setattr(lane, "pr_changed_files", lambda n: reads.append(n) or files[n])
-    import factory_migration_families as migration_families
-
-    yoyo = migration_families.families(
-        {"migrations": [{"family": "yoyo", "directory": "yoyo/migrations/"}]}
-    )
-    monkeypatch.setattr(lane, "declared", lambda: yoyo)
-    first = [pr.number for pr in lane.current_migration_prs()]
-    second = [pr.number for pr in lane.current_migration_prs()]
-    assert first == second == [5]
-    assert reads == [5, 6]
-    pulls[1]["head"] = {"sha": "e" * 40, "ref": "f/6"}
-    lane.current_migration_prs()
-    assert reads == [5, 6, 6]
 
 
 def _steps() -> dict[str, dict[str, object]]:

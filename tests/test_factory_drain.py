@@ -239,7 +239,7 @@ def test_owner_and_hold_labels_are_read_in_a_stable_order() -> None:
     assert drain.owner_of(["factory:unowned", "factory:12"]) == "factory:12"
     assert drain.owner_of(["factory:local"]) == "factory:local"
     assert drain.owner_of(["factory:unowned"]) == ""
-    assert drain.hold_label(["factory:ready", "factory:migration-wait"]) == "factory:migration-wait"
+    assert drain.hold_label(["factory:ready", "do-not-merge"]) == "do-not-merge"
     assert drain.hold_label(["factory:ready"]) == ""
 
 
@@ -341,7 +341,7 @@ def test_numeric_owner_is_skipped_unless_included(fake: FakeGitHub) -> None:
     assert row["verdict_text"] == "ARM"
 
 
-def test_blocked_and_migration_wait_are_skipped(fake: FakeGitHub) -> None:
+def test_blocked_is_skipped_and_a_migration_pr_merges_like_any_other(fake: FakeGitHub) -> None:
     fake.routes["graphql"] = graphql(
         node(41, "factory:blocked"), node(42, "factory:migration-wait")
     )
@@ -350,7 +350,7 @@ def test_blocked_and_migration_wait_are_skipped(fake: FakeGitHub) -> None:
     data = run("drain")[1]
     assert [row["verdict_text"] for row in data["candidates"]] == [
         "SKIP-blocked",
-        "SKIP-blocked",
+        "ARM",
     ]
 
 

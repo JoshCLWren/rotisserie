@@ -94,12 +94,3 @@ def test_gate_uses_verified_reader_and_operator_before_inventory():
         " && steps.read_token.outputs.token || '' }}"
     ) in workflow[gate:script]
     assert "PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}" in workflow[gate:script]
-
-
-def test_migration_quota_defer_stops_before_recovery_or_reconcile():
-    workflow = (ROOT / ".github/workflows/factory-ready-merge-drain.yml").read_text()
-    start = workflow.index("Reconcile serialized migration finalization lane")
-    end = workflow.index("Recover held or missing workflow runs", start)
-
-    assert "github_api_rate_limit" in workflow[start:end] and "exit 1" in workflow[start:end]
-    assert end < workflow.index("Reconcile factory auto-merge requests")

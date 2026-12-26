@@ -94,7 +94,6 @@ workflow dispatch with no checkout, factory database connection, demand/registry
 model selection or claim mutation. The duplicate refill workflow and five-minute
 completion-demand scan are removed. The canonical hourly dispatcher timer
 recovers missed events; productive roster cycles retain their bounded successor.
-Migration-lane reconciliation retains its dedicated event workflow.
 
 ## One worker per provider/model pair
 

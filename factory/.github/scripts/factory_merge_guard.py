@@ -20,7 +20,7 @@ from collections.abc import Iterable, Sequence
 import factory_approval
 
 HOLD_LABELS = frozenset({
-    "factory:blocked", "factory:migration-wait", "factory:changes-requested", "factory:parked",
+    "factory:blocked", "factory:changes-requested", "factory:parked",
     "needs-human", "do-not-merge", "security-review", "ralph-status:blocked",
 })
 
