@@ -25,6 +25,7 @@ import json
 import re
 import sys
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -294,11 +295,14 @@ def rejected_reason(body: str) -> str | None:
     return found.group("reason") if found else None
 
 
-def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any]:
+def history(
+    comments: Sequence[Mapping[str, Any]], releases: Sequence[Mapping[str, Any]], parent: int
+) -> dict[str, Any]:
     """Read trusted split requests, runs, rejection reasons and the done checklist.
 
     A non-split claim retires earlier unresolved claims from release pairing.
-    A run ends as ``released`` when its trusted release names no plan result.
+    ``releases`` are the store records of the parent. A run ends as ``released``
+    when its release names no plan result.
     """
     import factory_review_policy as policy
     from factory_issue_intake_guard import MARKER as REQUEST_MARKER
@@ -309,17 +313,40 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
         r"(?P<worker>[^:\s>]+):"
         r"(?P<epoch>\d{10})(?P<fields>[^>]*) -->"
     )
-    release = handoffs.release_pattern(parent)
+    ends = sorted(releases, key=lambda row: int(row["epoch"]))
     done = f"<!-- {MARKER_PREFIX}-{DONE_MARKER}:issue-{parent} -->"
     found: dict[str, Any] = {
         "requested_at": "", "requests": 0, "runs": [], "done_at": "", "children": 0
     }
     seen: set[str] = set()
     boundary: dict[str, int] = {}
+
+    def end_runs(before: int | None) -> None:
+        """Let every release recorded before this moment end the run it belongs to."""
+        while ends and (before is None or int(ends[0]["epoch"]) < before):
+            row = ends.pop(0)
+            open_runs = [
+                run
+                for i, run in enumerate(found["runs"])
+                if i >= boundary.get(run["worker"], 0) and not run["end"]
+                and handoffs.worker_matches(run["worker"], str(row["worker"]))
+            ]
+            index = handoffs.unique_release_index(
+                [int(run["claim_epoch"]) for run in open_runs], int(row["epoch"])
+            )
+            if index is not None:
+                run = open_runs[index]
+                run["end"], run["handoff_epoch"] = handoffs.release_end(row), str(row["epoch"])
+                run["ended_at"] = datetime.fromtimestamp(int(row["epoch"]), UTC).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                )
+
     for comment in comments:
         if not policy.controller_comment_bodies([comment]):
             continue
         body, at = str(comment.get("body") or ""), str(comment.get("created_at") or "")
+        if at:
+            end_runs(int(datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()))
         if request in body:
             found["requests"] += 1
             found["requested_at"] = found["requested_at"] or at
@@ -335,21 +362,6 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
                 )
             else:
                 boundary[match["worker"]] = len(found["runs"])
-        if match := release.fullmatch(first):
-            seen.add(first)
-            open_runs = [
-                run
-                for i, run in enumerate(found["runs"])
-                if i >= boundary.get(run["worker"], 0) and not run["end"]
-                and handoffs.worker_matches(match["worker"], run["worker"])
-            ]
-            index = handoffs.unique_release_index(
-                [int(run["claim_epoch"]) for run in open_runs], int(match["epoch"])
-            )
-            if index is not None:
-                run = open_runs[index]
-                run["end"], run["ended_at"] = handoffs.release_end(match), at
-                run["handoff_epoch"] = match["epoch"]
         if receipt := handoffs.failed_receipt(body, parent):
             for run in reversed(found["runs"]):
                 if (
@@ -367,6 +379,7 @@ def history(comments: Sequence[Mapping[str, Any]], parent: int) -> dict[str, Any
         if done in body:
             found["done_at"] = at
             found["children"] = len(eligibility.ACCEPTANCE_PARENT_CHILD_RE.findall(body))
+    end_runs(None)
     return found
 
 
@@ -389,6 +402,7 @@ def persist(
     outcome: Mapping[str, Any],
     log: str,
     comments: Sequence[Mapping[str, Any]],
+    releases: Sequence[Mapping[str, Any]],
     record: Any,
     run: str,
     note: Any = None,
@@ -402,7 +416,7 @@ def persist(
     if type(issue) is not int or str(assignment.get("worker")) != worker:
         return "assignment does not match this worker"
     ended = outcome.get("outcome_class")
-    handoff = handoffs.accepted(log, comments, issue, worker)
+    handoff = handoffs.accepted(log, comments, releases, issue, worker)
     if accepted_only and handoff is None:
         return "no trusted accepted split handoff"
     if ended not in ("success", "work_failure") and handoff is None:
@@ -472,6 +486,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     outcome = json.loads(args.outcome.read_text(encoding="utf-8"))
     issue = int(assignment.get("number") or 0)
     comments = heal.GhCli(args.repo).comments(issue) if issue > 0 else []
+    releases = handoffs.issue_releases(args.repo, issue) if issue > 0 else []
     try:
         result = persist(
             assignment,
@@ -479,6 +494,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             outcome,
             args.log.read_text(encoding="utf-8", errors="replace"),
             comments,
+            releases,
             lambda entries: ledger.record_events(args.repo, entries),
             args.run_id,
             lambda body: heal.GhCli(args.repo).api(

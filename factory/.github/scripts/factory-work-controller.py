@@ -37,8 +37,7 @@ import factory_active_workers
 import factory_crash
 import factory_claim_label_write as claim_labels
 import factory_gh_budget
-import factory_retry_history_sources as retry_history
-import factory_recorded_comments
+import factory_release_receipts
 import factory_lease_owners
 import factory_state_ledger
 from factory_lease_owners import ActiveWorkerResult, github_timestamp_epoch
@@ -677,31 +676,22 @@ def latest_lease_activity_epoch(number: int) -> int | None:
     return latest
 
 
-def recent_factory_comments(
-    now_epoch: int, *, target_pr: int | None = None,
-) -> list[dict[str, Any]]:
-    """Read retry history; a targeted PR only needs its own comments."""
-    return retry_history.load(
-        REPO, now_epoch, target=target_pr, reset_seconds=FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
-        gh_json=gh_json, recorded_pages=factory_recorded_comments.pages,
-    )
-
-
 def load_no_diff_attempt_records(
     now_epoch: int | None = None, *, target_pr: int | None = None,
 ) -> list[NoDiffAttempt]:
-    """Load durable retry history; isolate a targeted PR's own records."""
+    """Failed attempts from the store; a targeted PR reads only its own."""
+    if target_pr is not None and target_pr <= 0:
+        raise ValueError('target_pr must be a positive PR number')
     now_epoch = int(time.time()) if now_epoch is None else now_epoch
     try:
-        comments = recent_factory_comments(now_epoch, target_pr=target_pr)
-        from factory_failed_handoff_receipts import attempts_with_durable as _awd
-        attempts = _awd(comments, REPO, now_epoch, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, include=target_pr is None)
-    except (factory_gh_budget.GitHubBudgetRefused, retry_history.RetryHistoryUnavailable):
-        raise
+        rows = factory_release_receipts.read(
+            REPO, now_epoch - FACTORY_NO_DIFF_RETRY_RESET_SECONDS, number=target_pr,
+        )
+        attempts = no_diff_attempts(rows, now_epoch=now_epoch)
     except (RuntimeError, ValueError, TypeError, KeyError) as exc:
-        raise retry_history.RetryHistoryUnavailable(f"retry history could not be completed: {exc}") from exc
+        raise factory_release_receipts.RetryHistoryUnavailable(f"retry history unavailable: {exc}") from exc
     if target_pr is not None:
-        return [attempt for attempt in attempts if attempt.kind == 'pr' and attempt.number == target_pr]
+        return [attempt for attempt in attempts if attempt.kind == 'pr']
     return attempts
 
 
@@ -1183,15 +1173,10 @@ def inspect_assignment(worker: str) -> dict[str, Any]:
     return owned_assignment(worker, list_issues(), list_prs())
 
 
-def record_claim_released(number: int, worker: str, kind: str, reason: str) -> None:
-    """Post a trusted claim-released marker for one controller lease."""
-    epoch = int(time.time())
-    worker_id = f'opencode-free-model-factory-{worker}'
-    marker = (
-        f'<!-- {MARKER_PREFIX}-factory-claim-released-v3:'
-        f'{kind}-{number}:{worker_id}:{epoch}:{reason} -->'
-    )
-    run_gh(['issue', 'comment', str(number), '--repo', REPO, '--body', marker])
+def record_claim_released(number: int, worker: str, kind: str, reason: str, token: str) -> None:
+    """Record in the store why one target of this exact claim was released."""
+    release = factory_release_receipts.Release(kind, number, int(time.time()), reason)
+    factory_release_receipts.persist(REPO, worker, token, os.environ.get('GITHUB_RUN_ID', ''), [release])
 
 
 # GitHub installation rate limits and 5xx responses are transient. Trusted
@@ -1291,11 +1276,11 @@ def release_worker(worker: str, reason: str = 'controller-release', *, details=N
                     released.append(number)
                     kind = 'pr' if 'pull_request' in current else 'issue'
                     try:
-                        record_claim_released(number, worker, kind, reason)
+                        record_claim_released(number, worker, kind, reason, token)
                     except Exception as exc:
-                        # The ownership write is done. Retryable marker failure
+                        # The ownership write is done. A failed release record
                         # must not strand the transactional lease.
-                        print(f'[factory-controller] release marker #{number} unavailable ({type(exc).__name__})', file=sys.stderr)
+                        print(f'[factory-controller] release record #{number} unavailable ({type(exc).__name__})', file=sys.stderr)
                 except Exception as exc:
                     failed.append(f'{number}:{type(exc).__name__}')
             labels_pending = [
@@ -1373,190 +1358,14 @@ def release_worker(worker: str, reason: str = 'controller-release', *, details=N
     for number, kind in targets:
         if factory_crash.item(f'release #{number}', replace_factory_labels, number, 'factory:unowned') in (False, factory_crash.SKIPPED):
             continue
-        try:
-            record_claim_released(number, worker, kind, reason)
-        except Exception:
-            pass
+        if original_claim is not None:
+            record_claim_released(number, worker, kind, reason, original_claim[0])
         released.append(number)
     if original_claim is not None and len(released) == len(targets):
         token, claim_numbers = original_claim
         if all(not target_owned_by(number, owner) for number in claim_numbers):
             release_lease(REPO, worker, token, reason)
     return released
-
-def selectivity_conflict_recovery(worker: str) -> dict[str, Any]:
-    """Perform selective lease recovery for dual-lease incidents.
-    
-    When a worker owns one canonical PR plus an unrelated accidental issue lease,
-    keep the PR and release only the issue. When an orphan issue lease has an
-    existing canonical PR, release the orphan issue without disturbing the PR.
-    Before releasing, verify the worker still owns the target. Ambiguous
-    multi-PR/multi-issue corruption fails closed rather than guessing.
-    
-    Returns a dict with recovery results and any error messages.
-    """
-    owner = f'factory:{worker}'
-    issues = list_issues()
-    prs = list_prs()
-    
-    # Find all targets owned by this worker
-    owned_issues = []
-    owned_prs = []
-    for item in issues:
-        if owner_of(labels_of(item)) == owner:
-            owned_issues.append(item)
-    for item in prs:
-        if owner_of(labels_of(item)) == owner:
-            owned_prs.append(item)
-    
-    result = {
-        'worker': worker,
-        'recovered_issues': [],
-        'recovered_prs': [],
-        'canonical_prs_preserved': [],
-        'orphan_issues_released': [],
-        'ambiguous_cases': [],
-        'errors': []
-    }
-    
-    # Case 3: Check for ambiguous multi-PR/multi-issue corruption first - fail closed
-    if len(owned_issues) > 1 or len(owned_prs) > 1:
-        # Check for complex patterns that we can't safely resolve
-        complex_patterns = []
-        
-        # Multiple PRs with different linked issues
-        if len(owned_prs) > 1:
-            pr_linked_issues = set()
-            for pr in owned_prs:
-                linked = linked_issue_from_pr(pr)
-                if linked:
-                    pr_linked_issues.add(linked)
-            if len(pr_linked_issues) > 1:
-                complex_patterns.append('multiple PRs with different linked issues')
-        
-        # Multiple issues where some could be linked to PRs not owned by this worker
-        if len(owned_issues) > 1:
-            issue_pr_links = {}
-            for issue in owned_issues:
-                issue_num = int(issue['number'])
-                issue_pr_links[issue_num] = []
-                
-                for pr in prs:
-                    if linked_issue_from_pr(pr) == issue_num:
-                        issue_pr_links[issue_num].append(int(pr['number']))
-            
-            # Check if any issue could be claimed by multiple PRs
-            for issue_num, linked_prs in issue_pr_links.items():
-                if len(linked_prs) > 1:
-                    complex_patterns.append(f'issue {issue_num} claimed by multiple PRs')
-        
-        # Check for individual ambiguous cases
-        for issue in owned_issues:
-            issue_number = int(issue['number'])
-            # No canonical PR found for this issue, check if it's ambiguous
-            other_worker_prs = [
-                p for p in prs
-                if linked_issue_from_pr(p) == issue_number and owner_of(labels_of(p)) != owner
-            ]
-            if other_worker_prs:
-                # This might be ambiguous - multiple workers could claim this issue
-                result['ambiguous_cases'].append({
-                    'issue': issue_number,
-                    'reason': 'multiple workers could claim this issue'
-                })
-        
-        if complex_patterns:
-            result['ambiguous_cases'].extend([{
-                'pattern': pattern,
-                'reason': 'complex multi-PR/multi-issue corruption - failing closed'
-            } for pattern in complex_patterns])
-        
-        # If any ambiguous cases found, fail closed - do not perform any recovery
-        if result['ambiguous_cases']:
-            return result
-    
-    # Case 1: Worker owns canonical PR + unrelated accidental issue lease
-    for pr in owned_prs:
-        pr_number = int(pr['number'])
-        
-        # Check if this PR is canonical (has linked issue)
-        linked_issue = linked_issue_from_pr(pr)
-        if linked_issue is None:
-            continue  # Not a canonical PR
-            
-        # Find any unrelated issue leases owned by the same worker
-        for issue in owned_issues:
-            issue_number = int(issue['number'])
-            
-            # Skip if this issue is the linked issue of the PR
-            if issue_number == linked_issue:
-                continue
-                
-            # Verify the worker still owns both targets
-            if not (target_owned_by(issue_number, owner) and target_owned_by(pr_number, owner)):
-                continue
-                
-            # This is a canonical PR + unrelated accidental issue lease
-            # Release only the issue, preserve the PR
-            try:
-                replace_factory_labels(issue_number, 'factory:unowned')
-                record_claim_released(issue_number, worker, 'issue', 'selective-conflict-recovery')
-                result['recovered_issues'].append(issue_number)
-                result['canonical_prs_preserved'].append(pr_number)
-                result['orphan_issues_released'].append(issue_number)
-            except Exception as e:
-                result['errors'].append(f'Failed to release issue {issue_number}: {str(e)}')
-    
-    # Case 2: Orphan issue lease + existing canonical PR
-    for issue in owned_issues:
-        issue_number = int(issue['number'])
-        
-        # Find any canonical PR that would claim this issue
-        linked_pr_found = False
-        for pr in prs:
-            pr_number = int(pr['number'])
-            
-            # Check if this PR would claim the issue (via branch or explicit close)
-            pr_linked_issue = linked_issue_from_branch(pr.get('headRefName', ''))
-            pr_closes_issue = issue_explicitly_closed_by_pr(pr)
-            
-            if pr_linked_issue == issue_number or pr_closes_issue == issue_number:
-                # Verify the PR is still open and not owned by this worker
-                if (str(pr.get('state', 'OPEN')).upper() == 'OPEN' and 
-                    not pr.get('isDraft') and
-                    owner_of(labels_of(pr)) != owner):
-                    
-                    # Verify the worker still owns the issue
-                    if not target_owned_by(issue_number, owner):
-                        continue
-                        
-                    # This is an orphan issue lease + existing canonical PR
-                    # Release only the issue, preserve the PR
-                    try:
-                        replace_factory_labels(issue_number, 'factory:unowned')
-                        record_claim_released(issue_number, worker, 'issue', 'selective-conflict-recovery')
-                        result['recovered_issues'].append(issue_number)
-                        result['orphan_issues_released'].append(issue_number)
-                        linked_pr_found = True
-                        break
-                    except Exception as e:
-                        result['errors'].append(f'Failed to release orphan issue {issue_number}: {str(e)}')
-        
-        if not linked_pr_found:
-            # No canonical PR found for this issue, check if it's ambiguous
-            other_worker_prs = [
-                p for p in prs
-                if linked_issue_from_pr(p) == issue_number and owner_of(labels_of(p)) != owner
-            ]
-            if other_worker_prs:
-                # This might be ambiguous - multiple workers could claim this issue
-                result['ambiguous_cases'].append({
-                    'issue': issue_number,
-                    'reason': 'multiple workers could claim this issue'
-                })
-    
-    return result
-
 
 def explain_issue(
     number: int,
@@ -2128,8 +1937,6 @@ def main() -> int:
     release_parser.add_argument('--worker', required=True)
     release_parser.add_argument('--reason', default='controller-release')
     release_parser.add_argument('--claim-id', default='')
-    recovery_parser = subparsers.add_parser('conflict-recovery')
-    recovery_parser.add_argument('--worker', required=True)
     explain_parser = subparsers.add_parser('explain')
     explain_parser.add_argument('--issue', required=True, type=int)
     explain_parser.add_argument('--json', action='store_true', help='Emit JSON instead of text')
@@ -2178,7 +1985,7 @@ def main() -> int:
         isolation.reset()
         try:
             candidate = assign_from_pool(args.worker, kinds=kinds, batch_reconciled=args.batch_reconciled)
-        except retry_history.RetryHistoryUnavailable as exc:
+        except factory_release_receipts.RetryHistoryUnavailable as exc:
             print(json.dumps({'kind': 'none', 'reason': 'retry_history_unavailable', 'detail': str(exc)}))
             return 0
         except Exception as exc:
@@ -2210,10 +2017,6 @@ def main() -> int:
         return 0
     if args.command == 'inspect':
         print(json.dumps(inspect_assignment(args.worker)))
-        return 0
-    if args.command == 'conflict-recovery':
-        result = selectivity_conflict_recovery(args.worker)
-        print(json.dumps(result))
         return 0
     if args.command == 'explain':
         report = explain_issue(args.issue)

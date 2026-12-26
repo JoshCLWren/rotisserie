@@ -41,7 +41,6 @@ _MANUAL_SOURCES: dict[str, str] = {
     "factory_eligibility": "factory/scripts/factory_eligibility.py",
     "factory_item_isolation": "factory/.github/scripts/factory_item_isolation.py",
     "factory_model_reservation": "factory/.github/scripts/factory_model_reservation.py",
-    "factory_no_progress_retirement": "factory/.github/scripts/factory_no_progress_retirement.py",
     "factory_roster_daily": "factory/.github/scripts/factory_roster_daily.py",
     "factory_semantic_carry": "factory/.github/scripts/factory_semantic_carry.py",
     "factory_semantic_carry_rules": "factory/.github/scripts/factory_semantic_carry_rules.py",

@@ -9,7 +9,6 @@ controller='.github/scripts/factory-work-controller.py'
 # claims/heads and changed comments before selecting its lease, and
 # eligibility, budgets, WIP and leases always read live.
 history_cache_dir="$(mktemp -d "$RUNNER_TEMP/factory-attempt-history.XXXXXX")"
-export FACTORY_ATTEMPT_HISTORY_CACHE="$history_cache_dir/comments.json"
 export FACTORY_ROSTER_REVIEW_ABORT_CACHE="$history_cache_dir/review-aborts.json"
 mkdir -p "$RUNNER_TEMP/factory-roster-cache"
 export FACTORY_ROSTER_HEALTH_CACHE="$RUNNER_TEMP/factory-roster-cache/model-health.json"

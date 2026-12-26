@@ -91,18 +91,10 @@ INFRASTRUCTURE_REVIEW_FAILURE_REASONS = frozenset({
 })
 # The stages whose failed review claims the exact-head cooling hold counts.
 REVIEW_RETRY_STAGES = frozenset({'factory:review', 'factory:changes-requested'})
-NO_DIFF_ATTEMPT_RE = re.compile(
-    rf'<!--\s*{MARKER_PREFIX}-factory-claim-released-v3:'
-    r'(?P<kind>issue|pr)-(?P<number>\d+):(?P<worker>[^:>\s]+):(?P<epoch>\d{10}):'
-    r'(?P<reason>agent-failed-handoff|(?:repair-)?no-persisted-change-handoff|'
-    + '|'.join(TRANSIENT_REVIEW_FAILURE_REASONS)
-    + r')'
-    r'(?::sha=(?P<sha>[0-9a-fA-F]{7,40}))?'
-    r'(?::stage=(?P<stage>factory:[a-z-]+))?'
-    r'(?::conflicted=(?P<conflicted>[01]))?'
-    r'(?::claim=(?P<claim>[0-9a-f-]{36}))?'
-    r'\s*-->'
-)
+NO_CHANGE_REASONS = frozenset({
+    'no-persisted-change-handoff',
+    'repair-no-persisted-change-handoff',
+})
 DEP_ON_RE = re.compile(r"(?:[Dd]epends?\s+on)\s+([^\n]+)")
 NUMBER_REF_RE = re.compile(r"#(\d+)")
 DEPENDENCY_SEPARATORS = frozenset({'and', '&', '+', ','})
@@ -158,13 +150,6 @@ FACTORY_WIP_REPAIR = env_positive_int('FACTORY_WIP_REPAIR', 8)
 # Incident #2309: engage completion-stage backpressure earlier so review/repair
 # drain wins before open PRs pile into conflicts.
 FACTORY_REVIEW_BACKLOG_LIMIT = env_positive_int('FACTORY_REVIEW_BACKLOG_LIMIT', 6)
-# A trusted retirement handoff resets prior *issue* no-diff suppression only.
-# The exhausted PR head's retry history remains intact for the closure decision.
-NO_PROGRESS_RETIRE_RE = re.compile(
-    rf'<!--\s*{MARKER_PREFIX}-factory-no-progress-retired-v1:'
-    r'issue-(?P<issue>\d+):pr-\d+:sha-[0-9a-f]{40}:epoch-(?P<epoch>\d{10})\s*-->'
-)
-
 FACTORY_NO_DIFF_RETRY_LIMIT = env_positive_int('FACTORY_NO_DIFF_RETRY_LIMIT', 4)
 FACTORY_NO_DIFF_RETRY_RESET_SECONDS = env_positive_int('FACTORY_NO_DIFF_RETRY_RESET_SECONDS', 86400)
 FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS = env_positive_int('FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS', 1800)

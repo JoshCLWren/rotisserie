@@ -27,18 +27,17 @@ def worker_matches(identity: str, worker: str) -> bool:
     return any(identity == f"opencode-{source}-factory-{worker}" for source in _PRODUCERS)
 
 
-def release_pattern(issue: int) -> re.Pattern[str]:
-    """Any release marker for the issue; a crashed run is released with another reason."""
-    return re.compile(
-        rf"<!-- {re.escape(MARKER_PREFIX)}-factory-claim-released-v3:issue-{issue}:"
-        r"(?P<worker>[^:\s>]+):(?P<epoch>\d{10})(?::(?P<reason>[^>]*))? -->"
-    )
-
-
-def release_end(match: re.Match[str]) -> str:
+def release_end(release: Mapping[str, Any]) -> str:
     """How the released run ended; only an exact plan handoff accepts a plan."""
     ends = {"split-plan-handoff": "handoff", "split-plan-rejected": "rejected"}
-    return ends.get(match["reason"] or "", "released")
+    return ends.get(str(release["reason"]), "released")
+
+
+def issue_releases(repo: str, issue: int) -> list[dict[str, Any]]:
+    """Every recorded release of this issue, oldest first."""
+    import factory_release_receipts
+
+    return factory_release_receipts.read(repo, 0, number=issue)
 
 
 def unique_release_index(claim_epochs: Sequence[int], release_epoch: int) -> int | None:
@@ -48,13 +47,17 @@ def unique_release_index(claim_epochs: Sequence[int], release_epoch: int) -> int
 
 
 def accepted(
-    log: str, comments: Sequence[Mapping[str, Any]], issue: int, worker: str
+    log: str,
+    comments: Sequence[Mapping[str, Any]],
+    releases: Sequence[Mapping[str, Any]],
+    issue: int,
+    worker: str,
 ) -> Accepted | None:
     """The completed job's wrapper plan and release must match a trusted split claim.
 
     A model-provided plan or release message alone is not custody. Pair the
-    exact controller-authored issue/worker markers with the wrapper's dated
-    plan and handoff lines from the trusted Entry job-log download. Any
+    controller-authored claim and the release recorded in the store with the
+    wrapper's dated plan and handoff lines from the trusted Entry job log. Any
     trusted release ends its claim, but only a plan handoff accepts one. Reject
     ambiguous matches instead of accepting another run's plan.
     """
@@ -65,32 +68,35 @@ def accepted(
         rf"<!-- {prefix}-factory-controller-claim-v1:issue-{issue}:{worker_re}:"
         r"(?P<epoch>\d{10})(?P<fields>[^>]*) -->"
     )
-    release = release_pattern(issue)
+    ends = sorted(
+        (int(row["epoch"]), release_end(row)) for row in releases if str(row["worker"]) == worker
+    )
     claims: list[tuple[int, int]] = []
     current: list[int] = []
     seen: set[str] = set()
+
+    def end_runs(before: int | None) -> None:
+        """Let every release recorded before this claim end the run it belongs to."""
+        while ends and (before is None or ends[0][0] < before):
+            epoch, end = ends.pop(0)
+            index = unique_release_index(current, epoch)
+            if index is not None:
+                started = current.pop(index)
+                if end == "handoff":
+                    claims.append((started, epoch))
+
     for body in controller_comment_bodies(comments):
         first = body.partition("\n")[0]
-        if first in seen:
+        match = claim.fullmatch(first)
+        if match is None or first in seen:
             continue
-        if match := claim.fullmatch(first):
-            seen.add(first)
-            fields = match["fields"].split(":")
-            if "action=split" in fields:
-                current.append(int(match["epoch"]))
-            else:
-                current.clear()
-        elif match := release.fullmatch(first):
-            if not worker_matches(match["worker"], worker):
-                continue
-            seen.add(first)
-            epoch = int(match["epoch"])
-            index = unique_release_index(current, epoch)
-            if index is None:
-                continue
-            started = current.pop(index)
-            if release_end(match) == "handoff":
-                claims.append((started, epoch))
+        seen.add(first)
+        end_runs(int(match["epoch"]))
+        if "action=split" in match["fields"].split(":"):
+            current.append(int(match["epoch"]))
+        else:
+            current.clear()
+    end_runs(None)
     if not claims:
         return None
 

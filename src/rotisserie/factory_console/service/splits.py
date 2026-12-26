@@ -103,7 +103,7 @@ def recent(github: GitHub, *, since: datetime, limit: int = LIMIT) -> list[Split
     accepted: list[int] = []
     for number in sorted(listed, reverse=True)[:limit]:
         notes, complete = _comments(github, number)
-        record = plans.history(notes, number)
+        record = plans.history(notes, plans.handoffs.issue_releases(github.repo, number), number)
         records[number] = record
         runs = record["runs"]
         if (

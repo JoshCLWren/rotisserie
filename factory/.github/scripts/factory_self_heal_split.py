@@ -195,7 +195,9 @@ def due(
     """
     if len(tries) >= MAX_SENDS:
         return False, 0
-    history = plans.history(github.comments(number), number)
+    history = plans.history(
+        github.comments(number), plans.handoffs.issue_releases(github.repo, number), number
+    )
     normal = retry_due(history, tries, rejected, now, max_dispatches=MAX_DISPATCHES)
     if normal[0] or not authoritative_snapshot:
         return normal

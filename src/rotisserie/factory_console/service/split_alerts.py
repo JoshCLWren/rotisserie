@@ -52,7 +52,11 @@ def _accepted(github: GitHub, now: datetime) -> list[int]:
     cutoff = int((now - AGE).timestamp())
     accepted = []
     for number in sorted(parents):
-        record = plans.history(_pages(github, f"issues/{number}/comments"), number)
+        record = plans.history(
+            _pages(github, f"issues/{number}/comments"),
+            plans.handoffs.issue_releases(github.repo, number),
+            number,
+        )
         if record["done_at"]:
             continue
         if any(

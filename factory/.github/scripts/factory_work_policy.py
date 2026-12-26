@@ -60,8 +60,7 @@ from factory_work_policy_base import (
     linked_issue_from_pr,
     LOCAL_LEASE_TTL_SECONDS,
     MANUAL_ONLY_MARKER,
-    NO_DIFF_ATTEMPT_RE,
-    NO_PROGRESS_RETIRE_RE,
+    NO_CHANGE_REASONS,
     NoDiffAttempt,
     NON_EXECUTABLE_ISSUES,
     normalize_target_state,
@@ -125,98 +124,37 @@ def comment_is_trusted(comment: Mapping[str, Any]) -> bool:
     return isinstance(app, Mapping) and app.get('slug') in TRUSTED_FACTORY_APP_SLUGS
 
 
-def parse_no_diff_attempts_from_comments(
-    comments: Iterable[dict[str, Any]],
+def no_diff_attempts(
+    releases: Iterable[Mapping[str, Any]],
     *,
     now_epoch: int,
     reset_seconds: int = FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
-    durable_failures: Iterable[dict[str, Any]] = (),
 ) -> list[NoDiffAttempt]:
-    """Return trusted no-diff attempts still inside the rolling retry window."""
-    cutoff = now_epoch - reset_seconds
-    trusted_bodies = [
-        str(comment.get('body') or '')
-        for comment in comments
-        if comment_is_trusted(comment)
-    ]
-    # Reset markers may occur later than issue release events in the input.
-    # Derive their cutoffs first rather than depending on GitHub page order.
-    retired_issue_epochs: dict[int, int] = {}
-    for body in trusted_bodies:
-        for reset in NO_PROGRESS_RETIRE_RE.finditer(body):
-            epoch = int(reset.group('epoch'))
-            if cutoff < epoch <= now_epoch:
-                issue = int(reset.group('issue'))
-                retired_issue_epochs[issue] = max(
-                    epoch, retired_issue_epochs.get(issue, 0)
-                )
-
+    """The recorded releases that count as failed attempts inside the retry window."""
     attempts: list[NoDiffAttempt] = []
-    counted_claims: set[tuple[str, int]] = set()
-    for body in trusted_bodies:
-        for match in NO_DIFF_ATTEMPT_RE.finditer(body):
-            epoch = int(match.group('epoch'))
-            if (
-                match.group('kind') == 'issue'
-                and epoch <= retired_issue_epochs.get(int(match.group('number')), 0)
-            ):
-                continue
-            reason = match.group('reason')
-            if reason == 'agent-failed-handoff' and match.group('kind') != 'issue':
-                continue
-            transient = reason in TRANSIENT_REVIEW_FAILURE_REASONS
-            if transient and match.group('kind') != 'pr':
-                continue
-            # A head-change diagnosis is usable evidence only when the marker
-            # pins the exact head the worker compared. An unscoped legacy
-            # marker is inert, and a marker pinned to a previous head can
-            # never suppress a genuinely new one.
-            if reason == 'semantic-review-head-changed' and not match.group('sha'):
-                continue
-            # Transient review failures stay countable for the whole reset
-            # window; each attempt's cooldown is computed against the current
-            # head at match time, so the backoff can escalate.
-            if epoch <= cutoff or epoch > now_epoch:
-                continue
-            sha = match.group('sha')
-            conflicted_raw = match.group('conflicted')
-            if reason == 'agent-failed-handoff' and (claim := match.group('claim')):
-                identity = claim, int(match.group('number'))
-                if identity in counted_claims:
-                    continue
-                counted_claims.add(identity)
-            attempts.append(
-                NoDiffAttempt(
-                    kind=str(match.group('kind')),
-                    number=int(match.group('number')),
-                    epoch=epoch,
-                    sha=None if sha is None else sha.lower(),
-                    stage=match.group('stage'),
-                    conflicted=None if conflicted_raw is None else conflicted_raw == '1',
-                    reason=match.group('reason'),
-                )
-            )
-    for record in durable_failures:
-        claim, epoch, number = record['claim'], int(record['epoch']), int(record['number'])
-        if (claim, number) in counted_claims or not max(cutoff, retired_issue_epochs.get(number, 0)) < epoch <= now_epoch:
+    for row in releases:
+        kind, reason, epoch = str(row['kind']), str(row['reason']), int(row['epoch'])
+        if not now_epoch - reset_seconds < epoch <= now_epoch:
             continue
-        counted_claims.add((claim, number))
-        attempts.append(NoDiffAttempt('issue', number, epoch, reason='agent-failed-handoff'))
+        if reason in TRANSIENT_REVIEW_FAILURE_REASONS:
+            # A head-change diagnosis is evidence only for the exact head compared.
+            if kind != 'pr' or (reason == 'semantic-review-head-changed' and not row.get('sha')):
+                continue
+        elif reason == 'agent-failed-handoff':
+            if kind != 'issue':
+                continue
+        elif reason not in NO_CHANGE_REASONS:
+            continue
+        conflicted = row.get('conflicted')
+        attempts.append(
+            NoDiffAttempt(
+                kind=kind,
+                number=int(row['number']),
+                epoch=epoch,
+                sha=row.get('sha'),
+                stage=row.get('stage'),
+                conflicted=None if conflicted is None else bool(conflicted),
+                reason=reason,
+            )
+        )
     return attempts
-
-
-def no_diff_attempts_from_comments(
-    comments: Iterable[dict[str, Any]],
-    *,
-    now_epoch: int,
-    reset_seconds: int = FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
-) -> dict[int, int]:
-    """Count trusted no-diff attempts still inside the rolling retry window."""
-    counts: dict[int, int] = {}
-    for attempt in parse_no_diff_attempts_from_comments(
-        comments,
-        now_epoch=now_epoch,
-        reset_seconds=reset_seconds,
-    ):
-        counts[attempt.number] = counts.get(attempt.number, 0) + 1
-    return counts

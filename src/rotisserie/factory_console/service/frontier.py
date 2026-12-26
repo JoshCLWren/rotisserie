@@ -7,14 +7,13 @@ a free claim. The write boundary belongs to the trusted controller, not here.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from rotisserie.factory_console import runtime
-from rotisserie.factory_console.github import GitHub, GitHubError, Obj, string
+from rotisserie.factory_console.github import GitHub, Obj, string
 from rotisserie.factory_console.service import providers, queue, store_claims
 from rotisserie.factory_console.service import ready as ready_service
 from rotisserie.factory_console.service.queue_gates import pr_gate_texts
@@ -92,22 +91,11 @@ def _retry_history(github: GitHub, core: Any, now: datetime) -> list[Any] | None
     """
     epoch = int(now.timestamp())
     since_epoch = epoch - int(core.FACTORY_NO_DIFF_RETRY_RESET_SECONDS)
-    since = datetime.fromtimestamp(since_epoch - since_epoch % 60, tz=UTC)
-    path = f"repos/{github.repo}/issues/comments?since={since:%Y-%m-%dT%H:%M:%SZ}&per_page=100"
     try:
-        pages = json.loads(github.gh("api", "--paginate", "--slurp", path))
-    except GitHubError, ValueError:
-        return None
-    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
-        return None
-    comments = [comment for page in pages for comment in page if isinstance(comment, dict)]
-    try:
-        durable = runtime.module("factory_failed_handoff_receipts").read(github.repo, since_epoch)
+        releases = runtime.module("factory_release_receipts").read(github.repo, since_epoch)
     except RuntimeError:
         return None
-    records: list[Any] = core.parse_no_diff_attempts_from_comments(
-        comments, now_epoch=epoch, durable_failures=durable
-    )
+    records: list[Any] = core.no_diff_attempts(releases, now_epoch=epoch)
     return records
 
 
