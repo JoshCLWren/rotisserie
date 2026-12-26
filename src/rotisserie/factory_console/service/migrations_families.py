@@ -1,7 +1,7 @@
 """Adopter migration-family declarations: validation and allocation scheme.
 
 The same ``[[migrations]]`` tables ``factory_migration_families`` validates
-in the migration lane, read here from the adopter's config on the default
+for the merge gate, read here from the adopter's config on the default
 branch. Scheme (sequential vs unique) is derived from the declared version
 pattern: a pattern admitting a ``U`` prefix is a unique-number family.
 """
@@ -105,7 +105,7 @@ def _one_family(raw: object, position: int) -> Family:
 
 
 def families_from_config(config: Mapping[str, object]) -> tuple[Family, ...]:
-    """The declared families, validated like the lane's; Alembic when none are."""
+    """The declared families, validated like the merge gate's; Alembic when none are."""
     if "migrations" not in config:
         return (_one_family(DEFAULT_FAMILY, 1),)
     raw = config.get("migrations")
