@@ -13,6 +13,7 @@ from test_answer_claims import (  # type: ignore[import-not-found]
 )
 from test_label_claims import Neon, neon  # type: ignore[import-not-found]
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.service import answer, labelclaims
 
 __all__ = ["neon"]
@@ -48,7 +49,7 @@ def lookups(github: LocalGitHub, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_an_answered_command_is_looked_up_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
     cursors = Cursors()
-    monkeypatch.setattr(answer.runtime, "module", lambda _name: cursors)
+    monkeypatch.setattr(runtime, "module", lambda _name: cursors)
     github = LocalGitHub(
         comment(1, "/claim dot-abcd"), comment(2, "/claim dot-efgh"), comment(3, "/claim dot-ijkl")
     )
@@ -68,7 +69,7 @@ def test_an_unreadable_store_only_costs_the_lookups(monkeypatch: pytest.MonkeyPa
     def unreadable(_name: str) -> Any:
         raise RuntimeError("no store")
 
-    monkeypatch.setattr(answer.runtime, "module", unreadable)
+    monkeypatch.setattr(runtime, "module", unreadable)
     github = LocalGitHub(comment(1, "/claim dot-abcd"), comment(2, "/claim dot-efgh"))
     github.react(1, "sam")
     assert waiting(github) == [2]
