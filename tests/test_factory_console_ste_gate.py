@@ -62,7 +62,6 @@ DISPOSITION_FIXTURES: list[list[str]] = [
     ["factory:needs-split"],
     ["factory:local", "factory:building"],
     ["factory:gate-rejected"],
-    ["factory:migration-wait", "factory:blocked"],
     ["factory:claim-rejected"],
     ["factory:duplicate"],
     ["wontfix"],

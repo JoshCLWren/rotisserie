@@ -86,7 +86,6 @@ def test_all_factory_assignment_writers_carry_a_lane_group() -> None:
     """Assignment authority stays inside a queueing lane, never the old global lock."""
     writers = {
         "fixed-model-factory-dispatch.yml": 'python3 "$controller" assign --worker "$worker"',
-        "factory-migration-lane-release.yml": "factory_migration_lane.py reconcile",
         "free-model-factory-dispatch.yml": "gh workflow run fixed-model-factory-dispatch.yml",
     }
 
@@ -114,11 +113,8 @@ def test_completion_signal_has_no_assignment_authority_or_writer_lock() -> None:
 
 def test_all_assignment_workflows_preserve_pending_lanes() -> None:
     """All writers FIFO-queue within their lane; a job group is never the old global one."""
-    # Regression: migration-lane release runs were cancelled repeatedly while
-    # dispatcher and completion work arrived in the same shared group.
     writers = (
         "fixed-model-factory-dispatch.yml",
-        "factory-migration-lane-release.yml",
         "free-model-factory-dispatch.yml",
     )
     for filename in writers:
@@ -138,11 +134,6 @@ def _dispatch_group(github: dict[str, str] | None = None, **inputs: str) -> str:
     workflow = _load_workflow("fixed-model-factory-dispatch.yml")
     group = str(workflow["jobs"]["dispatch"]["concurrency"]["group"])
     return resolved_group(group, inputs, github=github)
-
-
-def test_migration_lane_release_uses_its_own_lane_not_the_dispatch_group() -> None:
-    workflow = _load_workflow("factory-migration-lane-release.yml")
-    assert resolved_group(_job_group(workflow), {}) == "factory-migration-lane-release"
 
 
 def test_roster_dispatches_queue_per_target_not_globally() -> None:

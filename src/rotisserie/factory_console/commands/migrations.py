@@ -128,8 +128,7 @@ def _show(context: Context, data: dict[str, object]) -> None:
     if "sequential" in schemes:
         console.note(
             "Before adding a migration in a sequential family, take the next free "
-            "version above every claim; renumber a colliding PR before it parks "
-            "in factory:migration-wait."
+            "version above every claim."
         )
 
 

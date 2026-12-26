@@ -1,26 +1,22 @@
 """The factory's own jobs must not demote an approved, green change.
 
 Live loop (comic-pile PR 8040, 2026-12-25): the change was approved with
-CI Summary green, but the merge drain hit a GitHub rate limit in migration
-reconciliation and its job reported ``rotisserie / merge-ready`` red on the
+CI Summary green, but the merge drain hit a GitHub rate limit and its
+job reported ``rotisserie / merge-ready`` red on the
 head. The guard read that as the change's checks failing and demoted it to
 changes-requested. The first fix matched ``rotisserie/`` without the
 spaces GitHub puts around the slash in ``rotisserie / merge-ready``, so
-the drain kept demoting it (14:03Z run 51796160657). Two fixes: factory
-jobs (``rotisserie / <job>``) never count as the change's checks, and a rate-limit deferral skips the drain's
-merge mutations and retries next run instead of failing the job.
+the drain kept demoting it (14:03Z run 51796160657). The fix: factory
+jobs (``rotisserie / <job>``) never count as the change's checks.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
-import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,71 +129,9 @@ def _drain_steps() -> list[dict[str, object]]:
     return workflow["jobs"]["merge-ready"]["steps"]
 
 
-def test_rate_limit_deferral_skips_every_merge_mutation_step() -> None:
+def test_the_drain_merges_only_on_known_main_health() -> None:
     steps = {str(step.get("name")): step for step in _drain_steps()}
-    assert steps["Reconcile serialized migration finalization lane"]["id"] == "migration_lane"
-    for name in (
-        "Recover held or missing workflow runs on factory PR heads",
-        "Strip stale approved labels and promote formal approvals",
-        "Check main health before merging",
-        "Reconcile factory auto-merge requests",
-        "Drain exact-head ready factory PRs",
-    ):
-        assert "steps.migration_lane.outputs.deferred != 'true'" in str(steps[name]["if"]), name
     drain_if = str(steps["Drain exact-head ready factory PRs"]["if"])
     assert "steps.main_health.outputs.state == 'green'" in drain_if
     assert "steps.main_health.outputs.state == 'red'" in drain_if
 
-
-def _run_migration_step(tmp_path: Path, result: str) -> tuple[int, str, str]:
-    step = next(
-        s
-        for s in _drain_steps()
-        if s.get("name") == "Reconcile serialized migration finalization lane"
-    )
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    fake_python = bin_dir / "python3"
-    fake_python.write_text(
-        "#!/usr/bin/env bash\nprintf '%s' \"${FAKE_RESULT:-}\"\n", encoding="utf-8"
-    )
-    fake_python.chmod(0o755)
-    output = tmp_path / "github-output"
-    summary = tmp_path / "github-summary"
-    output.write_text("", encoding="utf-8")
-    summary.write_text("", encoding="utf-8")
-    env = {
-        **os.environ,
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        "FAKE_RESULT": result,
-        "GITHUB_OUTPUT": str(output),
-        "GITHUB_STEP_SUMMARY": str(summary),
-    }
-    proc = subprocess.run(
-        ["bash", "-c", str(step["run"])],
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    return proc.returncode, output.read_text(encoding="utf-8"), proc.stdout + proc.stderr
-
-
-def test_migration_rate_limit_deferral_exits_clean_and_marks_deferred(tmp_path: Path) -> None:
-    code, output, log = _run_migration_step(
-        tmp_path, '{"reason": "github_api_rate_limit", "status": "deferred"}'
-    )
-    assert code == 0, log
-    assert "deferred=true" in output
-
-
-def test_migration_success_releases_the_drain(tmp_path: Path) -> None:
-    code, output, log = _run_migration_step(tmp_path, '{"lanes": {}, "holder": null}')
-    assert code == 0, log
-    assert "deferred=false" in output
-
-
-@pytest.mark.parametrize("result", ["", "not json", '{"status": "deferred"}', "{}"])
-def test_migration_malformed_or_empty_result_still_fails(tmp_path: Path, result: str) -> None:
-    code, _output, log = _run_migration_step(tmp_path, result)
-    assert code == 1, log

@@ -72,8 +72,6 @@ def _source_labels() -> set[str]:
                 found.add(node.left.value)
     historical = (SCRIPTS / "factory_self_review_allowance.py").read_text()
     found |= set(re.findall(r'^LABEL = "([^"]+)"', historical, re.M))
-    lane = (SCRIPTS / "factory_migration_lane.py").read_text()
-    found |= set(re.findall(r'^WAIT_LABEL = "([^"]+)"', lane, re.M))
     visibility = (SCRIPTS / "factory-visibility.cjs").read_text()
     block = visibility.split("const DEFINITIONS = {", 1)[1].split("\n};", 1)[0]
     found |= set(re.findall(r"^\s+'?(factory(?::[a-z-]+)?)'?: \[", block, re.M))
@@ -84,7 +82,6 @@ def test_every_factory_label_constant_has_a_glossary_entry() -> None:
     labels = _runtime_labels() | _source_labels()
     assert {
         "factory:parked",
-        "factory:migration-wait",
         "factory:approved",
         "factory:allow-self-review",
         "main-breakage",
@@ -117,7 +114,6 @@ def test_patterns_and_unknown_labels() -> None:
         (["factory:parked", "factory:override", "factory:review"], "review:"),
         (["factory:parked", "factory:incident-work", "factory:ci"], "checks:"),
         (["factory:review", "agent:claude-wexr"], "outside agent: agent:claude-wexr"),
-        (["factory:blocked", "factory:migration-wait"], "waiting: another PR"),
         (["factory", "wontfix"], "blocked: no worker while wontfix is on"),
         (["factory:7", "factory:building"], "owned: factory:7"),
         (["factory:needs-split", "umbrella"], "waiting for a split"),

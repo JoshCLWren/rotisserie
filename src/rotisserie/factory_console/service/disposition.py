@@ -120,8 +120,6 @@ def _blockers(names: set[str]) -> list[str]:
         found.append("A conflict with main blocks this item.")
     if "factory:gate-rejected" in names:
         found.append("The acceptance check rejected the review record for the current commit.")
-    if "factory:migration-wait" in names:
-        found.append("Another pull request in the same migration group must finish first.")
     if "factory:claim-rejected" in names:
         found.append("The factory refused the last claim request.")
     if "factory:duplicate" in names:
@@ -136,8 +134,6 @@ def _next(names: set[str]) -> list[str]:
             f"Next, outside agent {agent} does the work.",
             "The factory sends no worker to this item.",
         ]
-    if "factory:migration-wait" in names:
-        return ["Next, a worker finishes that pull request first."]
     if names & set(_BLOCKING):
         return ["Next, a person must remove the blocker before work starts."]
     workers = sorted(name for name in names if _WORKER.fullmatch(name))
