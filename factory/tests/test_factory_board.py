@@ -283,6 +283,12 @@ def test_an_issue_found_already_done_is_not_offered_again(board: Board) -> None:
     board.issue(6, "factory")
     assert "Issue 6" in board.ask("buffy-1"), "other issues are still offered"
 
+    board.issue(5, "factory", action="closed", state="closed")
+    assert "Check and close" not in board.get("/")[1]
+    board.issue(5, "factory", action="reopened")
+    assert "Check and close" not in board.get("/")[1]
+    assert "Issue 5" in board.ask("dot-1"), "reopening it gives everybody a fresh try"
+
 
 def test_a_pause_stops_new_jobs(board: Board) -> None:
     cursors = importlib.import_module("factory_turso_cursors")
