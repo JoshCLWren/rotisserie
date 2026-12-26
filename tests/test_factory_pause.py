@@ -372,12 +372,14 @@ def test_pause_and_resume_reach_jobs_on_this_computer() -> None:
 
 
 @pytest.mark.usefixtures("no_store")
-def test_a_pause_the_store_did_not_get_is_not_reported_as_done() -> None:
+def test_a_pause_the_store_did_not_get_changes_nothing() -> None:
     github = FakeGitHub(installed())
     ctx, stream = context(github)
     outcome = cmd_pause(ctx, argparse.Namespace(reason="", yes=True))
-    assert outcome.result == Result.FAILED and outcome.data["status"] == "partial"
+    assert outcome.result == Result.FAILED and outcome.data["status"] == "failed"
     assert "The factory store was not updated" in stream.getvalue()
+    assert github.variable is None
+    assert github.states == installed()
 
 
 def test_a_resume_the_store_did_not_get_can_run_again(

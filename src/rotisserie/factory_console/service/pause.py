@@ -232,11 +232,23 @@ def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
         "disabled": disabled,
     }
     _validate_restore_record(value)
-    # The record goes first: if a disable fails midway, resume still knows every target.
-    github.gh("variable", "set", VARIABLE, "--repo", github.repo, "--body", json.dumps(value))
+    # The store goes first. If jobs on this computer cannot see the pause, change
+    # nothing: a pause that stops only GitHub would let them start work.
     problem = _store_problem(
         lambda cursors: cursors.advance(github.repo, cursors.PAUSE, int(now.timestamp()), value)
     )
+    if problem:
+        return {
+            **value,
+            "turned_off": [],
+            "left_off": [],
+            "missing": [],
+            "errors": {},
+            "store_problem": problem,
+            "status": "failed",
+        }
+    # Then the record: if a disable fails midway, resume still knows every target.
+    github.gh("variable", "set", VARIABLE, "--repo", github.repo, "--body", json.dumps(value))
     turned_off: list[str] = []
     errors: dict[str, str] = {}
     for row in active:
@@ -252,7 +264,7 @@ def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
         "missing": sorted(set(WORKFLOWS) - set(found)),
         "errors": errors,
         "store_problem": problem,
-        "status": "partial" if errors or problem else "paused",
+        "status": "partial" if errors else "paused",
     }
 
 

@@ -84,6 +84,9 @@ def cmd_pause(context: Context, arguments: argparse.Namespace) -> Outcome:
     for file, error in _errors(data).items():
         console.fail(f"Could not turn off {file}", error)
     _warn_store(context, data)
+    if data["status"] == "failed":
+        console.line("Nothing was paused. Run this again when the factory store answers.")
+        return Outcome(Result.FAILED, 4, data)
     console.line(f"The factory is {describe(data)}. Running work was not cancelled.")
     console.line("Turn it back on: baste resume")
     good = data["status"] == "paused"
