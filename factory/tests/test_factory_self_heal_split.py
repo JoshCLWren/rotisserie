@@ -258,7 +258,7 @@ def test_a_rejected_release_also_retries_at_once(env, monkeypatch) -> None:
     assert sweep(repo, hub)[0]["status"] == "split run dispatched"
 
 
-def test_a_deferred_dispatch_is_sent_again_and_never_counts_as_a_run(env) -> None:
+def test_a_deferred_dispatch_is_sent_again_and_never_counts_as_a_run(env, monkeypatch) -> None:
     _, repo = env
     hub = Hub(repo, held=[held(PARENT)])
     store = heal.LedgerStore(repo)
@@ -271,7 +271,11 @@ def test_a_deferred_dispatch_is_sent_again_and_never_counts_as_a_run(env) -> Non
         found = split.advance_splits(hub, store, [], heal_budget(), now=later)
         assert found[0]["status"] == "split run dispatched"
     for worker in ("7", "8", "9"):
-        started(hub, worker, "handoff")
+        started(hub, worker)
+    ended = [
+        release(PARENT, 1764100100, "split-plan-handoff", worker=worker) for worker in ("7", "8", "9")
+    ]
+    monkeypatch.setattr(split.plans.handoffs, "issue_releases", lambda *_: ended)
     far = now + timedelta(days=2)
     assert split.advance_splits(hub, store, [], heal_budget(), now=far) == []
 

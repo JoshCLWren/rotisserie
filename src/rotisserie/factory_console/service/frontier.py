@@ -85,7 +85,7 @@ RETRY_HISTORY_UNAVAILABLE = (
 def _retry_history(github: GitHub, core: Any, now: datetime) -> list[Any] | None:
     """The controller's no-diff retry records, read the way the controller reads them.
 
-    Uses the same trusted comment window and parser as the dispatcher, so an
+    Uses the same store records and rules as the dispatcher, so an
     issue or PR the controller has retired for repeated empty attempts is not
     offered here either. ``None`` means unknown, which holds issue intake.
     """

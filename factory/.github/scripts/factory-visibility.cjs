@@ -587,7 +587,7 @@ async function routeGreptileFindings(github, context, number) {
   }
   if (current.has('factory:changes-requested')) return { routed: false, reason: 'already-routed' };
   await reconcileLabels(github, context, number, {
-    owner: [...current].find(isOwnerLabel) || await ownerFromLinkedIssue(github, context, { ...live, number }),
+    owner: [...current].find(isOwnerLabel) || 'factory:unowned',
     stage: 'factory:changes-requested',
   });
   return { routed: true, openThreads: openThreads.length, openSummary: openSummary.length };
@@ -673,14 +673,13 @@ const READY_STAGE_LABEL = 'factory:ready';
 // `factory:ready` stage set alongside it is preserved as well, because the
 // local coordinator owns the merge gate: PR #5393 had ready+local reverted to
 // review+unowned within seconds by exactly this projection. A new head
-// (synchronize) still invalidates ready/ci, and an explicit trusted release of
-// the local lease still wins.
+// (synchronize) still invalidates ready/ci.
 function preserveLiveLocalLease(
   current,
   requested,
-  { newHead = false, releaseLocalLease = false, preserveReadyStage = false } = {},
+  { newHead = false, preserveReadyStage = false } = {},
 ) {
-  if (releaseLocalLease || !current.has(LOCAL_OWNER_LABEL)) return requested;
+  if (!current.has(LOCAL_OWNER_LABEL)) return requested;
   const currentStage = STAGE_LABELS.find(label => current.has(label));
   const stage = preserveReadyStage && !newHead && currentStage === READY_STAGE_LABEL
     ? READY_STAGE_LABEL
@@ -756,7 +755,7 @@ async function reconcileLabels(
   github,
   context,
   number,
-  { owner, stage, derivedLabels, approved, newHead = false, releaseLocalLease = false, preserveReadyStage = false },
+  { owner, stage, derivedLabels, approved, newHead = false, preserveReadyStage = false },
 ) {
   const current = await currentLabels(github, context, number);
   // Decide ownership/stage against the same live read that builds the
@@ -765,7 +764,7 @@ async function reconcileLabels(
   const lease = preserveLiveLocalLease(
     current,
     { owner, stage },
-    { newHead, releaseLocalLease, preserveReadyStage },
+    { newHead, preserveReadyStage },
   );
   owner = lease.owner;
   stage = lease.stage;
@@ -876,46 +875,6 @@ async function ensureLabels(github, context) {
       });
     }
   }
-}
-
-async function ownerFromLinkedIssue(github, context, pullRequest) {
-  const closing = (pullRequest.body || '').match(
-    /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/i,
-  );
-  const fixedModelBranch = pullRequest.head.ref.match(
-    /^factory\/\d+-(\d+)-(?:nvidia|omni|opencode-free)(?:-|$)/,
-  );
-  const legacyBranch = pullRequest.head.ref.match(/^factory\/(\d+)(?:-|$)/);
-  const issueNumber = Number(closing?.[1] || fixedModelBranch?.[1] || legacyBranch?.[1] || 0);
-  if (!issueNumber) return 'factory:unowned';
-
-  const endpoint = `repos/${context.repo.owner}/${context.repo.repo}/issues/${issueNumber}/comments`;
-  const commentsResponse = await manualPaginationWithLogging(github, context, {
-    endpoint,
-    method: 'GET',
-    event: context.eventName,
-  }, async (page, perPage, pageSpec) => {
-    return withRetryLogged(github, context, pageSpec, async () => {
-      const result = await github.rest.issues.listComments({
-        owner: context.repo.owner,
-        repo: context.repo.repo,
-        issue_number: issueNumber,
-        per_page: perPage,
-        page,
-      });
-      return { data: result.data, headers: result.headers, status: result.status };
-    });
-  });
-  const comments = commentsResponse.data;
-  comments.sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
-  for (const comment of comments) {
-    if (!trusted(comment)) continue;
-    const body = comment.body || '';
-    if (markers.releasedIn(MARKER_PREFIX, body)) return 'factory:unowned';
-    const worker = workerFrom(body);
-    if (worker) return ownerFor(worker);
-  }
-  return 'factory:unowned';
 }
 
 async function reconcileMissingPrLabels({ github, context, openPullRequests = null }) {
@@ -1109,7 +1068,6 @@ async function reconcile({ github, context }) {
 
     const number = context.payload.issue.number;
     const current = await currentLabels(github, context, number);
-    const released = markers.releasedIn(MARKER_PREFIX, body);
     const worker = workerFrom(body);
     const currentOwner = [...current].find(isOwnerLabel) || null;
     const currentStage = STAGE_LABELS.find(label => current.has(label));
@@ -1136,16 +1094,11 @@ async function reconcile({ github, context }) {
       && requestedStage === 'factory:building'
       && ADVANCED_PR_STAGES.has(currentStage);
 
-    // An explicit trusted claim-released marker naming the local worker releases
-    // the local lease; any other marker must not replace a live local lease.
-    const localLeaseRelease = released && ownerFor(worker) === LOCAL_OWNER_LABEL;
-
     await reconcileLabels(github, context, number, {
-      owner: released ? 'factory:unowned' : worker ? ownerFor(worker) : currentOwner,
+      owner: worker ? ownerFor(worker) : currentOwner,
       stage: preserveAdvancedPrStage ? currentStage : requestedStage || currentStage,
       approved: ((semanticVerdict && semanticVerdict[5] !== 'approve')
         || (legacyVerdict && legacyVerdict[2] !== 'pass')) ? false : undefined,
-      releaseLocalLease: localLeaseRelease,
       preserveReadyStage: Boolean(context.payload.issue.pull_request),
     });
     return;
@@ -1194,7 +1147,7 @@ async function reconcile({ github, context }) {
       // Local and fixed-model workers write durable PR-local ownership before
       // review workflows refresh visibility. Preserve that stronger signal even
       // when the linked issue has since been released for other work.
-      owner: prLocalOwner || await ownerFromLinkedIssue(github, context, pullRequest),
+      owner: prLocalOwner || 'factory:unowned',
       stage,
       approved: false,
       newHead,
@@ -1214,7 +1167,7 @@ async function reconcile({ github, context }) {
     const currentOwner = [...current].find(isOwnerLabel) || null;
     if (context.payload.action === 'dismissed') {
       await reconcileLabels(github, context, pullRequest.number, {
-        owner: currentOwner || await ownerFromLinkedIssue(github, context, pullRequest),
+        owner: currentOwner || 'factory:unowned',
         stage: 'factory:review',
         approved: false,
       });
@@ -1224,7 +1177,7 @@ async function reconcile({ github, context }) {
     const review = context.payload.review;
     if (trusted(review) && (review.state || '').toUpperCase() === 'CHANGES_REQUESTED') {
       await reconcileLabels(github, context, pullRequest.number, {
-        owner: currentOwner || await ownerFromLinkedIssue(github, context, pullRequest),
+        owner: currentOwner || 'factory:unowned',
         stage: 'factory:changes-requested',
         approved: false,
       });
@@ -1240,7 +1193,7 @@ async function reconcile({ github, context }) {
 
 function routeOutsideVerdict(github, context, number) {
   return outsideVerdict.route(github, context, number, {
-    currentLabels, livePullRequest, reconcileLabels, ownerFromLinkedIssue, isOwnerLabel,
+    currentLabels, livePullRequest, reconcileLabels, isOwnerLabel,
     withRetryLogged, manualPaginationWithLogging, markerPrefix: MARKER_PREFIX,
   });
 }

@@ -32,7 +32,7 @@ def _stage_release_scripts(tmp_path: Path) -> Path:
     scripts.mkdir(parents=True)
     for name in ("factory_worker_slots.py", "factory_provider_registry.py"):
         (scripts / name).write_text((SCRIPTS / name).read_text())
-    (scripts / "factory_failed_handoff_receipts.py").write_text("pass\n")  # receipt seam
+    (scripts / "factory_release_receipts.py").write_text("pass\n")  # receipt seam
     controller = scripts / "factory-work-controller.py"
     controller.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
     return controller
@@ -79,7 +79,7 @@ def test_post_session_cleanup_runs_under_worker_lock() -> None:
     }
     release = own_steps(cleanup)[3]
     assert "post-session-exit-run-${GITHUB_RUN_ID}" in release["run"]
-    assert release["run"].index("factory_failed_handoff_receipts.py") < release["run"].index("factory-work-controller.py release")
+    assert release["run"].index("factory_release_receipts.py") < release["run"].index("factory-work-controller.py release")
     assert "refusing split release" in release["run"]
     assert cleanup["permissions"] == {"actions": "read", "contents": "read", "issues": "write", "pull-requests": "write"}
     assert "factory-store" not in json.dumps(workflow["jobs"]["factory"])
@@ -327,7 +327,7 @@ def test_trusted_exit_releases_every_original_target_without_projection_scan() -
         "target_json": target,
         "replace_factory_labels": update,
         "target_owned_by": lambda number, owner: labels[number] == owner,
-        "record_claim_released": lambda number, worker, kind, reason: events.append((number, kind)),
+        "record_claim_released": lambda number, worker, kind, reason, token: events.append((number, kind)),
         "release_lease": lambda *args: released.append(args) or True,
         "list_issues": lambda: (_ for _ in ()).throw(AssertionError("unexpected inventory scan")),
         "list_prs": lambda: (_ for _ in ()).throw(AssertionError("unexpected inventory scan")),

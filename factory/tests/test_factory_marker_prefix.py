@@ -30,7 +30,7 @@ def load(name, filename):
     return module
 
 import factory_adopter, factory_review_policy as review, factory_post_merge_closure_policy as closure
-import factory_deploy_recovery as deploy, factory_no_progress_retirement as retire
+import factory_deploy_recovery as deploy
 controller = load("factory_work_controller", "factory-work-controller.py")
 claim = "<!-- comic-pile-factory-controller-claim-v1:issue-12:48:1700000000 -->"
 print(json.dumps({{
@@ -40,7 +40,6 @@ print(json.dumps({{
     "author": review.agent_model_author_marker(pr=88, head="{HEAD}", model="m", agent="a"),
     "closure": closure.MERGE_CLOSURE_MARKER,
     "deploy": deploy.MARKER,
-    "retire": retire.RETIRE_MARKER,
     "claim_matches": any(p.search(claim) for p in controller.LEASE_ACTIVITY_PATTERNS),
 }}))
 """
@@ -107,7 +106,6 @@ def test_comic_pile_repository_yields_its_existing_marker_strings() -> None:
         "author": f"<!-- comic-pile-agent-model-author-v1:pr-88:head-{HEAD}:model-m:agent-a -->",
         "closure": "comic-pile-factory-merge-closure-v1",
         "deploy": "<!-- comic-pile-deploy-recovery:v1 -->",
-        "retire": "comic-pile-factory-no-progress-retired-v1",
         "claim_matches": True,
     }
 

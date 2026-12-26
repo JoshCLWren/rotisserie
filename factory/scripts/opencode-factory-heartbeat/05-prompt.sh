@@ -185,7 +185,7 @@ Fix claim: `<!-- __MARKER_PREFIX__-factory-fix-claim-v3:<sha>:<worker-id>:<epoch
 Fix progress: `<!-- __MARKER_PREFIX__-factory-fix-progress-v3:<sha>:<worker-id>:<epoch> -->`
 Ready: `<!-- __MARKER_PREFIX__-factory-ready-v2:<sha> -->`
 Needs human: `<!-- __MARKER_PREFIX__-factory-needs-human-v2:<sha-or-issue> -->`
-Released: `<!-- __MARKER_PREFIX__-factory-claim-released-v3:<target>:<worker-id>:<epoch>:<reason> -->`
+Release: replace your owner label with `factory:unowned`; no comment is needed.
 
 MODEL SIGNING
 The model running this heartbeat is `__MODEL_ID__`. Sign PR bodies you open or update with:

@@ -131,7 +131,7 @@ async function route(github, context, number, deps) {
   }
   if (current.has('factory:changes-requested')) return { routed: false, reason: 'already-routed' };
   await deps.reconcileLabels(github, context, number, {
-    owner: [...current].find(deps.isOwnerLabel) || await deps.ownerFromLinkedIssue(github, context, { ...live, number }),
+    owner: [...current].find(deps.isOwnerLabel) || 'factory:unowned',
     stage: 'factory:changes-requested',
     approved: false,
   });

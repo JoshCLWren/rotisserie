@@ -662,16 +662,10 @@ test('fixed-model progress comments use the durable fixed owner', async () => {
   assert.ok(!calls[0].labels.includes('factory:unowned'));
 });
 
-test('PR synchronize events refresh owner and stage from the linked issue', async () => {
+test('a PR push drops a dead owner and stage without reading comments', async () => {
   const calls = [];
   const github = githubFor({
     labels: ['factory', 'factory:building', 'factory:5'],
-    comments: [{
-      author_association: 'OWNER',
-      body: '<!-- widgets-factory-implement-claim-v3:issue-999:local:123:attempt-1 -->',
-      created_at: '2026-08-09T12:00:00Z',
-      user: { login: 'JoshCLWren' },
-    }],
     setLabels: async input => calls.push(input),
   });
   await reconcile({
@@ -691,7 +685,7 @@ test('PR synchronize events refresh owner and stage from the linked issue', asyn
     }),
   });
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].labels.includes('factory:local'));
+  assert.ok(calls[0].labels.includes('factory:unowned'));
   assert.ok(calls[0].labels.includes('factory:review'));
   assert.ok(!calls[0].labels.includes('factory:5'));
   assert.ok(!calls[0].labels.includes('factory:building'));
@@ -701,12 +695,6 @@ test('PR refresh preserves a roster fixed-model PR-local owner', async () => {
   const calls = [];
   const github = githubFor({
     labels: ['factory', 'factory:review', 'factory:49'],
-    comments: [{
-      author_association: 'OWNER',
-      body: '<!-- widgets-factory-claim-released-v3:issue-1089:opencode-free-model-factory-49:123 -->',
-      created_at: '2026-08-14T14:27:00Z',
-      user: { login: 'JoshCLWren' },
-    }],
     setLabels: async input => calls.push(input),
   });
 
@@ -731,43 +719,6 @@ test('PR refresh preserves a roster fixed-model PR-local owner', async () => {
   // A valid preserved owner and stage require no API write.
 });
 
-test('released fixed-model PR resolves closing issue instead of worker branch number', async () => {
-  const calls = [];
-  const commentIssueNumbers = [];
-  const github = githubFor({
-    labels: ['factory', 'factory:review', 'factory:unowned'],
-    comments: [{
-      author_association: 'OWNER',
-      body: '<!-- widgets-factory-claim-released-v3:issue-1089:opencode-free-model-factory-49:123 -->',
-      created_at: '2026-08-14T14:27:00Z',
-      user: { login: 'JoshCLWren' },
-    }],
-    commentIssueNumbers,
-    setLabels: async input => calls.push(input),
-  });
-
-  await reconcile({
-    github,
-    context: contextFor('pull_request_target', {
-      action: 'synchronize',
-      repository: { full_name: 'acme/widgets' },
-      pull_request: {
-        body: 'Closes #1089',
-        head: {
-          ref: 'factory/32-1089-omni',
-          repo: { full_name: 'acme/widgets' },
-        },
-        labels: [{ name: 'factory' }, { name: 'factory:unowned' }],
-        number: 1202,
-      },
-    }),
-  });
-
-  assert.deepEqual(commentIssueNumbers, [1089]);
-  assert.equal(calls.length, 0);
-  // Released ownership already matches, so no write is needed.
-});
-
 test('PR refresh preserves one external owner after the linked issue is released', async () => {
   const calls = [];
   const github = githubFor({
@@ -778,12 +729,6 @@ test('PR refresh preserves one external owner after the linked issue is released
       'factory:unowned',
       'factory:review',
     ],
-    comments: [{
-      author_association: 'OWNER',
-      body: '<!-- widgets-factory-claim-released-v3:issue-1149:chatgpt-factory-2:123 -->',
-      created_at: '2026-08-13T06:00:00Z',
-      user: { login: 'JoshCLWren' },
-    }],
     setLabels: async input => calls.push(input),
   });
 
@@ -1359,66 +1304,6 @@ test('enroll review-verdict scan ignores a worker App pass/verdict marker', asyn
   }
 });
 
-test('pull_request_target owner lookup ignores a worker App claim marker', async () => {
-  const dynamicWorker = String([...EXPECTED_WORKER_IDS][0]);
-  const pullRequest = {
-    number: 100,
-    state: 'open',
-    draft: false,
-    body: 'Refs #3131',
-    head: {
-      ref: `factory/${dynamicWorker}-3131-opencode-free-identity`,
-      sha: 'c'.repeat(40),
-      repo: { full_name: 'acme/widgets' },
-    },
-  };
-  const workerAppComment = {
-    created_at: '2026-01-01T00:00:00Z',
-    author_association: 'OWNER',
-    user: { login: 'mark-cordova[bot]' },
-    body: `<!-- widgets-factory-implement-claim-v3:issue-3131:opencode-free-model-factory-${dynamicWorker}:1 -->`,
-    performed_via_github_app: { slug: 'mark-cordova' },
-  };
-  const workerCalls = [];
-  const workerIssueNumbers = [];
-  await reconcile({
-    github: githubFor({
-      labels: ['factory', 'factory:review', 'factory:unowned'],
-      comments: [workerAppComment],
-      commentIssueNumbers: workerIssueNumbers,
-      setLabels: async input => workerCalls.push(input),
-    }),
-    context: contextFor('pull_request_target', {
-      repository: { full_name: 'acme/widgets' },
-      pull_request: pullRequest,
-    }),
-  });
-  // Prove the linked-issue owner lookup actually consumed the worker App comment.
-  assert.ok(workerIssueNumbers.includes(3131), 'owner lookup must read issue 3131 comments');
-  // Untrusted worker marker cannot change an already-correct owner.
-  assert.equal(workerCalls.length, 0);
-
-  const actionsCalls = [];
-  await reconcile({
-    github: githubFor({
-      labels: ['factory', 'factory:review', 'factory:unowned'],
-      comments: [{
-        ...workerAppComment,
-        author_association: 'NONE',
-        user: { login: 'github-actions[bot]' },
-        performed_via_github_app: { slug: 'github-actions' },
-      }],
-      setLabels: async input => actionsCalls.push(input),
-    }),
-    context: contextFor('pull_request_target', {
-      repository: { full_name: 'acme/widgets' },
-      pull_request: pullRequest,
-    }),
-  });
-  assert.equal(actionsCalls.length, 1);
-  assert.ok(actionsCalls[0].labels.includes(`factory:${dynamicWorker}`));
-});
-
 test('pull_request_review trust: github-actions[bot] is trusted, worker App is not', () => {
   // Order-independent with #3157: native APPROVED must not assert stage/label
   // promotion here. #3157 makes APPROVED a label no-op; this contract only
@@ -1659,44 +1544,3 @@ test('off-roster review-claim marker cannot strip a live local lease or ready st
   assert.deepEqual(calls, [], 'the marker must not replace the live local owner');
 });
 
-test('explicit trusted release by the local worker still hands off to unowned', async () => {
-  const calls = [];
-  const github = githubFor({
-    labels: ['factory', 'factory:local', 'factory:review'],
-    setLabels: async input => calls.push(input),
-  });
-  await reconcile({
-    github,
-    context: contextFor('issue_comment', {
-      issue: { number: 5393, pull_request: { url: 'https://api.github.test/pulls/5393' } },
-      comment: {
-        author_association: 'OWNER',
-        user: { login: 'JoshCLWren' },
-        body: '<!-- widgets-factory-claim-released-v3:pr-5393:local:123 -->',
-      },
-    }),
-  });
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0].labels.includes('factory:unowned'));
-  assert.ok(!calls[0].labels.includes('factory:local'));
-});
-
-test('release marker from another worker does not strip the local lease', async () => {
-  const calls = [];
-  const github = githubFor({
-    labels: ['factory', 'factory:local', 'factory:review'],
-    setLabels: async input => calls.push(input),
-  });
-  await reconcile({
-    github,
-    context: contextFor('issue_comment', {
-      issue: { number: 5393, pull_request: { url: 'https://api.github.test/pulls/5393' } },
-      comment: {
-        author_association: 'OWNER',
-        user: { login: 'JoshCLWren' },
-        body: '<!-- widgets-factory-claim-released-v3:pr-5393:opencode-free-model-factory-75:123 -->',
-      },
-    }),
-  });
-  assert.deepEqual(calls, [], 'a foreign release marker must not replace factory:local');
-});

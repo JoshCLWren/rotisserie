@@ -24,6 +24,7 @@ import zipfile
 from factory_worker_slots import resolve
 from factory_adopter import MARKER_PREFIX, repository
 import factory_crash
+import factory_release_receipts as receipts
 
 REPO = repository()
 EXECUTION_PATH = ".github/workflows/factory-fork-execution.yml"
@@ -575,9 +576,10 @@ def _release_failure(pr: int, worker: str, head: str, reason: str, nonce: str) -
     if _fork(info)[2] != head:
         _set_state(pr, worker, "factory:review")
         return
-    conflicted = int(info.get("mergeable") is False)
-    _post(pr, f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:pr-{pr}:opencode-free-model-factory-{worker}:"
-          f"{int(time.time())}:{reason}:sha={head}:stage=factory:changes-requested:conflicted={conflicted} -->")
+    # The worker's claim ended when it dispatched this run; the nonce proves custody.
+    release = receipts.Release("pr", pr, int(time.time()), reason, head, "factory:changes-requested",
+                               info.get("mergeable") is False)
+    receipts.record(REPO, worker, f"fork-{nonce}", os.environ.get("GITHUB_RUN_ID", ""), [release])
     _set_state(pr, worker, "factory:changes-requested")
 
 

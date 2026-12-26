@@ -124,10 +124,6 @@ class FenceTests(unittest.TestCase):
     def test_normal_pr_opened_handoff_is_allowed(self) -> None:
         comments = [
             self.trusted_comment(self.MARKER),
-            self.trusted_comment(
-                f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:"
-                "issue-1477:opencode-free-model-factory-39:1787060687:pr-opened-handoff -->"
-            ),
         ]
         result = decide(
             head_ref=self.BRANCH,
@@ -158,10 +154,6 @@ class FenceTests(unittest.TestCase):
             self.trusted_comment(
                 f"<!-- {MARKER_PREFIX}-factory-implement-claim-v3:"
                 "issue-1477:opencode-free-model-factory-39:1787060000:attempt-1 -->"
-            ),
-            self.trusted_comment(
-                f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:"
-                "issue-1477:opencode-free-model-factory-39:1787060100:cancelled-worker -->"
             ),
         ]
         result = decide(

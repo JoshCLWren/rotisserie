@@ -56,17 +56,6 @@ test('a new head still invalidates ready but keeps the local owner', () => {
   assert.equal(pushed.stage, 'factory:review');
 });
 
-test('an explicit local lease release is honored', () => {
-  const current = new Set(['factory', 'factory:local', 'factory:review']);
-  const released = preserveLiveLocalLease(
-    current,
-    { owner: 'factory:unowned', stage: 'factory:review' },
-    { releaseLocalLease: true, preserveReadyStage: true },
-  );
-  assert.equal(released.owner, 'factory:unowned');
-  assert.equal(released.stage, 'factory:review');
-});
-
 test('targets without a local lease keep the requested owner and stage', () => {
   const current = new Set(['factory', 'factory:unowned', 'factory:review']);
   const kept = preserveLiveLocalLease(

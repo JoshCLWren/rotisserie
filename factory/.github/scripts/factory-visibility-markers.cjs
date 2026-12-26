@@ -38,7 +38,6 @@ function workerFrom(prefix, body) {
     linePattern(prefix, String.raw`factory-implement-(?:claim|progress)-v\d+:issue-\d+:([^:\s>]+):.*`),
     linePattern(prefix, String.raw`factory-review-claim-v\d+:[^:\s>]+:([^:\s>]+):.*`),
     linePattern(prefix, String.raw`factory-fix-(?:claim|progress)-v\d+:[^:\s>]+:([^:\s>]+):.*`),
-    linePattern(prefix, String.raw`factory-claim-released-v\d+:[^:\s>]+:([^:\s>]+):.*`),
     linePattern(prefix, String.raw`factory-head-contributor-v\d+:[^:\s>]+:[^:\s>]+:worker-(\d+):.*`),
   ]) {
     const match = text.match(pattern);
@@ -47,8 +46,4 @@ function workerFrom(prefix, body) {
   return null;
 }
 
-function releasedIn(prefix, body) {
-  return linePattern(prefix, String.raw`factory-claim-released-v\d+:[^:\s>]+:[^:\s>]+:.*`).test(markerText(body));
-}
-
-module.exports = { markerText, stageFrom, workerFrom, releasedIn };
+module.exports = { markerText, stageFrom, workerFrom };

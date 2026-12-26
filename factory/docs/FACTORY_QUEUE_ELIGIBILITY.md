@@ -140,48 +140,14 @@ issue state, labels, and body only.
 
 ## Retry-history reads during dispatch
 
-Dispatch retains the existing budget-guarded GitHub comment listing by
-default. Enabling recorded retry history via `FACTORY_RECORDED_RETRY_HISTORY=1`
-in the trusted dispatch process depends on #946 and schema version 14.
-Trusted reconciliation
-must verify continuous signed `issue_comment` coverage, including catch-up,
-before publishing the `issue-comment-coverage` cursor for the lowercase
-repository slug. The existing issue and label comparison cannot certify
-comments. Neither a successful webhook nor a quiet database proves coverage.
-
-The cursor's `detail.since` and `cursor_at` are inclusive Unix seconds for
-the verified interval. Every read, including a delta, requires it to span
-the full retry window through query start. A verified window may contain zero
-comments. Missing, partial, or stale coverage uses the existing budget-guarded
-GitHub reader and its separate cache, not a delta against a recorded snapshot.
-Successive assignments can therefore continue between verified watermarks,
-including quiet periods. If neither source can establish history, the roster
-defers once without ranking more workers or immediately starting a successor.
-Active conflicting markers remain a hard error, but tied edits to expired
-markers no longer stop assignment.
-The default window is one day. The maximum is seven days of webhook retention.
-The receiver records the latest pruned comment receipt per repository in
-the `issue-comment-pruned` cursor in the same batch as deletion. After ID
-selection, dispatch stops if that receipt falls within the required window.
-A missing body during pagination also stops dispatch.
-
-The controller reads `factory_github_delivery` through the trusted job's store
-connection. A targeted PR reads only that PR's comments. An issue with a
-canonical open PR follows the same path. Other assignments read the repository
-window and include durable failed handoffs. A store read failure stops assignment
-without a GitHub request.
-
-The roster pass merges changes by comment ID into its local snapshot. The
-first worker can reuse verified shared markers for up to six hours.
-Subsequent reads overlap the previous query start and select by receipt time
-to include late deliveries. Schema 13 indexes receipts and comment IDs so
-only changed IDs need version lookups. Both lookups ignore repository case.
-GitHub's update time selects the newest body. Tied edits stop assignment
-only when their trusted retry or retirement markers differ. Changes to
-ordinary prose do not affect ranking.
-Deletion clears the cached marker even if an older delivery arrives later.
-The same trust rules and retry limits apply after each refresh.
-The `attempt-history` log counts store pages.
+A worker logs one `FACTORY_RELEASE` line for each target it lets go. The trusted
+post-session step reads the finished job's log and records each release in the
+factory store against the exact claim, before that claim is discharged. The
+controller, split handoffs and the console read those records; none of them
+reads or writes GitHub comments. A targeted PR counts only its own releases. If
+a configured store cannot answer, assignment stops instead of assuming that
+nothing failed. Releases count for `FACTORY_NO_DIFF_RETRY_RESET_SECONDS`, one day
+by default.
 
 ### GitHub reads still on the handout paths (#959)
 
@@ -202,7 +168,7 @@ operations tracked in #948 and #949.
 ## Review of the current commit retry cooling
 
 A semantic review or repair that fails before producing a verdict leaves the PR
-head unchanged. Trusted `factory-claim-released-v3` markers for those transient
+head unchanged. The release records for those transient
 reasons carry the current commit, stage and conflict state, and the dispatcher holds
 the PR once `FACTORY_NO_DIFF_RETRY_LIMIT` of them share the current head and
 stage. The hold starts at `FACTORY_REVIEW_FAILURE_COOLDOWN_SECONDS` and doubles

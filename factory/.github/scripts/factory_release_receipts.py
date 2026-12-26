@@ -90,9 +90,14 @@ def persist(repo: str, worker: str, claim: str, run: str, releases: Iterable[Rel
             {"repo": repo, "worker": worker, "claim": claim},
         )
     }
-    kept = [release for release in releases if release.number in held]
-    if not kept:
+    return record(repo, worker, claim, run, [r for r in releases if r.number in held])
+
+
+def record(repo: str, worker: str, claim: str, run: str, releases: list[Release]) -> int:
+    """Record releases whose custody the caller proved; repeats are ignored."""
+    if not releases:
         return 0
+    db = core.store()
     statements = [
         core.event_insert(
             repo,
@@ -112,16 +117,16 @@ def persist(repo: str, worker: str, claim: str, run: str, releases: Iterable[Rel
             subject_type=release.kind,
             subject_number=release.number,
         )
-        for release in kept
+        for release in releases
     ]
 
     def confirmed() -> bool:
-        return all(core.event_exists(db, _event_id(claim, release)) for release in kept)
+        return all(core.event_exists(db, _event_id(claim, release)) for release in releases)
 
     core.reconciled_batch(db, statements, confirmed)
     if not confirmed():
         raise RuntimeError("Release records were not confirmed; retain the claim")
-    return len(kept)
+    return len(releases)
 
 
 def read(repo: str, cutoff: int, *, number: int | None = None) -> list[dict[str, Any]]:

@@ -374,13 +374,7 @@ CREATE TABLE IF NOT EXISTS factory_github_snapshot (
 ) STRICT;
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (13, unixepoch());
 
--- Schema v14: indexed retry-comment lookup by receipt and identity.
-CREATE INDEX IF NOT EXISTS idx_comment_received
-    ON factory_github_delivery (repo COLLATE NOCASE, received_at, number)
-    WHERE event = 'issue_comment';
-CREATE INDEX IF NOT EXISTS idx_comment_identity
-    ON factory_github_delivery (repo COLLATE NOCASE, json_extract(payload, '$.comment.id'))
-    WHERE event = 'issue_comment';
+-- Schema v14 added two comment indexes that v16 drops.
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (14, unixepoch());
 
 -- Schema v15: the local board. Open items come from signed webhook deliveries, so
@@ -451,3 +445,9 @@ CREATE INDEX IF NOT EXISTS idx_factory_board_ask_worker
     ON factory_board_ask (repo, agent, worker, at);
 CREATE INDEX IF NOT EXISTS idx_factory_board_ask_at ON factory_board_ask (at);
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (15, unixepoch());
+
+-- Schema v16: releases are store events, so nothing looks up retry comments.
+DROP INDEX IF EXISTS idx_comment_received;
+DROP INDEX IF EXISTS idx_comment_identity;
+DELETE FROM factory_cursor WHERE name = 'issue-comment-pruned';
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (16, unixepoch());

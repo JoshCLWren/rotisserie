@@ -1010,14 +1010,15 @@ def test_smoke_failure_releases_review_lease_immediately(
     monkeypatch.setattr(
         controller,
         "record_claim_released",
-        lambda number, worker, kind, reason: markers.append(
-            (number, worker, kind, reason)
-        ),
+        lambda *release: markers.append(release),
     )
+    monkeypatch.setattr(controller, "worker_claim", lambda *_: ("claim-42", [2235]))
+    monkeypatch.setattr(controller, "target_owned_by", lambda number, owner: False)
+    monkeypatch.setattr(controller, "release_lease", lambda *_: True)
 
     assert controller.release_worker("42", reason="smoke-failure") == [2235]
     assert writes == [(2235, "factory:unowned", None)]
-    assert markers == [(2235, "42", "pr", "smoke-failure")]
+    assert markers == [(2235, "42", "pr", "smoke-failure", "claim-42")]
 
 
 
@@ -1055,34 +1056,6 @@ def test_explicit_release_cannot_delete_a_newer_neon_claim(
     assert state["labels_modified"] is True
     assert released_tokens == ["old-token"]
 
-
-
-def test_record_claim_released_uses_v3_marker(
-    controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Pre-session abort posts the same claim-released marker the worker uses."""
-    monkeypatch.setattr(controller.time, "time", lambda: 1_788_641_416)
-    calls: list[list[str]] = []
-
-    def fake_run(args: list[str], **kwargs: object) -> str:
-        calls.append(args)
-        return ""
-
-    monkeypatch.setattr(controller, "run_gh", fake_run)
-    controller.record_claim_released(2235, "42", "pr", "smoke-failure")
-
-    assert calls == [
-        [
-            "issue",
-            "comment",
-            "2235",
-            "--repo",
-            controller.REPO,
-            "--body",
-            "<!-- widgets-factory-claim-released-v3:"
-            "pr-2235:opencode-free-model-factory-42:1788641416:smoke-failure -->",
-        ]
-    ]
 
 
 def test_worker_accepts_in_progress_pr_handoff_from_controller() -> None:

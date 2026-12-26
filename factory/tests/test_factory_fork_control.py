@@ -270,7 +270,7 @@ def test_fork_workflows_separate_execution_and_persistence() -> None:
     steps = persistence["jobs"]["persist"]["steps"]
     assert steps[0]["with"]["ref"] == "main"
     assert not any("download-artifact" in step.get("uses", "") for step in steps)
-    assert "factory_fork_control.py complete" in steps[-1]["run"]
+    assert "factory_fork_control.py complete" in steps[-2]["run"]
 
 
 def test_failure_cannot_release_someone_elses_lease(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,6 +296,27 @@ def test_stale_run_cannot_release_a_newer_dispatch(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(control, "_post", lambda *args: pytest.fail("stale run released a newer claim"))
     monkeypatch.setattr(control, "_set_state", lambda *args: pytest.fail("stale run rewrote newer state"))
     control._release_failure(3897, "46", "a" * 40, "fork-repair-execution-failed", "b" * 32)
+
+
+def test_failed_fork_run_records_its_release_in_the_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The dispatch nonce proves custody, so the ended worker claim is not needed."""
+    recorded: list[tuple[object, ...]] = []
+    stages: list[tuple[object, ...]] = []
+    nonce, head = "b" * 32, "a" * 40
+    monkeypatch.setattr(control, "_read_pr", lambda pr: {"mergeable": False})
+    monkeypatch.setattr(control, "_owner", lambda info: "factory:46")
+    monkeypatch.setattr(control, "_comments", lambda pr: [])
+    monkeypatch.setattr(control, "_latest_dispatch_nonce", lambda comments, pr: nonce)
+    monkeypatch.setattr(control, "_fork", lambda info: ("", "", head))
+    monkeypatch.setattr(control, "_post", lambda *args: pytest.fail("posted a release comment"))
+    monkeypatch.setattr(control, "_set_state", lambda *args: stages.append(args))
+    monkeypatch.setattr(control.receipts, "record", lambda *args: recorded.append(args))
+    control._release_failure(3897, "46", head, "fork-repair-execution-failed", nonce)
+    [(_, worker, claim, _, [release])] = recorded
+    assert (worker, claim) == ("46", f"fork-{nonce}")
+    assert (release.kind, release.number, release.reason) == ("pr", 3897, "fork-repair-execution-failed")
+    assert (release.sha, release.stage, release.conflicted) == (head, "factory:changes-requested", True)
+    assert stages == [(3897, "46", "factory:changes-requested")]
 
 
 def test_handled_failure_is_marked_complete(monkeypatch: pytest.MonkeyPatch) -> None:

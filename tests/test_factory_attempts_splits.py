@@ -8,6 +8,8 @@ import json
 from datetime import UTC, datetime
 from typing import Any, cast
 
+import pytest
+
 from rotisserie import control_contract
 from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands.attempts import cmd_splits
@@ -90,17 +92,17 @@ def test_each_failed_attempt_shows_what_its_issue_did_next() -> None:
     assert not any(call.startswith("issues/5600") or call == "issues/5733" for call in hub.calls)
 
 
-def test_a_split_issue_shows_its_runs_and_a_rejection_without_a_recorded_reason() -> None:
+def test_a_split_issue_shows_its_runs_and_a_rejection_without_a_recorded_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     plans = runtime.module("factory_split_plan")
     prefix = plans.MARKER_PREFIX
     claim = (
         f"<!-- {prefix}-factory-controller-claim-v1:issue-5743:1327811785100:1795695872"
         ":source=operator:action=split -->"
     )
-    release = (
-        f"<!-- {prefix}-factory-claim-released-v3:issue-5743:"
-        "opencode-free-model-factory-1327811785100:1795696109:split-plan-rejected -->"
-    )
+    ended = {"worker": "1327811785100", "epoch": 1795696109, "reason": "split-plan-rejected"}
+    monkeypatch.setattr(plans.handoffs, "issue_releases", lambda *_: [ended])
     issue = {"number": 5743, "title": "Rename native_roll", "html_url": "https://x/5743"}
     hub = Hub(
         {
@@ -108,7 +110,6 @@ def test_a_split_issue_shows_its_runs_and_a_rejection_without_a_recorded_reason(
             "issues?labels=umbrella": [issue],
             "issues/5743/comments": [
                 {"user": BOT, "body": claim, "created_at": "2026-11-26T12:24:32Z"},
-                {"user": BOT, "body": release, "created_at": "2026-11-26T12:28:31Z"},
             ],
         }
     )
@@ -146,8 +147,12 @@ def test_accepted_handoff_reports_unverified_storage_and_failed_receipt() -> Non
     assert splits.state(record, 3) == "held: 3 split plans rejected, no fallback"
 
 
-def test_splits_cli_shows_trusted_failed_store_receipt_as_unused_attempt() -> None:
+def test_splits_cli_shows_trusted_failed_store_receipt_as_unused_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     plans = runtime.module("factory_split_plan")
+    ended = {"worker": "7", "epoch": 1797998270, "reason": "split-plan-handoff"}
+    monkeypatch.setattr(plans.handoffs, "issue_releases", lambda *_: [ended])
     prefix = plans.MARKER_PREFIX
     comments: list[Obj] = [
         {
@@ -155,12 +160,6 @@ def test_splits_cli_shows_trusted_failed_store_receipt_as_unused_attempt() -> No
             "body": f"<!-- {prefix}-factory-controller-claim-v1:issue-5743:7:1797997816"
             ":source=operator:action=split -->",
             "created_at": "2026-12-23T03:50:17Z",
-        },
-        {
-            "user": BOT,
-            "body": f"<!-- {prefix}-factory-claim-released-v3:issue-5743:"
-            "opencode-free-model-factory-7:1797998270:split-plan-handoff -->",
-            "created_at": "2026-12-23T03:57:52Z",
         },
         {
             "user": BOT,

@@ -339,10 +339,15 @@ def test_unreadable_retry_history_holds_issue_intake_like_the_controller(
 
     monkeypatch.setattr(runtime, "completion_backlog", lambda rows: [])
     monkeypatch.setattr(runtime, "pr_wip_count", lambda rows: 0)
-    pool = runtime.module("factory_ready")
-    monkeypatch.setattr(
-        runtime, "module", lambda name: pool if name == "factory_ready" else PolicyProxy()
-    )
+
+    def unreadable(*_: Any) -> list[Any]:
+        raise RuntimeError("Release records unavailable")
+
+    real_modules = {
+        "factory_ready": runtime.module("factory_ready"),
+        "factory_release_receipts": SimpleNamespace(read=unreadable),
+    }
+    monkeypatch.setattr(runtime, "module", lambda name: real_modules.get(name) or PolicyProxy())
     monkeypatch.setattr(providers, "repository_variables", lambda gh: {})
     monkeypatch.setattr(frontier, "_active_leases", lambda repo: ({}, ""))
     board = queue.Board([issue(7)], [], 8, 6, {})
@@ -351,49 +356,34 @@ def test_unreadable_retry_history_holds_issue_intake_like_the_controller(
     )
     monkeypatch.setattr(queue, "summarize_queue", lambda gh, **kwargs: summary)
 
-    class NoHistory:
-        repo = REPO
-
-        def gh(self, *args: str, **kwargs: Any) -> str:
-            from rotisserie.factory_console.github import GitHubError
-
-            raise GitHubError("rate limited")
-
-    held = frontier.capture(cast(GitHub, NoHistory()), now=NOW)
+    held = frontier.capture(cast(GitHub, SimpleNamespace(repo=REPO)), now=NOW)
     assert recorded["no_diff_attempt_records"] is None
     assert held.offers[0].status == "held"
     assert frontier.RETRY_HISTORY_UNAVAILABLE in held.offers[0].hold_reasons
 
 
-def test_retry_history_uses_the_controllers_trusted_marker_parser() -> None:
-    import json as jsonlib
-
+def test_retry_history_counts_the_stores_releases(monkeypatch: pytest.MonkeyPatch) -> None:
     from rotisserie.factory_console import runtime
 
     core = runtime.module("factory_work_policy")
     epoch = int(NOW.timestamp()) - 60
-    marker = (
-        f"<!-- widgets-factory-claim-released-v3:issue-7:3:{epoch}:no-persisted-change-handoff -->"
-    )
-    pages = [
-        [
-            {"id": 1, "body": marker, "author_association": "OWNER"},
-            {"id": 2, "body": marker, "author_association": "NONE"},
-        ]
+    row = {"kind": "issue", "number": 7, "epoch": epoch}
+    rows = [
+        {**row, "reason": "no-persisted-change-handoff"},
+        {**row, "reason": "pr-opened-handoff"},
     ]
-    asked: list[str] = []
+    asked: list[tuple[str, int]] = []
 
-    class History:
-        repo = REPO
+    def read(repo: str, cutoff: int) -> list[dict[str, object]]:
+        asked.append((repo, cutoff))
+        return rows
 
-        def gh(self, *args: str, **kwargs: Any) -> str:
-            asked.append(args[-1])
-            return jsonlib.dumps(pages)
-
-    records = frontier._retry_history(cast(GitHub, History()), core, NOW)
+    monkeypatch.setattr(runtime.module("factory_release_receipts"), "read", read)
+    records = frontier._retry_history(cast(GitHub, SimpleNamespace(repo=REPO)), core, NOW)
     assert records is not None
     assert [(r.kind, r.number) for r in records] == [("issue", 7)]
-    assert asked[0].startswith(f"repos/{REPO}/issues/comments?since=")
+    window = int(core.FACTORY_NO_DIFF_RETRY_RESET_SECONDS)
+    assert asked == [(REPO, int(NOW.timestamp()) - window)]
 
 
 def test_label_only_owner_does_not_block_when_store_answered_empty() -> None:
@@ -437,26 +427,3 @@ def test_dedicated_branch_hints_do_not_offer_a_fake_limit() -> None:
     rows = _why_hints(verdict, 6307)
     assert any("dedicated branch" in row.lower() for row in rows)
     assert not any("Raise the limit" in row for row in rows)
-
-
-def test_retry_history_counts_durable_failed_handoff_without_comment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from rotisserie.factory_console import runtime
-
-    core = runtime.module("factory_work_policy")
-    epoch = int(NOW.timestamp()) - 30
-    receipts = runtime.module("factory_failed_handoff_receipts")
-    monkeypatch.setattr(
-        receipts, "read", lambda repo, cutoff: [{"number": 7, "epoch": epoch, "claim": "a" * 36}]
-    )
-
-    class History:
-        repo = REPO
-
-        def gh(self, *args: str, **kwargs: Any) -> str:
-            return "[[]]"
-
-    records = frontier._retry_history(cast(GitHub, History()), core, NOW)
-    assert records is not None
-    assert [(r.kind, r.number, r.reason) for r in records] == [("issue", 7, "agent-failed-handoff")]

@@ -109,7 +109,7 @@ release_owned_targets() {
     return 0
   fi
   if [[ "${FACTORY_RETAIN_LEASE_ON_EXIT:-0}" == '1' && "$reason" == 'session-end-handoff' ]]; then
-    log 'retaining current lease because the bounded no-diff marker could not be persisted'
+    log 'retaining current lease because its release could not be tied to an exact head'
     return 0
   fi
   while IFS= read -r number; do

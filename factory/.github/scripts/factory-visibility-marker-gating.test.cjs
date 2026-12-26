@@ -83,16 +83,11 @@ test('stageFrom accepts only complete marker lines with full field sets', () => 
   }
 });
 
-test('workerFrom and releasedIn ignore prose and fenced markers', () => {
+test('workerFrom ignores prose and fenced markers', () => {
   const claim = '<!-- widgets-factory-implement-claim-v3:issue-44:local:123:attempt-1 -->';
   assert.equal(markers.workerFrom('widgets', claim), 'local');
   assert.equal(markers.workerFrom('widgets', `docs say ${claim}`), null);
   assert.equal(markers.workerFrom('widgets', '```\n' + claim + '\n```'), null);
-
-  const released = '<!-- widgets-factory-claim-released-v3:issue-44:local:123:cancelled -->';
-  assert.equal(markers.releasedIn('widgets', released), true);
-  assert.equal(markers.releasedIn('widgets', `example: ${released}`), false);
-  assert.equal(markers.releasedIn('widgets', '```\n' + released + '\n```'), false);
 });
 
 test('prose and fenced markers leave approved and ready labels unchanged', async () => {

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import cast
 
 import pytest
@@ -28,9 +28,10 @@ def parsed_history(monkeypatch: pytest.MonkeyPatch) -> None:
     # its returned status and leave the SQL lookup and result display real.
     class ParsedHistory(ModuleType):
         MAX_DISPATCHES = 3
+        handoffs = SimpleNamespace(issue_releases=lambda *_: [])
 
         @staticmethod
-        def history(comments: list[Obj], number: int) -> dict[str, object]:
+        def history(comments: list[Obj], releases: list[Obj], number: int) -> dict[str, object]:
             assert number == PARENT
             run: Obj = {"end": comments[0]["fixture_end"]}
             return {"requested_at": "", "requests": 0, "runs": [run], "done_at": "", "children": 0}

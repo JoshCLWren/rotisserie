@@ -72,7 +72,7 @@ function run(extraEnv = {}, { xtrace = false } = {}) {
     # Ambient token for markers must still be the workflow token.
     printf 'ambient:%s\\n' "\$GH_TOKEN" >&2
     # Simulate a trusted marker comment path: never use the App token.
-    gh issue comment 3142 --body '<!-- widgets-factory-claim-released-v3:pr-3142:worker:1:reason -->'
+    gh issue comment 3142 --body '<!-- widgets-factory-pr-provenance-v1:pr-3142 -->'
   `], { encoding: 'utf8', env });
   let trace = '';
   try { trace = readFileSync(env.TRACE, 'utf8'); } catch { trace = ''; }
@@ -139,7 +139,7 @@ test('worker 48 handoff masks the installation token and never echoes it under s
   assert.match(result.log, /^\+ printf 'ambient:%s\\n' workflow-token$/m);
 });
 
-const markerFunctions = ['release_target', 'record_pr_provenance', 'claim_issue']
+const markerFunctions = ['record_pr_provenance', 'claim_issue']
   .map(extract)
   .join('\n');
 
@@ -182,15 +182,13 @@ test('trusted marker comments never use the worker App token, even for configure
       return 0
     }
     ${markerFunctions}
-    release_target 3142 factory:review pr-opened-handoff pr
-    release_target 3135 factory:building no-persisted-change-handoff issue
     record_pr_provenance 3142 3135
     claim_issue 3136
   `], { encoding: 'utf8', env });
   assert.equal(result.status, 0, result.stderr);
   const trace = readFileSync(env.TRACE, 'utf8');
   const tokens = [...trace.matchAll(/marker-token:(\S*)/g)].map((m) => m[1]);
-  assert.ok(tokens.length >= 4, `${result.stderr}${trace}`);
+  assert.ok(tokens.length >= 2, `${result.stderr}${trace}`);
   for (const token of tokens) assert.equal(token, 'workflow-token');
   assert.doesNotMatch(`${result.stderr}${trace}`, /install-token/);
 });

@@ -29,30 +29,31 @@ BOT: Obj = {"login": "github-actions[bot]", "type": "Bot"}
 PARENT = 7582
 
 
-def history(age: int = 60, *, trusted: bool = True, end: str = "handoff") -> list[Obj]:
+def claimed(age: int = 60, *, action: str = "split") -> Obj:
     prefix = runtime.module("factory_split_plan").MARKER_PREFIX
     at = NOW - timedelta(minutes=age)
-    claim = int(at.timestamp()) - 10
-    release = int(at.timestamp())
-    who: Obj = BOT if trusted else {"login": "not-controller", "type": "User"}
-    return [
-        {
-            "user": who,
-            "body": (
-                f"<!-- {prefix}-factory-controller-claim-v1:issue-{PARENT}:7:{claim}"
-                ":source=operator:action=split -->"
-            ),
-            "created_at": at.isoformat(),
-        },
-        {
-            "user": who,
-            "body": (
-                f"<!-- {prefix}-factory-claim-released-v3:issue-{PARENT}:"
-                f"opencode-free-model-factory-7:{release}:split-plan-{end} -->"
-            ),
-            "created_at": at.isoformat(),
-        },
-    ]
+    return {
+        "user": BOT,
+        "body": (
+            f"<!-- {prefix}-factory-controller-claim-v1:issue-{PARENT}:7:{int(at.timestamp()) - 10}"
+            f":source=operator:action={action} -->"
+        ),
+        "created_at": at.isoformat(),
+    }
+
+
+def released(age: int = 60, end: str = "handoff") -> Obj:
+    epoch = int((NOW - timedelta(minutes=age)).timestamp())
+    return {"worker": "7", "epoch": epoch, "reason": f"split-plan-{end}"}
+
+
+@pytest.fixture(autouse=True)
+def releases(monkeypatch: pytest.MonkeyPatch) -> list[Obj]:
+    """What the store says about how each run ended; one accepted run by default."""
+    rows = [released()]
+    handoffs = runtime.module("factory_split_plan").handoffs
+    monkeypatch.setattr(handoffs, "issue_releases", lambda *_: rows)
+    return rows
 
 
 class Hub:
@@ -106,7 +107,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> MemoryStore:
 
 
 def test_exact_boundary_missing_and_found_plan(store: MemoryStore) -> None:
-    hub = Hub(history())
+    hub = Hub([claimed()])
     [alert] = split_alerts.check(cast(GitHub, hub), NOW)
     assert alert.kind == "missing-split-plan"
     assert alert.key == f"split-plan:{PARENT}"
@@ -119,9 +120,14 @@ def test_exact_boundary_missing_and_found_plan(store: MemoryStore) -> None:
     assert store.calls == 2
 
 
-@pytest.mark.parametrize("rows", [history(59), history(trusted=False), history(end="rejected")])
-def test_no_alert_for_young_untrusted_or_rejected(rows: list[Obj], store: MemoryStore) -> None:
-    assert split_alerts.check(cast(GitHub, Hub(rows)), NOW) == []
+@pytest.mark.parametrize(
+    ("age", "ends"), [(59, [released(59)]), (60, []), (60, [released(end="rejected")])]
+)
+def test_no_alert_for_young_unreleased_or_rejected(
+    age: int, ends: list[Obj], store: MemoryStore, releases: list[Obj]
+) -> None:
+    releases[:] = ends
+    assert split_alerts.check(cast(GitHub, Hub([claimed(age)])), NOW) == []
     assert store.calls == 0
 
 
@@ -131,7 +137,7 @@ def test_unavailable_store_is_not_missing_and_follow_keeps_prior_alert(
     libsql = runtime.module("factory_libsql")
     monkeypatch.delenv(libsql.URL_ENV, raising=False)
     monkeypatch.delenv(libsql.FILE_ENV, raising=False)
-    [unavailable] = split_alerts.check(cast(GitHub, Hub(history())), NOW)
+    [unavailable] = split_alerts.check(cast(GitHub, Hub([claimed()])), NOW)
     assert unavailable.kind == "check-unavailable"
     previous = alerts.Alert(f"split-plan:{PARENT}", "missing-split-plan", "missing")
     held = alerts.carry_over({previous.key: previous}, [unavailable])
@@ -140,7 +146,7 @@ def test_unavailable_store_is_not_missing_and_follow_keeps_prior_alert(
 
 
 def test_truncated_comments_refuse_absence(store: MemoryStore) -> None:
-    hub = Hub(history() * 50)
+    hub = Hub([claimed()] * 100)
     [alert] = split_alerts.check(cast(GitHub, hub), NOW)
     assert alert.kind == "check-unavailable"
     assert store.calls == 0
@@ -158,7 +164,7 @@ def test_alerts_command_check_includes_missing_split_plan(
     monkeypatch.setattr(turning, "gather", lambda *_a, **_kw: object())
     monkeypatch.setattr(turning, "assess", lambda *_a, **_kw: Verdict())
     monkeypatch.setattr(startup_failures, "check", lambda *_a: [])
-    hub = Hub(history())
+    hub = Hub([claimed()])
     stream = io.StringIO()
     console = Console(stream, env={})
     result = cmd_alerts(
@@ -184,7 +190,8 @@ def test_alerts_command_check_includes_missing_split_plan(
 def test_lost_store_ack_and_non_authoritative_events(store: MemoryStore) -> None:
     prefix = runtime.module("factory_split_plan").MARKER_PREFIX
     handoff = int((NOW - timedelta(hours=1)).timestamp())
-    rows = history() + [
+    rows: list[Obj] = [
+        claimed(),
         {
             "user": BOT,
             "body": (
@@ -192,7 +199,7 @@ def test_lost_store_ack_and_non_authoritative_events(store: MemoryStore) -> None
                 f"claim-{handoff - 10}:handoff-{handoff}:run-123 -->"
             ),
             "created_at": NOW.isoformat(),
-        }
+        },
     ]
     args = ("o/r", "factory_split", "untrusted", '{"kind":"plan"}', f"split:plan:{PARENT}")
     store.db.execute("INSERT INTO factory_state_events VALUES (?, ?, ?, ?, ?)", args)
@@ -202,24 +209,17 @@ def test_lost_store_ack_and_non_authoritative_events(store: MemoryStore) -> None
     assert split_alerts.check(cast(GitHub, Hub(rows)), NOW) == []
 
 
-def test_replayed_old_rejection_does_not_hide_new_accepted_plan(store: MemoryStore) -> None:
-    old_claim, old_release = history(120, end="rejected")
-    new_claim, new_release = history(60)
-    hub = Hub([old_claim, old_release, new_claim, old_release, new_release])
-    [alert] = split_alerts.check(cast(GitHub, hub), NOW)
+def test_an_old_rejection_does_not_hide_a_new_accepted_plan(
+    store: MemoryStore, releases: list[Obj]
+) -> None:
+    releases[:] = [released(120, "rejected"), released()]
+    [alert] = split_alerts.check(cast(GitHub, Hub([claimed(120), claimed()])), NOW)
     assert alert.kind == "missing-split-plan"
     assert store.calls == 1
 
 
 def test_intervening_non_split_claim_retires_old_open_claim(store: MemoryStore) -> None:
-    old_claim, _ = history(120)
-    intervening_claim, _ = history(90)
-    assert isinstance(intervening_claim["body"], str)
-    intervening_claim["body"] = intervening_claim["body"].replace(
-        "action=split", "action=implement"
-    )
-    new_claim, new_release = history(60)
-    hub = Hub([old_claim, intervening_claim, new_claim, new_release])
+    hub = Hub([claimed(120), claimed(90, action="implement"), claimed()])
     [alert] = split_alerts.check(cast(GitHub, hub), NOW)
     assert alert.kind == "missing-split-plan"
     assert store.calls == 1

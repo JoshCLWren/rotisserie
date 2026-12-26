@@ -182,11 +182,10 @@ def _run_release_script(script: str, *, check: bool = True) -> subprocess.Comple
     )
 
 
-def test_pr_no_diff_release_marker_pins_head_generation() -> None:
+def test_pr_no_diff_release_line_pins_head_generation() -> None:
     """No-diff PR releases record the exact head, stage, and conflict state."""
     script = f"""
 source <(sed '/^ensure_owner_label$/,$d' \"{PRIMITIVES}\")
-marker_file="$(mktemp)"
 current_stage() {{ printf '%s\\n' 'factory:changes-requested'; }}
 replace_labels() {{ :; }}
 git() {{ printf '%s\\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; }}
@@ -195,16 +194,10 @@ gh() {{
     printf '%s\\n' '{{"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}}'
     return 0
   fi
-  if [[ \"$1\" == issue && \"$2\" == comment ]]; then
-    printf '%s\\n' \"$5\" > \"$marker_file\"
-    return 0
-  fi
   return 0
 }}
-log() {{ :; }}
+log() {{ printf '%s\\n' \"$1\"; }}
 release_target 2010 factory:changes-requested repair-no-persisted-change-handoff pr
-cat \"$marker_file\"
-rm -f \"$marker_file\"
 """
     completed = _run_release_script(script)
     marker = completed.stdout.strip()
@@ -222,7 +215,6 @@ def test_head_change_release_pins_the_head_the_review_compared() -> None:
     moved = "b" * 40
     script = f"""
 source <(sed '/^ensure_owner_label$/,$d' \"{PRIMITIVES}\")
-marker_file="$(mktemp)"
 EXPECTED_HEAD='{assigned}'
 current_stage() {{ printf '%s\\n' 'factory:review'; }}
 replace_labels() {{ :; }}
@@ -232,16 +224,10 @@ gh() {{
     printf '%s\\n' '{{"headRefOid":"{moved}","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}}'
     return 0
   fi
-  if [[ \"$1\" == issue && \"$2\" == comment ]]; then
-    printf '%s\\n' \"$5\" > \"$marker_file\"
-    return 0
-  fi
   return 0
 }}
-log() {{ :; }}
+log() {{ printf '%s\\n' \"$1\"; }}
 release_target 2010 factory:review semantic-review-head-changed pr
-cat \"$marker_file\"
-rm -f \"$marker_file\"
 """
     completed = _run_release_script(script)
     marker = completed.stdout.strip()
