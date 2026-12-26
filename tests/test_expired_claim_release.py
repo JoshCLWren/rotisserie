@@ -1,4 +1,4 @@
-"""The label doctor ends an outside claim that has been expired past the hold."""
+"""The label doctor ends an outside claim as soon as it has expired."""
 
 from __future__ import annotations
 
@@ -91,8 +91,8 @@ def test_one_pass_ends_a_dead_claim_and_clears_its_label(store: Store) -> None:
     ]
 
 
-def test_a_claim_expired_past_the_hold_is_ended(store: Store) -> None:
-    store.hold(7, "claim-7", timedelta(hours=3))
+def test_a_claim_that_just_expired_is_ended(store: Store) -> None:
+    store.hold(7, "claim-7", timedelta(seconds=1))
     report = repair(claimed(7))
     assert store.revoked == ["claim-7"]
     assert report.to_dict()["released_claims"] == [
@@ -104,12 +104,11 @@ def test_a_claim_expired_past_the_hold_is_ended(store: Store) -> None:
     ("expired_for", "over"),
     [
         (timedelta(hours=-1), {}),
-        (timedelta(hours=1), {}),
         (timedelta(days=3), {"active": True}),
         (timedelta(days=3), {"operation": "implement"}),
         (timedelta(days=3), {"expires_at": ""}),
     ],
-    ids=["live", "recently-expired", "live-on-the-store-clock", "factory-worker", "unknown-expiry"],
+    ids=["live", "live-on-the-store-clock", "factory-worker", "unknown-expiry"],
 )
 def test_other_claims_keep_their_item(
     store: Store, expired_for: timedelta, over: dict[str, object]

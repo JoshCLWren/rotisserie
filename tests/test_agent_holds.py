@@ -198,7 +198,7 @@ def aged(github: FakeGitHub, minutes: int) -> FakeGitHub:
 
 
 def test_the_doctor_keeps_a_label_its_claim_backs(store: Store) -> None:  # noqa: F811
-    store.hold(7, "claim-7", timedelta(hours=1), operation=CLIENT)
+    store.hold(7, "claim-7", timedelta(hours=-1), operation=CLIENT)
     github = aged(item(AGENT), 60)
     report = repair(github)
     assert github.writes == [] and store.revoked == []
