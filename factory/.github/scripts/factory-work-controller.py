@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -31,14 +31,14 @@ from stale_pr_decay import AGE_LIMIT_SECONDS, stale_prs
 from factory_review_policy import known_author_models, recorded_pr_contributors, trusted_comment_bodies
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
-from factory_attempt_history import read_comment_history
 from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, bounded_map, canonical_target, closed_issue_rows, discover, hydrate, issue_inventory, update_labels
 from factory_state_ledger import acquire_lease, forced_refusal, leased_issue_numbers, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
 import factory_claim_label_write as claim_labels
 import factory_gh_budget
-import factory_attempt_history_store
+import factory_retry_history_sources as retry_history
+import factory_recorded_comments
 import factory_lease_owners
 import factory_state_ledger
 from factory_lease_owners import ActiveWorkerResult, github_timestamp_epoch
@@ -681,29 +681,9 @@ def recent_factory_comments(
     now_epoch: int, *, target_pr: int | None = None,
 ) -> list[dict[str, Any]]:
     """Read retry history; a targeted PR only needs its own comments."""
-    if target_pr is not None and target_pr <= 0:
-        raise ValueError("target_pr must be a positive PR number")
-    def fetch_pages(since_epoch: int) -> tuple[list[dict[str, object]], int]:
-        # Round *down* to share the same store GET key across near-simultaneous
-        # dispatchers. The extra comments are a safe superset; retry-window
-        # filtering still uses the original now_epoch.
-        since = datetime.fromtimestamp(since_epoch - since_epoch % 60, tz=timezone.utc).isoformat().replace('+00:00', 'Z')
-        path = f'issues/{target_pr}/comments' if target_pr is not None else 'issues/comments'
-        pages = gh_json(['api', '--paginate', '--slurp', f'repos/{REPO}/{path}?since={since}&per_page=100'])
-        if (
-            not isinstance(pages, list) or not pages
-            or not all(isinstance(page, list) for page in pages)
-            or not all(isinstance(comment, dict) for page in pages for comment in page)
-        ):
-            raise RuntimeError('retry history pagination returned an invalid response')
-        return flatten_pages(pages), len(pages)
-
-    cache = os.environ.get('FACTORY_ATTEMPT_HISTORY_CACHE', '')
-    shared = factory_attempt_history_store.for_repo(REPO, reset_seconds=FACTORY_NO_DIFF_RETRY_RESET_SECONDS) if cache and target_pr is None else None
-    return read_comment_history(
-        now_epoch=now_epoch, reset_seconds=FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
-        scope=f'{REPO}:pr:{target_pr}' if target_pr is not None else REPO,
-        cache_path=Path(cache) if cache else None, fetch_pages=fetch_pages, shared=shared,
+    return retry_history.load(
+        REPO, now_epoch, target=target_pr, reset_seconds=FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
+        gh_json=gh_json, recorded_pages=factory_recorded_comments.pages,
     )
 
 
@@ -712,8 +692,14 @@ def load_no_diff_attempt_records(
 ) -> list[NoDiffAttempt]:
     """Load durable retry history; isolate a targeted PR's own records."""
     now_epoch = int(time.time()) if now_epoch is None else now_epoch
-    comments = recent_factory_comments(now_epoch, target_pr=target_pr)
-    from factory_failed_handoff_receipts import attempts_with_durable as _awd; attempts = _awd(comments, REPO, now_epoch, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, include=target_pr is None)
+    try:
+        comments = recent_factory_comments(now_epoch, target_pr=target_pr)
+        from factory_failed_handoff_receipts import attempts_with_durable as _awd
+        attempts = _awd(comments, REPO, now_epoch, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, include=target_pr is None)
+    except (factory_gh_budget.GitHubBudgetRefused, retry_history.RetryHistoryUnavailable):
+        raise
+    except (RuntimeError, ValueError, TypeError, KeyError) as exc:
+        raise retry_history.RetryHistoryUnavailable(f"retry history could not be completed: {exc}") from exc
     if target_pr is not None:
         return [attempt for attempt in attempts if attempt.kind == 'pr' and attempt.number == target_pr]
     return attempts
@@ -917,16 +903,12 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
         linked_prs = [pr for pr in prs if linked_issue_from_pr(pr) == target[1]
                       and pr_suppresses_issue_candidate(pr, {})]
         target = duplicate_prs.resolve_target(target, linked_prs)
-    try:
-        # A targeted PR wakeup needs only that PR's retry evidence; a full pass needs the window.
-        attempt_records: list[NoDiffAttempt] | None = (
-            load_no_diff_attempt_records(target_pr=target[1])
-            if target is not None and target[0] == 'pr'
-            else load_no_diff_attempt_records()
-        )
-    except RuntimeError as exc:
-        attempt_records = None
-        print(f'[factory-controller] no-diff retry history unavailable; holding fresh issue intake: {exc}', file=sys.stderr)
+    # Unknown retry history must stop both PR and issue assignment before ranking.
+    attempt_records = (
+        load_no_diff_attempt_records(target_pr=target[1])
+        if target is not None and target[0] == 'pr'
+        else load_no_diff_attempt_records()
+    )
     candidates = list(ready_pool(issues, prs, attempt_records, kinds=kinds, target=target, operator_force=operator_force).candidates)
     if target is None:
         factory_issue_intake_guard.request_splits_gh(issues, REPO)
@@ -2196,6 +2178,9 @@ def main() -> int:
         isolation.reset()
         try:
             candidate = assign_from_pool(args.worker, kinds=kinds, batch_reconciled=args.batch_reconciled)
+        except retry_history.RetryHistoryUnavailable as exc:
+            print(json.dumps({'kind': 'none', 'reason': 'retry_history_unavailable', 'detail': str(exc)}))
+            return 0
         except Exception as exc:
             if isolation.classify(exc) is not None:
                 isolation.note_global(f'worker {args.worker}', exc)

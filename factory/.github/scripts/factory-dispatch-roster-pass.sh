@@ -44,6 +44,9 @@ dispatch_assigned_worker() {
       if [[ "$reason" == budget_low || "$reason" == budget_exhausted ]]; then
         echo "Factory ${worker}: GitHub refused the budget (${detail}); ending this pass"
         return 2
+      elif [[ "$reason" == retry_history_unavailable ]]; then
+        echo "::warning::Factory ${worker}: ${detail}; deferring remaining assignments"
+        return 3
       elif [[ "$reason" == "worker_unavailable" ]]; then
         unavailable_count=$(( ${unavailable_count:-0} + 1 ))
         echo "Factory ${worker}: unavailable this tick (${detail}); trying next worker"
@@ -212,6 +215,7 @@ unavailable_count=0
 dispatch_failures=0
 budget_deferred=false
 budget_unreadable=false
+retry_history_deferred=false
 while IFS= read -r worker; do
   # The controller makes several authenticated reads per assignment.
   # Stop a batch before exhausting the installation for everyone.
@@ -237,14 +241,21 @@ while IFS= read -r worker; do
     budget_deferred=true
     break
   fi
+  if (( outcome == 3 )); then
+    retry_history_deferred=true
+    break
+  fi
   (( outcome == 0 )) || dispatch_failures=$((dispatch_failures + 1))
 done < <(jq -r '.[]' <<< "$workers")
 
 echo "budget_deferred=${budget_deferred}" >> "$GITHUB_OUTPUT"
 echo "budget_unreadable=${budget_unreadable}" >> "$GITHUB_OUTPUT"
+echo "retry_history_deferred=${retry_history_deferred}" >> "$GITHUB_OUTPUT"
 echo "Dispatched ${dispatched_count} worker entry workflow(s)"
 # The status page shows the top of this pass's pool; reads come from this job's caches.
-python3 "$controller" ready --publish > /dev/null || echo '::warning::Ready list not published'
+if [[ "$retry_history_deferred" == false ]]; then
+  python3 "$controller" ready --publish > /dev/null || echo '::warning::Ready list not published'
+fi
 echo "dispatched_count=${dispatched_count}" >> "$GITHUB_OUTPUT"
 echo "unavailable_count=${unavailable_count}" >> "$GITHUB_OUTPUT"
 if (( dispatch_failures > 0 )); then

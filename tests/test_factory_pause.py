@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import io
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands.pause import cmd_pause, cmd_resume, show_pause
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError, GitHubNotFoundError
@@ -20,6 +23,23 @@ from rotisserie.factory_console.ui import Console, Prompt
 REPO = "acme/widgets"
 NOW = datetime(2026, 11, 25, 18, 0, tzinfo=UTC)
 OWNER = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n" + '{"login": "owner"}'
+
+
+@pytest.fixture(autouse=True)
+def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every pause also writes the factory store, so each test has one."""
+    monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "store.sqlite"))
+    runtime.module("factory_turso_cursors")  # puts the runtime on the import path
+    libsql = importlib.import_module("factory_libsql")
+    core = importlib.import_module("factory_turso_core")
+    core.use_store(None)
+    libsql.ensure_schema(libsql.connect(), source="test")
+
+
+@pytest.fixture
+def no_store(store: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FACTORY_STATE_SQLITE")
+    importlib.import_module("factory_turso_core").use_store(None)
 
 
 class FakeGitHub(GitHub):
@@ -338,3 +358,42 @@ def test_event_driven_board_caller_pauses_and_restores_only_if_active(state: str
     assert (f"enable {board}" in github.log) == (state == "active")
     assert all(github.states[name] == "active" for name in ("product-tests.yml", "deploy.yml"))
     assert not any("product-tests.yml" in call or "deploy.yml" in call for call in github.log)
+
+
+def test_pause_and_resume_reach_jobs_on_this_computer() -> None:
+    cursors = runtime.module("factory_turso_cursors")
+    ctx, stream = context(FakeGitHub(installed()))
+    cmd_pause(ctx, argparse.Namespace(reason="free the runners", yes=True))
+    assert cursors.paused(REPO)["reason"] == "free the runners"
+    assert cursors.paused("acme/other") is None
+    cmd_resume(ctx, argparse.Namespace(yes=True))
+    assert cursors.paused(REPO) is None
+    assert "store was not updated" not in stream.getvalue()
+
+
+@pytest.mark.usefixtures("no_store")
+def test_a_pause_the_store_did_not_get_changes_nothing() -> None:
+    github = FakeGitHub(installed())
+    ctx, stream = context(github)
+    outcome = cmd_pause(ctx, argparse.Namespace(reason="", yes=True))
+    assert outcome.result == Result.FAILED and outcome.data["status"] == "failed"
+    assert "The factory store was not updated" in stream.getvalue()
+    assert github.variable is None
+    assert github.states == installed()
+
+
+def test_a_resume_the_store_did_not_get_can_run_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    core = importlib.import_module("factory_turso_core")
+    github = FakeGitHub(installed())
+    ctx, _ = context(github)
+    assert cmd_pause(ctx, argparse.Namespace(reason="", yes=True)).result == Result.COMPLETED
+    monkeypatch.delenv("FACTORY_STATE_SQLITE")
+    core.use_store(None)
+    failed = cmd_resume(ctx, argparse.Namespace(yes=True))
+    assert failed.result == Result.FAILED and github.variable
+    monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "store.sqlite"))
+    core.use_store(None)
+    assert cmd_resume(ctx, argparse.Namespace(yes=True)).result == Result.COMPLETED
+    assert not github.variable

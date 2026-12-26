@@ -140,21 +140,64 @@ issue state, labels, and body only.
 
 ## Retry-history reads during dispatch
 
-Each serialized dispatcher assignment step creates a new runner-local retry-history
-snapshot. The first assignment reads every page in the existing rolling window;
-later assignments fully paginate updates since the preceding query **started**, with
-a one-second overlap, and merge changed comment bodies by GitHub comment ID. The
-same trusted-marker parser and retry limits consume the refreshed rows. Failed
-reads never return stale cached evidence. Other callers keep their ordinary full
-reads, and the next dispatch pass starts with a new snapshot.
+Dispatch retains the existing budget-guarded GitHub comment listing by
+default. Enabling recorded retry history via `FACTORY_RECORDED_RETRY_HISTORY=1`
+in the trusted dispatch process depends on #946 and schema version 14.
+Trusted reconciliation
+must verify continuous signed `issue_comment` coverage, including catch-up,
+before publishing the `issue-comment-coverage` cursor for the lowercase
+repository slug. The existing issue and label comparison cannot certify
+comments. Neither a successful webhook nor a quiet database proves coverage.
 
-Ownership, leases, dependencies, contributor exclusions and current-commit reads are
-not cached. A deleted comment can remain conservatively counted until the next
-pass; an edited comment is refreshed in the current pass. Snapshots are also
-discarded after an hour or when their repository/window metadata does not match.
-The `attempt-history` log records `source`, `pages_read`, `comments` and
-`full_history_pages`, so real dispatches can demonstrate reduced reads without
-changing quota reserves or inferring savings from elapsed time.
+The cursor's `detail.since` and `cursor_at` are inclusive Unix seconds for
+the verified interval. Every read, including a delta, requires it to span
+the full retry window through query start. A verified window may contain zero
+comments. Missing, partial, or stale coverage uses the existing budget-guarded
+GitHub reader and its separate cache, not a delta against a recorded snapshot.
+Successive assignments can therefore continue between verified watermarks,
+including quiet periods. If neither source can establish history, the roster
+defers once without ranking more workers or immediately starting a successor.
+Active conflicting markers remain a hard error, but tied edits to expired
+markers no longer stop assignment.
+The default window is one day. The maximum is seven days of webhook retention.
+The receiver records the latest pruned comment receipt per repository in
+the `issue-comment-pruned` cursor in the same batch as deletion. After ID
+selection, dispatch stops if that receipt falls within the required window.
+A missing body during pagination also stops dispatch.
+
+The controller reads `factory_github_delivery` through the trusted job's store
+connection. A targeted PR reads only that PR's comments. An issue with a
+canonical open PR follows the same path. Other assignments read the repository
+window and include durable failed handoffs. A store read failure stops assignment
+without a GitHub request.
+
+The roster pass merges changes by comment ID into its local snapshot. The
+first worker can reuse verified shared markers for up to six hours.
+Subsequent reads overlap the previous query start and select by receipt time
+to include late deliveries. Schema 13 indexes receipts and comment IDs so
+only changed IDs need version lookups. Both lookups ignore repository case.
+GitHub's update time selects the newest body. Tied edits stop assignment
+only when their trusted retry or retirement markers differ. Changes to
+ordinary prose do not affect ranking.
+Deletion clears the cached marker even if an older delivery arrives later.
+The same trust rules and retry limits apply after each refresh.
+The `attempt-history` log counts store pages.
+
+### GitHub reads still on the handout paths (#959)
+
+| Phase | Reads to migrate |
+| --- | --- |
+| Target precheck and discovery | `factory_dispatch_precheck` reads the target and prerequisites. The controller and `factory_discovery` list open issues and PRs, hydrate issue bodies, read a targeted PR and its linked issue, and list closed issues for dependency reconciliation. `factory_pr_merge_state` fills missing merge state through GraphQL and PR detail reads. |
+| Ownership and repair | `factory_work_lease_reconcile` lists open items or checks a worker label. Stale leases, contradictory labels, unstaged PR repair and split requests use issue or PR details, linked targets and lease comments. |
+| Worker capacity | `factory_work_capacity` uses owned items and `factory_active_workers`. Those paths probe the fork workflow, list queued and running Entry and fork runs, check unresolved jobs and look up a dispatched run when its ID is missing. `factory_lease_owners` checks recorded run IDs. `factory_source_budget` can list today's Entry titles when daily usage is missing. |
+| Selection | The controller checks native blockers, labels, conflict state, strike exclusions and review contributor comments. Forced work also checks target and linked item details and force markers. Required PR checks, exact-head check runs and CI workflow runs feed `factory_quick_checks`. |
+| Workflow | The dispatcher probes token access to issues, pulls, runs and checks, reads quota and the status snapshot, and checks pending drain, local review and successor runs. Local review also checks owner labels, open PRs and the selected head. |
+
+Keep final claim verification live. It checks owners, blockers, linked items,
+head, stage, approval evidence (PR, reviews and comments), and label write
+acknowledgements. Recheck the handoff context before starting a worker.
+The workflow also invokes separate CI reconciliation and stall cleanup
+operations tracked in #948 and #949.
 
 ## Review of the current commit retry cooling
 
