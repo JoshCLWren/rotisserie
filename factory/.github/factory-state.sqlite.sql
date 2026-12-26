@@ -351,6 +351,7 @@ CREATE TABLE IF NOT EXISTS factory_github_delivery (
 CREATE INDEX IF NOT EXISTS idx_factory_github_delivery_received
     ON factory_github_delivery (received_at);
 
+
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (1, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (2, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (3, unixepoch());
@@ -372,3 +373,12 @@ CREATE TABLE IF NOT EXISTS factory_github_snapshot (
     inventory TEXT NOT NULL CHECK (json_valid(inventory))
 ) STRICT;
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (13, unixepoch());
+
+-- Schema v14: indexed retry-comment lookup by receipt and identity.
+CREATE INDEX IF NOT EXISTS idx_comment_received
+    ON factory_github_delivery (repo COLLATE NOCASE, received_at, number)
+    WHERE event = 'issue_comment';
+CREATE INDEX IF NOT EXISTS idx_comment_identity
+    ON factory_github_delivery (repo COLLATE NOCASE, json_extract(payload, '$.comment.id'))
+    WHERE event = 'issue_comment';
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (14, unixepoch());
