@@ -97,7 +97,7 @@ def test_a_version_2_store_gains_the_cursor_table_beside_the_upgrade_record(
     )
     report = schema.status(store)
     assert report["stored_version"] == 2 and report["missing"] == ["factory_cursor"]
-    assert libsql.SCHEMA_VERSION == 13
+    assert libsql.SCHEMA_VERSION == 14
     assert libsql.ensure_schema(store) is True
     after = schema.status(store)
     assert after["status"] == "ok" and after["stored_version"] == libsql.SCHEMA_VERSION
@@ -306,3 +306,27 @@ def test_version_12_upgrades_comment_indexes(tmp_path: Path) -> None:
     assert set(schema.status(store)["last_upgrade"]["created"]) == {
         "idx_comment_received", "idx_comment_identity",
     }
+
+
+
+def test_version_13_upgrades_comment_indexes_without_losing_snapshot(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    _sql(
+        tmp_path / "store.db",
+        "DROP INDEX idx_comment_received",
+        "DROP INDEX idx_comment_identity",
+        "DELETE FROM _schema_version WHERE version > 13",
+        "INSERT INTO factory_github_snapshot VALUES ('o/r', 123, '{}')",
+    )
+    assert schema.status(store)["stored_version"] == 13
+    assert libsql.ensure_schema(store)
+    report = schema.status(store)
+    assert report["stored_version"] == 14 and report["status"] == "ok"
+    assert set(report["last_upgrade"]["created"]) == {
+        "idx_comment_received", "idx_comment_identity",
+    }
+    assert store.read("SELECT * FROM factory_github_snapshot") == [
+        {"repo": "o/r", "started_ns": 123, "inventory": "{}"},
+    ]
+    assert libsql.ensure_schema(store) is False
+    assert schema.status(store)["missing"] == []

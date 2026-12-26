@@ -142,7 +142,7 @@ issue state, labels, and body only.
 
 Dispatch retains the existing budget-guarded GitHub comment listing by
 default. Enabling recorded retry history via `FACTORY_RECORDED_RETRY_HISTORY=1`
-in the trusted dispatch process depends on #946 and schema version 13.
+in the trusted dispatch process depends on #946 and schema version 14.
 Trusted reconciliation
 must verify continuous signed `issue_comment` coverage, including catch-up,
 before publishing the `issue-comment-coverage` cursor for the lowercase

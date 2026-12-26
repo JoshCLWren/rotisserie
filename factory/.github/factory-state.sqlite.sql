@@ -350,12 +350,7 @@ CREATE TABLE IF NOT EXISTS factory_github_delivery (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_factory_github_delivery_received
     ON factory_github_delivery (received_at);
-CREATE INDEX IF NOT EXISTS idx_comment_received
-    ON factory_github_delivery (repo COLLATE NOCASE, received_at, number)
-    WHERE event = 'issue_comment';
-CREATE INDEX IF NOT EXISTS idx_comment_identity
-    ON factory_github_delivery (repo COLLATE NOCASE, json_extract(payload, '$.comment.id'))
-    WHERE event = 'issue_comment';
+
 
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (1, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (2, unixepoch());
@@ -369,4 +364,21 @@ INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (9, unixepoch
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (10, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (11, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (12, unixepoch());
+
+-- Schema v13: one complete open issue and PR inventory per repository.
+-- REST observations are separate from signed webhook deliveries.
+CREATE TABLE IF NOT EXISTS factory_github_snapshot (
+    repo TEXT PRIMARY KEY,
+    started_ns INTEGER NOT NULL,
+    inventory TEXT NOT NULL CHECK (json_valid(inventory))
+) STRICT;
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (13, unixepoch());
+
+-- Schema v14: indexed retry-comment lookup by receipt and identity.
+CREATE INDEX IF NOT EXISTS idx_comment_received
+    ON factory_github_delivery (repo COLLATE NOCASE, received_at, number)
+    WHERE event = 'issue_comment';
+CREATE INDEX IF NOT EXISTS idx_comment_identity
+    ON factory_github_delivery (repo COLLATE NOCASE, json_extract(payload, '$.comment.id'))
+    WHERE event = 'issue_comment';
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (14, unixepoch());
