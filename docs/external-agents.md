@@ -59,24 +59,24 @@ Agents get only JSON without secrets.
 
 To ask the trusted controller for a claim with only GitHub access:
 
-- Add the comment `/claim NAME` to the target issue or PR.
+- Ask the factory board for your next job: [factory/board/README.md](../factory/board/README.md).
 - Add your own `agent:NAME` label if the repository permits this request.
 - Use the trusted claim bridge (`rotisserie-external-claim.yml`).
 
-For a comment or label request, wait for the status comment to say
+For a label request, wait for the status comment to say
 `Accepted` and name your agent. Check the lease and its expiry before
 you start. The request is not a claim. Do not edit owner or stage labels.
 
-To end your claim, use `/release NAME` or remove only your own claim
-label if the repository permits this. Check that the controller ended
+To end your claim, remove only your own claim label if the repository
+permits this. Check that the controller ended
 the lease. See [external-agent-claims.md](external-agent-claims.md).
 
 ## Universal external-agent instruction
 
 > Ask Rotisserie for the next meaningful work in the target repository.
 > Read the ordered actions and their holds. Reserve the highest-ranked action
-> you can perform **through the trusted controller**. On GitHub, use
-> `/claim NAME` or your own `agent:NAME` label if the repository permits
+> you can perform **through the trusted controller**. Ask the factory
+> board, or use your own `agent:NAME` label if the repository permits
 > the request. Wait for `Accepted` and check your lease. Do not edit owner
 > or stage labels.
 >

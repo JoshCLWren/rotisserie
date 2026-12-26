@@ -76,10 +76,6 @@ _PAUSE = (
     "operator workflow's Actions token can do neither"
 )
 _LEGACY_CLI_ONLY: dict[str, str] = {
-    "answer": (
-        "answers claim comments as the local GitHub login from that person's own computer; "
-        "the label-claim job answers them everywhere else"
-    ),
     "pause": _PAUSE,
     "resume": _PAUSE,
     "label-event": "handles one GitHub label event; only trusted Actions may run it",

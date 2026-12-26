@@ -16,7 +16,7 @@ BOT = "github-actions[bot]"
 
 
 def is_status(row: dict[str, JSON]) -> bool:
-    """The controller's comment: written by the Actions job, or by the owner's `baste answer`."""
+    """The controller's comment: written by the Actions job."""
     trusted = (
         string(obj(row.get("user")), "login") == BOT or string(row, "author_association") == "OWNER"
     )
@@ -95,12 +95,12 @@ def claim_line(claim: Mapping[str, object]) -> str:
     return f"Claim: `{claim.get('claim_id')}`, expires {claim.get('expires_at')}."
 
 
-def accepted(who: str, label: str, agent: str, claim: Mapping[str, object]) -> list[str]:
+def accepted(who: str, label: str, claim: Mapping[str, object]) -> list[str]:
     """The answer that means the job is theirs; also what repairs an overwritten answer."""
     handoff = claim.get("handoff")
     facts = handoff if isinstance(handoff, dict) else claim
     evidence = facts.get("evidence_required")
-    done = f"comment `/release {agent}` or remove `{label}`" if agent else f"remove `{label}`"
+    done = f"remove `{label}`"
     return [
         f"Accepted: {who} holds `{facts.get('action', '')}` on this item.",
         claim_line(claim),

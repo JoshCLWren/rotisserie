@@ -67,7 +67,6 @@ READ_ONLY = frozenset(
         "labels",
         "crashes",
         "ready",
-        "board",
         "prs",
         "crash-trace",
         "store",

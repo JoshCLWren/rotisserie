@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# Install the systemd user services that keep the board live and baste current.
+# Install the systemd user services that keep baste current.
 #
-# Usage: services.sh ADOPTER_DIR DISCUSSION_NUMBER
+# Usage: services.sh ADOPTER_DIR
 #
 # Run again after moving a checkout or the claim database. PATH and the settings
 # named below are taken from this shell; the database token itself is never
 # copied, only the path of the file that holds it. Remove with:
-#   systemctl --user disable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer rotisserie-re-age-self.timer
+#   systemctl --user disable --now rotisserie-labels.timer rotisserie-update.timer rotisserie-re-age.timer rotisserie-re-age-self.timer
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 adopter="$(cd "$1" && pwd)"
-discussion="$2"
-[[ "$discussion" =~ ^[0-9]+$ ]] || { echo "services: discussion must be a number" >&2; exit 1; }
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$units"
 
@@ -23,22 +21,6 @@ for name in PATH CARGO_TARGET_DIR FACTORY_TURSO_URL FACTORY_TURSO_TOKEN_FILE FAC
   [[ -z "$value" ]] || environment+="Environment=\"$name=${value//%/%%}\""$'\n'
 done
 
-cat >"$units/rotisserie-board-live.service" <<UNIT
-[Unit]
-Description=Keep the Rotisserie factory board and claim answers live
-
-[Service]
-$environment
-ExecStart="$here/board-live.sh" "$adopter" $discussion
-# Exit 1 is a second copy or a missing folder; trying again would not help.
-Restart=always
-RestartPreventExitStatus=1
-RestartSec=10
-Nice=10
-
-[Install]
-WantedBy=default.target
-UNIT
 cat >"$units/rotisserie-update.service" <<UNIT
 [Unit]
 Description=Install the latest baste when Rotisserie's main branch moves
@@ -91,7 +73,35 @@ UNIT
 }
 re_age_unit rotisserie-re-age "$adopter" 5min
 re_age_unit rotisserie-re-age-self "$(cd "$here/../.." && pwd)" 10min
+# The cloud factory still reads state labels, so repair them from the database.
+cat >"$units/rotisserie-labels.service" <<UNIT
+[Unit]
+Description=Repair factory labels from the factory database
+
+[Service]
+Type=oneshot
+$environment
+WorkingDirectory=$adopter
+# Never while update-baste.sh reinstalls baste.
+ExecStart=flock -w 300 %t/rotisserie-baste.lock "$adopter/.venv/bin/baste" labels --repair
+TimeoutStartSec=300
+Nice=10
+UNIT
+cat >"$units/rotisserie-labels.timer" <<UNIT
+[Unit]
+Description=Repair factory labels every ten minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target
+UNIT
 # Without lingering, systemd stops these when the last login session closes.
 [[ "$(loginctl show-user "$(id -un)" -p Linger --value)" == yes ]] || loginctl enable-linger
+# Earlier versions answered claim comments and published a GitHub board from here.
+systemctl --user disable --now rotisserie-board-live.service 2>/dev/null || true
+rm -rf "$units/rotisserie-board-live.service" "$units/rotisserie-board-live.service.d"
 systemctl --user daemon-reload
-systemctl --user enable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer rotisserie-re-age-self.timer
+systemctl --user enable --now rotisserie-labels.timer rotisserie-update.timer rotisserie-re-age.timer rotisserie-re-age-self.timer
