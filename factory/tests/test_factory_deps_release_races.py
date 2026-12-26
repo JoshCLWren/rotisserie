@@ -81,7 +81,7 @@ def test_expired_outside_claim_still_holds_dependency(store: Any) -> None:
     db.batch(
         [
             (
-                "UPDATE factory_lease SET expires_at = 0 WHERE claim_id = :claim",
+                "UPDATE factory_lease SET expires_at = unixepoch() - 60 WHERE claim_id = :claim",
                 {"claim": claim["claim_id"]},
             )
         ]

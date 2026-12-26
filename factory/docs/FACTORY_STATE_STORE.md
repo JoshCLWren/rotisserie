@@ -147,7 +147,7 @@ same reserve as scheduled dispatch.
 
 | Responsibility | Factory database table | Notes |
 | --- | --- | --- |
-| Worker, target, slot, operation and external claims | `factory_lease` | Typed `kind`; acquired in one write batch, renewed only after live run verification, cleared by original UUID; an expired external claim still holds |
+| Worker, target, slot, operation and external claims | `factory_lease` | Typed `kind`; acquired in one write batch, renewed only after live run verification, cleared by original UUID; an expired external claim still holds its target for 2 hours |
 | Worker, model, provider and credit-pool automatic pauses | `factory_backoff` | Fibonacci streaks grow inside the upsert; quota and throttle refusals write reset-timed automatic pauses |
 | Health reset marker | `factory_repo_state.health_reset_at` | |
 | Model health and retirement | `factory_model_health` | |

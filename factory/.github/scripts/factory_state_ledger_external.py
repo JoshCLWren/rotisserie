@@ -9,7 +9,7 @@ from factory_state_ledger_core import LEASE_PREFIX
 # External agents share the same target keys as
 # factory workers. They do NOT impersonate numeric worker slots or spend model
 # provider reservations. An expired external claim is intentionally still a
-# hold until its identity-fenced release or verified operator reconciliation.
+# hold for a quiet period (factory_turso_core.EXTERNAL_GRACE_SECONDS).
 EXTERNAL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Review is offered since #191: the trusted bridge records the outside
 # reviewer's declared model, so the merge gate can check its independence.

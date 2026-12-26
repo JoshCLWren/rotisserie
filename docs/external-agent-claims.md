@@ -480,8 +480,8 @@ guards. Linked issue/PR targets are reserved together. A losing agent receives
 a structured `conflict` and can refresh.
 
 An expired external claim is *not* proof that its owner stopped. It stays a
-hold: the factory never overwrites it, the expired-claim periodic check-and-cleanup pass skips it, and
-its owner can no longer renew it. Recovery needs authoritative evidence:
+hold for 2 hours, and its owner can no longer renew it. After those 2 hours the
+next claim replaces it. An earlier recovery needs authoritative evidence:
 
 1. **The owner gives it back.** The same actor and client can `release` its
    claim even after expiry, as long as that actor and client are still the
@@ -490,14 +490,15 @@ its owner can no longer renew it. Recovery needs authoritative evidence:
    outside claim whose targets are all closed or merged. The removal is
    guarded by claim UUID and logged as `external_revoked` with the reason.
 3. **The operator says so** (below).
-4. **A short hold passes after expiry.** The hourly label doctor removes an
-   outside claim that expired at least 2 hours ago and clears
+4. **A short hold passes after expiry.** An outside claim that expired at least
+   2 hours ago holds nothing, so any new claim takes the item. No cleanup job has
+   to run first. The hourly label doctor removes such a claim and clears
    `factory:claimed` or `agent:NAME` in the same pass. The removal is guarded by claim UUID and
    logged as `external_revoked` by `label-doctor`. After that, a late `release`
    or `handoff` returns `claim_missing_or_replaced`, and the agent must claim
    the item again.
 
-Nothing else frees an outside claim. Before that day passes, an elapsed
+Nothing else frees an outside claim. Before those 2 hours pass, an elapsed
 timestamp alone never does.
 
 ### Operator override
@@ -529,7 +530,7 @@ claim in the factory database holds closed.
 
 Live external claims count in normal factory WIP and completion automatic pause/throttle. An
 expired claim is not open work: it counts toward no limit, but it still holds its own target
-until it is reconciled (see the recovery routes above). The count and both claim statements judge "expired" on the store's
+for 2 hours (see the recovery routes above). The count and both claim statements judge "expired" on the store's
 clock, inside the statement that acquires, so a claim that expires between the count and the
 acquire simply frees its room. External claims
 do not consume fictitious numeric provider worker numbers. Owner-promoted priorities and

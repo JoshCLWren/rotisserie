@@ -85,7 +85,7 @@ def reserve_external(
     slot_sql, slot_params = core.free_slot_targets_guard(numbers)
     guard = (
         f"NOT EXISTS (SELECT 1 FROM factory_lease WHERE lease_key IN ({marks})"
-        " AND (expires_at > unixepoch() OR external = 1))"
+        f" AND {core.HOLDS})"
         " AND (:capacity = 0 OR :observed"
         f" + {core.LIVE_EXTERNAL_WIP}"
         " + (SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'worker'"

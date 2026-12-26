@@ -172,9 +172,16 @@ def use_store(candidate: Store | None) -> None:
 
 
 # The one definition of a live lease, on the store's clock. An expired external
-# claim is not open work, though it still holds its target until reconciled
-# (free_keys_guard). The WIP count and both admission statements share it.
+# claim is not open work. The WIP count and both admission statements share it.
 LIVE = "expires_at > unixepoch()"
+# An expired external claim may belong to a slow worker, so it still holds its
+# target for a quiet period. After that the next claim replaces its rows; no
+# cleanup job has to run first. The label doctor uses the same period.
+EXTERNAL_GRACE_SECONDS = 2 * 3600
+HOLDS = (
+    "factory_lease.expires_at > unixepoch()"
+    f" - CASE WHEN factory_lease.external = 1 THEN {EXTERNAL_GRACE_SECONDS} ELSE 0 END"
+)
 LIVE_EXTERNAL_WIP = (
     "(SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external'"
     f" AND wip = 1 AND {LIVE})"
@@ -182,11 +189,11 @@ LIVE_EXTERNAL_WIP = (
 
 
 def free_keys_guard(keys: Sequence[str], prefix: str = "fk") -> tuple[str, dict[str, Any]]:
-    """True when no key is held by an active claim or by any external claim."""
+    """True when no key is held by a live claim or by an external claim in its quiet period."""
     marks, params = placeholders(prefix, keys)
     return (
         f"NOT EXISTS (SELECT 1 FROM factory_lease WHERE lease_key IN ({marks})"
-        " AND (expires_at > unixepoch() OR external = 1))",
+        f" AND {HOLDS})",
         params,
     )
 
@@ -215,7 +222,7 @@ def urgent_reserve_guard(
     other_sql, params = free_keys_guard(keys, "urgent") if keys else ("1", {})
     return (
         f"{other_sql} AND NOT EXISTS (SELECT 1 FROM factory_lease WHERE repo = :repo"
-        " AND kind IN ('worker', 'external') AND (expires_at > unixepoch() OR external = 1)"
+        f" AND kind IN ('worker', 'external') AND {HOLDS}"
         " AND json_extract(detail, '$.urgent_reserve') = 1)",
         params,
     )
@@ -253,7 +260,7 @@ def lease_upsert(
     targets: Sequence[int] = (),
     detail: Mapping[str, Any] | None = None,
 ) -> Statement:
-    """Write one lease row when ``guard`` holds; it only ever replaces an expired factory row."""
+    """Write one lease row when ``guard`` holds; it only ever replaces a row that holds nothing."""
     condition, guard_params = guard
     sql = (
         f"INSERT INTO factory_lease ({LEASE_COLUMNS})"
@@ -265,7 +272,7 @@ def lease_upsert(
         " operation = excluded.operation, external = excluded.external, wip = excluded.wip,"
         " source = excluded.source, slot = excluded.slot, acquired_at = excluded.acquired_at,"
         " expires_at = excluded.expires_at, targets = excluded.targets, detail = excluded.detail"
-        " WHERE factory_lease.expires_at <= unixepoch() AND factory_lease.external = 0"
+        f" WHERE NOT ({HOLDS})"
         " RETURNING claim_id, expires_at"
     )
     params = {
