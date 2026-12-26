@@ -1,10 +1,12 @@
-"""Picks the next job for an agent and claims it, from the factory store alone."""
+"""Answers what agents asked for: picks jobs, claims them, and ends them when the work arrives.
+
+Everything is read from the factory store. Nothing here calls GitHub.
+"""
 
 from __future__ import annotations
 
-import hashlib
-import re
-import secrets
+import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,7 +21,12 @@ from factory_work_policy import FACTORY_NO_DIFF_RETRY_LIMIT, linked_issue_from_p
 from factory_work_policy_base import BLOCKED_LABELS
 from factory_work_policy_priority import priority_rank
 
-NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
+ASK_SECONDS = 300  # an ask made while the last job is still ending waits this long
+_LOCK = threading.Lock()
+FINISHED = {
+    "implement": "The pull request is open.",
+    "review": "The verdict is posted.",
+}
 HELD_LABELS = BLOCKED_LABELS | {
     "blocked",
     "epic",
@@ -40,19 +47,20 @@ STEPS = {
         "Done means: the pull request is open and your checks pass.",
     ),
     "review": (
-        "If you or another session of your model wrote any commit in pull request #{n}, report"
-        " `gave-up` with the note `my own work` and ask for the next job.",
+        "If you or another session of your model wrote any commit in pull request #{n}, say you"
+        " are stuck with the reason `my own work`.",
         "Read the whole change in pull request #{n} at commit {head}, with the code around it.",
         "Judge correctness, security and the linked issue's acceptance list. The tests already"
         " passed; do not run them again and do not edit code.",
         "Submit one GitHub review with a comment on each blocking problem. End it with a line"
         " `Model: <your exact model id>` and a last line `Verdict: approve` or"
         " `Verdict: changes-requested`.",
-        "Done means: the review is posted. Give the same verdict when you report.",
+        "Done means: the review is posted on GitHub.",
     ),
     "review-findings": (
         "Read every unresolved review comment on pull request #{n}.",
-        "Fix each real problem on the branch `{branch}`. Answer each one you do not fix.",
+        "Fix each real problem on the branch `{branch}`. Answer each one you do not fix."
+        " If there is nothing to fix, say you are stuck with that reason.",
         MODEL_LINE,
         "Done means: the fixes are pushed to that branch.",
     ),
@@ -104,36 +112,6 @@ class Job:
         return [step.format(**values) for step in STEPS[self.action]]
 
 
-def new_key(repo: str, agent: str) -> str:
-    """A fresh key for one agent. Only its digest is stored; a new key replaces the old one."""
-    if not NAME.fullmatch(agent):
-        raise ValueError("an agent name is lower case letters, digits and hyphens")
-    key = secrets.token_urlsafe(32)
-    core.store().batch(
-        [
-            (
-                "INSERT INTO factory_board_key (repo, agent, digest, created_at)"
-                " VALUES (:repo, :agent, :digest, unixepoch()) ON CONFLICT (repo, agent)"
-                " DO UPDATE SET digest = excluded.digest, created_at = excluded.created_at",
-                {"repo": repo, "agent": agent, "digest": _digest(key)},
-            )
-        ]
-    )
-    return key
-
-
-def _digest(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()
-
-
-def agent_for(repo: str, key: str) -> str | None:
-    rows = core.store().read(
-        "SELECT agent FROM factory_board_key WHERE repo = :repo AND digest = :digest",
-        {"repo": repo, "digest": _digest(key)},
-    )
-    return str(rows[0]["agent"]) if rows else None
-
-
 def pr_action(item: Mapping[str, Any], checks: Mapping[str, str]) -> str | None:
     """What a pull request needs now, or None when it needs nobody."""
     if item["draft"]:
@@ -148,6 +126,19 @@ def pr_action(item: Mapping[str, Any], checks: Mapping[str, str]) -> str | None:
     if item["verdict"] == "approve" or "running" in states or "passed" not in states:
         return None
     return "review"
+
+
+def _linked(row: Mapping[str, Any], labels: set[str]) -> int | None:
+    found = linked_issue_from_pr(
+        {
+            "number": int(row["number"]),
+            "headRefName": row["branch"],
+            "body": row["body"],
+            "title": row["title"],
+            "labels": [{"name": name} for name in labels],
+        }
+    )
+    return None if found is None else int(found)
 
 
 def jobs(repo: str) -> list[Job]:
@@ -176,17 +167,9 @@ def jobs(repo: str) -> list[Job]:
             issues.append((row, held))
             continue
         head = str(row["head"])
-        linked = linked_issue_from_pr(
-            {
-                "number": number,
-                "headRefName": row["branch"],
-                "body": row["body"],
-                "title": row["title"],
-                "labels": [{"name": name} for name in labels[number]],
-            }
-        )
+        linked = _linked(row, labels[number])
         if linked is not None:
-            delivered.add(int(linked))
+            delivered.add(linked)
         results = checks.get(head, {})
         action = pr_action(row, results)
         if action and not held:
@@ -236,45 +219,96 @@ def _allowed(repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]]) ->
     return not (job.action == "review" and wrote)
 
 
+_CLAIMS = """
+SELECT claim_id, detail ->> 'client' AS agent, detail ->> 'actor' AS worker,
+  CAST(substr(detail ->> 'target', instr(detail ->> 'target', ':') + 1) AS INTEGER) AS number,
+  detail ->> 'action' AS action, coalesce(detail ->> 'head', '') AS head,
+  expires_at, expires_at > unixepoch() AS live
+FROM factory_lease l
+WHERE repo = :repo AND kind = 'external' AND EXISTS (SELECT 1 FROM factory_board_ask a
+  WHERE a.repo = l.repo AND a.agent = l.detail ->> 'client' AND a.worker = l.detail ->> 'actor')
+ORDER BY acquired_at
+"""
+
+
+def claims(repo: str) -> list[dict[str, Any]]:
+    """Every claim the board gave out that has not ended."""
+    return [dict(row) for row in core.store().read(_CLAIMS, {"repo": repo})]
+
+
 def current(repo: str, agent: str, worker: str) -> dict[str, Any] | None:
-    """The claim this worker still owns. It may have run out: nobody else has it yet."""
+    for claim in claims(repo):
+        if claim["agent"] == agent and claim["worker"] == worker:
+            return claim
+    return None
+
+
+def _finished(repo: str, claim: Mapping[str, Any]) -> str:
+    """What shows that this job's work arrived, or nothing while it has not."""
     rows = core.store().read(
-        "SELECT claim_id, detail ->> 'target' AS target, detail ->> 'action' AS action,"
-        " coalesce(detail ->> 'head', '') AS head, expires_at,"
-        " expires_at > unixepoch() AS live, EXISTS (SELECT 1 FROM factory_board_outcome o"
-        " WHERE o.claim_id = factory_lease.claim_id) AS reported FROM factory_lease"
-        " WHERE repo = :repo AND kind = 'external'"
-        " AND detail ->> 'client' = :agent AND detail ->> 'actor' = :worker"
-        " ORDER BY live DESC, expires_at DESC LIMIT 1",
-        {"repo": repo, "agent": agent, "worker": worker},
+        "SELECT number, kind, head, verdict, verdict_head, branch, body, title"
+        " FROM factory_board_item WHERE repo = :repo AND (number = :number OR kind = 'pr')",
+        {"repo": repo, "number": claim["number"]},
     )
-    return rows[0] if rows else None
-
-
-def next_job(repo: str, agent: str, worker: str) -> tuple[Job, dict[str, Any]] | None:
-    """The worker's open claim, or the first free job, claimed. None when nothing is free."""
-    items.refresh(repo)
-    listed = jobs(repo)
-    mine = current(repo, agent, worker)
-    if mine and (mine["reported"] or not mine["live"]):
-        # A report that stopped before its release, or a claim that ran out: let it go.
-        note = "already reported" if mine["reported"] else "ran out; the worker asked again"
-        claim_id = str(mine["claim_id"])
-        external_lease_action(repo, worker, agent, claim_id, operation="release", evidence=note)
-        mine = None
-    if mine:
-        kind, number = str(mine["target"]).split(":")
-        for job in listed:
-            if job.number == int(number) and job.action == mine["action"]:
-                return job, mine
-        row = core.store().read(
-            "SELECT title, branch FROM factory_board_item WHERE repo = :repo AND number = :number",
-            {"repo": repo, "number": int(number)},
+    item = next((row for row in rows if int(row["number"]) == int(claim["number"])), None)
+    if item is None:
+        return "The item closed."
+    action = str(claim["action"])
+    if action == "implement":
+        labels: dict[int, set[str]] = {}
+        for row in core.store().read(
+            "SELECT number, name FROM factory_board_label WHERE repo = :repo", {"repo": repo}
+        ):
+            labels.setdefault(int(row["number"]), set()).add(str(row["name"]))
+        opened = any(
+            row["kind"] == "pr"
+            and _linked(row, labels.get(int(row["number"]), set())) == int(claim["number"])
+            for row in rows
         )
-        title, branch = (str(row[0]["title"]), str(row[0]["branch"])) if row else ("", "")
-        return Job(int(number), kind, str(mine["action"]), title, str(mine["head"]), branch), mine
+        return FINISHED[action] if opened else ""
+    if item["head"] != claim["head"]:
+        return "New commits are pushed."
+    if action == "review" and item["verdict"] and item["verdict_head"] == item["head"]:
+        return FINISHED[action]
+    return ""
+
+
+def _end(repo: str, claim: Mapping[str, Any], result: str, note: str) -> bool:
+    """Record what happened, then release. False while the claim is still held."""
+    claim_id, agent, worker = (str(claim[key]) for key in ("claim_id", "agent", "worker"))
+    note = " ".join(note.split())
+    core.store().batch(
+        [
+            (
+                "INSERT OR IGNORE INTO factory_board_outcome"
+                " (claim_id, repo, agent, number, action, head, result, note, at)"
+                " VALUES (:claim, :repo, :agent, :number, :action, :head, :result, :note,"
+                " unixepoch())",
+                {
+                    "claim": claim_id,
+                    "repo": repo,
+                    "agent": agent,
+                    "number": claim["number"],
+                    "action": claim["action"],
+                    "head": claim["head"],
+                    "result": result,
+                    "note": note,
+                },
+            )
+        ]
+    )
+    external_lease_action(repo, worker, agent, claim_id, operation="release", evidence=note)
+    # A refused release may mean the claim is already gone. Only the store knows.
+    held = core.store().read(
+        "SELECT 1 AS held FROM factory_lease WHERE claim_id = :claim LIMIT 1", {"claim": claim_id}
+    )
+    return not held
+
+
+def _claim_next(repo: str, agent: str, worker: str) -> None:
+    """Claim the first free job for this worker, if there is one."""
     if cursors.paused(repo):
-        return None
+        return
     held = _held(repo)
     outcomes = [
         dict(row) | {"number": int(row["number"])}
@@ -284,7 +318,7 @@ def next_job(repo: str, agent: str, worker: str) -> tuple[Job, dict[str, Any]] |
             {"repo": repo},
         )
     ]
-    for job in listed:
+    for job in jobs(repo):
         if held & set(job.targets) or not _allowed(repo, agent, job, outcomes):
             continue
         claim = reserve_external(
@@ -301,52 +335,71 @@ def next_job(repo: str, agent: str, worker: str) -> tuple[Job, dict[str, Any]] |
             offer_at=datetime.now(UTC).isoformat(),
         )
         if claim["status"] == "reserved":
-            return job, claim
-    return None
+            return
 
 
-def finish(
-    repo: str, agent: str, worker: str, claim_id: str, *, result: str, note: str, verdict: str = ""
-) -> dict[str, Any]:
-    """End a claim with what happened. A review must say its verdict."""
+def _answer(repo: str, ask: Mapping[str, Any]) -> bool:
+    """Do what one ask wants. False when it must wait for the last job to end."""
+    agent, worker = str(ask["agent"]), str(ask["worker"])
     mine = current(repo, agent, worker)
-    if not mine or mine["claim_id"] != claim_id:
-        return {"status": "conflict", "reason": "that claim is not yours or has ended"}
-    note = " ".join(note.split())[:1500]
-    if not note:
-        return {"status": "invalid", "reason": "say in `note` what you did, or why you stopped"}
-    review = mine["action"] == "review" and result == "done"
-    if review and verdict not in ("approve", "changes-requested"):
-        reason = "a review needs a verdict: approve or changes-requested"
-        return {"status": "invalid", "reason": reason}
-    number = int(str(mine["target"]).split(":")[1])
-    statements: list[items.Statement] = [
-        (
-            "INSERT OR IGNORE INTO factory_board_outcome"
-            " (claim_id, repo, agent, number, action, head, result, note, at)"
-            " SELECT :claim, :repo, :agent, :number, :action, :head, :result, :note, unixepoch()"
-            " WHERE EXISTS (SELECT 1 FROM factory_lease WHERE claim_id = :claim)",
-            {
-                "claim": claim_id,
-                "repo": repo,
-                "agent": agent,
-                "number": number,
-                "action": mine["action"],
-                "head": mine["head"],
-                "result": result,
-                "note": note,
-            },
-        )
-    ]
-    if review:
-        statements.append(items.verdict_statement(repo, number, verdict, str(mine["head"])))
-    # Record first, release second: if this stops in between, the report is kept and the
-    # same request, or the worker's next one, releases the claim.
-    core.store().batch(statements)
-    external_lease_action(repo, worker, agent, claim_id, operation="release", evidence=note)
-    items.prune(repo)
-    return {"status": result}
+    if ask["action"] == "stuck":
+        return not mine or _end(repo, mine, "gave-up", str(ask["note"]) or "No reason given.")
+    if not mine:
+        _claim_next(repo, agent, worker)
+        return True
+    if int(mine["expires_at"]) < int(ask["at"]) + 3600:
+        # Asking again while the job is still open keeps it for another hour.
+        external_lease_action(repo, worker, agent, str(mine["claim_id"]), operation="renew")
+    return int(ask["at"]) < int(time.time()) - ASK_SECONDS
 
 
-def renew(repo: str, agent: str, worker: str, claim_id: str) -> dict[str, Any]:
-    return external_lease_action(repo, worker, agent, claim_id, operation="renew")
+def settle(repo: str) -> None:
+    """Take in every new delivery, end the jobs whose work arrived, then answer the asks."""
+    with _LOCK:
+        items.refresh(repo)
+        for claim in claims(repo):
+            if note := _finished(repo, claim):
+                _end(repo, claim, "done", note)
+        db = core.store()
+        for ask in db.read(
+            "SELECT delivery, position, agent, worker, action, note, at FROM factory_board_ask"
+            " WHERE repo = :repo AND answered = 0 ORDER BY delivery, position",
+            {"repo": repo},
+        ):
+            if _answer(repo, ask):
+                db.batch(
+                    [
+                        (
+                            "UPDATE factory_board_ask SET answered = 1 WHERE repo = :repo"
+                            " AND delivery = :delivery AND position = :position",
+                            {
+                                "repo": repo,
+                                "delivery": ask["delivery"],
+                                "position": ask["position"],
+                            },
+                        )
+                    ]
+                )
+        for claim in claims(repo):
+            if not claim["live"]:
+                _end(repo, claim, "gave-up", "The time ran out.")
+        items.prune(repo)
+
+
+def holding(repo: str, agent: str, worker: str) -> tuple[Job, dict[str, Any]] | None:
+    """The job this worker has now."""
+    mine = current(repo, agent, worker)
+    if mine is None:
+        return None
+    number = int(mine["number"])
+    for job in jobs(repo):
+        if job.number == number and job.action == mine["action"]:
+            return job, mine
+    rows = core.store().read(
+        "SELECT kind, title, branch FROM factory_board_item WHERE repo = :repo AND number = :n",
+        {"repo": repo, "n": number},
+    )
+    if not rows:
+        return None
+    kind, title, branch = (str(rows[0][key]) for key in ("kind", "title", "branch"))
+    return Job(number, kind, str(mine["action"]), title, str(mine["head"]), branch), mine

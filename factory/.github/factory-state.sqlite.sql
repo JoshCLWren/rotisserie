@@ -418,13 +418,6 @@ CREATE TABLE IF NOT EXISTS factory_board_check (
     PRIMARY KEY (repo, head, name)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_factory_board_check_seen ON factory_board_check (seen_at);
-CREATE TABLE IF NOT EXISTS factory_board_key (
-    repo TEXT NOT NULL,
-    agent TEXT NOT NULL,
-    digest TEXT NOT NULL UNIQUE,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (repo, agent)
-) STRICT;
 CREATE TABLE IF NOT EXISTS factory_board_outcome (
     claim_id TEXT PRIMARY KEY,
     repo TEXT NOT NULL,
@@ -439,4 +432,19 @@ CREATE TABLE IF NOT EXISTS factory_board_outcome (
 CREATE INDEX IF NOT EXISTS idx_factory_board_outcome_item
     ON factory_board_outcome (repo, number, at);
 CREATE INDEX IF NOT EXISTS idx_factory_board_outcome_at ON factory_board_outcome (at);
+CREATE TABLE IF NOT EXISTS factory_board_ask (
+    repo TEXT NOT NULL,
+    delivery INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    agent TEXT NOT NULL,
+    worker TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('next', 'stuck')),
+    note TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL,
+    answered INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0, 1)),
+    PRIMARY KEY (repo, delivery, position)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_factory_board_ask_worker
+    ON factory_board_ask (repo, agent, worker, at);
+CREATE INDEX IF NOT EXISTS idx_factory_board_ask_at ON factory_board_ask (at);
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (15, unixepoch());

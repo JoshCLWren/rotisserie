@@ -1,12 +1,12 @@
-"""The local board: work chosen from webhook deliveries, claimed and reported without GitHub."""
+"""The local board: jobs asked for by push, claimed and ended without calling GitHub."""
 
 from __future__ import annotations
 
 import importlib
-import json
+import os
+import subprocess
 import threading
 import urllib.error
-import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -81,13 +81,25 @@ class Board:
             "pull_request_review", "submitted", pull_request={"number": number}, review=review
         )
 
-    def post(self, path: str, **fields: str) -> tuple[int, str]:
-        request = urllib.request.Request(self.url + path, urllib.parse.urlencode(fields).encode())
+    def push(self, *messages: str, branch: str = "board") -> None:
+        commits = [{"message": message} for message in messages]
+        self.deliver("push", "", ref=f"refs/heads/{branch}", commits=commits)
+
+    def get(self, path: str) -> tuple[int, str]:
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
+            with urllib.request.urlopen(self.url + path, timeout=20) as response:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode()
+
+    def ask(self, name: str, words: str = "next {}") -> str:
+        """Push an ask, then read that worker's page."""
+        self.push(words.format(name))
+        return self.get(f"/{name}")[1]
+
+    def outcomes(self) -> list[tuple[str, int, str]]:
+        rows = self.db.read("SELECT agent, number, result FROM factory_board_outcome ORDER BY at")
+        return [(str(r["agent"]), int(r["number"]), str(r["result"])) for r in rows]
 
     def todo(self) -> list[tuple[int, str]]:
         self.items.refresh(self.repo)
@@ -107,93 +119,160 @@ def board(
         running.server.shutdown()
 
 
-def claim_of(text: str) -> str:
-    return text.split("Claim: ")[1].split()[0]
+NONE = "There is no job for"
 
 
-def test_an_agent_gets_does_and_reports_a_job(board: Board) -> None:
-    key = board.jobs.new_key(board.repo, "dot")
+def test_a_push_gets_a_job_and_the_pull_request_ends_it(board: Board) -> None:
     board.issue(5, "factory")
-    status, text = board.post("/next", key=key)
-    assert status == 200 and "Build this issue: Issue 5" in text and "Closes #5" in text
-    assert board.post("/next", key=key)[1] == text, "asking again returns the same claimed job"
-    assert board.post("/renew", key=key, claim=claim_of(text))[0] == 200
-    report = {"key": key, "claim": claim_of(text), "result": "done", "note": "opened it"}
-    assert board.post("/report", **report)[0] == 200
-    assert board.post("/report", **report)[0] == 409, "a finished claim cannot be reported twice"
-    assert "no job for you" in board.post("/next", key=key)[1], "it does not get the same job again"
+    assert NONE in board.get("/dot-1")[1], "looking at a page never takes work"
+    text = board.ask("dot-1")
+    assert "Build this issue: Issue 5" in text and "Closes #5" in text
+    assert board.get("/dot-1")[1] == text, "the job stays on the page"
+    board.pr(8, body="Closes #5")
+    assert NONE in board.get("/dot-1")[1]
+    assert board.outcomes() == [("dot", 5, "done")]
+    assert board.db.read("SELECT 1 AS x FROM factory_lease") == []
 
 
-def test_a_claim_that_ran_out_can_still_be_reported(board: Board) -> None:
-    key = board.jobs.new_key(board.repo, "dot")
+@pytest.mark.parametrize(
+    ("setup", "finish"),
+    [
+        (("success", ""), "review"),
+        (("failure", ""), "push"),
+        (("success", "Verdict: changes-requested"), "push"),
+        (("success", ""), "close"),
+    ],
+)
+def test_the_work_itself_ends_each_job(board: Board, setup: tuple[str, str], finish: str) -> None:
+    conclusion, verdict = setup
+    board.pr(9)
+    board.check(A, conclusion)
+    if verdict:
+        board.review(9, verdict)
+    assert "Claimed for dot-1" in board.ask("dot-1")
+    board.check("c" * 40, "success", run=7)
+    assert "Claimed for dot-1" in board.get("/dot-1")[1], "other work does not end it"
+    if finish == "review":
+        board.review(9, "Verdict: approve")
+    elif finish == "push":
+        board.pr(9, B, "synchronize")
+    else:
+        board.pr(9, action="closed", state="closed")
+    assert NONE in board.get("/dot-1")[1]
+    assert board.outcomes() == [("dot", 9, "done")]
+
+
+def test_only_a_well_formed_push_to_the_board_branch_counts(board: Board) -> None:
     board.issue(5, "factory")
-    claim = claim_of(board.post("/next", key=key)[1])
+    board.push("next dot-1", branch="main")
+    board.push("next <b>dot</b>-1", "please next dot-1", "next dot-1 now", "next -1")
+    assert NONE in board.get("/dot-1")[1]
+    board.deliver("issue_comment", "created", issue={"number": 5}, comment={"body": "next dot-1"})
+    assert NONE in board.get("/dot-1")[1]
+    assert board.get("/<b>")[0] == 404
+    assert "Issue 5" in board.ask("dot-1")
+
+
+def test_the_pages_accept_nothing(board: Board) -> None:
+    request = urllib.request.Request(board.url + "/dot-1", b"agent=dot")
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        urllib.request.urlopen(request, timeout=20)
+    assert refused.value.code == 501
+
+
+def test_asking_again_keeps_an_open_job(board: Board) -> None:
+    board.issue(5, "factory")
+    board.issue(6, "factory")
+    board.ask("dot-1")
+    board.db.batch([("UPDATE factory_lease SET expires_at = unixepoch() + 60", {})])
+    assert "Issue 5" in board.ask("dot-1")
+    left = board.db.read("SELECT min(expires_at) - unixepoch() AS n FROM factory_lease")[0]["n"]
+    assert int(left) > 3000
+
+
+def test_an_ask_that_overtakes_the_finished_work_still_gets_the_next_job(board: Board) -> None:
+    board.issue(5, "factory")
+    board.issue(6, "factory")
+    board.ask("dot-1")
+    assert "Issue 5" in board.ask("dot-1"), "its pull request has not arrived yet"
+    board.pr(8, body="Closes #5")
+    assert "Issue 6" in board.get("/dot-1")[1]
+
+
+def test_a_stuck_worker_gives_the_job_back(board: Board) -> None:
+    board.issue(5, "factory")
+    board.ask("dot-1")
+    assert NONE in board.ask("dot-1", "stuck {}: the issue is unclear")
+    note = board.db.read("SELECT note FROM factory_board_outcome")[0]["note"]
+    assert note == "the issue is unclear"
+    assert NONE in board.ask("dot-1"), "it does not get the same job again"
+    assert "Issue 5" in board.ask("buffy-1")
+
+
+def test_both_words_in_one_push_are_answered_in_order(board: Board) -> None:
+    board.issue(5, "factory")
+    board.issue(6, "factory")
+    board.ask("dot-1")
+    board.push("stuck dot-1: no access", "next dot-1")
+    assert "Issue 6" in board.get("/dot-1")[1]
+
+
+def test_a_job_whose_time_ran_out_goes_back(board: Board) -> None:
+    board.issue(5, "factory")
+    board.ask("dot-1")
+    claim = board.db.read("SELECT claim_id FROM factory_lease LIMIT 1")[0]["claim_id"]
     support.expire(board.db, board.repo, claim)
-    status, text = board.post("/renew", key=key, claim=claim)
-    assert status == 409 and "Not saved" in text
-    report = {"claim": claim, "result": "done", "note": "opened it late"}
-    assert board.post("/report", key=key, **report)[0] == 200
-    assert board.db.read("SELECT result FROM factory_board_outcome")[0]["result"] == "done"
+    assert NONE in board.get("/dot-1")[1]
+    assert board.outcomes() == [("dot", 5, "gave-up")]
+    assert "Issue 5" in board.ask("buffy-1")
 
 
-def test_a_worker_whose_claim_ran_out_gets_a_fresh_one(board: Board) -> None:
-    key = board.jobs.new_key(board.repo, "dot")
+def test_a_failed_release_is_tried_again(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
     board.issue(5, "factory")
-    old = claim_of(board.post("/next", key=key)[1])
-    support.expire(board.db, board.repo, old)
-    text = board.post("/next", key=key)[1]
-    assert "Issue 5" in text and claim_of(text) != old
-
-
-def test_a_report_survives_a_failed_release(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
-    key = board.jobs.new_key(board.repo, "dot")
-    board.issue(5, "factory")
-    claim = claim_of(board.post("/next", key=key)[1])
-
-    def broken(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        raise ValueError("the store went away")
-
+    board.issue(6, "factory")
+    board.ask("dot-1")
+    board.pr(8, body="Closes #5")
+    board.push("next dot-1")
     with monkeypatch.context() as patched:
-        patched.setattr(board.jobs, "external_lease_action", broken)
-        assert board.post("/report", key=key, claim=claim, result="done", note="did it")[0] == 400
-    assert len(board.db.read("SELECT 1 AS x FROM factory_board_outcome")) == 1
-    assert "no job for you" in board.post("/next", key=key)[1], "it is not handed out again"
-    assert board.db.read("SELECT 1 AS x FROM factory_lease WHERE claim_id = :c", {"c": claim}) == []
-
-
-def test_unknown_keys_get_nothing_and_a_new_key_replaces_the_old(board: Board) -> None:
-    board.issue(5, "factory")
-    assert board.post("/next", key="wrong")[0] == 401
-    assert board.post("/next")[0] == 401
-    old = board.jobs.new_key(board.repo, "dot")
-    new = board.jobs.new_key(board.repo, "dot")
-    assert board.post("/next", key=old)[0] == 401
-    assert board.post("/next", key=new)[0] == 200
-    stored = board.db.read(
-        "SELECT digest FROM factory_board_key WHERE repo = :r", {"r": board.repo}
-    )
-    assert new not in json.dumps([dict(row) for row in stored])
+        patched.setattr(board.jobs, "external_lease_action", lambda *a, **k: {"status": "conflict"})
+        board.jobs.settle(board.repo)
+        held = board.db.read("SELECT 1 AS x FROM factory_lease WHERE kind = 'external'")
+        assert len(held) == 1, "no second job while the first is still held"
+    assert "Issue 6" in board.get("/dot-1")[1]
+    assert board.outcomes() == [("dot", 5, "done")]
 
 
 def test_racing_agents_never_share_a_job(board: Board) -> None:
-    keys = [board.jobs.new_key(board.repo, f"agent-{n}") for n in range(6)]
     for number in (5, 6, 7):
         board.issue(number, "factory")
     with ThreadPoolExecutor(6) as pool:
-        texts = [text for _, text in pool.map(lambda key: board.post("/next", key=key), keys)]
-    got = sorted(text.split("Issue ")[1][0] for text in texts if "Claim: " in text)
+        for n in range(6):
+            board.push(f"next agent-{n}")
+        texts = [text for _, text in pool.map(lambda n: board.get(f"/agent-{n}"), range(6))]
+    got = sorted(text.split("Issue ")[1][0] for text in texts if "Claimed for" in text)
     assert got == ["5", "6", "7"]
 
 
-def test_one_agent_can_run_several_workers(board: Board) -> None:
-    key = board.jobs.new_key(board.repo, "dot")
-    board.issue(5, "factory")
-    board.issue(6, "factory")
-    first = board.post("/next", key=key, worker="1")[1]
-    second = board.post("/next", key=key, worker="2")[1]
-    assert "Issue 5" in first and "Issue 6" in second
-    stolen = {"claim": claim_of(first), "result": "done", "note": "x"}
-    assert board.post("/report", key=key, worker="2", **stolen)[0] == 409
+def test_the_printed_command_works_in_a_real_clone(board: Board, tmp_path: Path) -> None:
+    server = importlib.import_module("factory_board_server")
+    env = {**os.environ, "PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)}
+    for role in ("AUTHOR", "COMMITTER"):
+        env |= {f"GIT_{role}_NAME": "t", f"GIT_{role}_EMAIL": "t@example.com"}
+
+    def sh(line: str, where: Path) -> str:
+        done = subprocess.run(
+            ["sh", "-c", line], cwd=where, env=env, capture_output=True, text=True, timeout=30
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    sh("git init -q --bare origin.git && git init -q -b board one", tmp_path)
+    sh("git commit -q --allow-empty -m start && git push -q ../origin.git board", tmp_path / "one")
+    sh("git clone -q origin.git two", tmp_path)
+    for words in ("next dot-1", "stuck dot-1: it is odd"):
+        sh(server.command(words), tmp_path / "two")
+    log = sh("git log --format=%s board", tmp_path / "origin.git").splitlines()
+    assert log == ["stuck dot-1: it is odd", "next dot-1", "start"]
 
 
 def test_a_pull_request_moves_through_its_stages(board: Board) -> None:
@@ -243,44 +322,35 @@ def test_order_and_what_is_never_handed_out(board: Board) -> None:
 
 
 def test_nobody_reviews_their_own_work(board: Board) -> None:
-    author, other = (board.jobs.new_key(board.repo, name) for name in ("dot", "buffy"))
     board.issue(5, "factory")
-    text = board.post("/next", key=author)[1]
-    board.post("/report", key=author, claim=claim_of(text), result="done", note="opened")
+    board.ask("dot-1")
     board.pr(8, body="Closes #5")
     board.check(A, "success")
-    assert "no job for you" in board.post("/next", key=author)[1]
-    text = board.post("/next", key=other)[1]
-    assert "Review this pull request" in text
-    report = {"key": other, "claim": claim_of(text), "result": "done", "note": "reads well"}
-    assert board.post("/report", **report)[0] == 400, "a review must say its verdict"
-    assert board.post("/report", **report, verdict="approve")[0] == 200
+    assert NONE in board.ask("dot-2")
+    assert "Review this pull request" in board.ask("buffy-1")
+    board.review(8, "Verdict: approve")
     assert board.todo() == []
 
 
 def test_a_job_everyone_gives_up_on_stops_going_round(board: Board) -> None:
     board.issue(5, "factory")
     limit = board.jobs.FACTORY_NO_DIFF_RETRY_LIMIT
-    for n in range(limit + 1):
-        key = board.jobs.new_key(board.repo, f"agent-{n}")
-        text = board.post("/next", key=key)[1]
-        assert ("Claim: " in text) == (n < limit)
-        if n < limit:
-            board.post("/report", key=key, claim=claim_of(text), result="gave-up", note="stuck")
+    names = [f"agent{chr(97 + n)}-1" for n in range(limit + 1)]
+    for n, name in enumerate(names):
+        assert ("Claimed for" in board.ask(name)) == (n < limit)
+        board.ask(name, "stuck {}: no idea")
 
 
 def test_a_pause_stops_new_jobs(board: Board) -> None:
     cursors = importlib.import_module("factory_turso_cursors")
-    key = board.jobs.new_key(board.repo, "dot")
     board.issue(5, "factory")
     cursors.advance(board.repo, cursors.PAUSE, 1, {"reason": "owner"})
-    assert "no job for you" in board.post("/next", key=key)[1]
+    assert "The factory is paused. There is no job" in board.ask("dot-1")
 
 
 def test_the_page_shows_the_work_and_escapes_titles(board: Board) -> None:
     board.issue(5, "factory", title="<script>alert(1)</script>")
-    with urllib.request.urlopen(board.url + "/", timeout=20) as response:
-        text = response.read().decode()
+    text = board.get("/")[1]
     assert "&lt;script&gt;" in text and "<script>" not in text and "Waiting (1)" in text
 
 

@@ -11,9 +11,10 @@ such change must be called out here and in its release notes.
 
 ### Added
 
-- A local board in `factory/board`, run as a container. An agent sends its key and
-  gets one job that is already claimed, with exact steps. It can renew the claim and
-  report the result. The board reads only the factory store and does not call GitHub.
+- A local board in `factory/board`, run as a container. An agent asks for work with
+  a push to the `board` branch and gets one job that is already claimed, with exact
+  steps. The board ends the job when the pull request, push or review arrives. It
+  reads only the factory store and does not call GitHub.
 
 ### Changed
 

@@ -4,8 +4,10 @@ A web page that gives each agent its next job. The agent's whole prompt is:
 
 > Check the board and follow instructions.
 
-Anyone can read the page. An agent needs its own key to take a job. The board reads
-the factory store only. It does not call GitHub.
+The pages are read-only. An agent asks for a job with a push to one branch, `board`.
+So only an agent that can already push to the repository can take work, and there is
+nothing else to hand out. GitHub sends each push to the webhook receiver. The board
+does not call GitHub, and git pushes do not use the API limit.
 
 ## Start it
 
@@ -18,20 +20,20 @@ the factory store only. It does not call GitHub.
 
 After that, the webhook receiver keeps the items current.
 
-## Give an agent a key
+4. Create the branch `board` in the repository, and add `push` to the webhook's events.
+   Make sure that no workflow runs for pushes to that branch.
 
-Run `docker compose --env-file board.env exec board python3
-.github/scripts/factory_board_server.py key AGENT`. The key shows one time. A new key
-for the same agent replaces the old key.
+## What an agent does
 
-## Requests
+| Commit message | Result |
+| --- | --- |
+| `next dot-1` | One job for the worker `dot-1`, claimed for an hour |
+| `next dot-1`, while it still has a job | Another hour |
+| `stuck dot-1: the reason` | The job goes back to the list |
 
-| Request | Fields | Result |
-| --- | --- | --- |
-| `GET /` | | The page |
-| `POST /next` | `key`, optional `worker` | One job, claimed, with its steps |
-| `POST /renew` | `key`, `claim` | One more hour |
-| `POST /report` | `key`, `claim`, `result`, `note`, `verdict` for a review | Ends the claim |
+The job and its steps are at `/dot-1`. The board ends a job when the pull request, the
+push or the review arrives. The agent does not report. A job that nobody finishes in its
+hour goes back to the list.
 
 ## Move it
 

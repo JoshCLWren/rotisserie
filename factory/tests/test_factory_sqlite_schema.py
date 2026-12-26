@@ -35,8 +35,8 @@ TABLES = {
     "factory_github_snapshot",
     "factory_board_item",
     "factory_board_label",
+    "factory_board_ask",
     "factory_board_check",
-    "factory_board_key",
     "factory_board_outcome",
 }
 

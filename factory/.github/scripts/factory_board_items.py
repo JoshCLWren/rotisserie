@@ -7,6 +7,7 @@ JSON; after that ``refresh`` applies each delivery the webhook receiver stored.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import threading
@@ -22,6 +23,9 @@ PAGE = 200
 KEEP_SECONDS = 30 * 86400
 TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 VERDICT = re.compile(r"(?im)^\s*verdict:\s*(approve|changes-requested)\s*$")
+ASK = re.compile(
+    r"(next|stuck) ([a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,40}?)(?:-(\d{1,2}))?(?::\s*(.+))?"
+)
 CHECK_STATE = {
     "success": "passed",
     "failure": "failed",
@@ -43,14 +47,21 @@ SELECT rowid AS id, event, action, received_at,
                'name', json_extract(payload, '$.check_run.name'),
                'head', json_extract(payload, '$.check_run.head_sha'),
                'status', json_extract(payload, '$.check_run.status'),
-               'conclusion', json_extract(payload, '$.check_run.conclusion')) END AS extra
+               'conclusion', json_extract(payload, '$.check_run.conclusion'))
+             WHEN 'push' THEN json_extract(payload, '$.commits') END AS extra
 FROM factory_github_delivery
 WHERE rowid > :after AND rowid <= :last AND repo = :repo COLLATE NOCASE
-  AND event IN ('issues', 'pull_request', 'pull_request_review', 'issue_comment', 'check_run')
+  AND (event IN ('issues', 'pull_request', 'pull_request_review', 'issue_comment', 'check_run')
+    OR (event = 'push' AND json_extract(payload, '$.ref') = :ref))
 ORDER BY rowid LIMIT :page
 """
 
 Statement = tuple[str, dict[str, Any]]
+
+
+def ask_branch() -> str:
+    """The branch agents push to when they want something from the board."""
+    return os.environ.get("BOARD_BRANCH") or "board"
 
 
 def item_statements(repo: str, subject: Mapping[str, Any], kind: str) -> list[Statement]:
@@ -164,9 +175,37 @@ def check_statement(repo: str, check: Mapping[str, Any], seen_at: int) -> Statem
     )
 
 
+def ask_statements(repo: str, row: Mapping[str, Any], commits: Any) -> list[Statement]:
+    """What agents asked for. Only someone who can already push to the repository gets here."""
+    statements: list[Statement] = []
+    for position, commit in enumerate(commits or []):
+        found = ASK.fullmatch(str(commit.get("message") or "").partition("\n")[0].strip())
+        if found:
+            statements.append(
+                (
+                    "INSERT OR IGNORE INTO factory_board_ask"
+                    " (repo, delivery, position, agent, worker, action, note, at)"
+                    " VALUES (:repo, :delivery, :position, :agent, :worker, :action, :note, :at)",
+                    {
+                        "repo": repo,
+                        "delivery": int(row["id"]),
+                        "position": position,
+                        "agent": found[2],
+                        "worker": str(int(found[3] or 1)),
+                        "action": found[1],
+                        "note": (found[4] or "")[:500],
+                        "at": int(row["received_at"]),
+                    },
+                )
+            )
+    return statements
+
+
 def _apply(repo: str, row: Mapping[str, Any]) -> list[Statement]:
     event = str(row["event"])
     extra = json.loads(row["extra"]) if row["extra"] else {}
+    if event == "push":
+        return ask_statements(repo, row, extra)
     if event == "check_run":
         return [check_statement(repo, extra, int(row["received_at"]))] if extra.get("id") else []
     subject = json.loads(row["subject"]) if row["subject"] else None
@@ -189,6 +228,7 @@ def refresh(repo: str) -> int:
     """Apply every stored delivery the board has not seen; returns how many."""
     db = core.store()
     applied = 0
+    where = {"repo": repo, "ref": f"refs/heads/{ask_branch()}", "page": PAGE}
     with _LOCK:
         found = cursors.get(repo, CURSOR)
         after = found[0] if found else 0
@@ -196,7 +236,7 @@ def refresh(repo: str) -> int:
             db.read("SELECT coalesce(max(rowid), 0) AS n FROM factory_github_delivery")[0]["n"]
         )
         while after < last:
-            rows = db.read(_READ, {"repo": repo, "after": after, "last": last, "page": PAGE})
+            rows = db.read(_READ, where | {"after": after, "last": last})
             statements = [s for row in rows for s in _apply(repo, row)]
             if statements:
                 db.batch(statements)
@@ -218,6 +258,7 @@ def prune(repo: str) -> None:
                 {"repo": repo},
             ),
             ("DELETE FROM factory_board_outcome WHERE repo = :repo AND at < :old", old),
+            ("DELETE FROM factory_board_ask WHERE repo = :repo AND at < :old", old),
         ]
     )
 
