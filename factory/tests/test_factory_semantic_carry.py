@@ -39,6 +39,13 @@ CHANGED = REBASED.replace("+    more = 4", "+    more = 40")
 INDENT_ONLY = REBASED.replace("+    more = 4", "+      more = 4")
 MARKERED = REBASED.replace("+    more = 4\n", "+<<<<<<< HEAD\n+    more = 4\n")
 
+@pytest.fixture(autouse=True)
+def _readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake GitHub here serves no review history; read it as complete and undecided."""
+    import factory_review_history
+
+    monkeypatch.setattr(factory_review_history, "review_history_readable", lambda *_a: True)
+
 
 def marker(
     head: str,

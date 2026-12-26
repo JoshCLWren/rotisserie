@@ -20,6 +20,14 @@ HEAD = "a" * 40
 PR_NUMBER = 2001
 
 
+@pytest.fixture(autouse=True)
+def _readable_review_history(monkeypatch: MonkeyPatch) -> None:
+    """These tests have no review history; read it as complete and undecided."""
+    import factory_review_history
+
+    monkeypatch.setattr(factory_review_history, "review_history_readable", lambda *_a: True)
+
+
 def load_review_controller() -> ModuleType:
     """Load the hyphenated review controller as a testable module."""
     path = SCRIPTS / "factory-review-controller.py"
@@ -469,3 +477,18 @@ def test_a_review_of_this_head_after_the_rejection_answers_it(monkeypatch: Monke
 
     assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "ready"
     assert writes == [("labels", PR_NUMBER, "factory:unowned", "factory:ready")]
+
+
+def test_unreadable_review_history_never_posts_an_approval(monkeypatch: MonkeyPatch) -> None:
+    """No standing state because history could not be read is not 'no rejection'."""
+    module = load_review_controller()
+    writes = _green_review_stage(module, monkeypatch, _approval())
+    history = module._serial.factory_review_history
+    monkeypatch.setattr(history, "review_history_readable", lambda *_a: False)
+    monkeypatch.setattr(module, "head_has_authorized_approval", lambda **_k: True)
+    monkeypatch.setattr(
+        module.factory_formal_post, "ensure", lambda *_a: pytest.fail("history unreadable")
+    )
+
+    assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"
+    assert writes == []

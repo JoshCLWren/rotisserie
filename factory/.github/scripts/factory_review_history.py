@@ -116,6 +116,15 @@ def _strict_review_history(pr: int, fetch) -> tuple[list[dict], str] | None:
     return rows, author
 
 
+def review_history_readable(pr: int, fetch) -> bool:
+    """Whether the PR's complete review history reads and validates.
+
+    ``formal_pr_approval`` returns None both when no review decides and when
+    history is unreadable; callers that must fail closed tell them apart here.
+    """
+    return _strict_review_history(pr, fetch) is not None
+
+
 def formal_pr_approval(
     repo: str,
     pr: int,

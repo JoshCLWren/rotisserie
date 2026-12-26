@@ -17,6 +17,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+import factory_review_history
+
 
 def approved_reconcile(
     pr_number: int,
@@ -145,6 +147,8 @@ def board_approval(
     A standing trusted rejection reopens review: no earlier approval, marker or
     review, may answer it. Only an exact-head review submitted after it does.
     """
+    if standing is None and not factory_review_history.review_history_readable(pr_number, fetch):
+        return False, approvers, gate  # unreadable history: a rejection may stand
     rejected = bool(standing) and not standing.get("approved")
     if authorized and gate.eligible and not rejected:
         return authorized, approvers, gate

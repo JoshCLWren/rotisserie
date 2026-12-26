@@ -16,6 +16,13 @@ VERDICT_PATH = SCRIPT_DIR / "factory-semantic-verdict.sh"
 HEAD = "a" * 40
 OLD_HEAD = "b" * 40
 
+@pytest.fixture(autouse=True)
+def _readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake GitHub here serves no review history; read it as complete and undecided."""
+    import factory_review_history
+
+    monkeypatch.setattr(factory_review_history, "review_history_readable", lambda *_a: True)
+
 
 def load_controller():
     spec = importlib.util.spec_from_file_location("factory_review_controller", CONTROLLER_PATH)

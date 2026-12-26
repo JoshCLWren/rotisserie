@@ -23,6 +23,13 @@ ci = importlib.import_module("factory_work_controller_ci")
 REPO, PR, HEAD, NEW_HEAD = "acme/widgets", 44, "a" * 40, "b" * 40
 BRANCH = "factory/43-9-x"
 
+@pytest.fixture(autouse=True)
+def _readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake GitHub here serves no review history; read it as complete and undecided."""
+    import factory_review_history
+
+    monkeypatch.setattr(factory_review_history, "review_history_readable", lambda *_a: True)
+
 
 def check(name: str, conclusion: str | None = "success", run_id: int = 1) -> dict[str, Any]:
     status = "completed" if conclusion else "in_progress"
