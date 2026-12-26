@@ -123,16 +123,22 @@ jobs:
           echo "FACTORY_GH_CACHE_PR_CHECKS=0" >> "$GITHUB_ENV"
           echo "$shim_dir" >> "$GITHUB_PATH"
 
-      # Optional read-only factory App (owner-provisioned secrets
-      # FACTORY_READER_APP_ID / FACTORY_READER_APP_PRIVATE_KEY). Pure reads
-      # then spend that App's own 5000/h installation bucket instead of the
-      # repository's shared GITHUB_TOKEN budget. Writes keep the workflow
-      # token, so no extra workflows are ever triggered. Absent or
-      # under-permissioned Apps are a silent no-op.
-      # Resolve the existing App's client ID from authenticated GitHub metadata.
+      # The live inventory is only a wake-up hint, never merge evidence.
+      # A failed probe fails the job; no cached inventory authorizes a merge.
+      - name: Check for changed or ready merge work
+        id: idle_probe
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_DRAIN_RUNTIME_SHA: ${{ job.workflow_sha }}
+        run: python3 .github/scripts/factory_drain_idle.py probe
+
+      # Optional owner-provisioned reader App: reads use its installation
+      # budget; writes keep the workflow token. Missing permissions fall back.
+      # Resolve the existing App's client ID from authenticated metadata.
       - name: Resolve existing read-only App client ID
         id: read_app_identity
-        if: ${{ env.FACTORY_READER_APP_ID != '' }}
+        if: ${{ steps.idle_probe.outputs.run_full == 'true' && env.FACTORY_READER_APP_ID != '' }}
         continue-on-error: true
         shell: bash
         env:
@@ -181,6 +187,7 @@ jobs:
 
       # Check only the enabled reader, plus the operator credential used by recovery/merge.
       - name: Verify merge drain API budgets
+        if: steps.idle_probe.outputs.run_full == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_READ_TOKEN: ${{ steps.verify_reader.outputs.enabled == 'true' && steps.read_token.outputs.token || '' }}
@@ -206,6 +213,7 @@ jobs:
           }
 
       - name: Settle owner self-review exceptions
+        if: steps.idle_probe.outputs.run_full == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -215,6 +223,7 @@ jobs:
           }
 
       - name: Reconcile serialized migration finalization lane
+        if: steps.idle_probe.outputs.run_full == 'true'
         id: migration_lane
         shell: bash
         env:
@@ -242,7 +251,7 @@ jobs:
           fi
 
       - name: Recover held or missing workflow runs on factory PR heads
-        if: steps.migration_lane.outputs.deferred != 'true'
+        if: steps.idle_probe.outputs.run_full == 'true' && steps.migration_lane.outputs.deferred != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.PR_REBASE_TOKEN || github.token }}
@@ -349,15 +358,10 @@ jobs:
             dispatch_recovery "$open_pr" "$open_branch" "$workflow_name" || true
           done < <(printf '%s\n' "${open_heads[@]}" | python3 .github/scripts/factory_drain_run_presence.py)
 
-      # Formal approval is the only merge signal (the formal reviewer's
-      # APPROVED review on the exact head). Before anything merges: strip
-      # stale factory:approved labels no formal approval backs, and promote
-      # PRs a formal approval now covers (missed review events, approvals
-      # posted while GitHub still computed mergeability) into factory:ready
-      # so this same run can drain them. Both are idempotent sweeps; the
-      # drain's own authorization re-verifies every gate before merging.
+      # Strip stale approval labels and recover approvals missed by events.
+      # Promotion is idempotent; merge authorization re-verifies every gate.
       - name: Strip stale approved labels and promote formal approvals
-        if: steps.migration_lane.outputs.deferred != 'true'
+        if: steps.idle_probe.outputs.run_full == 'true' && steps.migration_lane.outputs.deferred != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -375,7 +379,7 @@ jobs:
       # other red -- several jobs, a spent rerun, uncertain classification --
       # stays red and keeps the main-repair lane. Never merge into red main.
       - name: Check main health before merging
-        if: steps.migration_lane.outputs.deferred != 'true'
+        if: steps.idle_probe.outputs.run_full == 'true' && steps.migration_lane.outputs.deferred != 'true'
         id: main_health
         shell: bash
         env:
@@ -406,19 +410,11 @@ jobs:
           [[ -z "$dispatched" ]] || echo "Dispatched product CI on main: ${dispatched}"
           echo "state=$state" >> "$GITHUB_OUTPUT"
 
-      # GitHub auto-merge fires on GitHub's own check state and ignores factory
-      # labels: a request armed while a PR was ready can land it after a
-      # blocked/migration-wait/changes-requested label appears, or while a
-      # batch probe is still validating the combined tree. The guard therefore
-      # disarms held/failed/stale-base pieces with a per-piece reason, disarms
-      # any attached request on eligible pieces, and routes every eligible
-      # approval-gated ready PR to the serialized drain below — regardless of
-      # which run or process promoted it (this run's sweep, the state
-      # reconciler, or carried over) — so GitHub never lands it outside the
-      # drain before the resulting main is verified. The drain lands them
-      # only after health verification, one at a time.
+      # Native auto-merge ignores factory holds and batch/main verification.
+      # Disarm attached requests and route every eligible approval to the
+      # serialized drain, regardless of which run or process promoted it.
       - name: Reconcile factory auto-merge requests
-        if: steps.migration_lane.outputs.deferred != 'true'
+        if: steps.idle_probe.outputs.run_full == 'true' && steps.migration_lane.outputs.deferred != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -431,7 +427,7 @@ jobs:
         # otherwise preview-validates an authorized ready candidate's merged tree
         # before landing it as a main repair. Pending/unverified main waits,
         # including a red main whose one bounded flake rerun is in flight.
-        if: steps.migration_lane.outputs.deferred != 'true' && (steps.main_health.outputs.state == 'green' || steps.main_health.outputs.state == 'red')
+        if: steps.idle_probe.outputs.run_full == 'true' && steps.migration_lane.outputs.deferred != 'true' && (steps.main_health.outputs.state == 'green' || steps.main_health.outputs.state == 'red')
         shell: bash
         env:
           # FACTORY_STATE_REQUIRED (workflow env): an unconnected required store holds merges closed.
@@ -935,6 +931,10 @@ jobs:
           fi
           exit 0
 
+
+      - name: Remember completed merge maintenance
+        if: steps.idle_probe.outputs.run_full == 'true' && steps.migration_lane.outputs.deferred != 'true' && steps.main_health.outputs.state != 'unavailable'
+        run: python3 .github/scripts/factory_drain_idle.py complete
 
       - name: Report GitHub CLI request usage
         if: ${{ always() }}
