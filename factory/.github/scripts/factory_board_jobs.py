@@ -43,10 +43,16 @@ HELD_LABELS = BLOCKED_LABELS | {
     "manual-only",
     "factory:parked",
 }
+# An agent that finds an issue already delivered says so with this reason. One proof is enough
+# to stop offering the issue; the board lists it until somebody checks and closes it.
+ALREADY_DONE = "already done"
 MODEL_LINE = "End every commit message with a line `Model: <your exact model id>`."
 STEPS = {
     "implement": (
         "Read issue #{n} and the repository's AGENTS.md.",
+        "If current main already does everything it asks, say you are stuck with a reason that"
+        " starts with `already done` and names the commit or pull request. Then ask for the next"
+        " job.",
         "Start a new branch from current main. Do only what the issue asks, with a test for it.",
         "Run the checks AGENTS.md names for the files you changed, and fix what fails.",
         MODEL_LINE,
@@ -214,6 +220,18 @@ def _held(repo: str) -> set[int]:
     return {int(row["number"]) for row in rows}
 
 
+def said_done(repo: str) -> dict[int, str]:
+    """Open issues an agent found already delivered, with its proof."""
+    rows = core.store().read(
+        "SELECT o.number, o.note FROM factory_board_outcome o JOIN factory_board_item i"
+        " ON i.repo = o.repo AND i.number = o.number WHERE o.repo = :repo"
+        " AND i.kind = 'issue' AND o.action = 'implement' AND o.result = 'gave-up'"
+        " AND lower(o.note) LIKE :reason ORDER BY o.at",
+        {"repo": repo, "reason": f"{ALREADY_DONE}%"},
+    )
+    return {int(row["number"]): str(row["note"]) for row in rows}
+
+
 def _allowed(repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]]) -> bool:
     """Not a job this agent already tried, its own work to review, or one that keeps failing."""
     same = [
@@ -350,8 +368,9 @@ def _claim_next(repo: str, agent: str, worker: str) -> bool:
             {"repo": repo},
         )
     ]
+    done = said_done(repo)
     for job in jobs(repo):
-        if held & set(job.targets) or not _allowed(repo, agent, job, outcomes):
+        if job.number in done or held & set(job.targets) or not _allowed(repo, agent, job, outcomes):
             continue
         claim = reserve_external(
             repo,

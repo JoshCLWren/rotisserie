@@ -272,6 +272,18 @@ def test_a_job_everyone_gives_up_on_stops_going_round(board: Board) -> None:
         board.ask(name, "stuck {}: no idea")
 
 
+def test_an_issue_found_already_done_is_not_offered_again(board: Board) -> None:
+    board.issue(5, "factory")
+    assert "`already done`" in board.ask("dot-1")
+    board.ask("dot-1", "stuck {}: Already done by pull request 4")
+    assert HELD not in board.ask("buffy-1")
+    page = board.get("/")[1]
+    assert "Waiting (0)" in page
+    assert "Check and close (1)" in page and "Already done by pull request 4" in page
+    board.issue(6, "factory")
+    assert "Issue 6" in board.ask("buffy-1"), "other issues are still offered"
+
+
 def test_a_pause_stops_new_jobs(board: Board) -> None:
     cursors = importlib.import_module("factory_turso_cursors")
     board.issue(5, "factory")
