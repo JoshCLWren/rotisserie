@@ -97,7 +97,7 @@ def test_a_version_2_store_gains_the_cursor_table_beside_the_upgrade_record(
     )
     report = schema.status(store)
     assert report["stored_version"] == 2 and report["missing"] == ["factory_cursor"]
-    assert libsql.SCHEMA_VERSION == 14
+    assert libsql.SCHEMA_VERSION == 15
     assert libsql.ensure_schema(store) is True
     after = schema.status(store)
     assert after["status"] == "ok" and after["stored_version"] == libsql.SCHEMA_VERSION
@@ -321,7 +321,7 @@ def test_version_13_upgrades_comment_indexes_without_losing_snapshot(tmp_path: P
     assert schema.status(store)["stored_version"] == 13
     assert libsql.ensure_schema(store)
     report = schema.status(store)
-    assert report["stored_version"] == 14 and report["status"] == "ok"
+    assert report["stored_version"] == 15 and report["status"] == "ok"
     assert set(report["last_upgrade"]["created"]) == {
         "idx_comment_received", "idx_comment_identity",
     }

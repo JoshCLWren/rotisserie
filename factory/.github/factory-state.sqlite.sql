@@ -382,3 +382,70 @@ CREATE INDEX IF NOT EXISTS idx_comment_identity
     ON factory_github_delivery (repo COLLATE NOCASE, json_extract(payload, '$.comment.id'))
     WHERE event = 'issue_comment';
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (14, unixepoch());
+
+-- Schema v15: the local board. Open items come from signed webhook deliveries, so
+-- the board picks work and answers claims without calling GitHub.
+CREATE TABLE IF NOT EXISTS factory_board_item (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    kind TEXT NOT NULL CHECK (kind IN ('issue', 'pr')),
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    head TEXT NOT NULL DEFAULT '',
+    branch TEXT NOT NULL DEFAULT '',
+    draft INTEGER NOT NULL DEFAULT 0 CHECK (draft IN (0, 1)),
+    conflict INTEGER NOT NULL DEFAULT 0 CHECK (conflict IN (0, 1)),
+    verdict TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('', 'approve', 'changes-requested')),
+    verdict_head TEXT NOT NULL DEFAULT '',
+    verdict_source TEXT NOT NULL DEFAULT '', -- the review or comment that gave it
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (repo, number)
+) STRICT;
+CREATE TABLE IF NOT EXISTS factory_board_label (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (repo, number, name),
+    FOREIGN KEY (repo, number) REFERENCES factory_board_item (repo, number) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS factory_board_check (
+    repo TEXT NOT NULL,
+    head TEXT NOT NULL,
+    name TEXT NOT NULL,
+    run_id INTEGER NOT NULL, -- external-id
+    state TEXT NOT NULL CHECK (state IN ('running', 'passed', 'failed', 'skipped')),
+    seen_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, head, name)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_factory_board_check_seen ON factory_board_check (seen_at);
+CREATE TABLE IF NOT EXISTS factory_board_outcome (
+    claim_id TEXT PRIMARY KEY,
+    repo TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    head TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL CHECK (result IN ('done', 'gave-up')),
+    note TEXT NOT NULL,
+    at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_factory_board_outcome_item
+    ON factory_board_outcome (repo, number, at);
+CREATE INDEX IF NOT EXISTS idx_factory_board_outcome_at ON factory_board_outcome (at);
+CREATE TABLE IF NOT EXISTS factory_board_ask (
+    repo TEXT NOT NULL,
+    delivery INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    agent TEXT NOT NULL,
+    worker TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('next', 'stuck')),
+    note TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL,
+    answered INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0, 1)),
+    PRIMARY KEY (repo, delivery, position)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_factory_board_ask_worker
+    ON factory_board_ask (repo, agent, worker, at);
+CREATE INDEX IF NOT EXISTS idx_factory_board_ask_at ON factory_board_ask (at);
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (15, unixepoch());
