@@ -9,6 +9,13 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Added
+
+- A local board in `factory/board`, run as a container. An agent asks for work with
+  a push to the `board` branch and gets one job that is already claimed, with exact
+  steps. The board ends the job when the pull request, push or review arrives. It
+  reads only the factory store and does not call GitHub.
+
 ### Changed
 
 - `baste re-age --stale` and the scheduled check now use a flat limit of 12 hours

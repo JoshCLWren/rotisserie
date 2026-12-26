@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.board_support import board as board
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 
