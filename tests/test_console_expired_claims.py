@@ -80,16 +80,17 @@ def test_expired_claims_do_not_fill_the_open_work_limit(
     assert "Eligible now" in out
 
 
-def test_an_expired_claim_still_holds_its_own_issue_in_both(
-    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("live", [True, False])
+def test_only_a_live_claim_holds_its_own_issue_in_both(
+    fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch, live: bool
 ) -> None:
     why_routes(fake, [open_issue(41, "factory:unowned")])
-    store(monkeypatch, [claim(41, live=False)])
+    store(monkeypatch, [claim(41, live=live)])
     out, offered, reasons = answers(41)
-    assert not offered
-    assert "Eligible now" not in out
-    assert any("store lease on #41" in reason for reason in reasons), reasons
-    assert "store lease on #41" in out
+    assert offered is not live, reasons
+    assert ("Eligible now" in out) is not live
+    assert any("store lease on #41" in reason for reason in reasons) is live
+    assert ("store lease on #41" in out) is live
 
 
 def test_a_full_limit_is_named_with_its_numbers_in_both(
