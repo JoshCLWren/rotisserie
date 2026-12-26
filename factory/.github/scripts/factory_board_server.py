@@ -100,12 +100,13 @@ def worker_text(repo: str, agent: str, worker: str) -> str:
                 "Stop here. When somebody starts you again, ask again.\n\n"
                 f"To ask, {ask}"
             )
-        when = f"at {_clock(newest[0]['at'])}" if newest else "never"
+        if not newest:
+            return f"You have not asked for a job yet, {name}. Ask for one now. To do that, {ask}"
         return (
-            f"There is no job for {name} now. You last asked {when}.\n\n"
+            f"There is no job for {name} now. You last asked at {_clock(newest[0]['at'])}.\n\n"
             "If you pushed later than that, open this page again in a few seconds.\n"
             "If you asked just now and see this, stop here.\n\n"
-            f"To ask, {ask}"
+            f"If somebody started you again since then, ask again. To do that, {ask}"
         )
     job, claim = found
     path = "pull" if job.kind == "pr" else "issues"

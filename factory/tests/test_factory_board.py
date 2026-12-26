@@ -19,6 +19,8 @@ from tests import turso_support as support
 def test_a_push_gets_a_job_and_the_pull_request_ends_it(board: Board) -> None:
     board.issue(5, "factory")
     assert HELD not in board.get("/dot-1")[1], "looking at a page never takes work"
+    text = board.get("/dot-1")[1]
+    assert "Ask for one now" in text and "stop here" not in text and NONE not in text
     text = board.ask("dot-1")
     assert "Build this issue: Issue 5" in text and "Closes #5" in text
     assert board.get("/dot-1")[1] == text, "the job stays on the page"
