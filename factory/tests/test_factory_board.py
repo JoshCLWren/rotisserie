@@ -262,4 +262,22 @@ def test_a_pause_stops_new_jobs(board: Board) -> None:
     cursors = importlib.import_module("factory_turso_cursors")
     board.issue(5, "factory")
     cursors.advance(board.repo, cursors.PAUSE, 1, {"reason": "owner"})
-    assert "The factory is paused. There is no job" in board.ask("dot-1")
+    text = board.ask("dot-1")
+    assert "The factory is paused" in text and "ask again" in text and HELD not in text
+    cursors.clear(board.repo, cursors.PAUSE)
+    assert HELD not in board.get("/dot-1")[1], "nobody is waiting for it, so nothing is claimed"
+    assert HELD in board.ask("dot-1")
+
+
+def test_work_that_arrives_before_the_release_counts_as_done(
+    board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board.issue(5, "factory")
+    board.ask("dot-1")
+    with monkeypatch.context() as patched:
+        patched.setattr(board.jobs, "external_lease_action", lambda *a, **k: {"status": "conflict"})
+        board.ask("dot-1", "stuck {}: too hard")
+        assert board.outcomes() == [("dot", 5, "gave-up")]
+    board.pr(8, body="Closes #5")
+    board.jobs.settle(board.repo)
+    assert board.outcomes() == [("dot", 5, "done")]

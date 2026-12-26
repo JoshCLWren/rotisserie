@@ -301,16 +301,20 @@ def _finished(repo: str, claim: Mapping[str, Any]) -> str:
 
 
 def _end(repo: str, claim: Mapping[str, Any], result: str, note: str) -> bool:
-    """Record what happened, then release. False while the claim is still held."""
+    """Record what happened, then release. False while the claim is still held.
+
+    Work that arrives before a release goes through turns `gave-up` into `done`.
+    """
     claim_id, agent, worker = (str(claim[key]) for key in ("claim_id", "agent", "worker"))
     note = " ".join(note.split())
     core.store().batch(
         [
             (
-                "INSERT OR IGNORE INTO factory_board_outcome"
+                "INSERT INTO factory_board_outcome"
                 " (claim_id, repo, agent, worker, number, action, head, result, note, at)"
                 " VALUES (:claim, :repo, :agent, :worker, :number, :action, :head, :result, :note,"
-                " unixepoch())",
+                " unixepoch()) ON CONFLICT (claim_id) DO UPDATE SET result = excluded.result,"
+                " note = excluded.note WHERE excluded.result = 'done'",
                 {
                     "claim": claim_id,
                     "repo": repo,

@@ -94,10 +94,15 @@ def worker_text(repo: str, agent: str, worker: str) -> str:
                 f"Your last job, #{ended['number']}, has ended: {ended['note']}\n\n"
                 f"Now ask for the next one. To do that, {ask}"
             )
-        paused = "The factory is paused. " if cursors.paused(repo) else ""
+        if cursors.paused(repo):
+            return (
+                f"The factory is paused, so {name} gets no job now. Nobody does.\n\n"
+                "Stop here. When somebody starts you again, ask again.\n\n"
+                f"To ask, {ask}"
+            )
         when = f"at {_clock(newest[0]['at'])}" if newest else "never"
         return (
-            f"{paused}There is no job for {name} now. You last asked {when}.\n\n"
+            f"There is no job for {name} now. You last asked {when}.\n\n"
             "If you pushed later than that, open this page again in a few seconds.\n"
             "If you asked just now and see this, stop here.\n\n"
             f"To ask, {ask}"
