@@ -159,10 +159,17 @@ def test_services_name_the_checkout(computer: Computer) -> None:
         "FACTORY_TURSO_TOKEN": "never-copied",
     }
     env.pop("FACTORY_STATE_SQLITE", None)
-    subprocess.run([str(INSTALL / "services.sh"), str(computer.adopter)], env=env, check=True)
     units = computer.tmp / "config/systemd/user"
+    units.mkdir(parents=True)
+    (units / "rotisserie-board-live.service").write_text("[Service]\n", encoding="utf-8")
+    subprocess.run([str(INSTALL / "services.sh"), str(computer.adopter)], env=env, check=True)
     repair = (units / "rotisserie-labels.service").read_text(encoding="utf-8")
-    assert f'ExecStart="{computer.adopter}/.venv/bin/baste" labels --repair' in repair
+    assert (
+        "ExecStart=flock -w 300 %t/rotisserie-baste.lock"
+        f' "{computer.adopter}/.venv/bin/baste" labels --repair' in repair
+    )
+    assert not (units / "rotisserie-board-live.service").exists()
+    assert "systemctl --user disable --now rotisserie-board-live.service" in computer.called()
     assert "loginctl enable-linger" in computer.called()
     timer = (units / "rotisserie-update.timer").read_text(encoding="utf-8")
     assert "OnUnitInactiveSec=2min" in timer

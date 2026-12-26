@@ -82,7 +82,8 @@ Description=Repair factory labels from the factory database
 Type=oneshot
 $environment
 WorkingDirectory=$adopter
-ExecStart="$adopter/.venv/bin/baste" labels --repair
+# Never while update-baste.sh reinstalls baste.
+ExecStart=flock -w 300 %t/rotisserie-baste.lock "$adopter/.venv/bin/baste" labels --repair
 TimeoutStartSec=300
 Nice=10
 UNIT
@@ -99,5 +100,8 @@ WantedBy=timers.target
 UNIT
 # Without lingering, systemd stops these when the last login session closes.
 [[ "$(loginctl show-user "$(id -un)" -p Linger --value)" == yes ]] || loginctl enable-linger
+# Earlier versions answered claim comments and published a GitHub board from here.
+systemctl --user disable --now rotisserie-board-live.service 2>/dev/null || true
+rm -rf "$units/rotisserie-board-live.service" "$units/rotisserie-board-live.service.d"
 systemctl --user daemon-reload
 systemctl --user enable --now rotisserie-labels.timer rotisserie-update.timer rotisserie-re-age.timer rotisserie-re-age-self.timer

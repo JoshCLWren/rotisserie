@@ -149,8 +149,7 @@ def request(
         outcome = {"status": "held", "reason": f"claim store unavailable ({type(exc).__name__})"}
     if outcome.get("status") == "reserved":
         _remove(github, number, lp.AVAILABLE, lp.REJECTED)
-        agent = label.removeprefix(lp.AGENT_PREFIX) if lp.is_agent_label(label) else ""
-        status_comment(github, number, accepted(_who(actor, label), label, agent, outcome))
+        status_comment(github, number, accepted(_who(actor, label), label, outcome))
         return {"event": "claim", "target": target, **outcome}
     unknown = ""
     try:
@@ -178,17 +177,16 @@ def request(
             "next_owner": actor,
         }
     if current and current.get("actor") == actor and current.get("client") == client:
-        agent = label.removeprefix(lp.AGENT_PREFIX) if lp.is_agent_label(label) else ""
         # Asking again proves the claimant is alive. Only a renewed claim is still theirs.
         renewed = renew(github, number, environment)
         if renewed.get("status") == "renewed":
             expiry = renewed.get("expires_at") or current.get("expires_at")
             current = {**current, "expires_at": expiry, "renewal": "renewed"}
-            lines = accepted(_who(actor, label), label, agent, current)
+            lines = accepted(_who(actor, label), label, current)
         else:
             lines = [
                 f"Not renewed for {_who(actor, label)}: {renewed.get('reason') or 'claim ended'}.",
-                f"Do no work yet. Comment `/release {agent or 'NAME'}`, then claim it again.",
+                f"Do no work yet. Remove `{label}`, then add it again to claim.",
             ]
         status_comment(github, number, lines)
         return {"event": "claim", "target": target, "status": "already-held", **current}
