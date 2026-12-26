@@ -17,7 +17,6 @@ from typing import TypedDict
 import factory_libsql as libsql
 from factory_github_webhook import valid_repo
 
-
 PAGE = 50  # payloads are large and the store caps one response
 
 
@@ -101,16 +100,8 @@ def refresh(store: libsql.Store, repo: str, api: Api = gh) -> int:
     )
     items, updates = open_items(repo, api)
     finished = time.time_ns() // 1_000_000_000
-    # GitHub timestamps cannot break ties within a second. Mark deliveries
-    # visible when the listing returned, separately from later arrivals.
-    observed = store.read(
-        "SELECT delivery_id FROM factory_github_delivery"
-        " WHERE repo = :repo AND received_at >= :since",
-        {"repo": repo, "since": started // 1_000_000_000},
-    )
     snapshot = {
         "finished": finished,
-        "observed": [row["delivery_id"] for row in observed],
         "items": items,
         "updates": updates,
         "prior": [row["delivery_id"] for row in prior],
@@ -146,8 +137,8 @@ def stored(store: libsql.Store, repo: str, since: int = 0) -> Iterator[libsql.Ro
         after = str(rows[-1]["delivery_id"])
 
 
-def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
-    """Overlay deliveries since the scan began, ignoring late replays of older state."""
+def recorded(store: libsql.Store, repo: str) -> dict[int, State | None]:
+    """Overlay ordered updates; None means another catch-up is needed for this item."""
     # A read-only comparison can run before the receiver upgrades a v12 store.
     version = store.read("SELECT max(version) AS v FROM _schema_version")[0]["v"]
     rows = []
@@ -156,10 +147,9 @@ def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
             "SELECT started_ns, inventory FROM factory_github_snapshot WHERE repo = :repo",
             {"repo": repo},
         )
-    inventory: dict[int, State] = {}
+    inventory: dict[int, State | None] = {}
     since, cutoff = 0, ""
     prior: set[str] = set()
-    observed: set[str] = set()
     absent_cutoff = ""
     updates: dict[int, str] = {}
     if rows:
@@ -169,28 +159,43 @@ def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
         # Earlier v13 snapshots stored the item map directly.
         inventory = {int(k): v for k, v in snapshot.get("items", snapshot).items()}
         prior = set(snapshot.get("prior", []))
-        observed = set(snapshot.get("observed", []))
         finished = snapshot.get("finished", since)
         absent_cutoff = datetime.fromtimestamp(finished, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         updates = {int(k): v for k, v in snapshot.get("updates", {}).items()}
-    newest: dict[int, str] = {}
+    # Delivery IDs are not sequence numbers. Keep only the greatest update
+    # time per item, marking ties with conflicting contents as ambiguous.
+    newest: dict[int, tuple[str, State | None]] = {}
     for row in stored(store, repo, since):
         if row["delivery_id"] in prior:
             continue
         payload = json.loads(str(row["payload"]))
         item = payload.get("pull_request") or payload["issue"]
-        updated = str(item.get("updated_at") or "")
         number = item["number"]
-        during_scan = row["delivery_id"] in observed
-        if number in updates:
-            if updated < updates[number] or (updated == updates[number] and during_scan):
-                continue
-        elif updated < absent_cutoff or during_scan:
-            continue
-        if updated >= newest.get(number, cutoff):
-            labels = sorted(label["name"] for label in item["labels"])
-            newest[number] = updated
-            inventory[number] = {"state": item["state"], "labels": labels}
+        updated = str(item.get("updated_at") or "")
+        state: State = {"state": item["state"], "labels": sorted(x["name"] for x in item["labels"])}
+        last = newest.get(number)
+        if last is None or updated > last[0]:
+            newest[number] = (updated, state)
+        elif updated == last[0] and state != last[1]:
+            newest[number] = (updated, None)
+
+    for number, (updated, candidate) in newest.items():
+        if not rows:
+            inventory[number] = candidate
+        elif number in inventory:
+            stamp = updates.get(number) or cutoff
+            if updated > stamp:
+                inventory[number] = candidate
+            elif (not updated or updated == stamp) and candidate != inventory[number]:
+                inventory[number] = None
+        elif updated > absent_cutoff:
+            inventory[number] = candidate
+        elif (not updated or updated >= cutoff) and (
+            candidate is None or candidate["state"] == "open"
+        ):
+            # An omitted item could have been passed on any page. A delivery
+            # dated within that interval might precede OR follow its page.
+            inventory[number] = None
     return inventory
 
 
@@ -201,7 +206,9 @@ def differences(store: libsql.Store, repo: str, api: Api = gh) -> list[str]:
     for number in sorted(inventory.keys() | live.keys()):
         state = inventory.get(number)
         actual = live.get(number)
-        if state is None:
+        if number in inventory and state is None:
+            found.append(f"#{number}: ambiguous recorded state; run catch-up again")
+        elif state is None:
             found.append(f"#{number}: open on GitHub, no recorded state")
         elif actual is None:
             if state["state"] == "open":

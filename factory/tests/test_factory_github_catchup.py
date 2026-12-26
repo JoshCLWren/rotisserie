@@ -181,7 +181,7 @@ def test_pre_scan_delivery_in_same_second_cannot_resurrect_closed_issue(
     now += 50_000_000
     webhook.record(store, "after", "issues", {"issue": item}, "o/r")
     assert catchup.differences(store, "o/r", lambda args: "") == [
-        "#1: recorded open, closed on GitHub"
+        "#1: ambiguous recorded state; run catch-up again"
     ]
 
 
@@ -206,7 +206,7 @@ def test_later_page_supersedes_older_delivery_during_scan(
     assert catchup.differences(store, "o/r", lambda args: "") == []
 
 
-def test_same_second_closure_after_observation_wins(
+def test_same_second_closure_requires_another_observation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = libsql.FileStore(tmp_path / "store.sqlite")
@@ -219,7 +219,9 @@ def test_same_second_closure_after_observation_wins(
     now += 800_000_000
     webhook.record(store, "close", "issues", {"issue": dict(item, state="closed")}, "o/r")
     for _ in range(2):
-        assert catchup.differences(store, "o/r", lambda args: "") == []
+        assert catchup.differences(store, "o/r", lambda args: "") == [
+            "#1: ambiguous recorded state; run catch-up again"
+        ]
 
 
 @pytest.mark.parametrize("during_scan", [True, False])
@@ -244,4 +246,76 @@ def test_delayed_open_cannot_restore_item_missing_from_scan(
     if not during_scan:
         webhook.record(store, "late", "issues", {"issue": item}, "o/r")
     for _ in range(2):
-        assert catchup.differences(store, "o/r", lambda args: "") == []
+        assert catchup.differences(store, "o/r", lambda args: "") == [
+            "#1: ambiguous recorded state; run catch-up again"
+        ]
+
+
+@pytest.mark.parametrize(
+    ("baseline_open", "arrival", "live_open"),
+    [
+        (True, "during", False),  # A closure after page one and before the last page.
+        (False, "during", True),  # A reopen after the listing passed the item.
+        (False, "after", False),  # A stale open delivered after a missed closure.
+        (False, "after", True),  # A genuine open with indistinguishable timestamps.
+    ],
+)
+def test_conflicting_scan_and_delivery_defer_until_next_catchup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    baseline_open: bool,
+    arrival: str,
+    live_open: bool,
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    now = 1_767_225_600_100_000_000
+    monkeypatch.setattr(catchup.time, "time_ns", lambda: now)
+    monkeypatch.setattr(webhook.time, "time", lambda: now / 1_000_000_000)
+    item = {"number": 1, "state": "open", "updated_at": "2026-01-01T00:00:00Z", "labels": []}
+
+    def deliver() -> None:
+        payload = dict(item, state="closed" if baseline_open else "open")
+        webhook.record(store, "event", "issues", {"issue": payload}, "o/r")
+
+    def pages(args: list[str]) -> str:
+        nonlocal now
+        first_page = json.dumps(item) if baseline_open else ""
+        now += 700_000_000
+        if arrival == "during":
+            deliver()
+            now += 2_000_000_000
+        return first_page
+
+    catchup.refresh(store, "o/r", pages)
+    if arrival == "after":
+        now += 150_000_000
+        deliver()
+
+    def live(args: list[str]) -> str:
+        return json.dumps(item) if live_open else ""
+
+    for _ in range(2):
+        assert catchup.differences(store, "o/r", live) == [
+            "#1: ambiguous recorded state; run catch-up again"
+        ]
+    now += 2_000_000_000
+    catchup.refresh(store, "o/r", live)
+    assert catchup.differences(store, "o/r", live) == []
+
+
+@pytest.mark.parametrize("closed_id", ["a", "z"])
+def test_equal_delivery_updates_do_not_order_by_id(tmp_path: Path, closed_id: str) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    item = {"number": 7, "state": "open", "updated_at": "2026-01-01T00:00:01Z", "labels": []}
+    webhook.record(store, "m", "issues", {"issue": item}, "o/r")
+    closed = dict(item, state="closed")
+    webhook.record(store, closed_id, "issues", {"issue": closed}, "o/r")
+    assert catchup.differences(store, "o/r", lambda args: "") == [
+        "#7: ambiguous recorded state; run catch-up again"
+    ]
+    webhook.record(
+        store, "later", "issues", {"issue": dict(closed, updated_at="2026-01-01T00:00:02Z")}, "o/r"
+    )
+    assert catchup.differences(store, "o/r", lambda args: "") == []
