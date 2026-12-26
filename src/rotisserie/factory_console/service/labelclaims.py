@@ -472,12 +472,6 @@ def handle(
     if event == "pull_request_target" and action == "synchronize":
         return renew(github, number, environment)
     if event == "issue_comment" and action == "created":
-        from rotisserie.factory_console.service import commentclaims
-
-        found = commentclaims.parse(string(obj(payload.get("comment")), "body"))
-        if found:
-            comment = obj(payload.get("comment"))
-            return commentclaims.answer_once(github, kind, number, environment, comment, found)
         if string(obj(payload.get("comment")), "body").startswith(STATUS_MARKER):
             return {"status": "ignored", "reason": "status comment"}
         return renew(github, number, environment)

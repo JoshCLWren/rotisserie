@@ -38,11 +38,11 @@ def test_runbook_keeps_supported_claim_requests_distinct_from_accepted_lease() -
     )[0]
     for section in (github_only, universal):
         words = " ".join(section.replace(">", "").split())
-        assert "`/claim NAME`" in words
+        assert "factory board" in words
+        assert "/claim" not in words
         assert "`agent:NAME`" in words
         assert "`Accepted`" in words and "lease" in words
         assert "Do not edit owner or stage labels" in words
         assert "Do not edit labels or issue comments to claim work" not in words
         assert "Do not edit labels or post issue comments to reserve work" not in words
-    assert "`/release NAME`" in github_only
     assert "Do not change code" in universal

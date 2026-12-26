@@ -23,7 +23,6 @@ from rotisserie.control_parity import CLI_ONLY, CONTROLS
 from rotisserie.factory_console.commands import (
     alerts,
     attempts,
-    board,
     burndown,
     crashes,
     epic,
@@ -94,8 +93,8 @@ def subcommands(register: Callable[[Any], None] = add_parser) -> set[str]:
 
 
 def test_registered_module_provides_browser_and_cli_only_metadata() -> None:
-    controls, exclusions = control_parity.collect_parity([board, epic], {}, {})
-    assert controls == {"board": ("read:board",)}
+    controls, exclusions = control_parity.collect_parity([alerts, epic], {}, {})
+    assert controls == {"alerts": ("read:alerts",)}
     assert set(exclusions) == {"epic"}
     assert exclusions["epic"] == (
         "read-only, explicit issue-body and link preview; no browser write control"
@@ -118,13 +117,13 @@ def test_diagnostic_controls_are_derived_from_owning_commands() -> None:
 
 
 def test_declaration_cannot_replace_existing_exclusion() -> None:
-    with pytest.raises(ValueError, match="duplicate parity for 'board'"):
-        control_parity.collect_parity([board], {}, {"board": "already CLI only"})
+    with pytest.raises(ValueError, match="duplicate parity for 'alerts'"):
+        control_parity.collect_parity([alerts], {}, {"alerts": "already CLI only"})
 
 
 def test_module_cannot_classify_another_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(epic, "CONTROLS", {"board": ("read:board",)}, raising=False)
-    with pytest.raises(ValueError, match="does not own 'board'"):
+    monkeypatch.setattr(epic, "CONTROLS", {"alerts": ("read:alerts",)}, raising=False)
+    with pytest.raises(ValueError, match="does not own 'alerts'"):
         control_parity.collect_parity([epic], {}, {})
 
 

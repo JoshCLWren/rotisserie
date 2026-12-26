@@ -11,7 +11,6 @@ from tests.test_factory_console_ste_gate import _finding_lines, _run_vale
 
 # Separate from prior corpus tests and active command/control parity work.
 COMMANDS = (
-    "answer",
     "approve",
     "attempts",
     "splits",
@@ -79,7 +78,6 @@ def test_remaining_help_passes_ste(tmp_path: Path) -> None:
     corpus = _help_corpus()
     assert {f"{name}-summary.txt" for name in COMMANDS} <= corpus.keys()
     examples = {
-        "answer": 1,
         "ci-watchdog": 4,
         "db-usage": 3,
         "drain": 5,

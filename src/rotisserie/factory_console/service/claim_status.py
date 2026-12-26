@@ -16,7 +16,7 @@ BOT = "github-actions[bot]"
 
 
 def is_status(row: dict[str, JSON]) -> bool:
-    """The controller's comment: written by the Actions job, or by the owner's `baste answer`."""
+    """The controller's comment: written by the Actions job."""
     trusted = (
         string(obj(row.get("user")), "login") == BOT or string(row, "author_association") == "OWNER"
     )

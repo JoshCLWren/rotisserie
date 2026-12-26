@@ -24,14 +24,12 @@ from rotisserie.factory_console.commands.parser import add_parser
 BASELINE = frozenset(
     {
         "alerts",
-        "answer",
         "allow-self-review",
         "approve",
         "assign",
         "assigned",
         "attempts",
         "backoffs",
-        "board",
         "burndown",
         "cache-trim",
         "cancel",

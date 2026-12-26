@@ -11,7 +11,7 @@ set -Eeuo pipefail
 main() {
   local checkout want adopter python stamp changed=0
   checkout="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  # board-live.sh holds the same lock while it runs baste.
+  # The label repair timer holds the same lock while it runs baste.
   exec 8>"${XDG_RUNTIME_DIR:-/tmp}/rotisserie-baste.lock"
   flock -w 300 8
 

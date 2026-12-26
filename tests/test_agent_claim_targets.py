@@ -10,13 +10,6 @@ from test_factory_assign import (  # type: ignore[import-not-found]
     FakeGitHub as AssignGitHub,
 )
 from test_factory_assign import arguments, context, not_paused
-from test_factory_board import (  # type: ignore[import-not-found]
-    build,
-    labelled,
-    offer,
-    pull,
-    snapshot,
-)
 from test_label_claims import (  # type: ignore[import-not-found]
     ACTIONS_ENV,
     FakeGitHub,
@@ -28,7 +21,7 @@ from test_label_claims import (  # type: ignore[import-not-found]
 from rotisserie.factory_console.commands.assign import cmd_assign
 from rotisserie.factory_console.commands.claims import cmd_finish
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import assign, board, claimops, labelclaims
+from rotisserie.factory_console.service import assign, claimops, labelclaims
 
 __all__ = ["neon", "not_paused"]  # shared fixtures: the claim store, and no factory pause
 AGENT = "agent:chatgpt"
@@ -146,12 +139,6 @@ def test_finish_puts_the_label_back_when_the_claim_state_is_unknown(
     assert github.labels == {"agent:claude"}
 
 
-def test_an_unread_store_is_not_an_ownership_conflict() -> None:
-    for labels in ({AGENT}, {"factory:claimed"}):
-        assert board.ownership(labels, None)[1]
-        assert board.ownership(labels, None, store_ok=False)[1] == []
-
-
 def test_no_wait_never_replaces_another_agent() -> None:
     github = AssignGitHub(labels={"agent:freebuff"}, known={"agent:claude"})
     clock = context(github)[0].clock
@@ -197,16 +184,3 @@ def test_finish_keeps_a_label_the_controller_restored(monkeypatch: pytest.Monkey
     monkeypatch.setattr(claimops, "finish", lambda *_, **__: {"status": "restored"})
     cmd_finish(context(github)[0], argparse.Namespace(what="pr:7", no_wait=False, timeout=1))
     assert github.labels == {"agent:claude"}
-
-
-@pytest.mark.parametrize("store", [True, False])
-def test_the_board_reports_unbacked_labels_only_when_it_read_the_store(store: bool) -> None:
-    offers = snapshot(offer("pr:9", "review"), store=store)
-    linked = pull(9, AGENT, body="Closes #5")
-    issues = [labelled(5, "factory", AGENT), labelled(6, "factory", AGENT)]
-    data = build(offers, pulls=[linked], issues=issues)
-    found = {row["target"]: row["conflicts"] for row in data["ownership_conflicts"]}
-    assert bool(found) is store
-    if store:
-        assert any("issue #5" in text for text in found["pr:9"])
-        assert "issue:6" in found

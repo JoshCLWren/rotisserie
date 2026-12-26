@@ -21,7 +21,7 @@ from test_label_claims import (  # type: ignore[import-not-found]
 )
 
 from rotisserie.factory_console.github import GitHub
-from rotisserie.factory_console.service import board, external, labelclaims, labels
+from rotisserie.factory_console.service import external, labelclaims, labels
 
 AGENT = "agent:chatgpt"
 CLIENT = "external:alice/agent.chatgpt"
@@ -261,11 +261,3 @@ def test_an_unreadable_store_changes_no_agent_label(store: Store) -> None:  # no
     github = aged(item(AGENT), 60)
     repair(github)
     assert AGENT in github.items[7] and store.revoked == []
-
-
-@pytest.mark.parametrize("names", [{AGENT}, {AGENT, "factory:claimed"}])
-def test_the_board_flags_an_agent_label_with_no_claim(names: set[str]) -> None:
-    assert board.ownership(names, None)[1] == ["an agent label with no claim in the store"]
-    assert board.ownership(names, {"operation": CLIENT})[1] == []
-    other = {"operation": "external:alice/label"}
-    assert board.ownership(names, other)[1] == ["an agent label with no claim in the store"]

@@ -220,24 +220,19 @@ On a computer that stays on, install these systemd user services from a checkout
 that stays clean on `main` (do your own work in worktrees):
 
 ```bash
-<checkout>/factory/install/services.sh <adopter-dir> <board-discussion-number>
+<checkout>/factory/install/services.sh <adopter-dir>
 ```
 
 - `rotisserie-update.timer` checks `main` every two minutes. When it moves, it
   updates the `uv tool` install, the target repository's `.venv` and the factory overlay.
   It refuses a checkout with local edits or on another branch.
-- `rotisserie-board-live.service` answers claim comments and republishes the
-  board within seconds of a change, and repairs labels (including ready
-  demotions in the store) in the background on each pass, at most once every
-  10 minutes. The `rotisserie-board` workflow stays as the fallback for when
-  the computer is off.
-
+- `rotisserie-labels.timer` repairs the factory labels from the database every 10 minutes.
 - `rotisserie-re-age.timer` runs `baste re-age --stale` every hour in the
   repository that uses Rotisserie. `rotisserie-re-age-self.timer` does so in Rotisserie. The
   dispatcher's own schedule stays as the fallback for when the computer is off.
 
 Read their logs with
-`journalctl --user -u rotisserie-update -u rotisserie-board-live -u rotisserie-re-age`.
+`journalctl --user -u rotisserie-update -u rotisserie-labels -u rotisserie-re-age`.
 
 ### Is this build made from current main?
 
@@ -397,45 +392,9 @@ factory refuses to write a link that would close a loop.
 
 ## The factory board
 
-`baste board` is a derived view of `baste ready` plus live pull request, ownership,
-review, check and deploy facts. A row is executable only when `baste ready` offers
-it, the factory store was read and its ownership is not contradictory; every other
-row says why not and what would move it forward. It claims and schedules nothing.
-
-`baste board` and `baste board --print` write nothing. `baste board --refresh`
-publishes the Markdown to the discussion named by `--discussion N` or the
-`FACTORY_BOARD_DISCUSSION` repository variable. It publishes only when the store
-was read (use `--via github` otherwise) and never over a newer board. The snapshot time is when
-the work list was read. A board over GitHub's size limit drops held and
-non-executable detail, says so, and never drops an executable row. The control
-rooms show the board and do not publish it: the operator workflow token has no
-discussion write permission.
-
-The published page is written for a worker that has only GitHub access. **Ready now**
-is the `baste ready` order. **New work** lists issues held only because the
-implementation limit is full; a claim by name still succeeds on them. **Needs** comes
-from the file names an item touches or mentions. The page also explains how to claim
-and how to do each kind of job.
-
-The reusable workflow `rotisserie-board.yml` publishes the board from the claim
-database. An adopter calls it on issue, pull request and review events and after each
-workflow that changes a claim, and passes a token that may edit the discussion.
-
-### Commands in a comment
-
-Anyone with write access can put one of these on the first line of an issue or pull
-request comment, alone. The claim database decides, exactly as for an `agent:NAME` label.
-
-- `/help` lists the commands.
-- `/next` lists the best jobs now.
-- `/status` says whether the item can be taken, or why not.
-- `/claim NAME` asks for the item. The claim status comment gives the answer.
-- `/release NAME` (or `/finish NAME`) ends the claim, with a hand-off when there is evidence.
-
-`baste answer` answers the waiting commands of the repository owner from their computer.
-Run it from a timer when Actions is queued. A named `/release` frees the matching live
-lease locally. The eyes reaction acknowledges release, not delivery. Only the trusted
-job verifies the recorded PR head and hands it off; a later claimant keeps its lease.
+The board is a local web page. It reads the factory database and answers claims with no
+GitHub call. [factory/board/README.md](../factory/board/README.md) tells you how to run it
+and how an agent asks for work.
 
 ## What will it take next?
 
