@@ -12,7 +12,9 @@ head moved waits in the CI stage; review dispatch follows green CI.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import dataclasses
+from collections.abc import Callable
+from typing import Any
 
 
 def approved_reconcile(
@@ -117,3 +119,28 @@ def stale_head(
         ),
         status="stale-head",
     )
+
+
+def board_approval(
+    outside: Any,
+    repo: str,
+    pr_number: int,
+    head: str,
+    fetch: Callable[[str], object],
+    authorized: bool,
+    approvers: Any,
+    gate: Any,
+) -> tuple[bool, Any, Any]:
+    """Accept a board reviewer's approval when the factory's own markers have none.
+
+    A board reviewer posts its verdict as a review on the writer's account
+    ("Model: ..." + "Verdict: approve"). The outside-approval reader accepts it
+    at this exact head when that model did not write the PR: the same evidence
+    the merge authority accepts. Nothing else moves a board-reviewed PR to
+    factory:ci, so without this its formal approval is never posted.
+    """
+    found = outside.authorization(repo, pr_number, head=head, fetch=fetch)
+    if found is None:
+        return authorized, approvers, gate
+    model = str(found.get("model") or "outside-approval")
+    return True, {model}, dataclasses.replace(gate, eligible=True, status="eligible")

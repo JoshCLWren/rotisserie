@@ -329,3 +329,59 @@ def test_green_ci_returns_known_self_review_to_review(
     result = module.reconcile_ci_pr(PR_NUMBER)
     assert result["status"] == "self-review"
     assert recorded == [(PR_NUMBER, "factory:unowned", "factory:review")]
+
+
+def review_stage_payload() -> dict[str, Any]:
+    """A PR the local board reviewed: it stays at factory:review, nothing moves it to ci."""
+    payload = ci_pr_payload()
+    payload["labels"] = [{"name": "factory"}, {"name": "factory:unowned"}, {"name": "factory:review"}]
+    return payload
+
+
+def _green_review_stage(module: ModuleType, monkeypatch: MonkeyPatch, outside: object) -> list:
+    writes: list = []
+    monkeypatch.setattr(module, "pr_json", lambda _pr: review_stage_payload())
+    monkeypatch.setattr(module, "outside_claim", lambda *_a: None)
+    monkeypatch.setattr(module, "required_checks_gate", lambda _pr: {"decision": "pass", "reason": "green"})
+    monkeypatch.setattr(module, "review_comment_bodies", lambda _pr: [])
+    monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: [])
+    monkeypatch.setattr(module.factory_approval, "formal_pr_approval", lambda *_a: None)
+    monkeypatch.setattr(module._outside_approval, "authorization", lambda *_a, **_k: outside)
+    monkeypatch.setattr(module, "mechanical_merge_gate", lambda *_a: {"decision": "pass", "reason": "ok"})
+    monkeypatch.setattr(module, "set_review_approval_visibility", lambda *_a: None)
+    monkeypatch.setattr(module, "replace_factory_labels", lambda *a: writes.append(("labels", *a)))
+    return writes
+
+
+def test_a_board_approved_green_review_stage_pr_gets_its_formal_approval(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """comic-pile#8136: a board reviewer's 'Verdict: approve' review at the exact head
+    must reach the formal approval and factory:ready without anyone moving it to ci."""
+    module = load_review_controller()
+    writes = _green_review_stage(
+        module, monkeypatch, {"approved": True, "head": HEAD, "model": "opencode-go/iceman"}
+    )
+    posted: list = []
+    monkeypatch.setattr(
+        module.factory_formal_post,
+        "ensure",
+        lambda _ctl, pr, head, approvers: posted.append((pr, head, sorted(approvers))) or True,
+    )
+
+    result = module.reconcile_ci_pr(PR_NUMBER)
+
+    assert result["status"] == "ready"
+    assert posted == [(PR_NUMBER, HEAD, ["opencode-go/iceman"])]
+    assert writes == [("labels", PR_NUMBER, "factory:unowned", "factory:ready")]
+
+
+def test_an_unapproved_review_stage_pr_is_left_alone(monkeypatch: MonkeyPatch) -> None:
+    module = load_review_controller()
+    writes = _green_review_stage(module, monkeypatch, None)
+    monkeypatch.setattr(
+        module.factory_formal_post, "ensure", lambda *_a: pytest.fail("no approval, no post")
+    )
+
+    assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"
+    assert writes == []
