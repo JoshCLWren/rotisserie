@@ -1,7 +1,8 @@
 """Maintenance drain: turn off the workflows that start or record factory work.
 
 ``pause`` disables the adopter's dispatch, claim and state-writing workflows
-and records why in the ``FACTORY_PAUSED`` repository variable. ``resume``
+and records why in the ``FACTORY_PAUSED`` repository variable and in the factory
+store, where jobs on the operator's computer read it. ``resume``
 turns back on only the workflows that ``pause`` turned off, so a workflow
 the owner had disabled before stays off. Running work is never cancelled.
 """
@@ -9,9 +10,12 @@ the owner had disabled before stays off. Running work is never cancelled.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from types import ModuleType
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import (
     GitHub,
     GitHubError,
@@ -205,6 +209,15 @@ def state(github: GitHub) -> dict[str, object] | None:
     return observe(github)[0]
 
 
+def _store_problem(change: Callable[[ModuleType], object]) -> str:
+    """Write the pause to the factory store, which jobs on this computer read."""
+    try:
+        change(runtime.module("factory_turso_cursors"))
+    except Exception as exc:  # the caller must say so: local jobs would not see the change
+        return f"{type(exc).__name__}: {exc}"
+    return ""
+
+
 def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
     login = require_owner_login(github)
     found = workflows(github)
@@ -221,6 +234,9 @@ def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
     _validate_restore_record(value)
     # The record goes first: if a disable fails midway, resume still knows every target.
     github.gh("variable", "set", VARIABLE, "--repo", github.repo, "--body", json.dumps(value))
+    problem = _store_problem(
+        lambda cursors: cursors.advance(github.repo, cursors.PAUSE, int(now.timestamp()), value)
+    )
     turned_off: list[str] = []
     errors: dict[str, str] = {}
     for row in active:
@@ -235,6 +251,7 @@ def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
         "left_off": sorted(row.file for row in found.values() if row.file not in disabled),
         "missing": sorted(set(WORKFLOWS) - set(found)),
         "errors": errors,
+        "store_problem": problem,
         "status": "paused" if not errors else "partial",
     }
 
@@ -244,6 +261,7 @@ def resume(github: GitHub) -> dict[str, object]:
     previous = _restore_record(github)
     if previous is None:
         return {
+            "store_problem": _store_problem(lambda c: c.clear(github.repo, c.PAUSE)),
             "recorded": False,
             "paused": {},
             "turned_on": [],
@@ -274,7 +292,9 @@ def resume(github: GitHub) -> dict[str, object]:
             github.gh("variable", "delete", VARIABLE, "--repo", github.repo)
         except GitHubNotFoundError:
             pass
+    problem = "" if errors else _store_problem(lambda c: c.clear(github.repo, c.PAUSE))
     return {
+        "store_problem": problem,
         "recorded": recorded,
         "paused": previous or {},
         "turned_on": turned_on,

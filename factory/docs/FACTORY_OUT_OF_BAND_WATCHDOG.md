@@ -19,6 +19,8 @@ The out-of-band timer is a workstation timer that does not depend on GitHub's sc
 
 - `factory/scripts/factory_watchdog.py` reads the factory heartbeat from the
   repository using Rotisserie's Actions API.
+- If `baste pause` recorded a pause in the factory store, it exits without
+  starting anything, here or on GitHub.
 - If a factory run is already being worked on, or one succeeded within the staleness window
   (35 minutes by default), it exits without changing anything.
 - If the heartbeat is stale, it retries a roster dispatch with exponential

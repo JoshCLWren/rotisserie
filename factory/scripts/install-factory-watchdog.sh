@@ -67,6 +67,15 @@ opencode_dir="$(dirname "$(command -v opencode 2>/dev/null || echo /usr/bin/open
 service_path="$opencode_dir:/usr/local/bin:/usr/bin:/bin"
 mkdir -p "$unit_dir"
 
+# The store says whether the factory is paused. Only the token file's path is
+# written, never the token.
+store_environment=""
+for name in FACTORY_TURSO_URL FACTORY_TURSO_TOKEN_FILE FACTORY_STATE_SQLITE; do
+  value="${!name:-}"
+  [[ -n "$value" ]] && store_environment+="Environment=\"$name=${value//%/%%}\""$'\n'
+done
+[[ -n "$store_environment" ]] || echo "warning: no factory store is set, so the watchdog cannot see a pause" >&2
+
 cat > "$unit_dir/$service_name" <<EOF
 [Unit]
 Description=Rotisserie factory out-of-band watchdog
@@ -76,7 +85,7 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=$workdir
 Environment=PATH=$service_path
-ExecStart=$python_bin -u $watchdog --workdir $workdir$local_lane
+$store_environmentExecStart=$python_bin -u $watchdog --workdir $workdir$local_lane
 TimeoutStartSec=3900
 Nice=10
 EOF

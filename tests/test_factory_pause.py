@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import io
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.commands.pause import cmd_pause, cmd_resume, show_pause
 from rotisserie.factory_console.context import Context, UsageError
 from rotisserie.factory_console.github import JSON, GitHub, GitHubError, GitHubNotFoundError
@@ -338,3 +341,28 @@ def test_event_driven_board_caller_pauses_and_restores_only_if_active(state: str
     assert (f"enable {board}" in github.log) == (state == "active")
     assert all(github.states[name] == "active" for name in ("product-tests.yml", "deploy.yml"))
     assert not any("product-tests.yml" in call or "deploy.yml" in call for call in github.log)
+
+
+def test_pause_and_resume_reach_jobs_on_this_computer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACTORY_STATE_SQLITE", str(tmp_path / "store.sqlite"))
+    cursors = runtime.module("factory_turso_cursors")
+    libsql = importlib.import_module("factory_libsql")
+    core = importlib.import_module("factory_turso_core")
+    libsql.ensure_schema(libsql.connect(), source="test")
+    core.use_store(None)
+    ctx, stream = context(FakeGitHub(installed()))
+    cmd_pause(ctx, argparse.Namespace(reason="free the runners", yes=True))
+    assert cursors.paused(REPO)["reason"] == "free the runners"
+    assert cursors.paused("acme/other") is None
+    cmd_resume(ctx, argparse.Namespace(yes=True))
+    assert cursors.paused(REPO) is None
+    assert "store was not updated" not in stream.getvalue()
+
+
+def test_pause_says_when_the_store_did_not_get_it() -> None:
+    ctx, stream = context(FakeGitHub(installed()))
+    outcome = cmd_pause(ctx, argparse.Namespace(reason="x", yes=True))
+    assert outcome.result == Result.COMPLETED
+    assert "The factory store was not updated" in stream.getvalue()

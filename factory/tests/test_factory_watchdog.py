@@ -257,6 +257,46 @@ class LocalLaneTest(unittest.TestCase):
         output = "\n".join(str(call.args[0]) for call in printed.call_args_list)
         self.assertIn("factory healthy", output)
 
+    def test_a_paused_factory_starts_nothing(self) -> None:
+        with (
+            mock.patch.object(watchdog, "paused_reason", return_value="free the runners"),
+            mock.patch.object(watchdog, "acquire_lock", return_value=io.StringIO()),
+            mock.patch.object(watchdog, "fetch_runs") as runs,
+            mock.patch.object(watchdog, "retry_dispatch") as dispatch,
+            mock.patch.object(watchdog, "launch_local_lane") as lane,
+            mock.patch("builtins.print") as printed,
+        ):
+            code = watchdog.main(
+                ["--local-lane", "--repo", "owner/repo", "--lock-file", "/tmp/unused"]
+            )
+        self.assertEqual(code, 0)
+        for call in (runs, dispatch, lane):
+            call.assert_not_called()
+        self.assertIn("free the runners", str(printed.call_args_list))
+
+    def test_pause_is_read_from_the_store(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            environment = {"FACTORY_STATE_SQLITE": str(Path(folder) / "store.sqlite")}
+            with mock.patch.dict("os.environ", environment):
+                self.assertIsNone(self._reason_after(None))
+                self.assertEqual(self._reason_after("maintenance"), "maintenance")
+
+    def _reason_after(self, reason: str | None) -> str | None:
+        sys.path.insert(0, str(SCRIPT.parents[1] / ".github" / "scripts"))
+        import factory_libsql
+        import factory_turso_core
+        import factory_turso_cursors as cursors
+
+        store = factory_libsql.connect()
+        factory_libsql.ensure_schema(store, source="test")
+        factory_turso_core.use_store(store)
+        try:
+            if reason is not None:
+                cursors.advance("owner/repo", cursors.PAUSE, 1, {"reason": reason})
+            return watchdog.paused_reason("owner/repo")
+        finally:
+            factory_turso_core.use_store(None)
+
     def test_main_requires_a_repository(self) -> None:
         with mock.patch.object(watchdog, "detect_repo", return_value=None):
             with mock.patch("builtins.print") as printed:

@@ -272,6 +272,19 @@ def launch_local_lane(
     return result.returncode
 
 
+def paused_reason(repo: str) -> str | None:
+    """Why the owner paused the factory, or None when it is not paused."""
+    sys.path.insert(0, str(FACTORY_ROOT / ".github" / "scripts"))
+    import factory_libsql
+    import factory_turso_cursors
+
+    if not factory_libsql.configured():
+        print("factory store is not configured; cannot tell whether the factory is paused")
+        return None
+    found = factory_turso_cursors.paused(repo)
+    return None if found is None else str(found.get("reason") or "no reason given")
+
+
 def acquire_lock(path: Path) -> IO[str] | None:
     """Take an exclusive non-blocking lock, or return None when already held."""
     handle = path.open("w", encoding="utf-8")
@@ -347,6 +360,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         _print_bridge_status(args)
+        reason = paused_reason(repo)
+        if reason is not None:
+            print(f"factory paused: {reason}; nothing to start")
+            return 0
         try:
             runs = fetch_runs(repo)
         except DispatchError as exc:

@@ -14,6 +14,7 @@ from typing import Any
 import factory_turso_core as core
 
 TABLE = "factory_cursor"
+PAUSE = "factory-paused"
 
 
 def get(repo: str, name: str) -> tuple[int, dict[str, Any]] | None:
@@ -47,6 +48,23 @@ def advance(repo: str, name: str, cursor_at: int, detail: dict[str, Any]) -> boo
         ]
     )
     return bool(found and found[0])
+
+
+def clear(repo: str, name: str) -> None:
+    core.store().batch(
+        [
+            (
+                f"DELETE FROM {TABLE} WHERE repo = :repo AND name = :name",
+                {"repo": repo, "name": name},
+            )
+        ]
+    )
+
+
+def paused(repo: str) -> dict[str, Any] | None:
+    """The pause record, which every job that starts work must obey."""
+    found = get(repo, PAUSE)
+    return found[1] if found else None
 
 
 def claim_interval(repo: str, name: str, seconds: int) -> bool:
