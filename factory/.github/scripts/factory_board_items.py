@@ -27,16 +27,8 @@ ASK = re.compile(
     r"(next|stuck) ([a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,40}?)(?:-(\d{1,2}))?(?::\s*(.+))?"
 )
 OWN_CHECKS = "rotisserie / "  # the factory's own housekeeping says nothing about the code
-CHECK_STATE = {
-    "success": "passed",
-    "failure": "failed",
-    "timed_out": "failed",
-    "action_required": "failed",
-    # These never gave a result, so the pull request is not ready for review.
-    "cancelled": "failed",
-    "stale": "failed",
-    "startup_failure": "failed",
-}
+# Every other conclusion, known or not, means the check did not pass.
+CHECK_STATE = {"success": "passed", "neutral": "skipped", "skipped": "skipped"}
 _LOCK = threading.Lock()
 
 _SUBJECT_EVENTS = ("issues", "pull_request", "pull_request_review", "issue_comment")
@@ -161,7 +153,7 @@ def _verdict(event: str, extra: Mapping[str, Any]) -> str:
 
 def check_statement(repo: str, check: Mapping[str, Any], seen_at: int) -> Statement:
     done = check.get("status") == "completed"
-    state = CHECK_STATE.get(str(check.get("conclusion")), "skipped") if done else "running"
+    state = CHECK_STATE.get(str(check.get("conclusion")), "failed") if done else "running"
     return (
         "INSERT INTO factory_board_check (repo, head, name, run_id, state, seen_at)"
         " VALUES (:repo, :head, :name, :run, :state, :seen)"

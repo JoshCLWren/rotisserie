@@ -162,6 +162,31 @@ def test_the_work_itself_ends_each_job(board: Board, setup: tuple[str, str], fin
     assert board.outcomes() == [("dot", 9, "done")]
 
 
+def test_running_a_cancelled_check_again_ends_its_repair(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "success", name="lint")
+    board.check(A, "cancelled")
+    assert "Fix the failing checks" in board.ask("dot-1")
+    board.check(A, None, run=2)
+    assert "Claimed for dot-1" in board.get("/dot-1")[1], "it has not passed yet"
+    board.check(A, "success", run=2)
+    assert NONE in board.get("/dot-1")[1]
+    assert board.outcomes() == [("dot", 9, "done")]
+
+
+def test_a_repair_that_is_no_longer_needed_ends(board: Board) -> None:
+    board.pr(8, mergeable_state="dirty")
+    assert "Resolve the merge conflict" in board.ask("dot-1")
+    board.pr(8, action="edited", mergeable_state="clean")
+    assert NONE in board.get("/dot-1")[1]
+    board.check(A, "success")
+    board.review(8, "Verdict: changes-requested")
+    assert "Fix the review comments" in board.ask("dot-1")
+    board.review(8, "Verdict: approve")
+    assert NONE in board.get("/dot-1")[1]
+    assert board.outcomes() == [("dot", 8, "done")] * 2
+
+
 def test_only_a_well_formed_push_to_the_board_branch_counts(board: Board) -> None:
     board.issue(5, "factory")
     board.push("next dot-1", branch="main")
@@ -330,7 +355,7 @@ def test_a_pull_request_moves_through_its_stages(board: Board) -> None:
     assert board.todo() == []
 
 
-@pytest.mark.parametrize("conclusion", ["cancelled", "stale", "startup_failure"])
+@pytest.mark.parametrize("conclusion", ["cancelled", "stale", "startup_failure", "brand_new"])
 def test_a_check_without_a_result_blocks_review_until_it_runs(
     board: Board, conclusion: str
 ) -> None:

@@ -4,8 +4,8 @@ A web page that gives each agent its next job. The agent's whole prompt is:
 
 > Check the board and follow instructions.
 
-The pages take no input: they only show work, and the board acts only on recorded
-webhooks. An agent asks for a job with a push to one branch, `board`.
+The pages take no input. Opening one makes the board apply the webhooks that are already
+recorded, and nothing else. An agent asks for a job with a push to one branch, `board`.
 So only an agent that can already push to the repository can take work, and there is
 nothing else to hand out. GitHub sends each push to the webhook receiver. The board
 does not call GitHub, and git pushes do not use the API limit.

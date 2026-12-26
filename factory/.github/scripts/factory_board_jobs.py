@@ -27,6 +27,9 @@ OUT_OF_TIME = "The time ran out."
 FINISHED = {
     "implement": "The pull request is open.",
     "review": "The verdict is posted.",
+    "ci-repair": "The checks pass now.",
+    "merge-conflict": "The conflict is gone.",
+    "review-findings": "A review approved it.",
 }
 HELD_LABELS = BLOCKED_LABELS | {
     "blocked",
@@ -248,7 +251,7 @@ def current(repo: str, agent: str, worker: str) -> dict[str, Any] | None:
 def _finished(repo: str, claim: Mapping[str, Any]) -> str:
     """What shows that this job's work arrived, or nothing while it has not."""
     rows = core.store().read(
-        "SELECT number, kind, head, verdict, verdict_head, branch, body, title"
+        "SELECT number, kind, head, verdict, verdict_head, conflict, branch, body, title"
         " FROM factory_board_item WHERE repo = :repo AND (number = :number OR kind = 'pr')",
         {"repo": repo, "number": claim["number"]},
     )
@@ -270,6 +273,20 @@ def _finished(repo: str, claim: Mapping[str, Any]) -> str:
         return FINISHED[action] if opened else ""
     if item["head"] != claim["head"]:
         return "New commits are pushed."
+    if action == "ci-repair":
+        states = {
+            str(row["state"])
+            for row in core.store().read(
+                "SELECT DISTINCT state FROM factory_board_check"
+                " WHERE repo = :repo AND head = :head",
+                {"repo": repo, "head": item["head"]},
+            )
+        }
+        return FINISHED[action] if "passed" in states and not states & {"failed", "running"} else ""
+    if action == "merge-conflict" and not item["conflict"]:
+        return FINISHED[action]
+    if action == "review-findings" and item["verdict"] == "approve":
+        return FINISHED[action]
     if action == "review" and item["verdict"] and item["verdict_head"] == item["head"]:
         return FINISHED[action]
     return ""
