@@ -1110,7 +1110,7 @@ def outside_claim(pr_number: int, pr: Mapping[str, Any]) -> str | None:
             numbers.append(int(linked))
         for number in numbers:
             holder = ledger.external_holder(REPO, number)
-            if holder:
+            if holder and holder.get("active") is not False:
                 return (
                     f"outside agent {holder.get('client')} ({holder.get('actor')}) holds "
                     f"#{number} under claim {holder.get('claim_id')}"

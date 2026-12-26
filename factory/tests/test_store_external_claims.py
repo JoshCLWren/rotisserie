@@ -139,7 +139,7 @@ def test_an_abandoned_outside_claim_gives_way_without_a_cleanup_job(env) -> None
     newer = _reserve(repo, "agent-b", [7, 44])
     assert newer["status"] == "reserved"
     late = ledger.external_lease_action(repo, "alice", "agent-a", old, operation="release")
-    assert late["status"] == "conflict"
+    assert late["status"] == "released", "the old claim ends, and only it"
     owners = db.read(
         "SELECT DISTINCT claim_id FROM factory_lease WHERE repo = :r AND kind = 'target'",
         {"r": repo},

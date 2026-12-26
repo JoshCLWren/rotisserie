@@ -339,7 +339,9 @@ class StoreLeases:
             return f"operation {row.get('operation') or 'unknown'}"
         outside = getattr(self._ledger, "external_holder", None)
         seen = outside(self.repo, number) if outside else None
-        return f"outside agent {seen.get('client') or 'unknown'}" if seen else None
+        if not seen or seen.get("active") is False:
+            return None
+        return f"outside agent {seen.get('client') or 'unknown'}"
 
     def acquire(self, number: int) -> str | None:
         token = self._ledger.acquire_operation_lease(  # type: ignore[attr-defined]
