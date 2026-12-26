@@ -9,6 +9,13 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- A waiting `/claim` is no longer skipped because a different agent released
+  the same item later. Only the claimant's own later release ends it.
+- The live board keeps a third of the hourly GitHub limit for claims, rebuilds
+  at most every two minutes, and retries a claim that it could not answer.
+
 ### Added
 
 - `baste re-age --stale` re-ages every pull request past the age limit, and
