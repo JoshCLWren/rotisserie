@@ -397,6 +397,7 @@ CREATE TABLE IF NOT EXISTS factory_board_item (
     conflict INTEGER NOT NULL DEFAULT 0 CHECK (conflict IN (0, 1)),
     verdict TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('', 'approve', 'changes-requested')),
     verdict_head TEXT NOT NULL DEFAULT '',
+    verdict_source TEXT NOT NULL DEFAULT '', -- the review or comment that gave it
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (repo, number)

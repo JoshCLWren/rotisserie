@@ -130,13 +130,22 @@ def item_statements(repo: str, subject: Mapping[str, Any], kind: str) -> list[St
     return statements
 
 
-def verdict_statement(repo: str, number: int, verdict: str, head: str) -> Statement:
+def verdict_statement(repo: str, number: int, verdict: str, head: str, source: str) -> Statement:
     """``head`` empty means the review did not name one: use the item's own."""
     return (
-        "UPDATE factory_board_item SET verdict = :verdict,"
+        "UPDATE factory_board_item SET verdict = :verdict, verdict_source = :source,"
         " verdict_head = CASE WHEN :head = '' THEN head ELSE :head END"
         " WHERE repo = :repo AND number = :number AND kind = 'pr'",
-        {"repo": repo, "number": number, "verdict": verdict, "head": head},
+        {"repo": repo, "number": number, "verdict": verdict, "head": head, "source": source},
+    )
+
+
+def withdraw_statement(repo: str, number: int, source: str) -> Statement:
+    """Forget a verdict whose own review or comment was taken back. Any other verdict stays."""
+    return (
+        "UPDATE factory_board_item SET verdict = '', verdict_head = '', verdict_source = ''"
+        " WHERE repo = :repo AND number = :number AND verdict_source = :source",
+        {"repo": repo, "number": number, "source": source},
     )
 
 
@@ -215,11 +224,15 @@ def _apply(repo: str, row: Mapping[str, Any]) -> list[Statement]:
     # A comment or review carries only part of a pull request; its own events carry the rest.
     if event in ("issues", "pull_request"):
         statements += item_statements(repo, subject, "pr" if is_pr else "issue")
-    elif is_pr and row["action"] in ("submitted", "created", "edited"):
-        verdict = _verdict(event, extra)
+    elif is_pr and extra.get("id"):
+        number, source = int(subject["number"]), f"{event}:{extra['id']}"
+        kept = row["action"] in ("submitted", "created", "edited")
+        verdict = _verdict(event, extra) if kept else ""
         if verdict:
             head = str(extra.get("commit_id") or "")
-            statements.append(verdict_statement(repo, int(subject["number"]), verdict, head))
+            statements.append(verdict_statement(repo, number, verdict, head, source))
+        else:
+            statements.append(withdraw_statement(repo, number, source))
     return statements
 
 

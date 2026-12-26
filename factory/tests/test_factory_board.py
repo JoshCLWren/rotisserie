@@ -75,11 +75,26 @@ class Board:
         }
         self.deliver("check_run", "completed" if conclusion else "created", check_run=run_)
 
-    def review(self, number: int, body: str, who: str = "OWNER", state: str = "commented") -> None:
-        review = {"state": state, "body": body, "author_association": who, "commit_id": A}
-        self.deliver(
-            "pull_request_review", "submitted", pull_request={"number": number}, review=review
-        )
+    def review(
+        self,
+        number: int,
+        body: str,
+        who: str = "OWNER",
+        state: str = "commented",
+        action: str = "submitted",
+        review_id: int = 0,
+    ) -> int:
+        """Deliver one review event and return the review's id."""
+        found = review_id or self.sent + 1
+        review = {
+            "id": found,
+            "state": state,
+            "body": body,
+            "author_association": who,
+            "commit_id": A,
+        }
+        self.deliver("pull_request_review", action, pull_request={"number": number}, review=review)
+        return found
 
     def push(self, *messages: str, branch: str = "board") -> None:
         commits = [{"message": message} for message in messages]
@@ -374,6 +389,27 @@ def test_optional_and_housekeeping_checks_do_not_block_review(board: Board) -> N
     board.check(A, "neutral", name="advice")
     board.check(A, "cancelled", name="rotisserie / wake")
     assert board.todo() == [(9, "review")]
+
+
+def test_a_verdict_that_is_taken_back_no_longer_counts(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "success")
+    first = board.review(9, "", state="changes_requested")
+    assert board.todo() == [(9, "review-findings")]
+    board.review(9, "", state="dismissed", action="dismissed", review_id=first)
+    assert board.todo() == [(9, "review")]
+    second = board.review(9, "Verdict: changes-requested")
+    board.review(9, "I was wrong.", action="edited", review_id=second)
+    assert board.todo() == [(9, "review")]
+
+
+def test_taking_back_an_old_review_keeps_a_newer_approval(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "success")
+    first = board.review(9, "", state="changes_requested")
+    board.review(9, "", state="approved")
+    board.review(9, "", state="dismissed", action="dismissed", review_id=first)
+    assert board.todo() == []
 
 
 def test_a_strangers_verdict_does_not_count(board: Board) -> None:
