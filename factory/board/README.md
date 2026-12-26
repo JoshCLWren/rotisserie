@@ -21,7 +21,9 @@ does not call GitHub, and git pushes do not use the API limit.
 
 After that, the webhook receiver keeps the items current.
 
-4. Create the branch `board` in the repository.
+4. Create the branch `board` in the repository. If Vercel is connected to it, commit a
+   `vercel.json` with `{"git": {"deploymentEnabled": false}}` to that branch. Every push
+   keeps the file, so Vercel does not build a preview for each one.
 5. Set the webhook's events to `push`, `issues`, `issue_comment`, `pull_request`,
    `pull_request_review` and `check_run`. The board learns everything from these.
 6. Make sure that no workflow runs for pushes to that branch.

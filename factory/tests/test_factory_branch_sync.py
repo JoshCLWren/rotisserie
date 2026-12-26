@@ -285,6 +285,17 @@ def test_store_leases_name_an_outside_agent_holder():
     assert leases.holder(7) == "outside agent codex-cli"
 
 
+def test_an_expired_outside_claim_does_not_hold_a_branch():
+    class Ledger:
+        def target_lease(self, repo, number):
+            return None
+
+        def external_holder(self, repo, number):
+            return {"client": "codex-cli", "active": False}
+
+    assert sync.StoreLeases("o/r", "scheduler-1", Ledger()).holder(7) is None
+
+
 @pytest.mark.parametrize("held", ["agent:codex", "factory:claimed"])
 def test_label_fallback_treats_agent_and_claim_labels_as_holders(held):
     pulls = snap(labels=frozenset({"factory", held}))

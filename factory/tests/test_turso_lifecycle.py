@@ -115,8 +115,7 @@ def test_external_claim_lifecycle_is_fenced_by_identity(env) -> None:
     assert second["reason"] == "wip_capacity_changed"
 
     support.expire(db, repo, token)
-    assert external.external_wip_count(repo) == 0  # it holds its target, not a WIP slot
-    assert leases.acquire_lease(repo, support.uncapped_workers(1)[0], [TARGET]) is None
+    assert external.external_wip_count(repo) == 0
     assert leases.release_expired_leases(repo) == 0
     renewed = external.external_lease_action(repo, "alice", "cli", token, operation="renew")
     assert renewed == {"status": "conflict", "reason": "lease_expired_liveness_unknown"}

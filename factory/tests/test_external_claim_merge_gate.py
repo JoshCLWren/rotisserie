@@ -101,6 +101,16 @@ def test_merge_authorization_waits_for_the_outside_claim(
     assert result["outside_claim"] is True
 
 
+def test_an_expired_outside_claim_does_not_block_a_merge(
+    controller: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hold(controller, 44)
+    assert controller.outside_claim(44, pr("factory:ready"))
+    claim = ledger.external_holder(controller.REPO, 44)
+    support.expire(support.core.store(), controller.REPO, claim["claim_id"])
+    assert controller.outside_claim(44, pr("factory:ready")) is None
+
+
 def test_unreadable_claims_hold_closed(
     controller: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

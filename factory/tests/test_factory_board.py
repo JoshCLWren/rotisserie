@@ -19,6 +19,8 @@ from tests import turso_support as support
 def test_a_push_gets_a_job_and_the_pull_request_ends_it(board: Board) -> None:
     board.issue(5, "factory")
     assert HELD not in board.get("/dot-1")[1], "looking at a page never takes work"
+    text = board.get("/dot-1")[1]
+    assert "Ask for one now" in text and "stop here" not in text and NONE not in text
     text = board.ask("dot-1")
     assert "Build this issue: Issue 5" in text and "Closes #5" in text
     assert board.get("/dot-1")[1] == text, "the job stays on the page"
@@ -196,6 +198,18 @@ def test_asking_after_the_time_ran_out_gets_a_job_at_once(board: Board) -> None:
     support.expire(board.db, board.repo, claim)
     assert "Issue 6" in board.ask("dot-1")
     assert board.outcomes() == [("dot", 5, "gave-up")]
+
+
+def test_a_job_taken_over_after_its_time_never_wedges_the_first_worker(board: Board) -> None:
+    board.issue(5, "factory")
+    assert "5" in board.ask("dot-1")
+    old = board.db.read("SELECT claim_id FROM factory_lease WHERE kind = 'external'")[0]
+    support.expire(board.db, board.repo, old["claim_id"])
+    assert HELD in board.ask("glm-1"), "the second worker takes the expired job"
+    assert NONE in board.ask("dot-1"), "the first worker no longer has it"
+    assert HELD in board.get("/glm-1")[1]
+    rows = board.db.read("SELECT claim_id FROM factory_lease WHERE kind = 'external'")
+    assert len(rows) == 1 and rows[0]["claim_id"] != old["claim_id"]
 
 
 def test_a_failed_release_is_tried_again(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:

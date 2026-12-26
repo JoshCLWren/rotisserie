@@ -97,13 +97,12 @@ def test_linked_target_cannot_be_reserved_separately(env) -> None:
     assert _implement(repo, "agent-b", 7)["status"] == "conflict"
 
 
-def test_external_claim_blocks_factory_workers_even_after_it_expires(env) -> None:
+def test_a_live_external_claim_blocks_factory_workers_until_it_expires(env) -> None:
     _, db, repo = env
     worker = support.uncapped_workers(1)[0]
     claim = _reserve(repo, "agent-a", [7, 44])
     assert ledger.acquire_lease(repo, worker, [7, 44], 600) is None
-    _expire_all(db, repo, 3600)
-    assert ledger.acquire_lease(repo, worker, [44], 600) is None
+    _expire_all(db, repo, 1)
     assert ledger.release_expired_leases(repo) == 0
     assert len(_keys(db, repo)) == 3
     renewed = ledger.external_lease_action(
@@ -115,7 +114,7 @@ def test_external_claim_blocks_factory_workers_even_after_it_expires(env) -> Non
     )
     assert released["status"] == "released"
     assert _keys(db, repo) == set()
-    assert _reserve(repo, "agent-b", [7, 44])["status"] == "reserved"
+    assert ledger.acquire_lease(repo, worker, [7, 44], 600)
 
 
 def test_an_expired_factory_lease_frees_its_target_for_an_outside_claim(env) -> None:
@@ -127,21 +126,20 @@ def test_an_expired_factory_lease_frees_its_target_for_an_outside_claim(env) -> 
     assert _implement(repo, "agent-a", 7)["status"] == "reserved"
 
 
-def test_an_expired_outside_claim_still_blocks_another_outside_claim(env) -> None:
-    _, db, repo = env
+def test_a_live_outside_claim_blocks_another_outside_claim(env) -> None:
+    _, _, repo = env
     assert _reserve(repo, "agent-a", [7, 44])["status"] == "reserved"
-    _expire_all(db, repo, 3600)
     assert _reserve(repo, "agent-b", [7, 44])["reason"] == "existing_or_unreconciled_lease"
 
 
 def test_an_abandoned_outside_claim_gives_way_without_a_cleanup_job(env) -> None:
     _, db, repo = env
     old = _reserve(repo, "agent-a", [7, 44])["claim_id"]
-    _expire_all(db, repo, 3 * 3600)
+    _expire_all(db, repo, 1)
     newer = _reserve(repo, "agent-b", [7, 44])
     assert newer["status"] == "reserved"
     late = ledger.external_lease_action(repo, "alice", "agent-a", old, operation="release")
-    assert late["status"] == "conflict"
+    assert late["status"] == "released", "the old claim ends, and only it"
     owners = db.read(
         "SELECT DISTINCT claim_id FROM factory_lease WHERE repo = :r AND kind = 'target'",
         {"r": repo},
@@ -152,7 +150,7 @@ def test_an_abandoned_outside_claim_gives_way_without_a_cleanup_job(env) -> None
 def test_an_abandoned_outside_claim_gives_way_to_a_factory_worker(env) -> None:
     _, db, repo = env
     assert _reserve(repo, "agent-a", [7, 44])["status"] == "reserved"
-    _expire_all(db, repo, 3 * 3600)
+    _expire_all(db, repo, 1)
     assert ledger.acquire_lease(repo, support.uncapped_workers(1)[0], [7, 44], 600)
 
 
@@ -319,13 +317,13 @@ def _expired_claims(db: Any, repo: str, count: int) -> None:
     _expire_all(db, repo, 60)
 
 
-def test_expired_claims_do_not_count_as_open_work_but_still_hold_their_target(env) -> None:
+def test_expired_claims_are_not_open_work_and_hold_no_target(env) -> None:
     _, db, repo = env
     _expired_claims(db, repo, 3)
     assert ledger.external_wip_count(repo) == 0
     assert _implement(repo, "codex-2", 9, wip_limit=1)["status"] == "reserved"
     assert ledger.external_wip_count(repo) == 1
-    assert _reserve(repo, "codex-3", [100])["reason"] == "existing_or_unreconciled_lease"
+    assert _reserve(repo, "codex-3", [100])["status"] == "reserved"
 
 
 def test_factory_claim_counts_live_outside_claims_the_same_way_as_the_count(env) -> None:

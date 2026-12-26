@@ -174,14 +174,9 @@ def use_store(candidate: Store | None) -> None:
 # The one definition of a live lease, on the store's clock. An expired external
 # claim is not open work. The WIP count and both admission statements share it.
 LIVE = "expires_at > unixepoch()"
-# An expired external claim may belong to a slow worker, so it still holds its
-# target for a quiet period. After that the next claim replaces its rows; no
-# cleanup job has to run first. The label doctor uses the same period.
-EXTERNAL_GRACE_SECONDS = 2 * 3600
-HOLDS = (
-    "factory_lease.expires_at > unixepoch()"
-    f" - CASE WHEN factory_lease.external = 1 THEN {EXTERNAL_GRACE_SECONDS} ELSE 0 END"
-)
+# An expired claim holds nothing, whoever made it: each push renews a claim, so
+# one that ran out has no work behind it and the next claim replaces its rows.
+HOLDS = "factory_lease.expires_at > unixepoch()"
 LIVE_EXTERNAL_WIP = (
     "(SELECT count(*) FROM factory_lease WHERE repo = :repo AND kind = 'external'"
     f" AND wip = 1 AND {LIVE})"
@@ -189,7 +184,7 @@ LIVE_EXTERNAL_WIP = (
 
 
 def free_keys_guard(keys: Sequence[str], prefix: str = "fk") -> tuple[str, dict[str, Any]]:
-    """True when no key is held by a live claim or by an external claim in its quiet period."""
+    """True when no key is held by a live claim."""
     marks, params = placeholders(prefix, keys)
     return (
         f"NOT EXISTS (SELECT 1 FROM factory_lease WHERE lease_key IN ({marks})"

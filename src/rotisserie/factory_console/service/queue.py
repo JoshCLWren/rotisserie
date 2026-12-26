@@ -265,7 +265,9 @@ def verdict(
         known |= {str(gate.get("gate")) for gate in explanation.refused}
         lines.extend(_intake_lines(explanation.issue, board, known))
     lines.extend(gate_lines(explanation, pacing=False))
-    if explanation.issue in board.claims.leases and all(item.code != "held" for item in lines):
+    if explanation.issue in store_claims.holding(board.claims.leases) and all(
+        item.code != "held" for item in lines
+    ):
         lines.append(Reason("claimed", store_claims.held_text([explanation.issue])))
     if lines and any(item.code != "backpressure" for item in lines):
         return Verdict("not-eligible", tuple(lines))

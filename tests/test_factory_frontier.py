@@ -119,7 +119,7 @@ def test_missing_neon_does_not_treat_labels_as_claim_permission() -> None:
     assert result.offers[0].lease is None
 
 
-def test_stale_lease_is_still_held_until_liveness_proved() -> None:
+def test_an_expired_lease_holds_nothing() -> None:
     stale = {"claim_id": "old", "active": False, "worker": "22", "expires_at": "yesterday"}
     result = snapshot(
         [issue(7)],
@@ -127,9 +127,16 @@ def test_stale_lease_is_still_held_until_liveness_proved() -> None:
         [candidate("issue", 7)],
         leases={7: stale},
     )
-    assert result.offers[0].status == "held"
-    assert result.offers[0].lease == stale
-    assert "unreconciled store lease" in " ".join(result.offers[0].hold_reasons)
+    assert result.offers[0].status != "held"
+    assert result.offers[0].lease is None
+
+
+def test_an_issue_with_an_expired_lease_can_start() -> None:
+    explanation = SimpleNamespace(issue=7, reasons=(), intake="", refused=())
+    for active, status in ((True, "not-eligible"), (False, "ready")):
+        claims = store_claims.Claims({7: {"active": active}})
+        board = queue.Board([issue(7)], [], 5, 5, None, claims=claims)
+        assert queue.verdict(cast(Any, explanation), board).status == status
 
 
 def test_linked_issue_claim_blocks_pr_review() -> None:
@@ -228,11 +235,9 @@ def test_ledger_rows_are_bound_to_their_keys_not_stale_payload_overlap() -> None
     result = snapshot(
         [issue(9), issue(10)], [], [candidate("issue", 9), candidate("issue", 10)], leases=leases
     )
-    assert [offer.status for offer in result.offers] == ["held", "held"]
-    assert [offer.lease["claim_id"] for offer in result.offers if offer.lease] == [
-        "expired-A",
-        "new-B",
-    ]
+    assert result.offers[0].status != "held"
+    assert result.offers[1].status == "held"
+    assert [offer.lease and offer.lease["claim_id"] for offer in result.offers] == [None, "new-B"]
 
 
 def test_capture_passes_repository_capacity_to_shared_policy(

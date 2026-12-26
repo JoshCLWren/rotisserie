@@ -142,7 +142,7 @@ class LedgerStore:
         if row:
             return f"worker {row['worker']}" if row.get("worker") else "a factory operation"
         outside = ledger.external_holder(self.repo, number)
-        if outside:
+        if outside and outside.get("active") is not False:
             return f"outside agent {outside.get('client') or 'unknown'}"
         return None
 

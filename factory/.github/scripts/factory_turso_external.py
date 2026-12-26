@@ -151,9 +151,7 @@ def reserve_external(
         {"k": anchor, "t": token},
     )
     if not rows:
-        held = db.read(
-            f"SELECT lease_key FROM factory_lease WHERE lease_key IN ({marks})", key_params
-        )
+        held = db.read(f"SELECT lease_key FROM factory_lease WHERE lease_key IN ({marks}) AND {core.HOLDS}", key_params)
         if held:
             return {
                 "status": "conflict",
@@ -301,13 +299,15 @@ def external_lease_action(
         return {"status": "conflict", "reason": "stale_or_wrong_client"}
     numbers = [int(n) for n in record["targets"]]
     keys = [_target_key(repo, n) for n in numbers]
-    marks, params = placeholders("k", keys)
+    # An expired claim's target may have a new holder, so a release needs only its own row.
+    fenced = numbers if operation != "release" else []
+    marks, params = placeholders("k", keys[: len(fenced)])
     confirmed = db.read(f"SELECT claim_id FROM factory_lease WHERE lease_key IN ({marks})", params)
-    if len(confirmed) != len(keys) or any(r["claim_id"] != claim_id for r in confirmed):
+    if len(confirmed) != len(fenced) or any(r["claim_id"] != claim_id for r in confirmed):
         return {"status": "conflict", "reason": "stale_target_fence"}
     if operation == "renew" and record["expires_at"] <= datetime.now(UTC).timestamp():
         return {"status": "conflict", "reason": "lease_expired_liveness_unknown"}
-    fence_sql, fence_params = _fence(repo, claim_id, numbers, active=operation == "renew")
+    fence_sql, fence_params = _fence(repo, claim_id, fenced, active=operation == "renew")
     if evidence_target is not None and evidence_target not in numbers:
         if db.read(
             "SELECT 1 AS x FROM factory_lease WHERE lease_key = :k",
@@ -411,6 +411,7 @@ def external_wip_count(repo: str) -> int:
 
 
 def external_holder(repo: str, number: int) -> dict[str, Any] | None:
+    """The outside claim recorded on this target. Only an ``active`` one holds it."""
     if (
         not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
         or type(number) is not int
@@ -435,6 +436,7 @@ def external_holder(repo: str, number: int) -> dict[str, Any] | None:
         "head": detail.get("head"),
         "targets": [int(n) for n in json.loads(row["targets"])],
         "expires_at": _iso(row["expires_at"]),
+        "active": int(row["expires_at"]) > datetime.now(UTC).timestamp(),
     }
 
 

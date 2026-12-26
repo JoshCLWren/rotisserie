@@ -136,7 +136,7 @@ def test_holder_validates_input(env) -> None:
         ledger.external_holder(repo, 0)
 
 
-def test_the_label_doctor_ends_only_claims_expired_past_the_hold(
+def test_the_label_doctor_ends_only_expired_outside_claims(
     env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The console's release step against real lease rows and the real revoke."""
@@ -148,11 +148,10 @@ def test_the_label_doctor_ends_only_claims_expired_past_the_hold(
     monkeypatch.setattr(expired_claims.frontier, "_active_leases", store_claims.active_leases)
     now = datetime.now(UTC)
     dead = _reserve(repo, [7, 8])["claim_id"]
-    recent = _reserve(repo, [9])["claim_id"]
     live = _reserve(repo, [10])["claim_id"]
     worker = support.uncapped_workers(1)[0]
     token = ledger.acquire_lease(repo, worker, [11])
-    for claim, hours in ((dead, 3), (recent, 1), (token, 30)):
+    for claim, hours in ((dead, 1), (token, 30)):
         db.batch(
             [
                 (
@@ -166,7 +165,7 @@ def test_the_label_doctor_ends_only_claims_expired_past_the_hold(
 
     assert done == [{"claim_id": dead, "numbers": [7, 8], "status": "released"}]
     left = db.read("SELECT DISTINCT claim_id FROM factory_lease WHERE repo = :r", {"r": repo})
-    assert {str(row["claim_id"]) for row in left} == {recent, live, token}
+    assert {str(row["claim_id"]) for row in left} == {live, token}
     (row,) = db.read(
         "SELECT detail FROM factory_state_events WHERE repo = :r"
         " AND event_type = 'external_revoked'",
