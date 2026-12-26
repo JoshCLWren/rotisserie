@@ -49,3 +49,11 @@ def test_labels_and_branch_names_do_not_hide_an_old_pull() -> None:
         pull(2, 14 * HOUR, labels=[{"name": "agent:gone"}, {"name": "infrastructure"}]),
     ]
     assert [row["pr"] for row in stale_pr_decay.stale_prs(pulls, now_epoch=NOW)] == [2, 1]
+
+
+def test_a_replacement_gets_its_own_twelve_hours_then_is_re_aged_again() -> None:
+    """One replacement per 12 hours at most, for as long as the work stays open."""
+    fresh = [pull(9, 12 * HOUR, headRefName="factory/re-age-8")]
+    assert stale_pr_decay.stale_prs(fresh, now_epoch=NOW) == []
+    still_open = stale_pr_decay.stale_prs(fresh, now_epoch=NOW + 1)
+    assert [row["pr"] for row in still_open] == [9]
