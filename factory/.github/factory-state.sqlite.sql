@@ -363,3 +363,12 @@ INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (9, unixepoch
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (10, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (11, unixepoch());
 INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (12, unixepoch());
+
+-- Schema v13: one complete open issue and PR inventory per repository.
+-- REST observations are separate from signed webhook deliveries.
+CREATE TABLE IF NOT EXISTS factory_github_snapshot (
+    repo TEXT PRIMARY KEY,
+    started_ns INTEGER NOT NULL,
+    inventory TEXT NOT NULL CHECK (json_valid(inventory))
+) STRICT;
+INSERT OR IGNORE INTO _schema_version (version, applied_at) VALUES (13, unixepoch());

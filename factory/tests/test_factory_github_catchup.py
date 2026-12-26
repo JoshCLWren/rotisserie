@@ -81,3 +81,83 @@ def test_recorded_state_is_read_in_pages(tmp_path: Path) -> None:
         item = {"number": number, "state": "open", "labels": []}
         webhook.record(store, f"d{number:04}", "issues", {"issue": item}, "o/r")
     assert len(catchup.recorded(store, "o/r")) == total
+
+
+def test_catch_up_after_gap_then_compare_independently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    monkeypatch.setattr(catchup.time, "time_ns", lambda: 1_767_225_600_000_000_000)
+    old = {"state": "open", "updated_at": "2025-12-31T23:59:59Z", "labels": []}
+    for number in (1, 2):
+        webhook.record(store, str(number), "issues", {"issue": old | {"number": number}}, "o/r")
+
+    # While offline, #1 closed, #2 changed labels and a PR opened.
+    items = [
+        {"state": "open", "number": 2, "labels": ["b", "a"]},
+        {"state": "open", "number": 3, "labels": []},
+    ]
+    calls = []
+
+    def api(args: list[str]) -> str:
+        calls.append(args)
+        return "\n".join(map(json.dumps, items))
+
+    assert len(catchup.differences(store, "o/r", api)) == 3
+    assert catchup.refresh(store, "o/r", api) == 2
+    webhook.record(store, "late", "issues", {"issue": old | {"number": 1}}, "o/r")
+    assert catchup.differences(store, "o/r", api) == []
+    assert len(calls) == 3
+    assert all(
+        call[:2] == ["--paginate", "repos/o/r/issues?state=open&per_page=100"] for call in calls
+    )
+    assert catchup.recorded(store, "other/repo") == {}
+
+    items.pop()
+    assert catchup.differences(store, "o/r", api) == ["#3: recorded open, closed on GitHub"]
+    closed = dict(old, number=3, state="closed", updated_at="2026-01-01T00:00:01Z")
+    webhook.record(store, "close", "pull_request", {"pull_request": closed}, "o/r")
+    assert catchup.differences(store, "o/r", api) == []
+
+
+def test_incomplete_scan_does_not_replace_snapshot(tmp_path: Path) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    item = json.dumps({"number": 1, "state": "open", "labels": []})
+    catchup.refresh(store, "o/r", lambda args: item)
+    with pytest.raises(json.JSONDecodeError):
+        catchup.refresh(store, "o/r", lambda args: item + "\n{")
+    assert catchup.differences(store, "o/r", lambda args: item) == []
+    assert catchup.refresh(store, "o/r", lambda args: "") == 0
+    assert catchup.differences(store, "o/r", lambda args: "") == []
+
+
+def test_compare_before_upgrade_and_catch_up_without_hook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    store.batch(
+        [
+            ("DROP TABLE factory_github_snapshot", {}),
+            ("DELETE FROM _schema_version WHERE version > 12", {}),
+        ]
+    )
+    monkeypatch.setattr(libsql, "connect", lambda: store)
+    item = json.dumps({"number": 4, "state": "open", "labels": []})
+
+    def run(command: list[str], **kwargs: object) -> object:
+        assert command[:3] == ["gh", "api", "--paginate"]
+        return catchup.subprocess.CompletedProcess(command, 0, stdout=item)
+
+    monkeypatch.setattr(catchup.subprocess, "run", run)
+    argv = ["catchup", "compare", "--repo", "o/r"]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert catchup.main() == 1
+    assert store.read("SELECT max(version) AS v FROM _schema_version") == [{"v": 12}]
+    argv[1] = "catch-up"
+    assert catchup.main() == 0
+    argv[1] = "compare"
+    assert catchup.main() == 0
+    assert capsys.readouterr().out.endswith("no differences\n")

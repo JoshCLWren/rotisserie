@@ -1,7 +1,7 @@
 """Keep the recorded GitHub deliveries complete and check them against GitHub.
 
-``catch-up`` asks GitHub to send again every delivery that never succeeded, for
-example while this computer was off (GitHub keeps them for three days).
+``catch-up`` records all open issues and PRs in one paginated pass. With
+``--hook``, also request replay of unsuccessful deliveries.
 ``compare`` prints each open item whose newest recorded state differs from
 GitHub, and exits 1 when there is any difference.
 """
@@ -9,10 +9,13 @@ GitHub, and exits 1 when there is any difference.
 import argparse
 import json
 import subprocess
+import time
 from collections.abc import Callable, Iterable, Iterator
+from datetime import UTC, datetime
 from typing import TypedDict
 
 import factory_libsql as libsql
+from factory_github_webhook import valid_repo
 
 
 PAGE = 50  # payloads are large and the store caps one response
@@ -69,37 +72,7 @@ def catch_up(repo: str, hook: int, api: Api = gh) -> int:
     return len(again)
 
 
-def stored(store: libsql.Store, repo: str) -> Iterator[libsql.Row]:
-    after = ""
-    while True:
-        rows = store.read(
-            "SELECT delivery_id, payload FROM factory_github_delivery"
-            " WHERE repo = :repo AND delivery_id > :after ORDER BY delivery_id LIMIT :page",
-            {"repo": repo, "after": after, "page": PAGE},
-        )
-        yield from rows
-        if len(rows) < PAGE:
-            return
-        after = str(rows[-1]["delivery_id"])
-
-
-def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
-    """The newest recorded state of each issue and pull request."""
-    newest: dict[int, tuple[str, State]] = {}
-    for row in stored(store, repo):
-        payload = json.loads(str(row["payload"]))
-        item = payload.get("pull_request") or payload.get("issue")
-        if not item or "labels" not in item:
-            continue
-        # A re-sent old delivery arrives late, so GitHub's own time decides.
-        updated = str(item.get("updated_at") or "")
-        if updated >= newest.get(item["number"], ("", None))[0]:
-            labels = sorted(label["name"] for label in item["labels"])
-            newest[item["number"]] = (updated, {"state": item["state"], "labels": labels})
-    return {number: state for number, (_, state) in newest.items()}
-
-
-def differences(store: libsql.Store, repo: str, api: Api = gh) -> list[str]:
+def open_items(repo: str, api: Api) -> dict[int, State]:
     listed = api(
         [
             "--paginate",
@@ -108,8 +81,79 @@ def differences(store: libsql.Store, repo: str, api: Api = gh) -> list[str]:
             ".[]|{number,state,labels:[.labels[].name]}",
         ]
     )
-    live = {item["number"]: item for item in map(json.loads, filter(None, listed.splitlines()))}
+    items: dict[int, State] = {}
+    for item in map(json.loads, filter(None, listed.splitlines())):
+        items[item["number"]] = {"state": item["state"], "labels": sorted(item["labels"])}
+    return items
+
+
+def refresh(store: libsql.Store, repo: str, api: Api = gh) -> int:
+    """Replace the entire baseline, including removal of items closed during a gap."""
+    started = time.time_ns()
+    items = open_items(repo, api)
+    store.batch(
+        [
+            (
+                "INSERT INTO factory_github_snapshot (repo, started_ns, inventory)"
+                " VALUES (:repo, :started, :items) ON CONFLICT (repo) DO UPDATE SET"
+                " started_ns = excluded.started_ns, inventory = excluded.inventory"
+                " WHERE excluded.started_ns > factory_github_snapshot.started_ns",
+                {"repo": repo, "started": started, "items": json.dumps(items)},
+            )
+        ]
+    )
+    return len(items)
+
+
+def stored(store: libsql.Store, repo: str, since: int = 0) -> Iterator[libsql.Row]:
+    after = ""
+    while True:
+        rows = store.read(
+            "SELECT delivery_id, payload FROM factory_github_delivery"
+            " WHERE repo = :repo AND received_at >= :since AND delivery_id > :after"
+            " AND (json_type(payload, '$.issue.labels') = 'array'"
+            " OR json_type(payload, '$.pull_request.labels') = 'array')"
+            " ORDER BY delivery_id LIMIT :page",
+            {"repo": repo, "since": since, "after": after, "page": PAGE},
+        )
+        yield from rows
+        if len(rows) < PAGE:
+            return
+        after = str(rows[-1]["delivery_id"])
+
+
+def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
+    """Overlay deliveries since the scan began, ignoring late replays of older state."""
+    # A read-only comparison can run before the receiver upgrades a v12 store.
+    version = store.read("SELECT max(version) AS v FROM _schema_version")[0]["v"]
+    rows = []
+    if version >= 13:
+        rows = store.read(
+            "SELECT started_ns, inventory FROM factory_github_snapshot WHERE repo = :repo",
+            {"repo": repo},
+        )
+    inventory: dict[int, State] = {}
+    since, cutoff = 0, ""
+    if rows:
+        since = rows[0]["started_ns"] // 1_000_000_000
+        cutoff = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        inventory = {int(k): v for k, v in json.loads(rows[0]["inventory"]).items()}
+    newest: dict[int, str] = {}
+    for row in stored(store, repo, since):
+        payload = json.loads(str(row["payload"]))
+        item = payload.get("pull_request") or payload["issue"]
+        updated = str(item.get("updated_at") or "")
+        number = item["number"]
+        if updated >= newest.get(number, cutoff):
+            labels = sorted(label["name"] for label in item["labels"])
+            newest[number] = updated
+            inventory[number] = {"state": item["state"], "labels": labels}
+    return inventory
+
+
+def differences(store: libsql.Store, repo: str, api: Api = gh) -> list[str]:
     inventory = recorded(store, repo)
+    live = open_items(repo, api)
     found = []
     for number in sorted(inventory.keys() | live.keys()):
         state = inventory.get(number)
@@ -119,7 +163,7 @@ def differences(store: libsql.Store, repo: str, api: Api = gh) -> list[str]:
         elif actual is None:
             if state["state"] == "open":
                 found.append(f"#{number}: recorded open, closed on GitHub")
-        elif state != {"state": actual["state"], "labels": sorted(actual["labels"])}:
+        elif state != actual:
             found.append(f"#{number}: recorded {state}, GitHub {actual}")
     return found
 
@@ -130,12 +174,16 @@ def main() -> int:
     parser.add_argument("--repo", required=True, help="GitHub OWNER/REPO")
     parser.add_argument("--hook", type=int, help="webhook id, for catch-up")
     args = parser.parse_args()
+    if not valid_repo(args.repo):
+        parser.error("--repo must be OWNER/REPO")
+    store = libsql.connect()
     if args.command == "catch-up":
-        if args.hook is None:
-            parser.error("catch-up needs --hook")
-        print(f"asked GitHub to send {catch_up(args.repo, args.hook)} deliveries again")
+        libsql.ensure_schema(store, source="github-catchup")
+        print(f"observed {refresh(store, args.repo)} open items")
+        if args.hook is not None:
+            print(f"asked GitHub to send {catch_up(args.repo, args.hook)} deliveries again")
         return 0
-    found = differences(libsql.connect(), args.repo)
+    found = differences(store, args.repo)
     print("\n".join(found) or "no differences")
     return 1 if found else 0
 
