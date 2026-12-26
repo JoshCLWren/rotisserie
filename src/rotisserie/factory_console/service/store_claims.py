@@ -51,7 +51,7 @@ def target_leases(repository: str, rows: list[dict[str, Any]]) -> Leases:
         number = int(number_text)
         if number <= 0 or number in leases:
             raise ValueError("store ledger returned a duplicate or invalid target")
-        # Expired rows remain holds until trusted liveness reconciliation.
+        # Expired rows stay visible; ``holding`` says which ones still hold their target.
         leases[number] = {
             "claim_id": str(row.get("claim_id", "")),
             "worker": str(row.get("worker", "")),
@@ -61,6 +61,11 @@ def target_leases(repository: str, rows: list[dict[str, Any]]) -> Leases:
             "wip": row.get("wip") is True,
         }
     return leases
+
+
+def holding(leases: Mapping[int, dict[str, object]]) -> dict[int, dict[str, object]]:
+    """The leases that hold their target: an expired one holds nothing."""
+    return {n: lease for n, lease in leases.items() if lease.get("active") is not False}
 
 
 def live_external_wip(leases: Mapping[int, Mapping[str, object]]) -> int:

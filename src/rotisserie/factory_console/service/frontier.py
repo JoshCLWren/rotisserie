@@ -150,8 +150,7 @@ def from_snapshot(
     core = runtime.module("factory_work_policy")
     issues_by_number = {_number(row): row for row in issues}
     prs_by_number = {_number(row): row for row in prs}
-    # An expired lease holds nothing; one with no recorded state stays a hold.
-    leases = {n: lease for n, lease in leases.items() if lease.get("active") is not False}
+    leases = store_claims.holding(leases)
     active_targets = set(leases)
     offers: list[Offer] = []
     for position, candidate in enumerate(candidates, 1):

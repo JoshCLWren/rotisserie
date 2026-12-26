@@ -131,6 +131,14 @@ def test_an_expired_lease_holds_nothing() -> None:
     assert result.offers[0].lease is None
 
 
+def test_an_issue_with_an_expired_lease_can_start() -> None:
+    explanation = SimpleNamespace(issue=7, reasons=(), intake="", refused=())
+    for active, status in ((True, "not-eligible"), (False, "ready")):
+        claims = store_claims.Claims({7: {"active": active}})
+        board = queue.Board([issue(7)], [], 5, 5, None, claims=claims)
+        assert queue.verdict(cast(Any, explanation), board).status == status
+
+
 def test_linked_issue_claim_blocks_pr_review() -> None:
     result = snapshot(
         [issue(7)],
