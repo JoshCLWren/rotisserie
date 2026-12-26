@@ -31,6 +31,9 @@ FINISHED = {
     "merge-conflict": "The conflict is gone.",
     "review-findings": "A review approved it.",
 }
+# The cloud factory parks database changes behind one another before they merge. A parked
+# change can still be reviewed and repaired, so on a pull request this pair is not a hold.
+MIGRATION_WAIT = "factory:migration-wait"
 HELD_LABELS = BLOCKED_LABELS | {
     "blocked",
     "epic",
@@ -167,7 +170,10 @@ def jobs(repo: str) -> list[Job]:
     issues = []
     for row in sorted(rows, key=lambda r: (str(r["created_at"]), int(r["number"]))):
         number = int(row["number"])
-        held = bool(labels[number] & HELD_LABELS)
+        holds = labels[number] & HELD_LABELS
+        if row["kind"] == "pr" and MIGRATION_WAIT in labels[number]:
+            holds -= {MIGRATION_WAIT, "factory:blocked"}
+        held = bool(holds)
         if row["kind"] == "issue":
             issues.append((row, held))
             continue
