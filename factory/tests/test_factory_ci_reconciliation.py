@@ -385,3 +385,51 @@ def test_an_unapproved_review_stage_pr_is_left_alone(monkeypatch: MonkeyPatch) -
 
     assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"
     assert writes == []
+
+
+def _rejected(module: ModuleType, monkeypatch: MonkeyPatch, review_id: int) -> None:
+    monkeypatch.setattr(
+        module.factory_approval,
+        "formal_pr_approval",
+        lambda *_a: {"approved": False, "status": "changes_requested", "review_id": review_id},
+    )
+
+
+@pytest.mark.parametrize(
+    "outside",
+    [
+        # Carried across a rebase by identical patch: not a review of this head.
+        {"approved": True, "head": HEAD, "model": "m", "carried_patch_id": "p",
+         "url": "https://x/pull/1#pullrequestreview-900"},
+        # Posted before the standing rejection.
+        {"approved": True, "head": HEAD, "model": "m", "url": "https://x/pull/1#pullrequestreview-400"},
+        # Not a review we can order against the rejection.
+        {"approved": True, "head": HEAD, "model": "m", "url": "https://x/pull/1#issuecomment-900"},
+    ],
+)
+def test_a_standing_rejection_is_not_revived_by_an_older_or_carried_approval(
+    monkeypatch: MonkeyPatch, outside: dict
+) -> None:
+    module = load_review_controller()
+    writes = _green_review_stage(module, monkeypatch, outside)
+    _rejected(module, monkeypatch, 500)
+    monkeypatch.setattr(
+        module.factory_formal_post, "ensure", lambda *_a: pytest.fail("rejection stands")
+    )
+
+    assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"
+    assert writes == []
+
+
+def test_a_review_of_this_head_after_the_rejection_answers_it(monkeypatch: MonkeyPatch) -> None:
+    module = load_review_controller()
+    writes = _green_review_stage(
+        module,
+        monkeypatch,
+        {"approved": True, "head": HEAD, "model": "m", "url": "https://x/pull/1#pullrequestreview-600"},
+    )
+    _rejected(module, monkeypatch, 500)
+    monkeypatch.setattr(module.factory_formal_post, "ensure", lambda *_a: True)
+
+    assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "ready"
+    assert writes == [("labels", PR_NUMBER, "factory:unowned", "factory:ready")]

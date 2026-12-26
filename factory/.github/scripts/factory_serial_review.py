@@ -13,6 +13,7 @@ head moved waits in the CI stage; review dispatch follows green CI.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -130,6 +131,7 @@ def board_approval(
     authorized: bool,
     approvers: Any,
     gate: Any,
+    standing: dict[str, Any] | None,
 ) -> tuple[bool, Any, Any]:
     """Accept a board reviewer's approval when the factory's own markers have none.
 
@@ -140,7 +142,13 @@ def board_approval(
     factory:ci, so without this its formal approval is never posted.
     """
     found = outside.authorization(repo, pr_number, head=head, fetch=fetch)
-    if found is None:
-        return authorized, approvers, gate
+    if found is None or found.get("carried_patch_id"):
+        return authorized, approvers, gate  # exact-head approvals only, never carried
+    if standing and not standing.get("approved"):
+        # A trusted rejection stands. Only a review of this head posted after
+        # it (a later review id) answers it; otherwise review stays reopened.
+        later = re.search(r"#pullrequestreview-(\d+)$", str(found.get("url") or ""))
+        if not later or int(later[1]) <= int(standing.get("review_id") or 0):
+            return authorized, approvers, gate
     model = str(found.get("model") or "outside-approval")
     return True, {model}, dataclasses.replace(gate, eligible=True, status="eligible")
