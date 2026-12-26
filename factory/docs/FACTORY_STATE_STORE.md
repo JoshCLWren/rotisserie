@@ -24,9 +24,12 @@ Catch-up upgrades the store to schema 13 and atomically replaces one
 `factory_github_snapshot` row for the repository after the full read succeeds.
 The snapshot records open item numbers, states, labels and GitHub update times.
 Receipt times have second precision, so the scan also saves the delivery IDs
-already present in its first second. Compare skips those IDs and keeps each
-snapshot item until a delivery has a strictly newer update time. Items closed during
-a gap drop out. Add `--hook ID` only to request GitHub redelivery as well.
+already present in its first second and those visible when the listing returns.
+Compare skips pre-scan deliveries. For listed items a newer GitHub update wins,
+and a delivery with the same update time wins only if it arrived after the scan.
+For missing items the completed listing supersedes deliveries seen during the
+scan and replays dated before the scan finished.
+Add `--hook ID` only to request GitHub redelivery as well.
 That option lists delivery history and sends a request for each missed message.
 
 Compare reads the snapshot and overlays deliveries from the start of the scan,

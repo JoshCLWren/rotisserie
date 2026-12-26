@@ -204,3 +204,44 @@ def test_later_page_supersedes_older_delivery_during_scan(
     closed = dict(item, state="closed", updated_at="2026-01-01T00:00:04Z")
     webhook.record(store, "later", "issues", {"issue": closed}, "o/r")
     assert catchup.differences(store, "o/r", lambda args: "") == []
+
+
+def test_same_second_closure_after_observation_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    now = 1_767_225_600_100_000_000
+    monkeypatch.setattr(catchup.time, "time_ns", lambda: now)
+    monkeypatch.setattr(webhook.time, "time", lambda: now / 1_000_000_000)
+    item = {"number": 1, "state": "open", "updated_at": "2026-01-01T00:00:00Z", "labels": []}
+    catchup.refresh(store, "o/r", lambda args: json.dumps(item))
+    now += 800_000_000
+    webhook.record(store, "close", "issues", {"issue": dict(item, state="closed")}, "o/r")
+    for _ in range(2):
+        assert catchup.differences(store, "o/r", lambda args: "") == []
+
+
+@pytest.mark.parametrize("during_scan", [True, False])
+def test_delayed_open_cannot_restore_item_missing_from_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during_scan: bool
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    now = 1_767_225_600
+    monkeypatch.setattr(catchup.time, "time_ns", lambda: now * 1_000_000_000)
+    monkeypatch.setattr(webhook.time, "time", lambda: now)
+    item = {"number": 1, "state": "open", "updated_at": "2026-01-01T00:00:01Z", "labels": []}
+
+    def scan(args: list[str]) -> str:
+        nonlocal now
+        now += 3  # The closure at :02 was never delivered.
+        if during_scan:
+            webhook.record(store, "late", "issues", {"issue": item}, "o/r")
+        return ""
+
+    catchup.refresh(store, "o/r", scan)
+    if not during_scan:
+        webhook.record(store, "late", "issues", {"issue": item}, "o/r")
+    for _ in range(2):
+        assert catchup.differences(store, "o/r", lambda args: "") == []

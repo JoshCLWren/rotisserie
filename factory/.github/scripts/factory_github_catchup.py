@@ -100,7 +100,17 @@ def refresh(store: libsql.Store, repo: str, api: Api = gh) -> int:
         {"repo": repo, "second": started // 1_000_000_000},
     )
     items, updates = open_items(repo, api)
+    finished = time.time_ns() // 1_000_000_000
+    # GitHub timestamps cannot break ties within a second. Mark deliveries
+    # visible when the listing returned, separately from later arrivals.
+    observed = store.read(
+        "SELECT delivery_id FROM factory_github_delivery"
+        " WHERE repo = :repo AND received_at >= :since",
+        {"repo": repo, "since": started // 1_000_000_000},
+    )
     snapshot = {
+        "finished": finished,
+        "observed": [row["delivery_id"] for row in observed],
         "items": items,
         "updates": updates,
         "prior": [row["delivery_id"] for row in prior],
@@ -149,6 +159,8 @@ def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
     inventory: dict[int, State] = {}
     since, cutoff = 0, ""
     prior: set[str] = set()
+    observed: set[str] = set()
+    absent_cutoff = ""
     updates: dict[int, str] = {}
     if rows:
         since = rows[0]["started_ns"] // 1_000_000_000
@@ -157,6 +169,9 @@ def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
         # Earlier v13 snapshots stored the item map directly.
         inventory = {int(k): v for k, v in snapshot.get("items", snapshot).items()}
         prior = set(snapshot.get("prior", []))
+        observed = set(snapshot.get("observed", []))
+        finished = snapshot.get("finished", since)
+        absent_cutoff = datetime.fromtimestamp(finished, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         updates = {int(k): v for k, v in snapshot.get("updates", {}).items()}
     newest: dict[int, str] = {}
     for row in stored(store, repo, since):
@@ -166,7 +181,11 @@ def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
         item = payload.get("pull_request") or payload["issue"]
         updated = str(item.get("updated_at") or "")
         number = item["number"]
-        if number in updates and updated <= updates[number]:
+        during_scan = row["delivery_id"] in observed
+        if number in updates:
+            if updated < updates[number] or (updated == updates[number] and during_scan):
+                continue
+        elif updated < absent_cutoff or during_scan:
             continue
         if updated >= newest.get(number, cutoff):
             labels = sorted(label["name"] for label in item["labels"])
