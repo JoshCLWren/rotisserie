@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The factory's board: a web page that hands each agent its next job.
 
-The pages are read-only. An agent asks for work with a push to the board's branch, which the
+The pages take no input. An agent asks for work with a push to the board's branch, which the
 webhook receiver records. Nothing here calls GitHub.
 
   factory_board_server.py serve            GITHUB_REPOSITORY, BOARD_HOST, BOARD_PORT, BOARD_URL

@@ -66,7 +66,8 @@ STEPS = {
         "Done means: the fixes are pushed to that branch.",
     ),
     "ci-repair": (
-        "These checks fail on pull request #{n}: {failing}.",
+        "These checks fail or were cancelled on pull request #{n}: {failing}. A cancelled check"
+        " only needs to run again.",
         "Read their logs, reproduce the failure, and fix the cause on the branch `{branch}`."
         " Never skip or weaken a test.",
         MODEL_LINE,

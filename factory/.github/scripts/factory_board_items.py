@@ -26,11 +26,16 @@ VERDICT = re.compile(r"(?im)^\s*verdict:\s*(approve|changes-requested)\s*$")
 ASK = re.compile(
     r"(next|stuck) ([a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,40}?)(?:-(\d{1,2}))?(?::\s*(.+))?"
 )
+OWN_CHECKS = "rotisserie / "  # the factory's own housekeeping says nothing about the code
 CHECK_STATE = {
     "success": "passed",
     "failure": "failed",
     "timed_out": "failed",
     "action_required": "failed",
+    # These never gave a result, so the pull request is not ready for review.
+    "cancelled": "failed",
+    "stale": "failed",
+    "startup_failure": "failed",
 }
 _LOCK = threading.Lock()
 
@@ -207,7 +212,9 @@ def _apply(repo: str, row: Mapping[str, Any]) -> list[Statement]:
     if event == "push":
         return ask_statements(repo, row, extra)
     if event == "check_run":
-        return [check_statement(repo, extra, int(row["received_at"]))] if extra.get("id") else []
+        if not extra.get("id") or str(extra.get("name")).startswith(OWN_CHECKS):
+            return []
+        return [check_statement(repo, extra, int(row["received_at"]))]
     subject = json.loads(row["subject"]) if row["subject"] else None
     if event not in _SUBJECT_EVENTS or not subject:
         return []

@@ -330,6 +330,27 @@ def test_a_pull_request_moves_through_its_stages(board: Board) -> None:
     assert board.todo() == []
 
 
+@pytest.mark.parametrize("conclusion", ["cancelled", "stale", "startup_failure"])
+def test_a_check_without_a_result_blocks_review_until_it_runs(
+    board: Board, conclusion: str
+) -> None:
+    board.pr(9)
+    board.check(A, "success", name="lint")
+    board.check(A, conclusion, name="tests")
+    assert board.todo() == [(9, "ci-repair")]
+    board.check(A, "success", run=2, name="tests")
+    assert board.todo() == [(9, "review")]
+
+
+def test_optional_and_housekeeping_checks_do_not_block_review(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "success", name="tests")
+    board.check(A, "skipped", name="docs")
+    board.check(A, "neutral", name="advice")
+    board.check(A, "cancelled", name="rotisserie / wake")
+    assert board.todo() == [(9, "review")]
+
+
 def test_a_strangers_verdict_does_not_count(board: Board) -> None:
     board.pr(9)
     board.check(A, "success")
