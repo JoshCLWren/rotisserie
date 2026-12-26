@@ -83,7 +83,7 @@ def attempts_with_durable(
 
     durable = read(repo, now_epoch - reset_seconds) if include else ()
     return parse_no_diff_attempts_from_comments(
-        comments, now_epoch=now_epoch, durable_failures=durable
+        comments, now_epoch=now_epoch, reset_seconds=reset_seconds, durable_failures=durable
     )
 
 

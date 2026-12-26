@@ -5,6 +5,7 @@ from itertools import batched
 
 import factory_libsql as libsql
 from factory_attempt_history import Comment
+from factory_attempt_history_store import retry_markers
 from factory_github_webhook import RETENTION_SECONDS
 
 # Bound the response even when comments approach GitHub's body size limit.
@@ -70,6 +71,14 @@ def pages(repo: str, target: int | None, since: int, start: int, now: int) -> li
     if not store.read(COVERAGE, {"repo": repo.lower(), "start": start, "now": now}):
         raise RuntimeError("retry history lacks current issue_comment coverage")
     selected = store.read(QUERY, {"repo": repo, "target": target, "since": since})
+    # Check after selection so a prune between coverage and selection is
+    # visible. Later losses are caught by the body page length check.
+    if store.read(
+        "SELECT 1 FROM factory_cursor WHERE repo = :repo"
+        " AND name = 'issue-comment-pruned' AND cursor_at >= :start",
+        {"repo": repo.lower(), "start": start},
+    ):
+        raise RuntimeError("webhook retention expired inside the retry window")
     result: list[list[Comment]] = []
     previous: Comment | None = None
     for ids in batched((row["delivery_id"] for row in selected), PAGE):
@@ -80,7 +89,7 @@ def pages(repo: str, target: int | None, since: int, start: int, now: int) -> li
         for row in rows:
             comment = _replacement(row)
             if previous is not None and previous["id"] == comment["id"]:
-                if previous != comment:
+                if retry_markers(previous) != retry_markers(comment):
                     raise RuntimeError("conflicting recorded comment versions")
                 continue
             page.append(comment)

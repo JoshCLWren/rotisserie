@@ -31,16 +31,21 @@ def _updated_epoch(comment: Comment) -> int | None:
         return None
 
 
-def compact(comment: Comment) -> Comment | None:
-    """Only what the retry parser reads; None for comments it would ignore."""
+def retry_markers(comment: Comment) -> list[str]:
+    """Return only trusted evidence, independent of prose and attribution details."""
     if not comment_is_trusted(comment):
-        return None
+        return []
     body = str(comment.get("body") or "")
-    markers = [
+    return [
         m.group(0)
         for regex in (NO_DIFF_ATTEMPT_RE, NO_PROGRESS_RETIRE_RE)
         for m in regex.finditer(body)
     ]
+
+
+def compact(comment: Comment) -> Comment | None:
+    """Only what the retry parser reads; None for comments it would ignore."""
+    markers = retry_markers(comment)
     if not markers:
         return None
     kept: dict[str, Any] = {"id": comment["id"], "body": "\n".join(markers)}

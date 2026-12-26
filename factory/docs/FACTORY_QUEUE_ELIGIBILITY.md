@@ -151,6 +151,10 @@ the verified interval. Every read, including a delta, requires it to span
 the full retry window through query start. Missing, partial, or stale evidence
 stops assignment before ranking. A verified window may contain zero comments.
 The default window is one day. The maximum is seven days of webhook retention.
+The receiver records the latest pruned comment receipt per repository in
+the `issue-comment-pruned` cursor in the same batch as deletion. After ID
+selection, dispatch stops if that receipt falls within the required window.
+A missing body during pagination also stops dispatch.
 
 The controller reads `factory_github_delivery` through the trusted job's store
 connection. A targeted PR reads only that PR's comments. An issue with a
@@ -163,8 +167,9 @@ first worker can reuse verified shared markers for up to six hours.
 Subsequent reads overlap the previous query start and select by receipt time
 to include late deliveries. Schema 13 indexes receipts and comment IDs so
 only changed IDs need version lookups. Both lookups ignore repository case.
-GitHub's update time selects the newest body. Conflicting edits tied for
-latest stop assignment, even if one delivery arrived later.
+GitHub's update time selects the newest body. Tied edits stop assignment
+only when their trusted retry or retirement markers differ. Changes to
+ordinary prose do not affect ranking.
 Deletion clears the cached marker even if an older delivery arrives later.
 The same trust rules and retry limits apply after each refresh.
 The `attempt-history` log counts store pages.

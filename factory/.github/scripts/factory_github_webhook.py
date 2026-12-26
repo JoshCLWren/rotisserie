@@ -75,6 +75,21 @@ def record(
                 " ON CONFLICT (delivery_id) DO NOTHING",
                 row(delivery, event, payload, repo) | {"now": now},
             ),
+            # Pruning is global. Track actual comment loss per repository in
+            # the same transaction, even when another repo triggered cleanup.
+            (
+                """
+                INSERT INTO factory_cursor (repo, name, cursor_at, updated_at)
+                SELECT lower(repo), 'issue-comment-pruned', max(received_at), :now
+                FROM factory_github_delivery INDEXED BY idx_factory_github_delivery_received
+                WHERE received_at < :old AND event = 'issue_comment'
+                GROUP BY lower(repo)
+                ON CONFLICT (repo, name) DO UPDATE SET
+                    cursor_at = excluded.cursor_at, updated_at = excluded.updated_at
+                WHERE excluded.cursor_at > factory_cursor.cursor_at
+                """,
+                {"old": now - RETENTION_SECONDS, "now": now},
+            ),
             (
                 "DELETE FROM factory_github_delivery WHERE received_at < :old",
                 {"old": now - RETENTION_SECONDS},

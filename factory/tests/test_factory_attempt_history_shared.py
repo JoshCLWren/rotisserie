@@ -392,3 +392,50 @@ def test_first_verified_job_discards_pre_coverage_snapshot(
     })
     _cover(NOW)
     assert [a.number for a in _job(monkeypatch, tmp_path, "verified", NOW)] == [2264]
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_roster_ignores_tied_prose_edits(
+    store: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trusted: bool
+) -> None:
+    import factory_github_webhook as webhook
+
+    _cover(NOW)
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "PAGE", 1)
+    payload = {"issue": {"number": 2264}, "action": "created", "comment": _attempt(1, NOW - 10)}
+    webhook.record(store, "marker", "issue_comment", payload, CONTROLLER.REPO)
+    comment = _attempt(2, NOW - 5) if trusted else _ordinary(2)
+    for text in ("first", "second"):
+        edit = {**comment, "body": f"{text}\n{comment['body']}"}
+        payload = {"issue": {"number": 2700}, "action": "edited", "comment": edit}
+        webhook.record(store, text, "issue_comment", payload, CONTROLLER.REPO)
+    expected = [NOW - 10, NOW - 5] if trusted else [NOW - 10]
+    assert [a.epoch for a in _job(monkeypatch, tmp_path, "roster", NOW)] == expected
+
+
+def test_receiver_prune_before_selection_invalidates_covered_window(
+    store: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import factory_github_webhook as webhook
+
+    recorded = CONTROLLER.factory_recorded_comments
+    monkeypatch.setattr(recorded.libsql, "connect", lambda: store)
+    monkeypatch.setattr(CONTROLLER, "FACTORY_NO_DIFF_RETRY_RESET_SECONDS", webhook.RETENTION_SECONDS)
+    _cover(NOW)
+    epoch = NOW - webhook.RETENTION_SECONDS + 1
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: epoch)
+    payload = {"issue": {"number": 2264}, "action": "created", "comment": _attempt(1, epoch)}
+    webhook.record(store, "marker", "issue_comment", payload, CONTROLLER.REPO.swapcase())
+    assert [a.epoch for a in CONTROLLER.load_no_diff_attempt_records(NOW)] == [epoch]
+    read = store.read
+
+    def prune_before_selection(sql: str, params: dict[str, object]) -> list[dict[str, object]]:
+        if sql == recorded.QUERY:
+            monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW + 2)
+            webhook.record(store, "other", "issues", {"issue": {"number": 7}}, "other/repo")
+        return read(sql, params)
+
+    monkeypatch.setattr(store, "read", prune_before_selection)
+    with pytest.raises(RuntimeError, match="retention"):
+        CONTROLLER.load_no_diff_attempt_records(NOW)
