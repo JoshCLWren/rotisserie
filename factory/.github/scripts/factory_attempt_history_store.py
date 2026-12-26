@@ -31,7 +31,7 @@ def _updated_epoch(comment: Comment) -> int | None:
         return None
 
 
-def retry_markers(comment: Comment) -> list[str]:
+def retry_markers(comment: Comment, *, window: tuple[int, int] | None = None) -> list[str]:
     """Return only trusted evidence, independent of prose and attribution details."""
     if not comment_is_trusted(comment):
         return []
@@ -40,6 +40,7 @@ def retry_markers(comment: Comment) -> list[str]:
         m.group(0)
         for regex in (NO_DIFF_ATTEMPT_RE, NO_PROGRESS_RETIRE_RE)
         for m in regex.finditer(body)
+        if window is None or window[0] < int(m.group("epoch")) <= window[1]
     ]
 
 
@@ -72,15 +73,16 @@ def compact_rows(rows: list[Comment], *, now: int, reset_seconds: int) -> list[C
 class SharedHistory:
     """The store row for one repository's retry history."""
 
-    def __init__(self, repo: str, *, reset_seconds: int) -> None:
+    def __init__(self, repo: str, *, reset_seconds: int, source: str = "recorded") -> None:
         self.repo = repo
         self.reset_seconds = reset_seconds
+        self.name = NAME if source == "recorded" else f"{NAME}-{source}"
 
     def load(self, *, now: int) -> HistorySnapshot | None:
         try:
             import factory_turso_cursors as cursors
 
-            found = cursors.get(self.repo, NAME)
+            found = cursors.get(self.repo, self.name)
         except Exception as exc:
             print(
                 f"[factory-controller] shared retry history unavailable ({type(exc).__name__})",
@@ -113,7 +115,7 @@ class SharedHistory:
         try:
             import factory_turso_cursors as cursors
 
-            cursors.advance(self.repo, NAME, snapshot.fetched_at, detail)
+            cursors.advance(self.repo, self.name, snapshot.fetched_at, detail)
         except Exception as exc:
             print(
                 f"[factory-controller] shared retry history not saved ({type(exc).__name__})",
@@ -121,7 +123,7 @@ class SharedHistory:
             )
 
 
-def for_repo(repo: str, *, reset_seconds: int) -> SharedHistory | None:
+def for_repo(repo: str, *, reset_seconds: int, source: str = "recorded") -> SharedHistory | None:
     """The shared history when this trusted job has the store; otherwise None."""
     try:
         import factory_turso_core as core
@@ -130,4 +132,4 @@ def for_repo(repo: str, *, reset_seconds: int) -> SharedHistory | None:
             return None
     except Exception:
         return None
-    return SharedHistory(repo, reset_seconds=reset_seconds)
+    return SharedHistory(repo, reset_seconds=reset_seconds, source=source)

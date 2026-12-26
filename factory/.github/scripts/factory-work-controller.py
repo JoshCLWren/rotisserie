@@ -31,14 +31,13 @@ from stale_pr_decay import StalePRGuard, list_factory_prs
 from factory_review_policy import known_author_models, recorded_pr_contributors, trusted_comment_bodies
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
-from factory_attempt_history import read_comment_history
 from factory_discovery import ISSUE_SCAN_LIMIT, PR_SCAN_LIMIT, bounded_map, canonical_target, closed_issue_rows, discover, hydrate, issue_inventory, update_labels
 from factory_state_ledger import acquire_lease, forced_refusal, leased_issue_numbers, release_lease, worker_claim, external_wip_count
 import factory_active_workers
 import factory_crash
 import factory_claim_label_write as claim_labels
 import factory_gh_budget
-import factory_attempt_history_store
+import factory_retry_history_sources as retry_history
 import factory_recorded_comments
 import factory_lease_owners
 import factory_state_ledger
@@ -682,31 +681,9 @@ def recent_factory_comments(
     now_epoch: int, *, target_pr: int | None = None,
 ) -> list[dict[str, Any]]:
     """Read retry history; a targeted PR only needs its own comments."""
-    if target_pr is not None and target_pr <= 0:
-        raise ValueError("target_pr must be a positive PR number")
-    if FACTORY_NO_DIFF_RETRY_RESET_SECONDS > factory_recorded_comments.RETENTION_SECONDS:
-        raise RuntimeError("retry window exceeds webhook retention")
-
-    def fetch_pages(since_epoch: int) -> tuple[list[dict[str, object]], int]:
-        # Overlap minute boundaries across dispatchers and receiver clocks.
-        pages = factory_recorded_comments.pages(
-            REPO, target_pr, since_epoch - since_epoch % 60,
-            max(0, now_epoch - FACTORY_NO_DIFF_RETRY_RESET_SECONDS), now_epoch,
-        )
-        if (
-            not isinstance(pages, list) or not pages
-            or not all(isinstance(page, list) for page in pages)
-            or not all(isinstance(comment, dict) for page in pages for comment in page)
-        ):
-            raise RuntimeError('retry history pagination returned an invalid response')
-        return flatten_pages(pages), len(pages)
-
-    cache = os.environ.get('FACTORY_ATTEMPT_HISTORY_CACHE', '')
-    shared = factory_attempt_history_store.for_repo(REPO, reset_seconds=FACTORY_NO_DIFF_RETRY_RESET_SECONDS) if cache and target_pr is None else None
-    return read_comment_history(
-        now_epoch=now_epoch, reset_seconds=FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
-        scope=f'{REPO}:pr:{target_pr}' if target_pr is not None else REPO,
-        cache_path=Path(cache) if cache else None, fetch_pages=fetch_pages, shared=shared,
+    return retry_history.load(
+        REPO, now_epoch, target=target_pr, reset_seconds=FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
+        gh_json=gh_json, recorded_pages=factory_recorded_comments.pages,
     )
 
 
@@ -2206,6 +2183,9 @@ def main() -> int:
         isolation.reset()
         try:
             candidate = assign_from_pool(args.worker, kinds=kinds, batch_reconciled=args.batch_reconciled)
+        except retry_history.RetryHistoryUnavailable as exc:
+            print(json.dumps({'kind': 'none', 'reason': 'retry_history_unavailable', 'detail': str(exc)}))
+            return 0
         except Exception as exc:
             if isolation.classify(exc) is not None:
                 isolation.note_global(f'worker {args.worker}', exc)

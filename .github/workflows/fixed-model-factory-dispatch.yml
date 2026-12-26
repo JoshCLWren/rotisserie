@@ -1246,7 +1246,7 @@ jobs:
 
       - name: Queue roster successor outside assignment lease lock
         id: chain
-        if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'roster' || inputs.source_run_id != ''))) && !(inputs.target || inputs.provider) && steps.rotisserie_install.outcome == 'success' && (steps.api_budget.outputs.allow == 'true' || steps.api_budget.outputs.quota_deferred == 'true')
+        if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'roster' || inputs.source_run_id != ''))) && !(inputs.target || inputs.provider) && steps.rotisserie_install.outcome == 'success' && (steps.api_budget.outputs.allow == 'true' || steps.api_budget.outputs.quota_deferred == 'true') && steps.dispatch_workers.outputs.retry_history_deferred != 'true'
         continue-on-error: true
         shell: bash
         env:

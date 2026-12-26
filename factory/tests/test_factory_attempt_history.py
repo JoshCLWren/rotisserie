@@ -38,6 +38,11 @@ HISTORY = _load("factory_attempt_history", SCRIPTS / "factory_attempt_history.py
 CONTROLLER = _load("factory_history_controller_test", SCRIPTS / "factory-work-controller.py")
 
 
+@pytest.fixture(autouse=True)
+def _enable_recorded_retry_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FACTORY_RECORDED_RETRY_HISTORY", "1")
+
+
 def _attempt(
     identity: int, epoch: int, reason: str = "review-agent-failed",
 ) -> dict[str, object]:

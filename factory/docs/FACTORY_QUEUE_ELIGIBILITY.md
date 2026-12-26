@@ -140,7 +140,10 @@ issue state, labels, and body only.
 
 ## Retry-history reads during dispatch
 
-Deployment depends on #946 and schema version 13. Trusted reconciliation
+Dispatch retains the existing budget-guarded GitHub comment listing by
+default. Enabling recorded retry history via `FACTORY_RECORDED_RETRY_HISTORY=1`
+in the trusted dispatch process depends on #946 and schema version 13.
+Trusted reconciliation
 must verify continuous signed `issue_comment` coverage, including catch-up,
 before publishing the `issue-comment-coverage` cursor for the lowercase
 repository slug. The existing issue and label comparison cannot certify
@@ -148,8 +151,14 @@ comments. Neither a successful webhook nor a quiet database proves coverage.
 
 The cursor's `detail.since` and `cursor_at` are inclusive Unix seconds for
 the verified interval. Every read, including a delta, requires it to span
-the full retry window through query start. Missing, partial, or stale evidence
-stops assignment before ranking. A verified window may contain zero comments.
+the full retry window through query start. A verified window may contain zero
+comments. Missing, partial, or stale coverage uses the existing budget-guarded
+GitHub reader and its separate cache, not a delta against a recorded snapshot.
+Successive assignments can therefore continue between verified watermarks,
+including quiet periods. If neither source can establish history, the roster
+defers once without ranking more workers or immediately starting a successor.
+Active conflicting markers remain a hard error, but tied edits to expired
+markers no longer stop assignment.
 The default window is one day. The maximum is seven days of webhook retention.
 The receiver records the latest pruned comment receipt per repository in
 the `issue-comment-pruned` cursor in the same batch as deletion. After ID

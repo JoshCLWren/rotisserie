@@ -34,6 +34,16 @@ def _load() -> ModuleType:
 CONTROLLER = _load()
 
 
+@pytest.fixture(autouse=True)
+def _enable_recorded_retry_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FACTORY_RECORDED_RETRY_HISTORY", "1")
+
+    def unavailable(_: object) -> object:
+        raise RuntimeError("test has no authoritative live history")
+
+    monkeypatch.setattr(CONTROLLER, "gh_json", unavailable)
+
+
 def _stamp(epoch: int) -> str:
     return datetime.fromtimestamp(epoch, tz=UTC).isoformat().replace("+00:00", "Z")
 
@@ -239,7 +249,7 @@ def test_handout_reads_only_recorded_retry_comments(
     assert [a.epoch for a in _job(monkeypatch, tmp_path, "third", NOW + 210)] == [NOW - 5, NOW - 3]
 
 
-def test_retry_history_cannot_fall_back_to_github(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_invalid_recorded_store_does_not_fall_back_to_github(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
     monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
     monkeypatch.setattr(CONTROLLER, "run_gh", lambda *_: pytest.fail("called GitHub"))

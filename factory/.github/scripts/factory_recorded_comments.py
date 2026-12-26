@@ -11,6 +11,11 @@ from factory_github_webhook import RETENTION_SECONDS
 # Bound the response even when comments approach GitHub's body size limit.
 PAGE = 50
 
+
+class CoverageUnavailable(RuntimeError):
+    """Signed deliveries cannot certify the full requested retry window."""
+
+
 # Only trusted reconciliation can attest to a complete interval. Even a
 # delta depends on coverage of the full window represented by its snapshot.
 COVERAGE = """
@@ -69,7 +74,7 @@ def pages(repo: str, target: int | None, since: int, start: int, now: int) -> li
     """Select immutable delivery IDs once, then page their bodies by primary key."""
     store = libsql.connect()
     if not store.read(COVERAGE, {"repo": repo.lower(), "start": start, "now": now}):
-        raise RuntimeError("retry history lacks current issue_comment coverage")
+        raise CoverageUnavailable("retry history lacks current issue_comment coverage")
     selected = store.read(QUERY, {"repo": repo, "target": target, "since": since})
     # Check after selection so a prune between coverage and selection is
     # visible. Later losses are caught by the body page length check.
@@ -81,6 +86,7 @@ def pages(repo: str, target: int | None, since: int, start: int, now: int) -> li
         raise RuntimeError("webhook retention expired inside the retry window")
     result: list[list[Comment]] = []
     previous: Comment | None = None
+    window = (start, now)
     for ids in batched((row["delivery_id"] for row in selected), PAGE):
         rows = store.read(BODIES, {"repo": repo, "ids": json.dumps(ids)})
         if len(rows) != len(ids):
@@ -89,7 +95,7 @@ def pages(repo: str, target: int | None, since: int, start: int, now: int) -> li
         for row in rows:
             comment = _replacement(row)
             if previous is not None and previous["id"] == comment["id"]:
-                if retry_markers(previous) != retry_markers(comment):
+                if retry_markers(previous, window=window) != retry_markers(comment, window=window):
                     raise RuntimeError("conflicting recorded comment versions")
                 continue
             page.append(comment)
