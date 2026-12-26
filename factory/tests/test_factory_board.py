@@ -217,6 +217,16 @@ def test_both_words_in_one_push_are_answered_in_order(board: Board) -> None:
     assert "Issue 6" in board.get("/dot-1")[1]
 
 
+def test_stuck_cancels_an_earlier_ask_to_keep_the_job(board: Board) -> None:
+    board.issue(5, "factory")
+    board.issue(6, "factory")
+    board.ask("dot-1")
+    board.push("next dot-1", "stuck dot-1: no access")
+    assert NONE in board.get("/dot-1")[1]
+    assert NONE in board.get("/dot-1")[1], "the older ask must not take a new job later"
+    assert "Issue 6" in board.ask("dot-1")
+
+
 def test_a_job_whose_time_ran_out_goes_back(board: Board) -> None:
     board.issue(5, "factory")
     board.ask("dot-1")

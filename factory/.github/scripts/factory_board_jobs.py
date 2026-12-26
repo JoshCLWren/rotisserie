@@ -372,13 +372,17 @@ def settle(repo: str) -> None:
             {"repo": repo},
         ):
             if _answer(repo, ask):
+                # An answer also settles what this worker asked before it.
                 db.batch(
                     [
                         (
                             "UPDATE factory_board_ask SET answered = 1 WHERE repo = :repo"
-                            " AND delivery = :delivery AND position = :position",
+                            " AND agent = :agent AND worker = :worker"
+                            " AND (delivery, position) <= (:delivery, :position)",
                             {
                                 "repo": repo,
+                                "agent": ask["agent"],
+                                "worker": ask["worker"],
                                 "delivery": ask["delivery"],
                                 "position": ask["position"],
                             },
