@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 
+from rotisserie.factory_console import runtime
 from rotisserie.factory_console.github import JSON, GitHub, items, obj, string
 from rotisserie.factory_console.service import comment_release, commentclaims, labelclaims
 
 # Older commands are left to the Actions job, which is slow but never skips one.
 WINDOW = timedelta(hours=2)
+SEEN = "answered-commands"
 
 
 def _number(row: Mapping[str, JSON]) -> int:
@@ -35,6 +37,24 @@ def _expired(github: GitHub, number: int, now: datetime) -> bool:
         return True
 
 
+def _seen(github: GitHub) -> set[int]:
+    """Comments an earlier pass found answered, so this pass need not ask GitHub again."""
+    try:
+        found = runtime.module("factory_turso_cursors").get(github.repo, SEEN)
+        return {int(number) for number in found[1]["comments"]} if found else set()
+    except Exception:  # noqa: BLE001 - without the list every comment is checked again
+        return set()
+
+
+def _remember(github: GitHub, answered: set[int], now: datetime) -> None:
+    try:
+        runtime.module("factory_turso_cursors").advance(
+            github.repo, SEEN, int(now.timestamp()), {"comments": sorted(answered)}
+        )
+    except Exception:  # noqa: BLE001 - the next pass checks these comments again
+        pass
+
+
 def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON]]:
     """Unanswered commands by ``login`` that this computer may answer, oldest first.
 
@@ -51,6 +71,8 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
     since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     route = f"issues/comments?since={since}&sort=created&direction=desc&per_page=100"
     commands: list[tuple[dict[str, JSON], str, str, bool]] = []
+    seen = _seen(github)
+    marked: set[int] = set()
     for row in reversed(items(github.repo_api(route))):
         found = commentclaims.parse(string(row, "body"))
         if (
@@ -60,8 +82,15 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
             or row.get("created_at") != row.get("updated_at")
         ):
             continue
-        done = bool(obj(row.get("reactions")).get("eyes")) and commentclaims.answered(github, row)
+        number = int(str(row["id"]))
+        done = bool(obj(row.get("reactions")).get("eyes")) and (
+            number in seen or commentclaims.answered(github, row)
+        )
+        if done:
+            marked.add(number)
         commands.append((dict(row), *found, done))
+    if not marked <= seen:
+        _remember(github, marked, now)
     waiting = []
     for index, (row, command, name, done) in enumerate(commands):
         if done:
@@ -123,16 +152,5 @@ def answer(github: GitHub, *, now: datetime) -> list[dict[str, object]]:
             result = labelclaims.handle(github, "issue_comment", payload, environment)
         except Exception as exc:  # noqa: BLE001 - one bad item must not stop the others
             result = {"status": "failed", "reason": type(exc).__name__}
-        else:
-            _repair(github, number, result)
         results.append({"number": number, "comment": row["id"], **result})
     return results
-
-
-def _repair(github: GitHub, number: int, result: dict[str, object]) -> None:
-    if result.get("status") in ("ignored", "refused"):
-        return
-    try:
-        result["doctor"] = labelclaims.doctor_after(github, number)
-    except Exception as exc:  # noqa: BLE001 - the periodic doctor repairs later
-        result["doctor"] = {"status": "skipped", "reason": type(exc).__name__}
