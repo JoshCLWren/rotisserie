@@ -7,6 +7,7 @@ services:
       dockerfile: factory/board/Dockerfile
       network: host
     restart: unless-stopped
+    init: true # passes the stop signal on, so an update takes the board down for a second only
     # The factory store listens on this machine only, so the board shares its network.
     network_mode: host
     environment:
