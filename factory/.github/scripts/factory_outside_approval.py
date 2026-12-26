@@ -55,6 +55,7 @@ class Approval:
     url: str = ""
     login: str = ""
     carried_patch_id: str = ""
+    submission: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -141,6 +142,20 @@ def latest_approval(
 
 def _stamp(row: Mapping[str, Any]) -> str:
     return str(row.get("submitted_at") or row.get("created_at") or "")
+
+
+def _submission(row: Mapping[str, Any]) -> dict[str, object] | None:
+    """Immutable REST receipt from the already validated decision stream."""
+    source = "review" if "submitted_at" in row else "comment"
+    stamp = row.get("submitted_at" if source == "review" else "created_at")
+    rid = row.get("id")
+    if type(rid) is not int or rid <= 0 or not isinstance(stamp, str):
+        return None
+    if policy.performed_via_untrusted_app(row):
+        return None
+    if source == "comment" and row.get("updated_at") != stamp:
+        return None
+    return {"source": source, "id": rid, "at": stamp}
 
 
 def carried_approval(
@@ -279,7 +294,7 @@ def _evaluate_history(
             return Approval(False, blocked, head, fmodel, url, login)
         if fmodel and any(same_model(fmodel, a) for a in commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull))):
             return Approval(False, f"{fmodel} authored this PR", head, fmodel, url, login)
-        return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login)
+        return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login, submission=_submission(formal))
     found = latest_approval(reviews, comments, head=head, owner=owner)
     carried = ""
     if found is None and diff is not None:
@@ -314,8 +329,8 @@ def _evaluate_history(
             return Approval(False, f"{model} authored this PR ({author})", head, model, url, login)
     if carried:
         reason = f"outside approval carried across a head change: patch-id {carried} is unchanged"
-        return Approval(True, reason, head, model, url, login, carried)
-    return Approval(True, "outside approval at the current head", head, model, url, login)
+        return Approval(True, reason, head, model, url, login, carried, _submission(found))
+    return Approval(True, "outside approval at the current head", head, model, url, login, submission=_submission(found))
 
 
 def record(repo: str, pr: int, approval: Approval) -> bool:

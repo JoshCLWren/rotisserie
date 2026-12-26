@@ -13,7 +13,6 @@ head moved waits in the CI stage; review dispatch follows green CI.
 from __future__ import annotations
 
 import dataclasses
-import re
 from collections.abc import Callable
 from typing import Any
 
@@ -145,7 +144,7 @@ def board_approval(
     factory:ci, so without this its formal approval is never posted.
 
     A standing trusted rejection reopens review: no earlier approval, marker or
-    review, may answer it. Only an exact-head review submitted after it does.
+    review, may answer it. Only an independent exact-head verdict submitted after it does.
     """
     if standing is None:
         readable, standing = factory_review_history.review_state_snapshot(repo, pr_number, fetch)
@@ -156,31 +155,36 @@ def board_approval(
         return authorized, approvers, gate
     refused = (False, approvers, gate) if rejected else (authorized, approvers, gate)
     found = outside.authorization(repo, pr_number, head=head, fetch=fetch)
-    if found is None or found.get("carried_patch_id"):
-        return refused  # exact-head approvals only, never carried across a rebase
-    if rejected and not _submitted_after(fetch, pr_number, found, standing or {}):
+    if found is None:
+        return refused
+    if rejected and (
+        found.get("carried_patch_id")
+        or (standing or {}).get("reviewed_sha") == head
+        or not _submitted_after(found, standing or {})
+    ):
         return refused
     model = str(found.get("model") or "outside-approval")
     return True, {model}, dataclasses.replace(gate, eligible=True, status="eligible")
 
 
-def _submitted_after(
-    fetch: Callable[[str], object], pr_number: int, found: dict[str, Any], standing: dict[str, Any]
-) -> bool:
-    """Whether the approving review was submitted after the standing rejection.
+def _submitted_after(found: dict[str, Any], standing: dict[str, Any]) -> bool:
+    """Compare validated submission receipts, never fetch approval evidence twice.
 
-    Ordered by submission time, review id breaking ties, as the approval policy
-    orders reviews; an approval that is not a readable review never qualifies.
+    Native review ids break ties within that stream only; a same-second
+    conversation comment cannot prove it follows a native rejection.
     """
-    review = re.search(r"#pullrequestreview-(\d+)$", str(found.get("url") or ""))
-    if not review:
+    submission = found.get("submission")
+    if not isinstance(submission, dict):
         return False
-    try:
-        row = fetch(f"pulls/{pr_number}/reviews/{review[1]}")
-    except (RuntimeError, OSError, ValueError):
+    source, stamp, rid = (submission.get(k) for k in ("source", "at", "id"))
+    theirs, their_id = standing.get("submitted_at"), standing.get("review_id")
+    if (
+        source not in ("review", "comment")
+        or not factory_review_history._valid_review_timestamp(stamp)
+        or not factory_review_history._valid_review_timestamp(theirs)
+        or type(rid) is not int or type(their_id) is not int
+        or rid <= 0 or their_id <= 0
+        or not isinstance(stamp, str) or not isinstance(theirs, str)
+    ):
         return False
-    stamp = str(row.get("submitted_at") or "") if isinstance(row, dict) else ""
-    theirs = str(standing.get("submitted_at") or "")
-    if not stamp or not theirs:
-        return False
-    return (stamp, int(review[1])) > (theirs, int(standing.get("review_id") or 0))
+    return stamp > theirs or (source == "review" and stamp == theirs and rid > their_id)

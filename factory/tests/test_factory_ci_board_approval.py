@@ -85,8 +85,15 @@ def _rejected(module: ModuleType, monkeypatch: MonkeyPatch, approved_at: str = "
         lambda *_a: {"approved": False, "status": "changes_requested", "review_id": 500,
                      "submitted_at": REJECTED_AT},
     )
-    reviews = {"pulls/2001/reviews/600": {"id": 600, "submitted_at": approved_at}}
-    monkeypatch.setattr(module, "repo_fetch", lambda path: reviews.get(path))
+    original = module._outside_approval.authorization
+
+    def with_submission(*args, **kwargs):
+        found = original(*args, **kwargs)
+        if found and found.get("url", "").endswith("#pullrequestreview-600"):
+            return {**found, "submission": {"source": "review", "at": approved_at, "id": 600}}
+        return found
+
+    monkeypatch.setattr(module._outside_approval, "authorization", with_submission)
 
 
 def _approval(url: str = "https://x/pull/2001#pullrequestreview-600", **extra: str) -> dict:
