@@ -30,7 +30,8 @@ HOW = (
     "Ask for a job with the command below. It pushes one empty commit to the branch"
     " `{branch}`, with the access to this repository you already have.",
     "Open {url}/YOUR-NAME, for example {url}/dot-1. Your job is there within a few seconds,"
-    " already claimed for you.",
+    " already claimed for you. If the page does not load, the board is restarting: try again in a"
+    " minute. Your job is safe.",
     "Follow its steps exactly. Do nothing else.",
     "The board sees your push, review or pull request and ends the job by itself. Then ask for"
     " the next one. Stop when your page says there is no job for you.",
@@ -77,19 +78,29 @@ def worker_text(repo: str, agent: str, worker: str) -> str:
     board.settle(repo)
     found = board.holding(repo, agent, worker)
     if found is None:
-        asked = core.store().read(
-            "SELECT max(at) AS at FROM factory_board_ask"
-            " WHERE repo = :repo AND agent = :agent AND worker = :worker",
-            {"repo": repo, "agent": agent, "worker": worker},
-        )[0]["at"]
+        where = {"repo": repo, "agent": agent, "worker": worker}
+        newest = core.store().read(
+            "SELECT at, found_none FROM factory_board_ask WHERE repo = :repo AND agent = :agent"
+            " AND worker = :worker ORDER BY delivery DESC, position DESC LIMIT 1",
+            where,
+        )
+        ended = board.last_end(repo, agent, worker)
+        ask = (
+            f"run this in your clone of {repo}. If the push is refused, run it again:\n"
+            f"{command(f'next {name}')}\n"
+        )
+        if ended and newest and not int(newest[0]["found_none"]):
+            return (
+                f"Your last job, #{ended['number']}, has ended: {ended['note']}\n\n"
+                f"Now ask for the next one. To do that, {ask}"
+            )
         paused = "The factory is paused. " if cursors.paused(repo) else ""
-        when = f"at {_clock(asked)}" if asked else "never"
+        when = f"at {_clock(newest[0]['at'])}" if newest else "never"
         return (
             f"{paused}There is no job for {name} now. You last asked {when}.\n\n"
             "If you pushed later than that, open this page again in a few seconds.\n"
             "If you asked just now and see this, stop here.\n\n"
-            f"To ask, run this in your clone of {repo}. If the push is refused, run it again:\n"
-            f"{command(f'next {name}')}\n"
+            f"To ask, {ask}"
         )
     job, claim = found
     path = "pull" if job.kind == "pr" else "issues"

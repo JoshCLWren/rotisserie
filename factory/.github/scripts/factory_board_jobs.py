@@ -300,13 +300,14 @@ def _end(repo: str, claim: Mapping[str, Any], result: str, note: str) -> bool:
         [
             (
                 "INSERT OR IGNORE INTO factory_board_outcome"
-                " (claim_id, repo, agent, number, action, head, result, note, at)"
-                " VALUES (:claim, :repo, :agent, :number, :action, :head, :result, :note,"
+                " (claim_id, repo, agent, worker, number, action, head, result, note, at)"
+                " VALUES (:claim, :repo, :agent, :worker, :number, :action, :head, :result, :note,"
                 " unixepoch())",
                 {
                     "claim": claim_id,
                     "repo": repo,
                     "agent": agent,
+                    "worker": worker,
                     "number": claim["number"],
                     "action": claim["action"],
                     "head": claim["head"],
@@ -324,10 +325,10 @@ def _end(repo: str, claim: Mapping[str, Any], result: str, note: str) -> bool:
     return not held
 
 
-def _claim_next(repo: str, agent: str, worker: str) -> None:
-    """Claim the first free job for this worker, if there is one."""
+def _claim_next(repo: str, agent: str, worker: str) -> bool:
+    """Claim the first free job for this worker. False when there is none."""
     if cursors.paused(repo):
-        return
+        return False
     held = _held(repo)
     outcomes = [
         dict(row) | {"number": int(row["number"])}
@@ -354,26 +355,28 @@ def _claim_next(repo: str, agent: str, worker: str) -> None:
             offer_at=datetime.now(UTC).isoformat(),
         )
         if claim["status"] == "reserved":
-            return
+            return True
+    return False
 
 
-def _answer(repo: str, ask: Mapping[str, Any]) -> bool:
-    """Do what one ask wants. False when it must wait for the last job to end."""
+def _answer(repo: str, ask: Mapping[str, Any]) -> str:
+    """Do what one ask wants. Returns `answered`, `none` when there is no job, or
+    `wait` while the last job has not ended."""
     agent, worker = str(ask["agent"]), str(ask["worker"])
     mine = current(repo, agent, worker)
     if ask["action"] == "stuck":
-        return not mine or _end(repo, mine, "gave-up", str(ask["note"]) or "No reason given.")
+        reason = str(ask["note"]) or "No reason given."
+        return "answered" if not mine or _end(repo, mine, "gave-up", reason) else "wait"
     if mine and not mine["live"]:
         if not _end(repo, mine, "gave-up", OUT_OF_TIME):
-            return False
+            return "wait"
         mine = None
     if not mine:
-        _claim_next(repo, agent, worker)
-        return True
+        return "answered" if _claim_next(repo, agent, worker) else "none"
     if int(mine["expires_at"]) < int(ask["at"]) + 3600:
         # Asking again while the job is still open keeps it for another hour.
         external_lease_action(repo, worker, agent, str(mine["claim_id"]), operation="renew")
-    return int(ask["at"]) < int(time.time()) - ASK_SECONDS
+    return "answered" if int(ask["at"]) < int(time.time()) - ASK_SECONDS else "wait"
 
 
 def settle(repo: str) -> None:
@@ -394,18 +397,20 @@ def settle(repo: str) -> None:
             " ORDER BY delivery, position",
             {"repo": repo},
         ):
-            if _answer(repo, ask):
+            if (answer := _answer(repo, ask)) != "wait":
                 # An answer also settles what this worker asked before it.
                 db.batch(
                     [
                         (
-                            "UPDATE factory_board_ask SET answered = 1 WHERE repo = :repo"
+                            "UPDATE factory_board_ask SET answered = 1, found_none = :none"
+                            " WHERE repo = :repo"
                             " AND agent = :agent AND worker = :worker"
                             " AND (delivery, position) <= (:delivery, :position)",
                             {
                                 "repo": repo,
                                 "agent": ask["agent"],
                                 "worker": ask["worker"],
+                                "none": int(answer == "none"),
                                 "delivery": ask["delivery"],
                                 "position": ask["position"],
                             },
@@ -416,6 +421,16 @@ def settle(repo: str) -> None:
             if not claim["live"]:
                 _end(repo, claim, "gave-up", OUT_OF_TIME)
         items.prune(repo)
+
+
+def last_end(repo: str, agent: str, worker: str) -> dict[str, Any] | None:
+    """How this worker's newest finished job ended."""
+    rows = core.store().read(
+        "SELECT number, note, at FROM factory_board_outcome WHERE repo = :repo"
+        " AND agent = :agent AND worker = :worker ORDER BY at DESC, rowid DESC LIMIT 1",
+        {"repo": repo, "agent": agent, "worker": worker},
+    )
+    return dict(rows[0]) if rows else None
 
 
 def holding(repo: str, agent: str, worker: str) -> tuple[Job, dict[str, Any]] | None:

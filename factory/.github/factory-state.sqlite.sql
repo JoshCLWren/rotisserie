@@ -423,6 +423,7 @@ CREATE TABLE IF NOT EXISTS factory_board_outcome (
     claim_id TEXT PRIMARY KEY,
     repo TEXT NOT NULL,
     agent TEXT NOT NULL,
+    worker TEXT NOT NULL DEFAULT '1',
     number INTEGER NOT NULL,
     action TEXT NOT NULL,
     head TEXT NOT NULL DEFAULT '',
@@ -443,6 +444,7 @@ CREATE TABLE IF NOT EXISTS factory_board_ask (
     note TEXT NOT NULL DEFAULT '',
     at INTEGER NOT NULL,
     answered INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0, 1)),
+    found_none INTEGER NOT NULL DEFAULT 0 CHECK (found_none IN (0, 1)),
     PRIMARY KEY (repo, delivery, position)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_factory_board_ask_worker
