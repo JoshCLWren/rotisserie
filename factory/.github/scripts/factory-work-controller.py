@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -39,6 +39,7 @@ import factory_crash
 import factory_claim_label_write as claim_labels
 import factory_gh_budget
 import factory_attempt_history_store
+import factory_recorded_comments
 import factory_lease_owners
 import factory_state_ledger
 from factory_lease_owners import ActiveWorkerResult, github_timestamp_epoch
@@ -683,13 +684,12 @@ def recent_factory_comments(
     """Read retry history; a targeted PR only needs its own comments."""
     if target_pr is not None and target_pr <= 0:
         raise ValueError("target_pr must be a positive PR number")
+    if FACTORY_NO_DIFF_RETRY_RESET_SECONDS > factory_recorded_comments.RETENTION_SECONDS:
+        raise RuntimeError("retry window exceeds webhook retention")
+
     def fetch_pages(since_epoch: int) -> tuple[list[dict[str, object]], int]:
-        # Round *down* to share the same store GET key across near-simultaneous
-        # dispatchers. The extra comments are a safe superset; retry-window
-        # filtering still uses the original now_epoch.
-        since = datetime.fromtimestamp(since_epoch - since_epoch % 60, tz=timezone.utc).isoformat().replace('+00:00', 'Z')
-        path = f'issues/{target_pr}/comments' if target_pr is not None else 'issues/comments'
-        pages = gh_json(['api', '--paginate', '--slurp', f'repos/{REPO}/{path}?since={since}&per_page=100'])
+        # Overlap minute boundaries across dispatchers and receiver clocks.
+        pages = factory_recorded_comments.pages(REPO, target_pr, since_epoch - since_epoch % 60)
         if (
             not isinstance(pages, list) or not pages
             or not all(isinstance(page, list) for page in pages)

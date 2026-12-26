@@ -140,21 +140,41 @@ issue state, labels, and body only.
 
 ## Retry-history reads during dispatch
 
-Each serialized dispatcher assignment step creates a new runner-local retry-history
-snapshot. The first assignment reads every page in the existing rolling window;
-later assignments fully paginate updates since the preceding query **started**, with
-a one-second overlap, and merge changed comment bodies by GitHub comment ID. The
-same trusted-marker parser and retry limits consume the refreshed rows. Failed
-reads never return stale cached evidence. Other callers keep their ordinary full
-reads, and the next dispatch pass starts with a new snapshot.
+Before deploying this change, complete the catch-up and comparison in #946.
+Check that signed `issue_comment` deliveries cover the full retry window for
+the configured repository. An empty result cannot distinguish a quiet repository
+from a missing subscription. The default window is one day. A window longer
+than the seven days of webhook retention makes retry history unavailable.
 
-Ownership, leases, dependencies, contributor exclusions and current-commit reads are
-not cached. A deleted comment can remain conservatively counted until the next
-pass; an edited comment is refreshed in the current pass. Snapshots are also
-discarded after an hour or when their repository/window metadata does not match.
-The `attempt-history` log records `source`, `pages_read`, `comments` and
-`full_history_pages`, so real dispatches can demonstrate reduced reads without
-changing quota reserves or inferring savings from elapsed time.
+The controller reads `factory_github_delivery` through the trusted job's store
+connection. A targeted PR reads only that PR's comments. An issue with a
+canonical open PR follows the same path. Other assignments read the repository
+window and include durable failed handoffs. A store read failure follows the
+existing unknown-history policy without a GitHub request.
+
+The roster pass merges changes by comment ID into its local snapshot. The
+first worker can start with the shared trusted markers for up to six hours.
+Subsequent reads overlap the previous query start and select by receipt time
+to include late deliveries. GitHub's update time selects the newest body.
+Deletion clears the cached marker even if an older delivery arrives later.
+The same trust rules and retry limits apply after each refresh.
+The `attempt-history` log counts store pages.
+
+### GitHub reads still on the handout paths (#959)
+
+| Phase | Reads to migrate |
+| --- | --- |
+| Target precheck and discovery | `factory_dispatch_precheck` reads the target and prerequisites. The controller and `factory_discovery` list open issues and PRs, hydrate issue bodies, read a targeted PR and its linked issue, and list closed issues for dependency reconciliation. `factory_pr_merge_state` fills missing merge state through GraphQL and PR detail reads. |
+| Ownership and repair | `factory_work_lease_reconcile` lists open items or checks a worker label. Stale leases, contradictory labels, unstaged PR repair and split requests use issue or PR details, linked targets and lease comments. |
+| Worker capacity | `factory_work_capacity` uses owned items and `factory_active_workers`. Those paths probe the fork workflow, list queued and running Entry and fork runs, check unresolved jobs and look up a dispatched run when its ID is missing. `factory_lease_owners` checks recorded run IDs. `factory_source_budget` can list today's Entry titles when daily usage is missing. |
+| Selection | The controller checks native blockers, labels, conflict state, strike exclusions and review contributor comments. Forced work also checks target and linked item details and force markers. Required PR checks, exact-head check runs and CI workflow runs feed `factory_quick_checks`. |
+| Workflow | The dispatcher probes token access to issues, pulls, runs and checks, reads quota and the status snapshot, and checks pending drain, local review and successor runs. Local review also checks owner labels, open PRs and the selected head. |
+
+Keep final claim verification live. It checks owners, blockers, linked items,
+head, stage, approval evidence (PR, reviews and comments), and label write
+acknowledgements. Recheck the handoff context before starting a worker.
+The workflow also invokes separate CI reconciliation and stall cleanup
+operations tracked in #948 and #949.
 
 ## Review of the current commit retry cooling
 

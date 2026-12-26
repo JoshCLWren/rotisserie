@@ -4,8 +4,8 @@ The first assignment of every dispatch job read the whole 24-hour window of
 repository comments again: 12 to 17 pages per job (runs 45639940782,
 45640509224, 45641285594). The store keeps one row: the start time of the last
 read and only the trusted retry markers, so the next job reads one delta page.
-A full read still happens every ``FULL_READ_SECONDS``, because a delta never
-shows deleted comments. Store errors only cost a full GitHub read.
+A full read still happens every ``FULL_READ_SECONDS``, to bound snapshot age.
+Cursor failures cost a full read of the recorded delivery window.
 """
 
 from __future__ import annotations

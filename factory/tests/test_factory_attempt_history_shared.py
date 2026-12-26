@@ -8,7 +8,6 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -70,15 +69,14 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> object:
     core.use_store(None)
 
 
-class GitHub:
+class RecordedPages:
     def __init__(self, responses: list[list[list[dict[str, object]]]]) -> None:
         self.responses = responses
         self.pages: list[int] = []
         self.since: list[int] = []
 
-    def __call__(self, args: list[str]) -> object:
-        query = parse_qs(urlsplit(args[-1]).query)
-        self.since.append(int(datetime.fromisoformat(query["since"][0]).timestamp()))
+    def __call__(self, repo: str, target: int | None, since: int) -> object:
+        self.since.append(since)
         response = self.responses.pop(0)
         self.pages.append(len(response))
         return response
@@ -99,12 +97,12 @@ def _full_history() -> list[list[dict[str, object]]]:
 def test_the_next_job_reads_one_delta_page_instead_of_the_whole_window(
     store: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = GitHub([_full_history(), [[_attempt(3, NOW + 100)]]])
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    recorded = RecordedPages([_full_history(), [[_attempt(3, NOW + 100)]]])
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     first = _job(monkeypatch, tmp_path, "job-1", NOW)
     second = _job(monkeypatch, tmp_path, "job-2", NOW + 200)
-    assert github.pages == [12, 1]
-    assert github.since[1] == (NOW - 1) - (NOW - 1) % 60
+    assert recorded.pages == [12, 1]
+    assert recorded.since[1] == (NOW - 1) - (NOW - 1) % 60
     assert len(first) == 2
     assert [attempt.epoch for attempt in second] == [NOW - 10, NOW - 9, NOW + 100]
 
@@ -115,7 +113,7 @@ def test_the_store_row_keeps_only_trusted_markers(
     forged = {**_attempt(9, NOW - 5), "performed_via_github_app": {"slug": "worker-app"}}
     history = _full_history()
     history[1][0] = forged
-    monkeypatch.setattr(CONTROLLER, "gh_json", GitHub([history]))
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", RecordedPages([history]))
     _job(monkeypatch, tmp_path, "job-1", NOW)
     found = cursors.get(CONTROLLER.REPO, "attempt-history")
     assert found is not None
@@ -135,7 +133,7 @@ def test_an_edit_that_removes_a_marker_removes_the_attempt(
         "body": "withdrawn",
         "updated_at": _stamp(NOW + 50),
     }
-    monkeypatch.setattr(CONTROLLER, "gh_json", GitHub([_full_history(), [[withdrawn]]]))
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", RecordedPages([_full_history(), [[withdrawn]]]))
     _job(monkeypatch, tmp_path, "job-1", NOW)
     second = _job(monkeypatch, tmp_path, "job-2", NOW + 100)
     assert [attempt.epoch for attempt in second] == [NOW - 10]
@@ -144,11 +142,11 @@ def test_an_edit_that_removes_a_marker_removes_the_attempt(
 def test_a_snapshot_older_than_six_hours_is_read_in_full(
     store: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = GitHub([_full_history(), _full_history()])
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    recorded = RecordedPages([_full_history(), _full_history()])
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     _job(monkeypatch, tmp_path, "job-1", NOW)
     _job(monkeypatch, tmp_path, "job-2", NOW + 6 * 3600 + 1)
-    assert github.pages == [12, 12]
+    assert recorded.pages == [12, 12]
 
 
 def test_a_store_failure_costs_only_a_full_read(
@@ -159,11 +157,11 @@ def test_a_store_failure_costs_only_a_full_read(
 
     monkeypatch.setattr(cursors, "get", broken)
     monkeypatch.setattr(cursors, "advance", broken)
-    github = GitHub([_full_history(), _full_history()])
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    recorded = RecordedPages([_full_history(), _full_history()])
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     _job(monkeypatch, tmp_path, "job-1", NOW)
     assert len(_job(monkeypatch, tmp_path, "job-2", NOW + 100)) == 2
-    assert github.pages == [12, 12]
+    assert recorded.pages == [12, 12]
 
 
 def test_a_cursor_never_moves_backwards(store: object) -> None:
@@ -185,10 +183,92 @@ def test_an_app_authored_marker_stays_trusted_after_compaction(
               "performed_via_github_app": {"slug": "github-actions", "id": 15368, "owner": {}}}
     forged = {**_attempt(2, NOW - 9), "author_association": "CONTRIBUTOR",
               "performed_via_github_app": {"slug": "worker-app"}}
-    monkeypatch.setattr(CONTROLLER, "gh_json", GitHub([[[posted, forged]], [[]]]))
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", RecordedPages([[[posted, forged]], [[]]]))
     _job(monkeypatch, tmp_path, "job-1", NOW)
     found = cursors.get(CONTROLLER.REPO, "attempt-history")
     assert found is not None
     assert found[1]["comments"][0]["performed_via_github_app"] == {"slug": "github-actions"}
     second = _job(monkeypatch, tmp_path, "job-2", NOW + 100)
     assert [attempt.epoch for attempt in second] == [NOW - 10]
+
+
+def test_handout_reads_only_recorded_retry_comments(
+    store: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import factory_github_webhook as webhook
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("retry history called GitHub")
+
+    monkeypatch.setattr(CONTROLLER, "run_gh", forbidden)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "PAGE", 1)
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+
+    def deliver(
+        delivery: str, comment: dict[str, object], action: str = "created",
+        number: int = 2264, repo: str = CONTROLLER.REPO,
+    ) -> None:
+        payload = {"issue": {"number": number}, "action": action, "comment": comment}
+        webhook.record(store, delivery, "issue_comment", payload, repo)
+
+    deliver("first", _attempt(1, NOW - 10))
+    deliver("second", _attempt(2, NOW - 8))
+    deliver("foreign", _attempt(3, NOW - 7), repo="other/repo")
+    deliver("forged", {**_attempt(4, NOW - 6), "performed_via_github_app": {"slug": "worker"}})
+    other = _attempt(5, NOW - 5)
+    other["body"] = str(other["body"]).replace("pr-2264:", "pr-2700:")
+    deliver("other", other, number=2700)
+    assert [row["id"] for row in CONTROLLER.recent_factory_comments(NOW, target_pr=2264)] == [1, 2, 4]
+    targeted = CONTROLLER.load_no_diff_attempt_records(NOW, target_pr=2264)
+    assert [a.epoch for a in targeted] == [NOW - 10, NOW - 8]
+    assert [a.number for a in _job(monkeypatch, tmp_path, "first", NOW)] == [2264, 2264, 2700]
+
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW + 90)
+    deliver("edit", {**_attempt(1, NOW + 80), "body": "withdrawn"}, "edited")
+    deliver("delete", _attempt(2, NOW - 8), "deleted")
+    assert [a.number for a in _job(monkeypatch, tmp_path, "second", NOW + 100)] == [2700]
+
+    # A delayed creation must neither resurrect a marker nor hide a late new one.
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW + 200)
+    deliver("late", _attempt(1, NOW - 10))
+    deliver("older", _attempt(2, NOW - 8))
+    deliver("missed", _attempt(6, NOW - 3))
+    assert [a.epoch for a in _job(monkeypatch, tmp_path, "third", NOW + 210)] == [NOW - 5, NOW - 3]
+
+
+def test_retry_history_cannot_fall_back_to_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FACTORY_STATE_SQLITE", raising=False)
+    monkeypatch.delenv("FACTORY_TURSO_URL", raising=False)
+    monkeypatch.setattr(CONTROLLER, "run_gh", lambda *_: pytest.fail("called GitHub"))
+    with pytest.raises(RuntimeError, match="not configured"):
+        CONTROLLER.recent_factory_comments(NOW)
+    monkeypatch.setattr(CONTROLLER, "FACTORY_NO_DIFF_RETRY_RESET_SECONDS", 8 * 86400)
+    with pytest.raises(RuntimeError, match="retention"):
+        CONTROLLER.recent_factory_comments(NOW)
+
+
+def test_recorded_history_never_caches_an_incomplete_page(
+    store: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import factory_github_webhook as webhook
+
+    recorded = CONTROLLER.factory_recorded_comments
+    monkeypatch.setattr(recorded.libsql, "connect", lambda: store)
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+    assert CONTROLLER.recent_factory_comments(NOW) == []
+    payload = {"issue": {"number": 2264}, "action": "created", "comment": _attempt(1, NOW)}
+    webhook.record(store, "first", "issue_comment", payload, CONTROLLER.REPO)
+    cache = tmp_path / "pass.json"
+    monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(cache))
+    before = store.read
+
+    def prune_after_selection(sql: str, params: dict[str, object]) -> list[dict[str, object]]:
+        rows = before(sql, params)
+        if sql == recorded.QUERY:
+            store.batch([("DELETE FROM factory_github_delivery WHERE delivery_id='first'", {})])
+        return rows
+
+    monkeypatch.setattr(store, "read", prune_after_selection)
+    with pytest.raises(RuntimeError, match="expired during pagination"):
+        CONTROLLER.recent_factory_comments(NOW, target_pr=2264)
+    assert not cache.exists()

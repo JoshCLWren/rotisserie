@@ -5,7 +5,7 @@ Runs on the computer that hosts the store. Each delivery must carry a valid
 ``X-Hub-Signature-256`` for the secret in ``FACTORY_WEBHOOK_SECRET_FILE``.
 The required trusted ``--repo OWNER/REPO`` argument limits writes to that
 repository, even if another repository uses the same webhook secret.
-Nothing reads the rows yet. A delivery made while this is down is not replayed.
+Handout retry history reads issue_comment rows. Use catch-up for missed deliveries.
 """
 
 from __future__ import annotations

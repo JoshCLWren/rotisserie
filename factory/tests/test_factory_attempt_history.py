@@ -1,12 +1,10 @@
 """Exercise pass-scoped retry-history reads through the real assignment controller."""
 
-from datetime import datetime
 import importlib.util
 import json
 from pathlib import Path
 import sys
 from types import ModuleType
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
@@ -74,10 +72,8 @@ def test_multiple_assignments_read_fifteen_history_pages_once_and_honor_new_atte
     since_values: list[int] = []
     page_reads: list[int] = []
 
-    def github(args: list[str]) -> object:
-        assert args[:3] == ["api", "--paginate", "--slurp"]
-        query = parse_qs(urlsplit(args[-1]).query)
-        since_values.append(int(datetime.fromisoformat(query["since"][0]).timestamp()))
+    def recorded(repo: str, target: int | None, since: int) -> object:
+        since_values.append(since)
         response = responses.pop(0)
         page_reads.append(len(response))
         return response
@@ -90,7 +86,8 @@ def test_multiple_assignments_read_fifteen_history_pages_once_and_honor_new_atte
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
     }
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(tmp_path / "pass.json"))
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
+    monkeypatch.setattr(CONTROLLER, "run_gh", lambda *_: pytest.fail("assignment called GitHub"))
     # This retry-history fixture explicitly simulates retired worker 48.
     # Production dispatch must still require real roster membership.
     monkeypatch.setattr(CONTROLLER, "worker_sources", lambda: {"46": "kilo-auto", "48": "nvidia", "53": "nvidia"})
@@ -119,7 +116,7 @@ def test_multiple_assignments_read_fifteen_history_pages_once_and_honor_new_atte
     assert CONTROLLER.assign("53").number == 2264
     assert page_reads == [15, 2, 1]
     # The controller rounds each cached since boundary down to the minute so
-    # near-simultaneous dispatchers share one GitHub request key. The superset
+    # near-simultaneous dispatchers share one store query boundary. The superset
     # is safe because retry-window filtering still uses the original now_epoch.
     assert since_values == [
         _minute_floor(NOW - 86400),
@@ -136,13 +133,13 @@ def test_new_pass_and_non_cached_callers_read_full_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A fresh pass never inherits a prior pass's rows or delta watermark."""
-    calls: list[str] = []
+    calls: list[int] = []
 
-    def github(args: list[str]) -> object:
-        calls.append(args[-1])
+    def recorded(repo: str, target: int | None, since: int) -> object:
+        calls.append(since)
         return [[_attempt(len(calls), NOW - 10)]]
 
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(tmp_path / "first-pass.json"))
     CONTROLLER.recent_factory_comments(NOW)
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(tmp_path / "next-pass.json"))
@@ -158,17 +155,17 @@ def test_new_pass_and_non_cached_callers_read_full_history(
 def test_recent_comment_history_since_uses_minute_floor_for_shared_cache_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Nearby dispatches share the same URL without excluding needed comments."""
-    requests: list[str] = []
+    """Nearby dispatches share the same cutoff without excluding needed comments."""
+    requests: list[int] = []
     monkeypatch.delenv("FACTORY_ATTEMPT_HISTORY_CACHE", raising=False)
-    def github(args: list[str]) -> object:
-        requests.append(args[-1])
+    def recorded(repo: str, target: int | None, since: int) -> object:
+        requests.append(since)
         return [[_attempt(1, NOW - 10)]]
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     CONTROLLER.recent_factory_comments(NOW)
     CONTROLLER.recent_factory_comments(NOW + 10)
     assert requests[0] == requests[1]
-    assert "since=" in requests[0]
+    assert requests[0] == _minute_floor(NOW - 86400)
 
 
 def test_delta_failure_never_returns_stale_history_or_advances_watermark(
@@ -177,14 +174,14 @@ def test_delta_failure_never_returns_stale_history_or_advances_watermark(
     """A failed evidence read follows the existing controller failure boundary."""
     cache = tmp_path / "history.json"
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(cache))
-    monkeypatch.setattr(CONTROLLER, "gh_json", lambda args: [[_attempt(1, NOW - 10)]])
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", lambda *_: [[_attempt(1, NOW - 10)]])
     CONTROLLER.recent_factory_comments(NOW)
     before = cache.read_bytes()
 
-    def failure(args: list[str]) -> object:
+    def failure(*_: object) -> object:
         raise RuntimeError("second page unavailable")
 
-    monkeypatch.setattr(CONTROLLER, "gh_json", failure)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", failure)
     with pytest.raises(RuntimeError, match="second page unavailable"):
         CONTROLLER.recent_factory_comments(NOW + 10)
     assert cache.read_bytes() == before
@@ -196,7 +193,7 @@ def test_failed_snapshot_commit_preserves_the_previous_complete_snapshot(
     """A failed atomic rename cannot leave half-written retry evidence behind."""
     cache = tmp_path / "history.json"
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(cache))
-    monkeypatch.setattr(CONTROLLER, "gh_json", lambda args: [[_attempt(1, NOW - 10)]])
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", lambda *_: [[_attempt(1, NOW - 10)]])
     CONTROLLER.recent_factory_comments(NOW)
     before = cache.read_bytes()
 
@@ -218,7 +215,7 @@ def test_failed_snapshot_commit_preserves_the_previous_complete_snapshot(
 def test_unusable_snapshots_refresh_from_authoritative_full_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, object],
 ) -> None:
-    """Corrupt, expired or foreign cache data cannot replace trusted GitHub evidence."""
+    """Corrupt, expired or foreign cache data cannot replace recorded evidence."""
     cache = tmp_path / "history.json"
     cache.write_text(json.dumps({
         "version": 1, "scope": CONTROLLER.REPO, "reset_seconds": 86400,
@@ -226,16 +223,15 @@ def test_unusable_snapshots_refresh_from_authoritative_full_history(
         "comments": [_attempt(1, NOW - 10)], **change,
     }))
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(cache))
-    urls: list[str] = []
+    cutoffs: list[int] = []
 
-    def github(args: list[str]) -> object:
-        urls.append(args[-1])
+    def recorded(repo: str, target: int | None, since: int) -> object:
+        cutoffs.append(since)
         return [[_attempt(2, NOW - 10)]]
 
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     assert [row["id"] for row in CONTROLLER.recent_factory_comments(NOW)] == [2]
-    since = parse_qs(urlsplit(urls[0]).query)["since"][0]
-    assert datetime.fromisoformat(since).timestamp() == _minute_floor(NOW - 86400)
+    assert cutoffs == [_minute_floor(NOW - 86400)]
 
 
 @pytest.mark.parametrize("pages", [[], {}, [{"id": 1}], [[None]]])
@@ -245,7 +241,7 @@ def test_incomplete_or_invalid_history_cannot_become_a_cached_success(
     """Malformed pagination or identities cannot silently unblock retry-limited work."""
     cache = tmp_path / "history.json"
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(cache))
-    monkeypatch.setattr(CONTROLLER, "gh_json", lambda args: pages)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", lambda *_: pages)
     with pytest.raises(RuntimeError):
         CONTROLLER.recent_factory_comments(NOW)
     assert not cache.exists()
@@ -268,36 +264,32 @@ def test_targeted_pr_retry_history_reads_only_its_own_comment_pages(
 ) -> None:
     """A PR wakeup must not paginate all repository comments."""
     monkeypatch.delenv("FACTORY_ATTEMPT_HISTORY_CACHE", raising=False)
-    endpoints: list[str] = []
-    def github(args: list[str]) -> object:
-        endpoints.append(args[-1])
+    endpoints: list[tuple[str, int | None]] = []
+    def recorded(repo: str, target: int | None, since: int) -> object:
+        endpoints.append((repo, target))
         other = dict(_attempt(2, NOW - 8))
         other["body"] = str(other["body"]).replace("pr-2264:", "pr-2700:")
         return [[_attempt(1, NOW - 10), other]]
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     records = CONTROLLER.load_no_diff_attempt_records(NOW, target_pr=2264)
     assert len(records) == 1
     assert records[0].number == 2264
     assert records[0].kind == "pr"
-    assert len(endpoints) == 1
-    assert "repos/acme/widgets/issues/2264/comments?since=" in endpoints[0]
-    assert "repos/acme/widgets/issues/comments?" not in endpoints[0]
+    assert endpoints == [("acme/widgets", 2264)]
 
 
 def test_targeted_pr_snapshot_does_not_masquerade_as_full_retry_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(tmp_path / "history.json"))
-    endpoints: list[str] = []
-    def github(args: list[str]) -> object:
-        endpoints.append(args[-1])
+    endpoints: list[tuple[str, int | None]] = []
+    def recorded(repo: str, target: int | None, since: int) -> object:
+        endpoints.append((repo, target))
         return [[_attempt(len(endpoints), NOW - 10)]]
-    monkeypatch.setattr(CONTROLLER, "gh_json", github)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
     CONTROLLER.recent_factory_comments(NOW, target_pr=2264)
     CONTROLLER.recent_factory_comments(NOW)
-    assert len(endpoints) == 2
-    assert "/issues/2264/comments?" in endpoints[0]
-    assert "/issues/comments?" in endpoints[1]
+    assert endpoints == [(CONTROLLER.REPO, 2264), (CONTROLLER.REPO, None)]
 
 
 def test_targeted_pr_assignments_use_pr_scoped_retry_history() -> None:
@@ -311,7 +303,7 @@ def test_full_retry_history_reads_durable_failed_handoffs(monkeypatch: pytest.Mo
     import factory_failed_handoff_receipts as receipts
 
     monkeypatch.delenv("FACTORY_ATTEMPT_HISTORY_CACHE", raising=False)
-    monkeypatch.setattr(CONTROLLER, "gh_json", lambda args: [[]])
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", lambda *_: [[]])
     monkeypatch.setattr(
         receipts, "read", lambda repo, cutoff: [{"number": 76, "epoch": NOW - 10, "claim": "a" * 36}]
     )
