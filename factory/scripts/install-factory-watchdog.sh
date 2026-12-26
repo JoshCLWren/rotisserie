@@ -85,7 +85,7 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=$workdir
 Environment=PATH=$service_path
-$store_environmentExecStart=$python_bin -u $watchdog --workdir $workdir$local_lane
+${store_environment}ExecStart=$python_bin -u $watchdog --workdir $workdir$local_lane
 TimeoutStartSec=3900
 Nice=10
 EOF
