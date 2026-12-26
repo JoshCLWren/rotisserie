@@ -252,7 +252,7 @@ def pause(github: GitHub, *, reason: str, now: datetime) -> dict[str, object]:
         "missing": sorted(set(WORKFLOWS) - set(found)),
         "errors": errors,
         "store_problem": problem,
-        "status": "paused" if not errors else "partial",
+        "status": "partial" if errors or problem else "paused",
     }
 
 
@@ -260,14 +260,15 @@ def resume(github: GitHub) -> dict[str, object]:
     require_owner_login(github)
     previous = _restore_record(github)
     if previous is None:
+        problem = _store_problem(lambda c: c.clear(github.repo, c.PAUSE))
         return {
-            "store_problem": _store_problem(lambda c: c.clear(github.repo, c.PAUSE)),
+            "store_problem": problem,
             "recorded": False,
             "paused": {},
             "turned_on": [],
             "names": {},
             "errors": {},
-            "status": "resumed",
+            "status": "partial" if problem else "resumed",
         }
     found = workflows(github)
     targets = sorted(set(_files(previous.get("disabled"))))
@@ -287,12 +288,13 @@ def resume(github: GitHub) -> dict[str, object]:
             turned_on.append(file)
         except GitHubError as exc:
             errors[file] = str(exc)
-    if not errors and recorded:
+    problem = "" if errors else _store_problem(lambda c: c.clear(github.repo, c.PAUSE))
+    # The record goes last: while jobs here still see a pause, resume can run again.
+    if not errors and not problem:
         try:
             github.gh("variable", "delete", VARIABLE, "--repo", github.repo)
         except GitHubNotFoundError:
             pass
-    problem = "" if errors else _store_problem(lambda c: c.clear(github.repo, c.PAUSE))
     return {
         "store_problem": problem,
         "recorded": recorded,
@@ -300,5 +302,5 @@ def resume(github: GitHub) -> dict[str, object]:
         "turned_on": turned_on,
         "names": {file: WORKFLOWS.get(file, file) for file in turned_on},
         "errors": errors,
-        "status": "resumed" if not errors else "partial",
+        "status": "partial" if errors or problem else "resumed",
     }
