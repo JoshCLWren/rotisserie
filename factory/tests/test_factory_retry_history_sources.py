@@ -130,3 +130,31 @@ def test_malformed_gh_output_defers_the_roster(
     monkeypatch.setattr(sys, "argv", ["factory-work-controller.py", "assign", "--worker", "1", "--batch-reconciled"])
     assert CONTROLLER.main() == 0
     assert '"reason": "retry_history_unavailable"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_unavailable_required_handoff_ledger_defers_roster(
+    store: object, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    configured: bool,
+) -> None:
+    import factory_libsql as libsql
+
+    monkeypatch.setenv("FACTORY_RECORDED_RETRY_HISTORY", "0")
+    monkeypatch.setattr(core, "required", lambda: True)
+    monkeypatch.setattr(core, "enabled", lambda: configured)
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+    monkeypatch.setattr(CONTROLLER, "list_issues", list)
+    monkeypatch.setattr(CONTROLLER, "list_prs", list)
+    monkeypatch.setattr(CONTROLLER.factory_dispatch_holds, "stamp", lambda *_: [])
+    monkeypatch.setattr(CONTROLLER, "ready_pool", lambda *_a, **_k: pytest.fail("ranked work"))
+    monkeypatch.setattr(CONTROLLER, "is_authorized_fixed_worker", lambda _: True)
+    monkeypatch.setattr(CONTROLLER, "worker_skip_reason", lambda _: None)
+    monkeypatch.setattr(CONTROLLER, "run_gh", lambda *_a, **_k: "[[]]")
+
+    def unavailable() -> object:
+        raise libsql.StoreUnavailable("required ledger offline")
+
+    monkeypatch.setattr(core, "store", unavailable)
+    monkeypatch.setattr(sys, "argv", ["factory-work-controller.py", "assign", "--worker", "1", "--batch-reconciled"])
+    assert CONTROLLER.main() == 0
+    assert '"reason": "retry_history_unavailable"' in capsys.readouterr().out

@@ -692,8 +692,14 @@ def load_no_diff_attempt_records(
 ) -> list[NoDiffAttempt]:
     """Load durable retry history; isolate a targeted PR's own records."""
     now_epoch = int(time.time()) if now_epoch is None else now_epoch
-    comments = recent_factory_comments(now_epoch, target_pr=target_pr)
-    from factory_failed_handoff_receipts import attempts_with_durable as _awd; attempts = _awd(comments, REPO, now_epoch, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, include=target_pr is None)
+    try:
+        comments = recent_factory_comments(now_epoch, target_pr=target_pr)
+        from factory_failed_handoff_receipts import attempts_with_durable as _awd
+        attempts = _awd(comments, REPO, now_epoch, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, include=target_pr is None)
+    except (factory_gh_budget.GitHubBudgetRefused, retry_history.RetryHistoryUnavailable):
+        raise
+    except (RuntimeError, ValueError, TypeError, KeyError) as exc:
+        raise retry_history.RetryHistoryUnavailable(f"retry history could not be completed: {exc}") from exc
     if target_pr is not None:
         return [attempt for attempt in attempts if attempt.kind == 'pr' and attempt.number == target_pr]
     return attempts
