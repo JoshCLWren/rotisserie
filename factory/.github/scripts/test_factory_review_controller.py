@@ -9,19 +9,12 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from tests.workflow_files import adopter_view
 
-pytestmark = pytest.mark.usefixtures("passthrough_line_review")
+pytestmark = pytest.mark.usefixtures("passthrough_line_review", "readable_review_history")
 SCRIPT_DIR = Path(__file__).parent
 CONTROLLER_PATH = SCRIPT_DIR / "factory-review-controller.py"
 VERDICT_PATH = SCRIPT_DIR / "factory-semantic-verdict.sh"
 HEAD = "a" * 40
 OLD_HEAD = "b" * 40
-
-@pytest.fixture(autouse=True)
-def _readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fake GitHub here serves no review history; read it as complete and undecided."""
-    import factory_review_history
-
-    monkeypatch.setattr(factory_review_history, "review_state_snapshot", lambda *_a: (True, None))
 
 
 def load_controller():

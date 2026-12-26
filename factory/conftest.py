@@ -105,3 +105,11 @@ def passthrough_line_review(monkeypatch: pytest.MonkeyPatch) -> None:
         return line_gate.Outcome(verdict, review=findings.Review(parsed=True))
 
     monkeypatch.setattr(line_gate, "run", run)
+
+
+@pytest.fixture
+def readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Controller tests without GitHub review history use a complete, undecided snapshot."""
+    import factory_review_history
+
+    monkeypatch.setattr(factory_review_history, "review_state_snapshot", lambda *_a: (True, None))

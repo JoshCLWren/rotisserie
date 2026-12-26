@@ -15,7 +15,7 @@ import factory_semantic_carry as carry
 import pytest
 from pytest import MonkeyPatch
 
-pytestmark = pytest.mark.usefixtures("passthrough_line_review")
+pytestmark = pytest.mark.usefixtures("passthrough_line_review", "readable_review_history")
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -38,13 +38,6 @@ REBASED = (
 CHANGED = REBASED.replace("+    more = 4", "+    more = 40")
 INDENT_ONLY = REBASED.replace("+    more = 4", "+      more = 4")
 MARKERED = REBASED.replace("+    more = 4\n", "+<<<<<<< HEAD\n+    more = 4\n")
-
-@pytest.fixture(autouse=True)
-def _readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fake GitHub here serves no review history; read it as complete and undecided."""
-    import factory_review_history
-
-    monkeypatch.setattr(factory_review_history, "review_state_snapshot", lambda *_a: (True, None))
 
 
 def marker(
