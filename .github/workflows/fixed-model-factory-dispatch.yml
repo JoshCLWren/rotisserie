@@ -947,7 +947,7 @@ jobs:
           python3 .github/scripts/factory-work-controller.py stale \
             | tee "$RUNNER_TEMP/stale-prs.json"
 
-      # A pull request past the adaptive age limit becomes one fresh commit on
+      # A pull request older than 12 hours becomes one fresh commit on
       # main in a new pull request; the old branch stays. Needs the PAT: checks
       # do not start on a pull request that GITHUB_TOKEN opens.
       - name: Re-age stale pull requests

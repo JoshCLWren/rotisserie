@@ -97,19 +97,15 @@ def test_the_real_age_check_names_old_pulls_oldest_first(monkeypatch: pytest.Mon
     age_check = runtime.module("stale_pr_decay")
 
     def pull(number: int, created: str) -> dict[str, object]:
-        labels = [{"name": "factory"}]
-        ref = f"factory/1-{number}-x"
-        return {"number": number, "state": "OPEN", "title": "", "body": "", "labels": labels,
-                "headRefName": ref, "createdAt": created, "mergedAt": None}  # fmt: skip
+        return {"number": number, "createdAt": created}
 
     now = datetime.now(UTC)
     pulls = [
-        pull(7, (now - timedelta(days=9)).isoformat()),
-        pull(8, now.isoformat()),
+        pull(7, (now - timedelta(hours=13)).isoformat()),
+        pull(8, (now - timedelta(hours=11)).isoformat()),
         pull(9, (now - timedelta(days=20)).isoformat()),
     ]
-    monkeypatch.setattr(age_check, "list_factory_prs", lambda now_epoch=None: pulls)
-    monkeypatch.setattr(age_check, "get_pr_comments", lambda number: [])
+    monkeypatch.setattr(age_check, "list_open_prs", lambda: pulls)
     assert re_age.stale(REPO) == [9, 7]
     assert "stale_pr_decay" in runtime.RUNTIME_SOURCES
 
@@ -117,10 +113,10 @@ def test_the_real_age_check_names_old_pulls_oldest_first(monkeypatch: pytest.Mon
 def test_a_failed_age_check_changes_nothing(
     fake: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def refuse(now_epoch: int | None = None) -> list[dict[str, object]]:
+    def refuse() -> list[dict[str, object]]:
         raise RuntimeError("GitHub said no")
 
-    monkeypatch.setattr(runtime.module("stale_pr_decay"), "list_factory_prs", refuse)
+    monkeypatch.setattr(runtime.module("stale_pr_decay"), "list_open_prs", refuse)
     code, out = invoke(["re-age", "--stale"])
     assert code != 0 and "GitHub said no" in out
     assert fake.calls == []

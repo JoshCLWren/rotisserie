@@ -56,11 +56,11 @@ def issue_labels_block_reconciliation(labels: Iterable[str]) -> bool:
 def body_blocks_reconciliation(body: str | None) -> bool:
     """Return whether a body forbids rewriting this target's factory labels.
 
-    Mirrors ``stale_pr_decay.process_stale_prs``: a standalone
+    Mirrors ``factory_re_age.skip_reason``: a standalone
     ``<!-- factory-execution:manual-only -->`` directive or a standalone
     ``manual-only`` line is an operator hold.
     ``gh issue list --label factory`` includes pull requests, so the scheduled
-    reconciler must skip those PR bodies the same way stale-expiration does.
+    reconciler must skip those PR bodies the same way the re-age check does.
     """
     return is_manual_only(body)
 

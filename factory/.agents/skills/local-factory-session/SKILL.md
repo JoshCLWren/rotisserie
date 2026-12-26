@@ -186,17 +186,11 @@ Tell the user which checks remain unresolved.
 Do not end ordinary work with only "CI pending" or claim completion after local checks alone.
 CI success does not grant merge authorization or replace review of the current commit requirements.
 
-## Stale-expiration is real
+## Old pull requests are re-aged
 
-`<prefix>-factory-stale-expiration-v1` (the prefix is the repository name) closes factory PRs idle ~24h
-(`threshold-86400`) and clears the issue to `factory:unowned`. If that happens:
-
-- If a force push to the branch occurs after close, GitHub **refuses to reopen** the PR
-  (`state cannot be changed`). Open a fresh PR from the same branch.
-  In the body, supersede the old PR and state the reason for its closure.
-- Rebase onto current `main`, re-run every required check, re-verify Playwright claims, then re-apply
-  the pickup labels above.
-- Leave a comment on the issue pointing at the new PR.
+The factory re-ages each pull request that is older than 12 hours. Its change becomes one fresh
+commit on current `main` in a new pull request. The old pull request closes with a link. Continue on
+the new pull request. The old branch stays. The factory does not re-age approved or held work.
 
 ## Never
 

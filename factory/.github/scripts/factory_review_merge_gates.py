@@ -122,8 +122,7 @@ def open_native_blockers(ctx, issue_number: int) -> list[int]:
     Reads the native blocked-by dependency endpoint (the sub-issue blocker
     graph), not the issue body, so blockers recorded through GitHub's own
     relationship links are honored alongside declared text. Mirror of the
-    bounded ``?per_page=100`` read in ``factory-work-controller.py`` and
-    ``stale_pr_decay.py`` intake.
+    bounded ``?per_page=100`` read in ``factory-work-controller.py``.
 
     Args:
         issue_number: The target issue whose blocked-by links are read.

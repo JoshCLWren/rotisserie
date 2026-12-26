@@ -27,7 +27,7 @@ from factory_capacity_policy import (
 from factory_work_policy import (BLOCKED_LABELS, agent_hold, FACTORY_NO_DIFF_RETRY_LIMIT, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, FACTORY_PR_WIP_LIMIT, FACTORY_REVIEW_BACKLOG_LIMIT, FIXED_LEASE_TTL_SECONDS, LOCAL_LEASE_TTL_SECONDS, FIXED_OWNER_RE, NoDiffAttempt, NON_EXECUTABLE_ISSUES, OWNER_RE, STAGE_LABELS, STAGE_PRECEDENCE, Candidate, build_candidates, comment_is_trusted, completion_action_for, eligibility, explain_issue_report, external_claim_owner, provenance_lane, env_positive_int, factory_pr_wip_count, factory_review_backlog_count, is_manual_only, item_is_unowned, issue_bypasses_wip_limit, issue_explicitly_closed_by_pr, labels_of, lease_is_stale, linked_issue_from_branch, linked_issue_from_pr, order_candidates_for_worker, owner_of, parse_no_diff_attempts_from_comments, plan_distinct_assignments, pr_suppresses_issue_candidate, stage_of)
 from factory_jev_shadow import apply_completion_ranking, apply_jev_ranking
 from factory_explain_report import render_explain_report
-from stale_pr_decay import StalePRGuard, list_factory_prs
+from stale_pr_decay import AGE_LIMIT_SECONDS, stale_prs
 from factory_review_policy import known_author_models, recorded_pr_contributors, trusted_comment_bodies
 from factory_quota_pause import describe as describe_quota_pause, is_paused as quota_pause_for
 from factory_source_budget import budget_block_reason, worker_sources
@@ -1611,23 +1611,12 @@ def explain_issue(
 
 
 def check_stale_prs(dry_run: bool = False) -> dict[str, Any]:
-    """Report stale open PRs for recovery without discarding their work.
-
-    Returns the baseline and non-destructive diagnostic results.
-    """
-    guard = StalePRGuard()
-    # The staleness baseline includes *merged* Factory PRs; otherwise the
-    # cold-start 24h fallback reports misleadingly stale work. No stale-age
-    # result authorizes closing an unfinished PR or resetting its issue.
-    prs = list_factory_prs()
-    baseline = guard.get_baseline(prs)
-    results = guard.process_stale_prs(prs=prs, dry_run=dry_run)
-    preserved = [r for r in results if r.get("status") == "stale-preserved"]
+    """Report open PRs past the flat age limit; ``factory_re_age`` acts on them."""
+    results = stale_prs()
     return {
-        "baseline": baseline,
+        "age_limit_seconds": AGE_LIMIT_SECONDS,
         "results": results,
-        "expired_count": 0,
-        "stale_preserved_count": len(preserved),
+        "stale_preserved_count": len(results),
         "dry_run": dry_run,
     }
 

@@ -232,7 +232,8 @@ that stays clean on `main` (do your own work in worktrees):
   10 minutes. The `rotisserie-board` workflow stays as the fallback for when
   the computer is off.
 
-- `rotisserie-re-age.timer` runs `baste re-age --stale` every hour. The
+- `rotisserie-re-age.timer` runs `baste re-age --stale` every hour in the
+  repository that uses Rotisserie. `rotisserie-re-age-self.timer` does so in Rotisserie. The
   dispatcher's own schedule stays as the fallback for when the computer is off.
 
 Read their logs with
@@ -1119,8 +1120,8 @@ the pull request to the front of the queue and lists the files that changed on
 both sides. You can run the command again after a failure: it completes the same
 new pull request.
 
-`--stale` does this for every pull request that is older than the adaptive age
-limit, and says why it left one alone. The dispatcher does the same on its
+`--stale` does this for every pull request that is older than 12
+hours, and says why it left one alone. The dispatcher does the same on its
 schedule. It does not do this while main is red, or when
 `PR_REBASE_TOKEN` is not set.
 

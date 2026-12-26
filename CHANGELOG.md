@@ -9,6 +9,13 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- `baste re-age --stale` and the scheduled check now use a flat limit of 12 hours
+  since the pull request opened, for every open pull request. Before, the limit
+  followed how long pull requests normally took, so a slow week hid old work,
+  and pull requests without a factory label were never re-aged.
+
 ### Fixed
 
 - A waiting `/claim` is no longer dropped because a different agent released the
