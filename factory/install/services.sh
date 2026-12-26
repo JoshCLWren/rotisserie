@@ -6,7 +6,7 @@
 # Run again after moving a checkout or the claim database. PATH and the settings
 # named below are taken from this shell; the database token itself is never
 # copied, only the path of the file that holds it. Remove with:
-#   systemctl --user disable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer
+#   systemctl --user disable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer rotisserie-re-age-self.timer
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -62,30 +62,36 @@ AccuracySec=10s
 [Install]
 WantedBy=timers.target
 UNIT
-cat >"$units/rotisserie-re-age.service" <<UNIT
+# Both repositories get old pull requests made current: the adopter and Rotisserie.
+re_age_unit() {
+  local name=$1 directory=$2 delay=$3
+  cat >"$units/$name.service" <<UNIT
 [Unit]
-Description=Make old pull requests current
+Description=Make old pull requests current in $(basename "$directory")
 
 [Service]
 Type=oneshot
 $environment
-WorkingDirectory=$adopter
+WorkingDirectory=$directory
 ExecStart="$adopter/.venv/bin/baste" re-age --stale
 TimeoutStartSec=900
 Nice=10
 UNIT
-cat >"$units/rotisserie-re-age.timer" <<UNIT
+  cat >"$units/$name.timer" <<UNIT
 [Unit]
-Description=Look for old pull requests every hour
+Description=Look for old pull requests every hour in $(basename "$directory")
 
 [Timer]
-OnBootSec=5min
+OnBootSec=$delay
 OnUnitInactiveSec=1h
 
 [Install]
 WantedBy=timers.target
 UNIT
+}
+re_age_unit rotisserie-re-age "$adopter" 5min
+re_age_unit rotisserie-re-age-self "$(cd "$here/../.." && pwd)" 10min
 # Without lingering, systemd stops these when the last login session closes.
 [[ "$(loginctl show-user "$(id -un)" -p Linger --value)" == yes ]] || loginctl enable-linger
 systemctl --user daemon-reload
-systemctl --user enable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer
+systemctl --user enable --now rotisserie-board-live.service rotisserie-update.timer rotisserie-re-age.timer rotisserie-re-age-self.timer

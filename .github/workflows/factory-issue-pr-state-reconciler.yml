@@ -330,7 +330,7 @@ jobs:
             fi
             # ``gh issue list --label factory`` includes pull requests.
             # Manual-only PR bodies must skip here the same way
-            # stale-expiration already skips them (#4244).
+            # the re-age check already skips them (#4244).
             body_file="$(mktemp)"
             gh api "repos/${GITHUB_REPOSITORY}/issues/${issue}" --jq '.body // ""' >"$body_file"
             blocked="$(python3 .github/scripts/factory_issue_pr_state_policy.py \

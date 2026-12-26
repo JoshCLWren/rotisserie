@@ -29,7 +29,6 @@ from factory_work_policy import (  # noqa: E402
     TRUSTED_FACTORY_APP_SLUGS,
     comment_is_trusted,
 )
-from stale_pr_decay import comment_is_trusted as stale_comment_is_trusted  # noqa: E402
 
 
 def _load_fence():
@@ -63,7 +62,6 @@ class AppIdentityContractTest(unittest.TestCase):
         self.assertTrue(performed_via_untrusted_app(comment))
         self.assertFalse(comment_is_trusted(comment))
         self.assertEqual(trusted_comment_bodies([comment]), [])
-        self.assertFalse(stale_comment_is_trusted(comment))
         fence = _load_fence()
         self.assertFalse(fence.comment_is_trusted(comment))
 

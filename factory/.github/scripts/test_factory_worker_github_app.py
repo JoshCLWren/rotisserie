@@ -25,8 +25,6 @@ trusted_comment_bodies = _factory_review_policy.trusted_comment_bodies
 _factory_work_policy = importlib.import_module("factory_work_policy")
 TRUSTED_FACTORY_APP_SLUGS = _factory_work_policy.TRUSTED_FACTORY_APP_SLUGS
 comment_is_trusted = _factory_work_policy.comment_is_trusted
-_stale_pr_decay = importlib.import_module("stale_pr_decay")
-stale_comment_is_trusted = _stale_pr_decay.comment_is_trusted
 
 
 def _load_fence():
@@ -221,7 +219,6 @@ class TrustTest(unittest.TestCase):
         }
         self.assertFalse(comment_is_trusted(comment))
         self.assertEqual(trusted_comment_bodies([comment]), [])
-        self.assertFalse(stale_comment_is_trusted(comment))
         fence = _load_fence()
         self.assertFalse(fence.comment_is_trusted(comment))
         actions = {

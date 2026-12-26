@@ -27,7 +27,7 @@ A pull request that is approved, held, on hold, a draft, from a fork, marked
 manual-only or kept by a dependency bot is left alone. If it conflicts with
 main, no code changes: it moves to the front of the queue for repair.
 
-The age limit follows how long this repository's pull requests normally take.
+The age limit is 12 hours after the pull request opened.
 """
 
 

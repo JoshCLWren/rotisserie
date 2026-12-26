@@ -36,49 +36,13 @@ def controller() -> types.ModuleType:
     return module
 
 
-def test_stale_check_uses_merged_history_for_baseline(controller, monkeypatch) -> None:
-    """The staleness baseline must include merged history, not only open PRs."""
-    merged = {"number": 1, "state": "MERGED"}
-    opened = {"number": 2, "state": "OPEN"}
-    seen: dict[str, object] = {}
-
-    class Guard:
-        def get_baseline(self, prs: list[dict[str, Any]]) -> dict[str, Any]:
-            seen["baseline"] = prs
-            return {"threshold_seconds": 123_000, "sample_size": 100}
-
-        def process_stale_prs(
-            self, prs: list[dict[str, Any]] | None = None, dry_run: bool = False
-        ) -> list[dict[str, Any]]:
-            seen["process"] = prs
-            return []
-
-    monkeypatch.setattr(controller, "StalePRGuard", lambda: Guard())
-    monkeypatch.setattr(controller, "list_factory_prs", lambda: [merged, opened])
-
+def test_stale_check_reports_every_old_pr(controller, monkeypatch) -> None:
+    row = {"pr": 4727, "status": "stale-preserved", "age_seconds": 50_000}
+    monkeypatch.setattr(controller, "stale_prs", lambda: [row])
     report = controller.check_stale_prs()
-
-    assert report["baseline"] == {"threshold_seconds": 123_000, "sample_size": 100}
-    assert seen == {"baseline": [merged, opened], "process": [merged, opened]}
-
-
-def test_stale_check_reports_recoverable_prs_without_expiration(controller, monkeypatch) -> None:
-    """Controller visibility reports recoverable stale work, never closures."""
-    class Guard:
-        def get_baseline(self, prs: list[dict[str, Any]]) -> dict[str, Any]:
-            return {"threshold_seconds": 90_000, "sample_size": 100}
-
-        def process_stale_prs(
-            self, prs: list[dict[str, Any]] | None = None, dry_run: bool = False
-        ) -> list[dict[str, Any]]:
-            return [{"pr": 4727, "status": "stale-preserved", "issue": 4719}]
-
-    monkeypatch.setattr(controller, "StalePRGuard", lambda: Guard())
-    monkeypatch.setattr(controller, "list_factory_prs", lambda: [])
-    report = controller.check_stale_prs()
+    assert report["results"] == [row]
     assert report["stale_preserved_count"] == 1
-    assert report["expired_count"] == 0
-    assert report["results"][0]["issue"] == 4719
+    assert report["age_limit_seconds"] == 12 * 3600
 
 
 def issue(

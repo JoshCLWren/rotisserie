@@ -18,9 +18,9 @@ def core() -> ModuleType:
 
 
 def stale(repository: str) -> list[int]:
-    """The oldest pull requests past the adaptive age limit; the same check the dispatcher runs."""
+    """The oldest pull requests past the 12 hour age limit; the same check the dispatcher runs."""
     with runtime.adopter_repository(repository):
-        results = runtime.module("stale_pr_decay").process_stale_prs(dry_run=True)
+        results = runtime.module("stale_pr_decay").stale_prs()
     return list(core().stale_numbers({"results": results}))
 
 
