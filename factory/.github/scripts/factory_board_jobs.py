@@ -23,6 +23,7 @@ from factory_work_policy_priority import priority_rank
 
 ASK_SECONDS = 300  # an ask made while the last job is still ending waits this long
 _LOCK = threading.Lock()
+OUT_OF_TIME = "The time ran out."
 FINISHED = {
     "implement": "The pull request is open.",
     "review": "The verdict is posted.",
@@ -344,6 +345,10 @@ def _answer(repo: str, ask: Mapping[str, Any]) -> bool:
     mine = current(repo, agent, worker)
     if ask["action"] == "stuck":
         return not mine or _end(repo, mine, "gave-up", str(ask["note"]) or "No reason given.")
+    if mine and not mine["live"]:
+        if not _end(repo, mine, "gave-up", OUT_OF_TIME):
+            return False
+        mine = None
     if not mine:
         _claim_next(repo, agent, worker)
         return True
@@ -382,7 +387,7 @@ def settle(repo: str) -> None:
                 )
         for claim in claims(repo):
             if not claim["live"]:
-                _end(repo, claim, "gave-up", "The time ran out.")
+                _end(repo, claim, "gave-up", OUT_OF_TIME)
         items.prune(repo)
 
 

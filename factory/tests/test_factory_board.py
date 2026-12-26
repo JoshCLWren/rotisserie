@@ -227,6 +227,16 @@ def test_a_job_whose_time_ran_out_goes_back(board: Board) -> None:
     assert "Issue 5" in board.ask("buffy-1")
 
 
+def test_asking_after_the_time_ran_out_gets_a_job_at_once(board: Board) -> None:
+    board.issue(5, "factory")
+    board.issue(6, "factory")
+    board.ask("dot-1")
+    claim = board.db.read("SELECT claim_id FROM factory_lease LIMIT 1")[0]["claim_id"]
+    support.expire(board.db, board.repo, claim)
+    assert "Issue 6" in board.ask("dot-1")
+    assert board.outcomes() == [("dot", 5, "gave-up")]
+
+
 def test_a_failed_release_is_tried_again(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
     board.issue(5, "factory")
     board.issue(6, "factory")
