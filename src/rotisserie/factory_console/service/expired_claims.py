@@ -1,10 +1,8 @@
 """Expired outside claims: a claim nobody renewed stops holding its item.
 
-An outside claim keeps its target for a quiet period after it expires, because the
-store cannot tell a slow worker from a dead one. After that the store lets the next
-claim replace it, but the item keeps its old label until somebody claims it. The
-hourly label doctor waits for the same quiet period, then revokes the claim
-before the audit, so the same pass clears ``factory:claimed`` or ``agent:NAME``.
+Once an outside claim expires, the next claim can replace it, but the item keeps its
+old label until somebody claims it. The hourly label doctor revokes the claim before
+the audit, so the same pass clears ``factory:claimed`` or ``agent:NAME``.
 """
 
 from __future__ import annotations
@@ -15,12 +13,11 @@ from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import external, frontier
 from rotisserie.factory_console.service.agent_holds import OPERATOR
 
-STALE_SECONDS = 2 * 3600
-REASON = "The claim expired more than 2 hours ago and an expired claim cannot be renewed"
+REASON = "The claim expired, and an expired claim cannot be renewed"
 
 
 def abandoned(leases: dict[int, dict[str, object]], now: datetime) -> dict[str, list[int]]:
-    """Outside claims whose quiet period is over, with the items each one holds."""
+    """Expired outside claims, with the items each one holds."""
     found: dict[str, list[int]] = {}
     for number, lease in sorted(leases.items()):
         if lease.get("active") is True or not str(lease.get("operation", "")).startswith(
@@ -31,7 +28,7 @@ def abandoned(leases: dict[int, dict[str, object]], now: datetime) -> dict[str, 
             expired = datetime.fromisoformat(str(lease.get("expires_at", "")))
         except ValueError:
             continue  # Unknown expiry: keep the hold.
-        if expired.tzinfo is None or (now - expired).total_seconds() < STALE_SECONDS:
+        if expired.tzinfo is None or expired > now:
             continue
         found.setdefault(str(lease.get("claim_id", "")), []).append(number)
     return found

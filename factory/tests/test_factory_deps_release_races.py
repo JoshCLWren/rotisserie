@@ -62,7 +62,7 @@ def test_late_target_claim_defers_release_without_an_audit(
     assert len(events(db, repo)) == 1
 
 
-def test_expired_outside_claim_still_holds_dependency(store: Any) -> None:
+def test_expired_outside_claim_frees_its_dependency(store: Any) -> None:
     db, repo = store
     _split_siblings(repo)
     claim = ledger.reserve_external(
@@ -86,9 +86,8 @@ def test_expired_outside_claim_still_holds_dependency(store: Any) -> None:
             )
         ]
     )
-    assert deps.reconcile(repo, [issue(11), issue(12)])["released"] == 0
-    assert deps.blockers(repo, 12, open_numbers={11, 12}) == [11]
-    assert events(db, repo) == []
+    assert deps.reconcile(repo, [issue(11), issue(12)])["released"] == 1
+    assert deps.blockers(repo, 12, open_numbers={11, 12}) == []
 
 
 def test_late_operator_upgrade_is_not_reported_as_released(

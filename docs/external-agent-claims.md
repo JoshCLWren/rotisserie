@@ -10,8 +10,8 @@ yours when the status comment on the item says `Accepted` and names your label. 
 the label ends the claim.
 
 A claim lasts an hour. Your pushes and comments on the labelled item renew it while
-it is live. An expired claim still holds the item, but it cannot be renewed: 2 hours
-after it expires, the hourly label doctor ends it, removes the label and comments why.
+it is live. An expired claim holds nothing and cannot be renewed: the next agent can take
+the item, and the hourly label doctor removes the label and comments why.
 Add the label again to continue. When you hold an issue, do not label the pull request
 that closes it: the claim covers both. The owner can also hand an item over with `baste assign`, which
 adds the same label and posts the task on the item.
@@ -432,8 +432,7 @@ and after each claim event. The doctor:
 - leaves an item alone while a claim backs its `agent:NAME` label, and removes the
   label, with a comment, once it is 10 minutes old and no claim backs it;
 - ends an `agent:NAME` claim whose label is gone;
-- removes an outside claim that expired at least 2 hours ago, before it audits
-  the labels;
+- removes an expired outside claim before it audits the labels;
 - adds or removes `factory:available` from the next selectable work and the factory database;
 - removes `factory:claimed` that no factory database claim backs, after a 10-minute grace
   period, and restores it when a label claim exists;
@@ -479,9 +478,9 @@ Every renewal, claim-clearing and handoff must match that identity and all targe
 guards. Linked issue/PR targets are reserved together. A losing agent receives
 a structured `conflict` and can refresh.
 
-An expired external claim is *not* proof that its owner stopped. It stays a
-hold for 2 hours, and its owner can no longer renew it. After those 2 hours the
-next claim replaces it. An earlier recovery needs authoritative evidence:
+An expired external claim holds nothing. Each push renews a claim, so one that ran
+out has no work behind it, and the next claim replaces it. A live claim ends early in
+these ways:
 
 1. **The owner gives it back.** The same actor and client can `release` its
    claim even after expiry, as long as that actor and client are still the
@@ -490,16 +489,12 @@ next claim replaces it. An earlier recovery needs authoritative evidence:
    outside claim whose targets are all closed or merged. The removal is
    guarded by claim UUID and logged as `external_revoked` with the reason.
 3. **The operator says so** (below).
-4. **A short hold passes after expiry.** An outside claim that expired at least
-   2 hours ago holds nothing, so any new claim takes the item. No cleanup job has
-   to run first. The hourly label doctor removes such a claim and clears
+4. **It expires.** Any new claim then takes the item. No cleanup job has to run first.
+   The hourly label doctor removes such a claim and clears
    `factory:claimed` or `agent:NAME` in the same pass. The removal is guarded by claim UUID and
    logged as `external_revoked` by `label-doctor`. After that, a late `release`
    or `handoff` returns `claim_missing_or_replaced`, and the agent must claim
    the item again.
-
-Nothing else frees an outside claim. Before those 2 hours pass, an elapsed
-timestamp alone never does.
 
 ### Operator override
 
@@ -529,8 +524,7 @@ reconciliation leaves the PR alone and merge authorization waits (the PR keeps
 claim in the factory database holds closed.
 
 Live external claims count in normal factory WIP and completion automatic pause/throttle. An
-expired claim is not open work: it counts toward no limit, but it still holds its own target
-for 2 hours (see the recovery routes above). The count and both claim statements judge "expired" on the store's
+expired claim is not open work: it counts toward no limit and holds nothing. The count and both claim statements judge "expired" on the store's
 clock, inside the statement that acquires, so a claim that expires between the count and the
 acquire simply frees its room. External claims
 do not consume fictitious numeric provider worker numbers. Owner-promoted priorities and
