@@ -9,6 +9,12 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `baste pause` now also records the pause in the factory store, and the
+  watchdog obeys it. Before, the watchdog kept retrying the turned off
+  dispatcher and then started a local worker while the factory was paused.
+
 ### Added
 
 - `baste re-age --stale` re-ages every pull request past the age limit, and
