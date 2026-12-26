@@ -53,6 +53,14 @@ def _errors(data: dict[str, object]) -> dict[str, str]:
     return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
 
 
+def _warn_store(context: Context, data: dict[str, object]) -> None:
+    if data.get("store_problem"):
+        context.console.warn(
+            f"The factory store was not updated ({data['store_problem']}), "
+            "so jobs on this computer do not see the change"
+        )
+
+
 def _credentials(exc: pause.PauseCredentialError) -> UsageError:
     return UsageError(str(exc))
 
@@ -75,6 +83,10 @@ def cmd_pause(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.line(f"  {file} is not installed here")
     for file, error in _errors(data).items():
         console.fail(f"Could not turn off {file}", error)
+    _warn_store(context, data)
+    if data["status"] == "failed":
+        console.line("Nothing was paused. Run this again when the factory store answers.")
+        return Outcome(Result.FAILED, 4, data)
     console.line(f"The factory is {describe(data)}. Running work was not cancelled.")
     console.line("Turn it back on: baste resume")
     good = data["status"] == "paused"
@@ -92,6 +104,7 @@ def cmd_resume(context: Context, arguments: argparse.Namespace) -> Outcome:
         raise _credentials(exc) from None
     if not data["recorded"]:
         console.warn("No pause record was found; all workflow settings were left unchanged")
+    _warn_store(context, data)
     turned_on = _names(data, "turned_on")
     for file in turned_on:
         console.ok(f"Turned on {pause.WORKFLOWS.get(file, file)}", file)

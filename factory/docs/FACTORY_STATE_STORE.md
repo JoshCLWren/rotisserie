@@ -20,7 +20,7 @@ python .github/scripts/factory_github_catchup.py catch-up --repo OWNER/REPO
 python .github/scripts/factory_github_catchup.py compare --repo OWNER/REPO
 ```
 
-Catch-up upgrades the store to schema 13 and atomically replaces one
+Catch-up upgrades the store to the current schema and atomically replaces one
 `factory_github_snapshot` row for the repository after the full read succeeds.
 The snapshot records open item numbers, states, labels and GitHub update times.
 The scan records its start and finish times and the delivery IDs already present

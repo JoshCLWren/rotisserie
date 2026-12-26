@@ -40,12 +40,13 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
 
     Outside Actions a claim is recorded for the local login. A command by anyone
     else must therefore stay with the Actions job, which knows its real author.
-    A local release frees its exact lease; only the job may hand work to the next stage. A
-    claim waits for the job when a release on its item is unanswered or newer, with
-    two exceptions. A release is moot when it names another agent and nobody holds the
-    item. An older release by the claimant itself is replaced by its new claim, unless
-    its lease has expired: only the job can end that one. The row lists the replaced
-    releases under ``superseded``, and they are marked once the claim stands.
+    A local release frees its exact lease; only the job may hand work to the next stage.
+    A claim waits for the job when its own agent released later, or when a release on
+    its item is unanswered, with two exceptions. A release is moot when it names another
+    agent and nobody holds the item. An older release by the claimant itself is replaced
+    by its new claim, unless its lease has expired: only the job can end that one. The
+    row lists the replaced releases under ``superseded``, and they are marked once the
+    claim stands.
     """
     since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     route = f"issues/comments?since={since}&sort=created&direction=desc&per_page=100"
@@ -82,9 +83,12 @@ def pending(github: GitHub, *, login: str, now: datetime) -> list[dict[str, JSON
         if command == "claim":
             open_releases = [(who, other) for _, who, done, other in releases if not done]
             others = [who for who, _ in open_releases if not name or who != name]
-            if any(place > index for place, *_ in releases) or (
-                others and not _moot(github, _number(row), name, others)
-            ):
+            # A later release ends this claim only when it is the claimant's own. Another
+            # agent's says nothing about it, and the store decides who holds the item.
+            if any(
+                place > index and (not name or released in ("", name))
+                for place, released, *_ in releases
+            ) or (others and not _moot(github, _number(row), name, others)):
                 continue
             own: list[JSON] = [other for who, other in open_releases if name and who == name]
             if own and _expired(github, _number(row), now):

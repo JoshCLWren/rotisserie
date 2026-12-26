@@ -186,6 +186,20 @@ def test_a_refused_budget_ends_the_batch(reason: str) -> None:
     assert _run_dispatch_batch({"6": refused, "7": work}, ["6", "7"]) == []
 
 
+def test_unverified_retry_history_ends_the_batch() -> None:
+    unavailable = '{"kind":"none","reason":"retry_history_unavailable"}'
+    work = '{"kind":"pr","number":5340,"claim_id":"claim-original"}'
+    assert _run_dispatch_batch({"6": unavailable, "7": work}, ["6", "7"]) == []
+    import yaml
+
+    workflow = yaml.safe_load(adopter_view(WORKFLOW.name))
+    chain = next(
+        step for step in own_steps(workflow["jobs"]["dispatch"])
+        if step.get("id") == "chain"
+    )
+    assert "steps.dispatch_workers.outputs.retry_history_deferred != 'true'" in chain["if"]
+
+
 def test_workers_without_work_never_end_the_batch() -> None:
     """Workers that find nothing never stop a later worker from claiming work."""
     empty = '{"kind": "none", "reason": "no_work"}'
