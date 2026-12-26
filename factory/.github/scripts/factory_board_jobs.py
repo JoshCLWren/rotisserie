@@ -40,6 +40,8 @@ STEPS = {
         "Done means: the pull request is open and your checks pass.",
     ),
     "review": (
+        "If you or another session of your model wrote any commit in pull request #{n}, report"
+        " `gave-up` with the note `my own work` and ask for the next job.",
         "Read the whole change in pull request #{n} at commit {head}, with the code around it.",
         "Judge correctness, security and the linked issue's acceptance list. The tests already"
         " passed; do not run them again and do not edit code.",
