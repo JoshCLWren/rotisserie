@@ -154,10 +154,11 @@ def page(repo: str) -> str:
         body = "".join(f"<tr>{''.join(f'<td>{cell}</td>' for cell in row)}</tr>" for row in rows)
         return f"<table><tr>{top}</tr>{body}</table>"
 
+    done = board.said_done(repo)
     waiting = [
         (text(board.TITLES[job.action]), link(job.number, job.title))
         for job in listed
-        if not held & set(job.targets)
+        if not held & set(job.targets) and job.number not in done
     ]
     working = [
         (
@@ -178,6 +179,7 @@ def page(repo: str) -> str:
         )
         for row in recent
     ]
+    checks = [(link(number, f"#{number}"), text(note)) for number, note in done.items()]
     paused = cursors.paused(repo)
     steps = "".join(
         f"<li>{text(step.format(url=_url(), branch=items.ask_branch()))}</li>" for step in HOW
@@ -195,6 +197,8 @@ def page(repo: str) -> str:
         + table(("Agent", "Job", "Item", "Until"), working, "Nobody holds a job.")
         + f"<h2>Waiting ({len(waiting)})</h2>"
         + table(("Job", "Item"), waiting, "Nothing is waiting.")
+        + (f"<h2>Check and close ({len(done)})</h2>" if done else "")
+        + (table(("Item", "An agent says"), checks, "") if done else "")
         + "<h2>Finished lately</h2>"
         + table(("Time", "Agent", "Result", "Job", "Note"), finished, "Nothing yet.")
         + "</html>"

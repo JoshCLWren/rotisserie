@@ -211,6 +211,15 @@ def ask_statements(repo: str, row: Mapping[str, Any], commits: Any) -> list[Stat
     return statements
 
 
+def reopened_statement(repo: str, number: int, at: int) -> Statement:
+    """A reopened issue starts fresh: forget who gave it up or called it already done."""
+    return (
+        "DELETE FROM factory_board_outcome WHERE repo = :repo AND number = :number"
+        " AND result = 'gave-up' AND at <= :at",
+        {"repo": repo, "number": number, "at": at},
+    )
+
+
 def _apply(repo: str, row: Mapping[str, Any]) -> list[Statement]:
     event = str(row["event"])
     extra = json.loads(row["extra"]) if row["extra"] else {}
@@ -228,6 +237,9 @@ def _apply(repo: str, row: Mapping[str, Any]) -> list[Statement]:
     # A comment or review carries only part of a pull request; its own events carry the rest.
     if event in ("issues", "pull_request"):
         statements += item_statements(repo, subject, "pr" if is_pr else "issue")
+        if event == "issues" and row["action"] == "reopened":
+            at = int(row["received_at"])
+            statements.append(reopened_statement(repo, int(subject["number"]), at))
     elif is_pr and extra.get("id"):
         number, source = int(subject["number"]), f"{event}:{extra['id']}"
         kept = row["action"] in ("submitted", "created", "edited")
