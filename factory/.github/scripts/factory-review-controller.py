@@ -1201,12 +1201,11 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     )
     authorized = head_has_authorized_approval(contributors=contributors, approvers=approvers,
         provenance_complete=provenance_complete, model_cleared=review_gate.cleared_agents)
-    if not (authorized and review_gate.eligible):
-        authorized, approvers, review_gate = _serial.board_approval(
-            _outside_approval, REPO, pr_number, head, repo_fetch, authorized, approvers, review_gate,
-            approval_state)
-        if in_review and not (authorized and review_gate.eligible):
-            return {"pr": pr_number, "status": "skipped"}
+    authorized, approvers, review_gate = _serial.board_approval(
+        _outside_approval, REPO, pr_number, head, repo_fetch, authorized, approvers, review_gate,
+        approval_state)
+    if in_review and not (authorized and review_gate.eligible):
+        return {"pr": pr_number, "status": "skipped"}
     if not authorized:
         replace_factory_labels(pr_number, "factory:unowned", "factory:review")
         return {"pr": pr_number, "status": "review", "head": head}

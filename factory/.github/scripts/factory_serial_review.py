@@ -122,6 +122,7 @@ def stale_head(
     )
 
 
+
 def board_approval(
     outside: Any,
     repo: str,
@@ -133,22 +134,47 @@ def board_approval(
     gate: Any,
     standing: dict[str, Any] | None,
 ) -> tuple[bool, Any, Any]:
-    """Accept a board reviewer's approval when the factory's own markers have none.
+    """The approval reconcile-ci may act on, given the PR's standing review state.
 
     A board reviewer posts its verdict as a review on the writer's account
     ("Model: ..." + "Verdict: approve"). The outside-approval reader accepts it
     at this exact head when that model did not write the PR: the same evidence
     the merge authority accepts. Nothing else moves a board-reviewed PR to
     factory:ci, so without this its formal approval is never posted.
+
+    A standing trusted rejection reopens review: no earlier approval, marker or
+    review, may answer it. Only an exact-head review submitted after it does.
     """
+    rejected = bool(standing) and not standing.get("approved")
+    if authorized and gate.eligible and not rejected:
+        return authorized, approvers, gate
+    refused = (False, approvers, gate) if rejected else (authorized, approvers, gate)
     found = outside.authorization(repo, pr_number, head=head, fetch=fetch)
     if found is None or found.get("carried_patch_id"):
-        return authorized, approvers, gate  # exact-head approvals only, never carried
-    if standing and not standing.get("approved"):
-        # A trusted rejection stands. Only a review of this head posted after
-        # it (a later review id) answers it; otherwise review stays reopened.
-        later = re.search(r"#pullrequestreview-(\d+)$", str(found.get("url") or ""))
-        if not later or int(later[1]) <= int(standing.get("review_id") or 0):
-            return authorized, approvers, gate
+        return refused  # exact-head approvals only, never carried across a rebase
+    if rejected and not _submitted_after(fetch, pr_number, found, standing or {}):
+        return refused
     model = str(found.get("model") or "outside-approval")
     return True, {model}, dataclasses.replace(gate, eligible=True, status="eligible")
+
+
+def _submitted_after(
+    fetch: Callable[[str], object], pr_number: int, found: dict[str, Any], standing: dict[str, Any]
+) -> bool:
+    """Whether the approving review was submitted after the standing rejection.
+
+    Ordered by submission time, review id breaking ties, as the approval policy
+    orders reviews; an approval that is not a readable review never qualifies.
+    """
+    review = re.search(r"#pullrequestreview-(\d+)$", str(found.get("url") or ""))
+    if not review:
+        return False
+    try:
+        row = fetch(f"pulls/{pr_number}/reviews/{review[1]}")
+    except (RuntimeError, OSError, ValueError):
+        return False
+    stamp = str(row.get("submitted_at") or "") if isinstance(row, dict) else ""
+    theirs = str(standing.get("submitted_at") or "")
+    if not stamp or not theirs:
+        return False
+    return (stamp, int(review[1])) > (theirs, int(standing.get("review_id") or 0))

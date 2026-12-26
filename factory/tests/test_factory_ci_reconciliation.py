@@ -14,6 +14,8 @@ from pytest import MonkeyPatch
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+from factory_review_policy import ReviewEligibility  # noqa: E402
+
 HEAD = "a" * 40
 PR_NUMBER = 2001
 
@@ -334,7 +336,9 @@ def test_green_ci_returns_known_self_review_to_review(
 def review_stage_payload() -> dict[str, Any]:
     """A PR the local board reviewed: it stays at factory:review, nothing moves it to ci."""
     payload = ci_pr_payload()
-    payload["labels"] = [{"name": "factory"}, {"name": "factory:unowned"}, {"name": "factory:review"}]
+    payload["labels"] = [
+        {"name": "factory"}, {"name": "factory:unowned"}, {"name": "factory:review"}
+    ]
     return payload
 
 
@@ -342,12 +346,13 @@ def _green_review_stage(module: ModuleType, monkeypatch: MonkeyPatch, outside: o
     writes: list = []
     monkeypatch.setattr(module, "pr_json", lambda _pr: review_stage_payload())
     monkeypatch.setattr(module, "outside_claim", lambda *_a: None)
-    monkeypatch.setattr(module, "required_checks_gate", lambda _pr: {"decision": "pass", "reason": "green"})
+    green = {"decision": "pass", "reason": "green"}
+    monkeypatch.setattr(module, "required_checks_gate", lambda _pr: green)
     monkeypatch.setattr(module, "review_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: [])
     monkeypatch.setattr(module.factory_approval, "formal_pr_approval", lambda *_a: None)
     monkeypatch.setattr(module._outside_approval, "authorization", lambda *_a, **_k: outside)
-    monkeypatch.setattr(module, "mechanical_merge_gate", lambda *_a: {"decision": "pass", "reason": "ok"})
+    monkeypatch.setattr(module, "mechanical_merge_gate", lambda *_a: green)
     monkeypatch.setattr(module, "set_review_approval_visibility", lambda *_a: None)
     monkeypatch.setattr(module, "replace_factory_labels", lambda *a: writes.append(("labels", *a)))
     return writes
@@ -387,32 +392,67 @@ def test_an_unapproved_review_stage_pr_is_left_alone(monkeypatch: MonkeyPatch) -
     assert writes == []
 
 
-def _rejected(module: ModuleType, monkeypatch: MonkeyPatch, review_id: int) -> None:
+
+REJECTED_AT = "2026-12-26T20:00:00Z"
+
+
+def _rejected(module: ModuleType, monkeypatch: MonkeyPatch, approved_at: str = "") -> None:
+    """A trusted rejection (review 500) stands; the approving review 600 was submitted at
+    ``approved_at``. Review ids alone never order the two."""
     monkeypatch.setattr(
         module.factory_approval,
         "formal_pr_approval",
-        lambda *_a: {"approved": False, "status": "changes_requested", "review_id": review_id},
+        lambda *_a: {"approved": False, "status": "changes_requested", "review_id": 500,
+                     "submitted_at": REJECTED_AT},
     )
+    reviews = {"pulls/2001/reviews/600": {"id": 600, "submitted_at": approved_at}}
+    monkeypatch.setattr(module, "repo_fetch", lambda path: reviews.get(path))
+
+
+def _approval(url: str = "https://x/pull/2001#pullrequestreview-600", **extra: str) -> dict:
+    return {"approved": True, "head": HEAD, "model": "m", "url": url, **extra}
 
 
 @pytest.mark.parametrize(
-    "outside",
+    ("outside", "approved_at"),
     [
         # Carried across a rebase by identical patch: not a review of this head.
-        {"approved": True, "head": HEAD, "model": "m", "carried_patch_id": "p",
-         "url": "https://x/pull/1#pullrequestreview-900"},
-        # Posted before the standing rejection.
-        {"approved": True, "head": HEAD, "model": "m", "url": "https://x/pull/1#pullrequestreview-400"},
-        # Not a review we can order against the rejection.
-        {"approved": True, "head": HEAD, "model": "m", "url": "https://x/pull/1#issuecomment-900"},
+        (_approval(carried_patch_id="p"), "2026-12-26T21:00:00Z"),
+        # Submitted before the rejection, though its review id is higher.
+        (_approval(), "2026-12-26T19:00:00Z"),
+        # Not a review whose submission can be ordered against the rejection.
+        (_approval(url="https://x/pull/2001#issuecomment-900"), "2026-12-26T21:00:00Z"),
     ],
 )
 def test_a_standing_rejection_is_not_revived_by_an_older_or_carried_approval(
-    monkeypatch: MonkeyPatch, outside: dict
+    monkeypatch: MonkeyPatch, outside: dict, approved_at: str
 ) -> None:
     module = load_review_controller()
     writes = _green_review_stage(module, monkeypatch, outside)
-    _rejected(module, monkeypatch, 500)
+    _rejected(module, monkeypatch, approved_at)
+    monkeypatch.setattr(
+        module.factory_formal_post, "ensure", lambda *_a: pytest.fail("rejection stands")
+    )
+
+    assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"
+    assert writes == []
+
+
+def test_an_older_marker_approval_cannot_answer_a_standing_rejection(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """The factory's own approval markers carry no submission order against a formal
+    rejection, so with a rejection standing they never post a fresh approval."""
+    module = load_review_controller()
+    writes = _green_review_stage(module, monkeypatch, None)
+    _rejected(module, monkeypatch)
+    monkeypatch.setattr(module, "head_has_authorized_approval", lambda **_k: True)
+    monkeypatch.setattr(
+        module, "review_eligibility",
+        lambda *_a, **_k: ReviewEligibility(
+            eligible=True, status="eligible", author_models=(), qualifying=(), self_reviews=(),
+            cleared_agents=(), reason="", author_unresolved=False),
+    )
     monkeypatch.setattr(
         module.factory_formal_post, "ensure", lambda *_a: pytest.fail("rejection stands")
     )
@@ -423,12 +463,8 @@ def test_a_standing_rejection_is_not_revived_by_an_older_or_carried_approval(
 
 def test_a_review_of_this_head_after_the_rejection_answers_it(monkeypatch: MonkeyPatch) -> None:
     module = load_review_controller()
-    writes = _green_review_stage(
-        module,
-        monkeypatch,
-        {"approved": True, "head": HEAD, "model": "m", "url": "https://x/pull/1#pullrequestreview-600"},
-    )
-    _rejected(module, monkeypatch, 500)
+    writes = _green_review_stage(module, monkeypatch, _approval())
+    _rejected(module, monkeypatch, "2026-12-26T21:00:00Z")
     monkeypatch.setattr(module.factory_formal_post, "ensure", lambda *_a: True)
 
     assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "ready"
