@@ -10,7 +10,7 @@ function readScript(file) {
 }
 
 const files = ['free-model-factory-worker-primitives.sh', 'free-model-factory-worker.sh',
-  'nvidia-factory-worker.sh', 'omniroute-factory-worker.sh', 'factory-fork-execute.sh'];
+  'factory-fork-execute.sh'];
 function render(file, suffix, stage = 'factory:changes-requested', ciEvidence) {
   const source = readScript(file);
   const assignment = source.match(/^\s*prompt=".*"$/m)[0];

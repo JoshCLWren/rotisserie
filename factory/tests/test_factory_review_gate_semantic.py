@@ -47,8 +47,6 @@ def test_worker_stages_the_controller_once_from_the_pre_checkout_tree() -> None:
     for script in (
         "free-model-factory-worker-primitives.sh",
         "free-model-factory-worker.sh",
-        "nvidia-factory-worker.sh",
-        "omniroute-factory-worker.sh",
     ):
         source = script_text(SCRIPTS / script)
         body = shell_function_body(source, "stage_trusted_review_controller")

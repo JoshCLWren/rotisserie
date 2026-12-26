@@ -402,9 +402,7 @@ def test_canonical_worker_route_uses_the_same_serialized_gate() -> None:
     assert "after-merge --repo" in route
     for name in (
         "free-model-factory-worker.sh",
-        "omniroute-factory-worker.sh",
         "free-model-factory-worker-primitives.sh",
-        "nvidia-factory-worker.sh",
     ):
         staged = staged_paths(REPO_ROOT / ".github" / "scripts" / name)
         assert ".github/scripts/factory_main_health.py" in staged, name

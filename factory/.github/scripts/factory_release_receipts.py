@@ -148,7 +148,7 @@ def read(repo: str, cutoff: int, *, number: int | None = None) -> list[dict[str,
 
 
 def main() -> None:
-    """Read the exact run attempt, then inspect the completed factory job and record its releases."""
+    """Read the exact completed factory job of this run attempt and record its releases."""
     repo = os.environ["GITHUB_REPOSITORY"]
     run = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]

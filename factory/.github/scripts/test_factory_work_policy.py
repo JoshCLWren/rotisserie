@@ -6,42 +6,18 @@ import unittest
 
 from factory_work_policy import (
     BLOCKED_LABELS,
-    FACTORY_NO_DIFF_RETRY_LIMIT,
     FACTORY_PR_WIP_LIMIT,
-    FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
     STAGE_LABELS,
     STAGE_PRECEDENCE,
     Candidate,
     build_candidates,
-    no_diff_attempts_from_comments,
     order_candidates_for_worker,
-    parse_no_diff_attempts_from_comments,
     stage_of,
 )
 
 
-def comment(body: str, association: str = "OWNER") -> dict[str, str]:
-    return {"body": body, "author_association": association}
-
-
 def labels(*names: str) -> list[dict[str, str]]:
     return [{"name": name} for name in names]
-
-
-def pr_no_diff_marker(
-    number: int,
-    epoch: int,
-    *,
-    sha: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    stage: str = "factory:changes-requested",
-    conflicted: bool = False,
-    worker: str = "worker",
-) -> str:
-    return (
-        "<!-- widgets-factory-claim-released-v3:"
-        f"pr-{number}:{worker}:{epoch}:repair-no-persisted-change-handoff"
-        f":sha={sha}:stage={stage}:conflicted={int(conflicted)} -->"
-    )
 
 
 def factory_pr(
@@ -202,60 +178,6 @@ class CompletionAwareOrderingTests(unittest.TestCase):
 
 
 class RetryBudgetTests(unittest.TestCase):
-    def test_no_diff_history_counts_pr_repair_markers(self) -> None:
-        comments = [
-            {
-                "author_association": "OWNER",
-                "body": (
-                    "<!-- widgets-factory-claim-released-v3:pr-31:worker:"
-                    "1999999999:repair-no-persisted-change-handoff -->"
-                ),
-            }
-        ]
-        self.assertEqual(
-            no_diff_attempts_from_comments(comments, now_epoch=2_000_000_000),
-            {31: 1},
-        )
-
-    def test_no_diff_pr_retry_suppression_expires_with_reset_window(self) -> None:
-        now = 2_000_000_000
-        expired = now - FACTORY_NO_DIFF_RETRY_RESET_SECONDS - 1
-        comments = [
-            {
-                "author_association": "OWNER",
-                "body": (
-                    "<!-- widgets-factory-claim-released-v3:pr-31:worker:"
-                    f"{expired}:repair-no-persisted-change-handoff -->"
-                ),
-            }
-            for _ in range(FACTORY_NO_DIFF_RETRY_LIMIT)
-        ]
-        counts = no_diff_attempts_from_comments(comments, now_epoch=now)
-        self.assertEqual(counts, {})
-        candidates = build_candidates(
-            [],
-            [factory_pr(31, stage="factory:changes-requested")],
-            no_diff_attempts_by_issue=counts,
-        )
-        self.assertTrue(any(item.kind == "pr" and item.number == 31 for item in candidates))
-
-    def test_legacy_unscoped_pr_markers_do_not_suppress_known_head(self) -> None:
-        now = 2_000_000_000
-        comments = [
-            comment(
-                "<!-- widgets-factory-claim-released-v3:pr-31:worker:"
-                f"{now - offset}:repair-no-persisted-change-handoff -->"
-            )
-            for offset in range(FACTORY_NO_DIFF_RETRY_LIMIT)
-        ]
-        attempts = parse_no_diff_attempts_from_comments(comments, now_epoch=now)
-        candidates = build_candidates(
-            [],
-            [factory_pr(31, stage="factory:changes-requested")],
-            no_diff_attempt_records=attempts,
-        )
-        self.assertTrue(any(item.kind == "pr" and item.number == 31 for item in candidates))
-
     def test_explicitly_blocked_pr_remains_excluded(self) -> None:
         blocked = factory_pr(2140, stage="factory:blocked")
 

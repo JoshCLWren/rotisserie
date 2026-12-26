@@ -125,8 +125,6 @@ def test_part_of_reference_never_selects_a_merge_closure_target() -> None:
     [
         "free-model-factory-worker.sh",
         "free-model-factory-worker-primitives.sh",
-        "nvidia-factory-worker.sh",
-        "omniroute-factory-worker.sh",
     ],
 )
 def test_trusted_review_controller_stages_roster_and_pinned_tsv(worker_script: str) -> None:

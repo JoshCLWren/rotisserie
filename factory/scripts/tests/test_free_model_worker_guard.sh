@@ -367,8 +367,6 @@ test_worker_fail_fast_env() {
 test_worker_syntax() {
   printf '\n--- test_worker_syntax ---\n'
   bash -n "$WORKER" && pass "worker script has valid bash syntax" || fail "worker script has syntax errors"
-  bash -n "$ROOT/.github/scripts/omniroute-factory-worker.sh" && pass "omniroute worker syntax OK" || fail "omniroute worker syntax"
-  bash -n "$ROOT/.github/scripts/nvidia-factory-worker.sh" && pass "nvidia worker syntax OK" || fail "nvidia worker syntax"
 }
 
 test_worker_syntax

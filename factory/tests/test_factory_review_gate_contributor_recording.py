@@ -283,8 +283,6 @@ def test_worker_records_head_contribution_after_labeling_a_new_pr() -> None:
     for script in (
         "free-model-factory-worker-primitives.sh",
         "free-model-factory-worker.sh",
-        "nvidia-factory-worker.sh",
-        "omniroute-factory-worker.sh",
     ):
         source = script_text(SCRIPTS / script)
         record_index = source.index('record_head_contribution "$pr" \'pr-opened-handoff\'')

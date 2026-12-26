@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from tests.release_rows import release
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 if str(SCRIPTS) not in sys.path:
@@ -783,24 +784,18 @@ def test_pr_no_diff_retry_suppression_expires_with_reset_window():
     """Aged no-diff markers fall out of the rolling window and the PR is selectable."""
     now = 2_000_000_000
     expired = now - policy.FACTORY_NO_DIFF_RETRY_RESET_SECONDS - 1
-    comments = [
-        {
-            "author_association": "OWNER",
-            "body": (
-                "<!-- widgets-factory-claim-released-v3:pr-2264:worker:"
-                f"{expired}:repair-no-persisted-change-handoff -->"
-            ),
-        }
+    rows = [
+        release(2264, expired, "repair-no-persisted-change-handoff", kind="pr", sha="a" * 40)
         for _ in range(policy.FACTORY_NO_DIFF_RETRY_LIMIT)
     ]
-    counts = policy.no_diff_attempts_from_comments(comments, now_epoch=now)
-    assert counts == {}
+    attempts = policy.no_diff_attempts(rows, now_epoch=now)
+    assert attempts == []
     target = pr_fixture(
         number=2264,
         issue=2200,
         labels=["factory", "factory:unowned", "factory:changes-requested"],
     )
-    candidates = policy.build_candidates([], [target], no_diff_attempts_by_issue=counts)
+    candidates = policy.build_candidates([], [target], no_diff_attempt_records=attempts)
     assert any(item.kind == "pr" and item.number == 2264 for item in candidates)
 
 
@@ -813,34 +808,24 @@ def _generation_attempts(
     now: int = 2_000_000_000,
     reason: str = "repair-no-persisted-change-handoff",
 ):
-    comments = [
-        {
-            "author_association": "OWNER",
-            "body": (
-                "<!-- widgets-factory-claim-released-v3:"
-                f"pr-{number}:worker:{now - offset}:{reason}"
-                f":sha={sha}:stage={stage}:conflicted={int(conflicted)} -->"
-            ),
-        }
+    rows = [
+        release(
+            number, now - offset, reason,
+            kind="pr", sha=sha, stage=stage, conflicted=int(conflicted),
+        )
         for offset in range(policy.FACTORY_NO_DIFF_RETRY_LIMIT)
     ]
-    return policy.parse_no_diff_attempts_from_comments(comments, now_epoch=now)
+    return policy.no_diff_attempts(rows, now_epoch=now)
 
 
-def test_legacy_unscoped_pr_markers_do_not_suppress_known_head():
-    """Number-only historical markers must not recreate the scheduler oubliette."""
+def test_releases_without_a_head_do_not_suppress_a_known_head():
+    """A release that names no head must not recreate the scheduler oubliette."""
     now = 2_000_000_000
-    comments = [
-        {
-            "author_association": "OWNER",
-            "body": (
-                "<!-- widgets-factory-claim-released-v3:pr-2264:worker:"
-                f"{now - offset}:repair-no-persisted-change-handoff -->"
-            ),
-        }
+    rows = [
+        release(2264, now - offset, "repair-no-persisted-change-handoff", kind="pr")
         for offset in range(policy.FACTORY_NO_DIFF_RETRY_LIMIT)
     ]
-    attempts = policy.parse_no_diff_attempts_from_comments(comments, now_epoch=now)
+    attempts = policy.no_diff_attempts(rows, now_epoch=now)
     target = pr_fixture(
         number=2264,
         issue=2200,
@@ -1242,14 +1227,8 @@ def test_parent_language_without_child_graph_stays_an_intake_candidate():
 
 def test_genuine_head_changes_do_not_consume_review_failure_budget() -> None:
     """A moved head is invalidated review evidence, not an infrastructure failure."""
-    comments = [{
-        "author_association": "OWNER",
-        "body": (
-            "<!-- widgets-factory-claim-released-v3:pr-2264:worker:"
-            "2000000000:semantic-review-head-changed -->"
-        ),
-    }]
-    assert not policy.parse_no_diff_attempts_from_comments(comments, now_epoch=2_000_000_000)
+    rows = [release(2264, 2_000_000_000, "semantic-review-head-changed", kind="pr")]
+    assert not policy.no_diff_attempts(rows, now_epoch=2_000_000_000)
 
 
 def test_deploy_fix_repairs_have_protected_priority_without_capacity_bypass() -> None:

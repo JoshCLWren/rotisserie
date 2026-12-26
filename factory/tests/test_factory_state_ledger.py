@@ -133,8 +133,6 @@ def test_full_session_budget_without_agent_fifty_minute_cap():
     for name in (
         "free-model-factory-worker.sh",
         "free-model-factory-worker-primitives.sh",
-        "omniroute-factory-worker.sh",
-        "nvidia-factory-worker.sh",
     ):
         assert "agent_timeout > 3000" not in (root / ".github/scripts" / name).read_text()
     main = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")

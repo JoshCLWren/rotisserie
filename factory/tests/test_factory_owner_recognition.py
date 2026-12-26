@@ -15,36 +15,6 @@ SCRIPTS = ROOT / ".github" / "scripts"
 
 EXPECTED_OWNER_RE = r"^factory:(unowned|local|[1-9][0-9]*)$"
 
-OWNER_RE_SCRIPTS = (
-    SCRIPTS / "omniroute-factory-worker.sh",
-    SCRIPTS / "nvidia-factory-worker.sh",
-)
-
-
-def _extract_owner_re(path: Path) -> str:
-    """Read the OWNER_RE assignment from a bash worker script.
-
-    Args:
-        path: The worker script to inspect.
-
-    Returns:
-        The OWNER_RE pattern string.
-    """
-    text = path.read_text(encoding="utf-8")
-    match = re.search(r"OWNER_RE='([^']+)'", text)
-    assert match is not None, f"{path.name} must define OWNER_RE"
-    return match.group(1)
-
-
-def test_shared_owner_re_matches_canonical_boundary() -> None:
-    """Worker shell scripts must agree with the shared no-ceiling label pattern."""
-    for path in OWNER_RE_SCRIPTS:
-        owner_re = _extract_owner_re(path)
-        assert owner_re == EXPECTED_OWNER_RE, (
-            f"{path.name} must match the canonical factory_work_policy boundary, got {owner_re!r}"
-        )
-
-
 def test_roster_workers_are_recognized_as_owned() -> None:
     """Every roster worker label must be treated as owned by the shared workers."""
     pattern = re.compile(EXPECTED_OWNER_RE)
@@ -137,32 +107,6 @@ def test_generated_slot_ids_are_authorized_without_widening_to_unknown_workers()
     assert "is_authorized_fixed_worker(worker)" in source
 
 
-def test_nvidia_worker_keeps_provider_and_model_behavior() -> None:
-    """The NVIDIA worker must retain its positional model contract and probe."""
-    text = (SCRIPTS / "nvidia-factory-worker.sh").read_text(encoding="utf-8")
-    assert 'MODEL="${2:?model required}"' in text, (
-        "NVIDIA worker must keep its positional MODEL argument"
-    )
-    assert "FCM_NVIDIA_MODEL_OK" in text, (
-        "NVIDIA worker must keep its NVIDIA model probe"
-    )
-    assert "OMNIROUTE_MODEL" not in text, (
-        "NVIDIA worker must not adopt OmniRoute model handling"
-    )
-
-
-def test_omniroute_worker_keeps_runtime_model_contract() -> None:
-    """The OmniRoute worker must retain its environment model contract."""
-    text = (SCRIPTS / "omniroute-factory-worker.sh").read_text(encoding="utf-8")
-    assert 'MODEL="${OMNIROUTE_MODEL:?OMNIROUTE_MODEL is required}"' in text
-
-
-def test_omniroute_worker_allows_gateway_route_adaptation() -> None:
-    """OmniRoute may change upstream capacity without a prompt-level veto."""
-    text = (SCRIPTS / "omniroute-factory-worker.sh").read_text(encoding="utf-8")
-    assert "OmniRoute may switch upstream models, providers, or routes" in text
-
-
 def test_shared_factory_wrapper_rejects_omniroute_while_incident_dark() -> None:
     """Incident restore keeps OmniRoute dark and refuses omniroute-free Entry."""
     text = entry_plus_modules(SCRIPTS / "free-model-factory-worker.sh", "free-model-factory-worker")
@@ -194,10 +138,3 @@ def test_factory_persistence_pushes_and_verifies_current_head() -> None:
     assert 'if [[ "$source" != installation && -z "${FACTORY_PUSH_REPOSITORY:-}" ]]; then' in primitives
     assert 'git push "$@"' in primitives
     assert 'PR_REBASE_TOKEN' in primitives
-    for path in (
-        SCRIPTS / "omniroute-factory-worker.sh",
-        SCRIPTS / "nvidia-factory-worker.sh",
-    ):
-        text = path.read_text(encoding="utf-8")
-        assert 'git push origin "HEAD:$branch"' in text or 'git push --set-upstream origin "HEAD:$branch"' in text
-        assert 'git ls-remote origin "refs/heads/${branch}"' in text

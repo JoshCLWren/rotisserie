@@ -213,13 +213,3 @@ def test_checkout_target_records_expected_head() -> None:
     assert 'EXPECTED_HEAD="$(git rev-parse HEAD)"' in body
 
 
-def test_omniroute_and_nvidia_workers_reject_unclean_git_state() -> None:
-    """Every factory wrapper must fail closed on model-created merge state."""
-    for path in (Path('.github/scripts/omniroute-factory-worker.sh'), Path('.github/scripts/nvidia-factory-worker.sh')):
-        script = path.read_text(encoding='utf-8')
-        assert 'reject_unclean_git_state' in script
-        assert 'MERGE_HEAD' in script
-        assert 'CHERRY_PICK_HEAD' in script
-        assert 'REVERT_HEAD' in script
-        assert 'git ls-files -u' in script
-        assert 'git reset --hard "$EXPECTED_HEAD"' in script

@@ -12,7 +12,6 @@ from typing import Any
 from factory_adopter import MARKER_PREFIX
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_PRODUCERS = ("free-model", "omniroute", "nvidia")
 _FAILED = "factory-split-store-failed-v1"
 
 
@@ -21,10 +20,6 @@ class Accepted:
     claim_epoch: int
     handoff_epoch: int
     plan: object
-
-
-def worker_matches(identity: str, worker: str) -> bool:
-    return any(identity == f"opencode-{source}-factory-{worker}" for source in _PRODUCERS)
 
 
 def release_end(release: Mapping[str, Any]) -> str:

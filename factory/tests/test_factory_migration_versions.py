@@ -219,8 +219,6 @@ def test_the_mechanical_gate_routes_a_collision_to_repair(
     [
         "free-model-factory-worker.sh",
         "free-model-factory-worker-primitives.sh",
-        "omniroute-factory-worker.sh",
-        "nvidia-factory-worker.sh",
     ],
 )
 def test_the_check_runs_from_each_trusted_review_stage_alone(tmp_path: Path, worker: str) -> None:

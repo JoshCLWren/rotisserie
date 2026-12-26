@@ -15,13 +15,12 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 _factory_work_policy = importlib.import_module("factory_work_policy")
-FACTORY_NO_DIFF_RETRY_LIMIT = _factory_work_policy.FACTORY_NO_DIFF_RETRY_LIMIT
 FACTORY_NO_DIFF_RETRY_RESET_SECONDS = _factory_work_policy.FACTORY_NO_DIFF_RETRY_RESET_SECONDS
 TRUSTED_FACTORY_APP_SLUGS = _factory_work_policy.TRUSTED_FACTORY_APP_SLUGS
 build_candidates = _factory_work_policy.build_candidates
 comment_is_trusted = _factory_work_policy.comment_is_trusted
 lease_is_stale = _factory_work_policy.lease_is_stale
-no_diff_attempts_from_comments = _factory_work_policy.no_diff_attempts_from_comments
+no_diff_attempts = _factory_work_policy.no_diff_attempts
 
 
 def load_controller():
@@ -48,19 +47,6 @@ def issue(number: int, *extra_labels: str) -> dict[str, object]:
     }
 
 
-def comment(body: str, association: str = "OWNER") -> dict[str, str]:
-    return {"body": body, "author_association": association}
-
-
-def no_diff_marker(
-    issue_number: int, epoch: int, worker: str = "opencode-nvidia-factory-6"
-) -> str:
-    return (
-        "<!-- widgets-factory-claim-released-v3:"
-        f"issue-{issue_number}:{worker}:{epoch}:no-persisted-change-handoff -->"
-    )
-
-
 def test_three_digit_workers_require_canonical_roster_membership(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -79,35 +65,12 @@ def test_three_digit_workers_require_canonical_roster_membership(
 
 def test_retry_counter_is_rolling_and_ages_out() -> None:
     now = 2_000_000_000
-    recent = now - 60
-    expired = now - FACTORY_NO_DIFF_RETRY_RESET_SECONDS - 1
-    comments = [
-        comment(no_diff_marker(31, expired)),
-        comment(no_diff_marker(31, recent)),
-        comment(no_diff_marker(31, recent - 1, "opencode-free-model-factory-17")),
+    ages = (60, 61, FACTORY_NO_DIFF_RETRY_RESET_SECONDS, FACTORY_NO_DIFF_RETRY_RESET_SECONDS + 1)
+    rows = [
+        {"kind": "issue", "number": 31, "epoch": now - age, "reason": "no-persisted-change-handoff"}
+        for age in ages
     ]
-    counts = no_diff_attempts_from_comments(comments, now_epoch=now)
-    assert counts == {31: 2}
-
-    all_expired = [
-        comment(
-            no_diff_marker(
-                31,
-                now - FACTORY_NO_DIFF_RETRY_RESET_SECONDS - offset - 1,
-            )
-        )
-        for offset in range(FACTORY_NO_DIFF_RETRY_LIMIT)
-    ]
-    assert no_diff_attempts_from_comments(all_expired, now_epoch=now) == {}
-
-
-def test_untrusted_comment_cannot_consume_retry_budget() -> None:
-    now = 2_000_000_000
-    counts = no_diff_attempts_from_comments(
-        [comment(no_diff_marker(31, now - 1), association="NONE")],
-        now_epoch=now,
-    )
-    assert counts == {}
+    assert [a.epoch for a in no_diff_attempts(rows, now_epoch=now)] == [now - 60, now - 61]
 
 
 def test_github_actions_app_comment_is_trusted_without_trusting_all_contributors() -> None:
@@ -132,16 +95,6 @@ def test_worker_github_app_is_not_a_trusted_marker_author() -> None:
     }
     assert TRUSTED_FACTORY_APP_SLUGS == {"github-actions"}
     assert comment_is_trusted(worker_app) is False
-
-
-def test_github_actions_no_diff_marker_counts_toward_budget() -> None:
-    now = 2_000_000_000
-    actions_comment = {
-        "body": no_diff_marker(31, now - 1),
-        "author_association": "CONTRIBUTOR",
-        "performed_via_github_app": {"slug": "github-actions"},
-    }
-    assert no_diff_attempts_from_comments([actions_comment], now_epoch=now) == {31: 1}
 
 
 def test_action_required_is_retry_later_not_failure(monkeypatch: pytest.MonkeyPatch) -> None:

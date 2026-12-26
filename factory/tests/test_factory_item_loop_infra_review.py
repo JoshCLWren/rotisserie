@@ -291,21 +291,22 @@ def test_a_repair_that_keeps_crashing_still_counts_in_the_store(env) -> None:
     assert operations.cooling_prs(repo, {12: (HEAD, "factory:ci")}) == {12}
 
 
-# The release marker the cooling hold reads -----------------------------------------
+# The release record the cooling hold reads -----------------------------------------
 
 
-def test_a_recovery_failure_marker_is_pinned_to_its_head_so_cooling_holds_the_head(
+def test_a_recovery_failure_release_is_pinned_to_its_head_so_cooling_holds_the_head(
     tmp_path: Path,
 ) -> None:
     import os
     import subprocess
 
     import factory_dispatch_holds as holds
+    import factory_release_receipts as receipts
     import factory_work_policy as policy
     from factory_adopter import MARKER_PREFIX
 
     scripts = Path(__file__).resolve().parents[1] / ".github" / "scripts"
-    sink = tmp_path / "comments.txt"
+    sink = tmp_path / "worker.log"
     script = f"""
 source <(sed '/^ensure_owner_label$/,$d' "{scripts / "free-model-factory-worker-primitives.sh"}")
 current_stage() {{ printf '%s\\n' 'factory:review'; }}
@@ -314,12 +315,10 @@ git() {{ printf '%s\\n' '{HEAD}'; }}
 gh() {{
   if [[ "$1" == pr && "$2" == view ]]; then
     printf '%s\\n' '{{"headRefOid":"{HEAD}","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}}'
-  elif [[ "$1" == issue && "$2" == comment ]]; then
-    printf '%s\\n' "$5" >> "{sink}"
   fi
   return 0
 }}
-log() {{ :; }}
+log() {{ printf '[factory:45][source:s][model:m] %s\\n' "$1" >> "{sink}"; }}
 release_target 12 factory:review semantic-review-recovery-failed pr
 """
     env = os.environ | {
@@ -331,14 +330,13 @@ release_target 12 factory:review semantic-review-recovery-failed pr
         cwd=scripts.parents[1],
     )
     assert done.returncode == 0
-    body = next(line for line in sink.read_text().splitlines() if "claim-released-v3" in line)
+    [logged] = receipts.parse(sink.read_text(), "45")
     now = 2_000_000_000
     failed = [
-        {"author_association": "OWNER", "body": body.replace(
-            body.split(":")[3], str(now - 60 * n), 1)}
+        {**vars(logged), "epoch": now - 60 * n}
         for n in range(holds.INFRASTRUCTURE_LIMIT_FACTOR * policy.FACTORY_NO_DIFF_RETRY_LIMIT)
     ]
-    attempts = policy.parse_no_diff_attempts_from_comments(failed, now_epoch=now)
+    attempts = policy.no_diff_attempts(failed, now_epoch=now)
     assert attempts and all(a.sha == HEAD and a.stage == "factory:review" for a in attempts)
     hold = holds.transient_review_cooling(
         attempts, pr_number=12, head_sha=HEAD, stage="factory:review", now_epoch=now

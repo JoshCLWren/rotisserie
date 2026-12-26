@@ -112,14 +112,13 @@ def test_review_no_diff_retry_exhaustion_keeps_review_not_blocked() -> None:
 
 
 def test_primitives_do_not_rewrite_no_diff_exhaustion_as_blocked() -> None:
-    """Release accounting stays in markers; no-diff exhaustion never becomes blocked."""
+    """Release accounting stays in the store; no-diff exhaustion never becomes blocked."""
     text = primitives_text(PRIMITIVES)
     # The only literal blocked assignment in the primitives is the
     # gate-denial call site; release_target forces blocked only by passing
     # through the caller-selected fallback stage (covered functionally below).
     assert text.count("stage='factory:blocked'") == 1
     assert "quarantining" not in text
-    assert "${FACTORY_MARKER_PREFIX:?}-factory-claim-released-v3" in text
     assert "no-persisted-change-handoff" in text
     # The pinned head generation moved to a focused sibling the script sources.
     generation = GENERATION.read_text(encoding="utf-8")

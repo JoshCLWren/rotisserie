@@ -40,19 +40,19 @@ def marker(
     kind: str = "pr",
     number: int = PR,
 ) -> dict[str, object]:
-    scope = f":sha={sha}" if sha else ""
-    scoped_stage = f":stage={stage}" if stage else ""
     return {
-        "author_association": "OWNER",
-        "body": (
-            f"<!-- widgets-factory-claim-released-v3:{kind}-{number}:worker:"
-            f"{epoch}:{reason}{scope}{scoped_stage} -->"
-        ),
+        "kind": kind,
+        "number": number,
+        "epoch": epoch,
+        "reason": reason,
+        "sha": sha,
+        "stage": stage,
+        "conflicted": None,
     }
 
 
 def attempts(*rows: dict[str, object]) -> list[policy.NoDiffAttempt]:
-    return policy.parse_no_diff_attempts_from_comments(list(rows), now_epoch=NOW)
+    return policy.no_diff_attempts(list(rows), now_epoch=NOW)
 
 
 def candidate(number: int = PR, stage: str = "factory:review") -> Candidate:

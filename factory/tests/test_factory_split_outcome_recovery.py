@@ -13,12 +13,14 @@ import pytest
 import yaml
 from factory_adopter import MARKER_PREFIX
 
+from tests.release_rows import release
+
 ROOT = Path(__file__).resolve().parents[2]
 ISSUE, WORKER = 4350, "7"
 ASSIGNMENT = {"kind": "issue", "action": "split", "number": ISSUE, "worker": WORKER}
 
 
-def _run_evidence() -> tuple[str, list[dict[str, Any]]]:
+def _run_evidence() -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     import factory_split_plan as plans
     from factory_review_policy import TRUSTED_COMMENT_LOGIN
 
@@ -50,20 +52,18 @@ def _run_evidence() -> tuple[str, list[dict[str, Any]]]:
         for body in (
             f"<!-- {MARKER_PREFIX}-factory-controller-claim-v1:issue-{ISSUE}:{WORKER}:{epoch - 60}"
             ":source=operator:action=split -->",
-            f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:issue-{ISSUE}:"
-            f"opencode-free-model-factory-{WORKER}:{epoch}:split-plan-handoff -->",
         )
     ]
-    return log, comments
+    return log, comments, [release(ISSUE, epoch, "split-plan-handoff", worker=WORKER)]
 
 
-@pytest.mark.parametrize("trusted_release", [True, False])
-def test_recovery_requires_exact_accepted_custody(trusted_release: bool) -> None:
+@pytest.mark.parametrize("released", [True, False])
+def test_recovery_requires_exact_accepted_custody(released: bool) -> None:
     import factory_split_plan as plans
 
-    log, comments = _run_evidence()
-    if not trusted_release:
-        comments[1]["user"]["login"] = "untrusted"
+    log, comments, releases = _run_evidence()
+    if not released:
+        releases.clear()
     events: list[dict[str, Any]] = []
 
     def record(rows: list[dict[str, Any]]) -> int:
@@ -76,11 +76,12 @@ def test_recovery_requires_exact_accepted_custody(trusted_release: bool) -> None
         {"outcome_class": "success"},
         log,
         comments,
+        releases,
         record,
         "1234",
         accepted_only=True,
     )
-    if trusted_release:
+    if released:
         assert result == "recorded a 2-child plan"
         assert [row["event_id"] for row in events] == [f"split:plan:{ISSUE}"]
     else:

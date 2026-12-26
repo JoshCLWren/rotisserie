@@ -390,10 +390,8 @@ def test_fetch_failure_never_fails_the_wrapper(tmp_path: Path) -> None:
 
 def test_every_worker_pr_mission_injects_review_findings() -> None:
     for name in (
-        "omniroute-factory-worker.sh",
         "free-model-factory-worker-primitives.sh",
         "free-model-factory-worker.sh",
-        "nvidia-factory-worker.sh",
     ):
         source = script_text(SCRIPTS / name)
         missions = source.count('mission="Resume this PR.')
@@ -404,9 +402,7 @@ def test_every_worker_pr_mission_injects_review_findings() -> None:
         assert 'mission+=" ${findings}"' in source, name
         assert "Greptile (greptile-apps[bot]) review findings are HIGH PRIORITY" in source, name
     for name in (
-        "omniroute-factory-worker.sh",
         "free-model-factory-worker-primitives.sh",
-        "nvidia-factory-worker.sh",
     ):
         source = script_text(SCRIPTS / name)
         assert "source .github/scripts/factory-review-findings.sh" in source, name

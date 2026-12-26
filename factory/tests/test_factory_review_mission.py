@@ -70,8 +70,6 @@ MISSION = ROOT / ".github" / "scripts" / "factory-review-mission.sh"
 WORKERS = (
     ROOT / ".github" / "scripts" / "free-model-factory-worker.sh",
     ROOT / ".github" / "scripts" / "free-model-factory-worker-primitives.sh",
-    ROOT / ".github" / "scripts" / "nvidia-factory-worker.sh",
-    ROOT / ".github" / "scripts" / "omniroute-factory-worker.sh",
 )
 HEAD = "a" * 40
 PR_JSON = (
@@ -215,8 +213,6 @@ def test_every_worker_selects_the_review_mission_and_instruction() -> None:
     # primitives it sources at line 78.
     for worker in (
         ROOT / ".github" / "scripts" / "free-model-factory-worker-primitives.sh",
-        ROOT / ".github" / "scripts" / "nvidia-factory-worker.sh",
-        ROOT / ".github" / "scripts" / "omniroute-factory-worker.sh",
     ):
         assert "factory-review-mission.sh" in script_text(worker), worker.name
 

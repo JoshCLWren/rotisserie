@@ -13,8 +13,6 @@ from tests.shell_split_support import script_text
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 WORKERS = (
     "free-model-factory-worker-primitives.sh",
-    "nvidia-factory-worker.sh",
-    "omniroute-factory-worker.sh",
 )
 FILTER = "map(select(.number as $n | $reserved | index($n) | not))"
 

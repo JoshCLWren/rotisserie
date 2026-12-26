@@ -14,6 +14,7 @@ import factory_split_handoff as handoffs
 import factory_split_plan as plans
 from factory_adopter import MARKER_PREFIX
 from tests import turso_support as support
+from tests.release_rows import release
 from tests.test_factory_split_plan import PARENT, claim, raw
 
 
@@ -23,17 +24,13 @@ def env(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.Monk
         yield db, repo
 
 
-def accepted_run() -> tuple[dict[str, Any], str, list[dict[str, Any]]]:
+Rows = list[dict[str, Any]]
+
+
+def accepted_run() -> tuple[dict[str, Any], str, Rows, Rows]:
     started, released = 1797997816, 1797998270
     claim_row = claim("7", "split")
     claim_row["body"] = claim_row["body"].replace("1764100000", str(started))
-    release_row = {
-        **claim_row,
-        "body": (
-            f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:issue-{PARENT}:"
-            f"opencode-free-model-factory-7:{released}:split-plan-handoff -->"
-        ),
-    }
 
     def stamp(seconds: int) -> str:
         return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -47,23 +44,23 @@ def accepted_run() -> tuple[dict[str, Any], str, list[dict[str, Any]]]:
         f"{stamp(released + 3)} [factory:7][source:opencode-free][model:m] provider failure"
     )
     assignment = {"kind": "issue", "number": PARENT, "worker": "7", "action": "split"}
-    return assignment, log, [claim_row, release_row]
+    return assignment, log, [claim_row], [release(PARENT, released, "split-plan-handoff")]
 
 
 def test_accepted_plan_is_persisted_once_despite_provider_failure(env) -> None:
     import factory_state_ledger as ledger
 
     _, repo = env
-    assignment, log, comments = accepted_run()
+    assignment, log, comments, releases = accepted_run()
     outcome = {"outcome_class": "provider_failure"}
 
     def record(entries: list[dict[str, Any]]) -> int:
         return ledger.record_events(repo, entries)
 
-    assert plans.persist(assignment, "7", outcome, log, comments, record, "51241322597") == (
+    assert plans.persist(assignment, "7", outcome, log, comments, releases, record, "51241322597") == (
         "recorded a 3-child plan"
     )
-    assert plans.persist(assignment, "7", outcome, log, comments, record, "51241322597") == (
+    assert plans.persist(assignment, "7", outcome, log, comments, releases, record, "51241322597") == (
         "plan already recorded"
     )
     assert split.state(repo)[PARENT]["plan"] == plans.validate(raw(), PARENT)
@@ -73,7 +70,7 @@ def test_lost_store_acknowledgement_keeps_the_one_persisted_plan(env) -> None:
     import factory_state_ledger as ledger
 
     _, repo = env
-    assignment, log, comments = accepted_run()
+    assignment, log, comments, releases = accepted_run()
     notes: list[str] = []
 
     def lost_receipt(entries: list[dict[str, Any]]) -> int:
@@ -87,6 +84,7 @@ def test_lost_store_acknowledgement_keeps_the_one_persisted_plan(env) -> None:
             {"outcome_class": "provider_failure"},
             log,
             comments,
+            releases,
             lost_receipt,
             "51241322597",
             notes.append,
@@ -100,6 +98,7 @@ def test_lost_store_acknowledgement_keeps_the_one_persisted_plan(env) -> None:
             {"outcome_class": "provider_failure"},
             log,
             comments,
+            releases,
             lambda entries: ledger.record_events(repo, entries),
             "51241322597",
             notes.append,
@@ -109,28 +108,15 @@ def test_lost_store_acknowledgement_keeps_the_one_persisted_plan(env) -> None:
 
 
 def test_provider_failure_without_exact_trusted_custody_keeps_no_plan() -> None:
-    assignment, log, comments = accepted_run()
+    assignment, log, comments, releases = accepted_run()
+    good = releases[0]
     cases = [
-        (log, comments[:1]),
-        (log, [comments[0], {**comments[1], "user": {"login": "someone"}}]),
-        (log, [comments[0], {**comments[1], "performed_via_github_app": {"slug": "worker"}}]),
-        (
-            log,
-            [
-                comments[0],
-                {**comments[1], "body": comments[1]["body"].replace("factory-7:", "factory-17:")},
-            ],
-        ),
-        (
-            log,
-            [
-                comments[0],
-                {**comments[1], "body": comments[1]["body"].replace("1797998270", "1797998000")},
-            ],
-        ),
-        (log.replace(f"released issue #{PARENT}", "released issue #999"), comments),
-        (log.replace("[factory:7]", "[factory:9]"), comments),
-        (log.splitlines()[0] + "\n" + log, comments),
+        (log, comments, []),
+        (log, comments, [{**good, "worker": "17"}]),
+        (log, comments, [{**good, "epoch": 1797998000}]),
+        (log.replace(f"released issue #{PARENT}", "released issue #999"), comments, releases),
+        (log.replace("[factory:7]", "[factory:9]"), comments, releases),
+        (log.splitlines()[0] + "\n" + log, comments, releases),
     ]
     recorded: list[dict[str, Any]] = []
 
@@ -138,7 +124,7 @@ def test_provider_failure_without_exact_trusted_custody_keeps_no_plan() -> None:
         recorded.extend(entries)
         return len(entries)
 
-    for candidate, evidence in cases:
+    for candidate, evidence, ended in cases:
         assert (
             plans.persist(
                 assignment,
@@ -146,6 +132,7 @@ def test_provider_failure_without_exact_trusted_custody_keeps_no_plan() -> None:
                 {"outcome_class": "provider_failure"},
                 candidate,
                 evidence,
+                ended,
                 record,
                 "51241322597",
             )
@@ -157,7 +144,7 @@ def test_provider_failure_without_exact_trusted_custody_keeps_no_plan() -> None:
 def test_store_failure_receipt_discounts_only_accepted_run_and_bounds_retries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assignment, log, comments = accepted_run()
+    assignment, log, comments, releases = accepted_run()
     notes: list[str] = []
 
     def fail(_entries: list[dict[str, Any]]) -> int:
@@ -170,6 +157,7 @@ def test_store_failure_receipt_discounts_only_accepted_run_and_bounds_retries(
             {"outcome_class": "provider_failure"},
             log,
             comments,
+            releases,
             fail,
             "51241322597",
             notes.append,
@@ -179,16 +167,11 @@ def test_store_failure_receipt_discounts_only_accepted_run_and_bounds_retries(
 
     # Two rejected runs keep their used attempts; a confirmed failed store
     # write for the third accepted run allows another dispatch, not infinite sends.
-    rejected = []
-    for worker in ("8", "9"):
-        rejected += [
-            claim(worker, "split"),
-            {
-                **claim(worker, "split"),
-                "body": f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:issue-{PARENT}:"
-                f"opencode-free-model-factory-{worker}:1764100100:split-plan-rejected -->",
-            },
-        ]
+    rejected = [claim(worker, "split") for worker in ("8", "9")]
+    releases += [
+        release(PARENT, 1764100100, "split-plan-rejected", worker=worker) for worker in ("8", "9")
+    ]
+    monkeypatch.setattr(handoffs, "issue_releases", lambda *_: releases)
 
     class Hub:
         repo = "acme/widgets"
@@ -223,7 +206,7 @@ def test_store_failure_receipt_discounts_only_accepted_run_and_bounds_retries(
     now = datetime.now(UTC)
     tries = [now - timedelta(seconds=n) for n in (3, 2, 1)]
     evidence = [*rejected, *comments, trusted_note]
-    assert [row["end"] for row in plans.history(evidence, PARENT)["runs"]] == [
+    assert [row["end"] for row in plans.history(evidence, releases, PARENT)["runs"]] == [
         "rejected",
         "rejected",
         "store-failed",
@@ -250,103 +233,73 @@ def test_store_failure_receipt_discounts_only_accepted_run_and_bounds_retries(
         assert split.due(Hub([*rejected, *comments, forged]), PARENT, tries, 2, now) == (False, 3)
 
 
-def test_replayed_old_release_cannot_clear_successor_claim() -> None:
-    _, log, (new_claim, new_release) = accepted_run()
-    old_claim = {
-        **new_claim,
-        "body": new_claim["body"].replace("1797997816", "1797996816"),
-    }
-    old_release = {
-        **new_release,
-        "body": new_release["body"].replace(
-            "1797998270:split-plan-handoff", "1797997270:split-plan-rejected"
-        ),
-    }
-    comments = [old_claim, old_release, new_claim, old_release, new_release]
-    runs = plans.history(comments, PARENT)["runs"]
-    assert [(row["claim_epoch"], row["end"], row["handoff_epoch"]) for row in runs] == [
-        ("1797996816", "rejected", "1797997270"),
-        ("1797997816", "handoff", "1797998270"),
-    ]
-    found = handoffs.accepted(log, comments, PARENT, "7")
-    assert found is not None and found.claim_epoch == 1797997816
+OLD, NEW = 1797996816, 1797997816
 
 
-def test_replayed_identical_claim_and_release_do_not_create_another_run() -> None:
-    _, log, (claim_row, release_row) = accepted_run()
-    comments = [claim_row, release_row, claim_row, release_row]
-    assert len(plans.history(comments, PARENT)["runs"]) == 1
-    assert handoffs.accepted(log, comments, PARENT, "7") is not None
+def claim_at(epoch: int, action: str = "split") -> dict[str, Any]:
+    row = claim("7", action)
+    return {**row, "body": row["body"].replace("1764100000", str(epoch))}
+
+
+def ended(epoch: int = 1797998270, reason: str = "split-plan-handoff", **more: Any) -> dict[str, Any]:
+    return release(PARENT, epoch, reason, **more)
+
+
+def ends(comments: Rows, releases: Rows) -> list[tuple[str, str]]:
+    return [(r["claim_epoch"], r["end"]) for r in plans.history(comments, releases, PARENT)["runs"]]
+
+
+def test_each_release_ends_only_the_run_it_belongs_to() -> None:
+    log = accepted_run()[1]
+    comments = [claim_at(OLD), claim_at(NEW)]
+    releases = [ended(), ended(1797997270, "split-plan-rejected")]
+    assert ends(comments, releases) == [(str(OLD), "rejected"), (str(NEW), "handoff")]
+    found = handoffs.accepted(log, comments, releases, PARENT, "7")
+    assert found is not None and found.claim_epoch == NEW
+
+
+def test_a_replayed_claim_does_not_create_another_run() -> None:
+    log = accepted_run()[1]
+    comments = [claim_at(NEW), claim_at(NEW)]
+    assert ends(comments, [ended()]) == [(str(NEW), "handoff")]
+    assert handoffs.accepted(log, comments, [ended()], PARENT, "7") is not None
 
 
 def test_unresolved_overlapping_claims_cannot_prove_custody() -> None:
-    _, log, (new_claim, new_release) = accepted_run()
-    old_claim = {
-        **new_claim,
-        "body": new_claim["body"].replace("1797997816", "1797996816"),
-    }
-    comments = [old_claim, new_claim, new_release]
-    assert [row["end"] for row in plans.history(comments, PARENT)["runs"]] == ["", ""]
-    assert handoffs.accepted(log, comments, PARENT, "7") is None
+    log = accepted_run()[1]
+    comments = [claim_at(OLD), claim_at(NEW)]
+    assert ends(comments, [ended()]) == [(str(OLD), ""), (str(NEW), "")]
+    assert handoffs.accepted(log, comments, [ended()], PARENT, "7") is None
 
 
 def test_non_split_claim_retires_prior_unresolved_split_for_pairing() -> None:
-    _, log, (new_claim, new_release) = accepted_run()
-    old_claim = {**new_claim, "body": new_claim["body"].replace("1797997816", "1797996816")}
-    other = {**new_claim, "body": new_claim["body"].replace(
-        "1797997816", "1797997000"
-    ).replace("action=split", "action=implement")}
-    comments = [old_claim, other, new_claim, new_release]
-    found = handoffs.accepted(log, comments, PARENT, "7")
-    assert found is not None and found.claim_epoch == 1797997816
-    assert [row["end"] for row in plans.history(comments, PARENT)["runs"]] == ["", "handoff"]
+    log = accepted_run()[1]
+    comments = [claim_at(OLD), claim_at(1797997000, "implement"), claim_at(NEW)]
+    found = handoffs.accepted(log, comments, [ended()], PARENT, "7")
+    assert found is not None and found.claim_epoch == NEW
+    assert ends(comments, [ended()]) == [(str(OLD), ""), (str(NEW), "handoff")]
 
 
-def crashed_run(reason: str) -> tuple[str, list[dict[str, Any]]]:
-    """An earlier split run that ended with ``reason``, then a good one by the same worker."""
-    _, log, (new_claim, new_release) = accepted_run()
-    old_claim = {**new_claim, "body": new_claim["body"].replace("1797997816", "1797996816")}
-    old_release = {
-        **new_release,
-        "body": new_release["body"].replace(
-            "1797998270:split-plan-handoff", f"1797997270{reason}"
-        ),
-    }
-    return log, [old_claim, old_release, new_claim, new_release]
-
-
-@pytest.mark.parametrize(
-    "reason",
-    [":post-session-exit-run-51241322000", ":agent-failed-handoff", ":cancelled:sha=abcdef0", ""],
-)
+@pytest.mark.parametrize("reason", ["post-session-exit-run-51241322000", "agent-failed-handoff"])
 def test_crashed_split_run_does_not_cost_the_same_worker_its_next_plan(reason: str) -> None:
-    log, comments = crashed_run(reason)
-    found = handoffs.accepted(log, comments, PARENT, "7")
+    log = accepted_run()[1]
+    comments, releases = [claim_at(OLD), claim_at(NEW)], [ended(1797997270, reason), ended()]
+    found = handoffs.accepted(log, comments, releases, PARENT, "7")
     assert found is not None
-    assert (found.claim_epoch, found.handoff_epoch) == (1797997816, 1797998270)
-    runs = plans.history(comments, PARENT)["runs"]
-    assert [(row["claim_epoch"], row["end"]) for row in runs] == [
-        ("1797996816", "released"),
-        ("1797997816", "handoff"),
-    ]
+    assert (found.claim_epoch, found.handoff_epoch) == (NEW, 1797998270)
+    assert ends(comments, releases) == [(str(OLD), "released"), (str(NEW), "handoff")]
 
 
-def test_only_a_trusted_release_from_the_same_worker_closes_a_crashed_claim() -> None:
-    log, (old_claim, old_release, *good) = crashed_run(":post-session-exit-run-1")
-    other_worker = old_release["body"].replace("factory-7:", "factory-17:")
-    for release in (
-        {**old_release, "user": {"login": "someone"}},
-        {**old_release, "body": other_worker},
-        {**old_release, "body": old_release["body"].replace("1797997270", "1797996000")},
-    ):
-        comments = [old_claim, release, *good]
-        assert handoffs.accepted(log, comments, PARENT, "7") is None
-        assert [row["end"] for row in plans.history(comments, PARENT)["runs"]] == ["", ""]
+def test_only_a_release_from_the_same_worker_closes_a_crashed_claim() -> None:
+    log, comments = accepted_run()[1], [claim_at(OLD), claim_at(NEW)]
+    exit_reason = "post-session-exit-run-1"
+    for other in (ended(1797997270, exit_reason, worker="17"), ended(1797996000, exit_reason)):
+        assert handoffs.accepted(log, comments, [other, ended()], PARENT, "7") is None
+        assert ends(comments, [other, ended()]) == [(str(OLD), ""), (str(NEW), "")]
 
 
 def test_only_a_split_plan_handoff_release_accepts_a_plan() -> None:
-    _, log, (claim_row, release_row) = accepted_run()
-    for reason in ("post-session-exit-run-1", "split-plan-rejected", "split-plan-handoff:sha=abcdef0"):
-        ended = {**release_row, "body": release_row["body"].replace("split-plan-handoff", reason)}
-        assert handoffs.accepted(log, [claim_row, ended], PARENT, "7") is None
-        assert plans.history([claim_row, ended], PARENT)["runs"][0]["end"] != "handoff"
+    log, comments = accepted_run()[1], [claim_at(NEW)]
+    for reason in ("post-session-exit-run-1", "split-plan-rejected"):
+        assert handoffs.accepted(log, comments, [ended(reason=reason)], PARENT, "7") is None
+        assert ends(comments, [ended(reason=reason)])[0][1] != "handoff"

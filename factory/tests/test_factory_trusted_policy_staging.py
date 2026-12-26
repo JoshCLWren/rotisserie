@@ -184,7 +184,6 @@ def test_strict_review_history_dependency_is_staged_by_every_worker() -> None:
     workers = _staging_workers("factory_outside_approval.py")
     assert set(workers) == {
         "free-model-factory-worker.sh", "free-model-factory-worker-primitives.sh",
-        "nvidia-factory-worker.sh", "omniroute-factory-worker.sh",
     }
     for name in workers:
         assert dependency in _staged_paths(name), name

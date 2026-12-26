@@ -8,6 +8,8 @@ from typing import Any
 import pytest
 from factory_split_retry import MAX_SENDS, retry_due
 
+from tests.release_rows import release
+
 NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
 TRIES = [NOW - timedelta(hours=3, minutes=n) for n in (30, 20, 10)]
 
@@ -86,7 +88,7 @@ def test_later_rejection_spends_the_recovered_attempt() -> None:
 
 
 @pytest.mark.parametrize(
-    "mode", ["missing", "present", "unavailable", "child", "untrusted", "snapshot-failed"]
+    "mode", ["missing", "present", "unavailable", "child", "unreleased", "snapshot-failed"]
 )
 def test_dispatcher_historical_recovery_uses_exact_store_key(
     monkeypatch: pytest.MonkeyPatch,
@@ -112,16 +114,15 @@ def test_dispatcher_historical_recovery_uses_exact_store_key(
                     "body": f"<!-- {MARKER_PREFIX}-factory-controller-claim-v1:issue-{parent}:"
                     f"{row['worker']}:{row['claim_epoch']}:source=operator:action=split -->",
                 },
-                {
-                    "user": {"login": TRUSTED_COMMENT_LOGIN},
-                    "body": f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:issue-{parent}:"
-                    f"opencode-free-model-factory-{row['worker']}:{row['handoff_epoch']}:"
-                    f"split-plan-{row['end']} -->",
-                },
             ]
         )
-    if mode == "untrusted":
-        posted[-1]["user"]["login"] = "untrusted"
+    releases = [
+        release(parent, int(row["handoff_epoch"]), f"split-plan-{row['end']}")
+        for row in accepted_history()["runs"]
+    ]
+    if mode == "unreleased":
+        releases.pop()
+    monkeypatch.setattr(split.plans.handoffs, "issue_releases", lambda *_: releases)
 
     class Hub:
         def __init__(self) -> None:

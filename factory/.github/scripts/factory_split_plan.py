@@ -329,7 +329,7 @@ def history(
                 run
                 for i, run in enumerate(found["runs"])
                 if i >= boundary.get(run["worker"], 0) and not run["end"]
-                and handoffs.worker_matches(run["worker"], str(row["worker"]))
+                and run["worker"] == str(row["worker"])
             ]
             index = handoffs.unique_release_index(
                 [int(run["claim_epoch"]) for run in open_runs], int(row["epoch"])
@@ -355,6 +355,7 @@ def history(
             continue
         if match := claim.fullmatch(first):
             seen.add(first)
+            end_runs(int(match["epoch"]))
             if "action=split" in match["fields"].split(":"):
                 found["runs"].append(
                     {"worker": match["worker"], "started_at": at, "end": "",
@@ -363,6 +364,7 @@ def history(
             else:
                 boundary[match["worker"]] = len(found["runs"])
         if receipt := handoffs.failed_receipt(body, parent):
+            end_runs(int(receipt["handoff"]) + 1)
             for run in reversed(found["runs"]):
                 if (
                     run["end"] == "handoff" and run["worker"] == receipt["worker"]

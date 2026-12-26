@@ -21,8 +21,6 @@ SCRIPTS = ROOT / ".github/scripts"
 HELPER = SCRIPTS / "factory-review-findings.sh"
 HEAD = "a" * 40
 WRAPPERS = (
-    "omniroute-factory-worker.sh",
-    "nvidia-factory-worker.sh",
     "free-model-factory-worker-primitives.sh",
 )
 

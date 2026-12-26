@@ -421,16 +421,13 @@ def test_controller_explain_renders_operator_text(monkeypatch) -> None:
 
 
 def test_stale_claim_history_cannot_starve_an_unowned_issue(monkeypatch) -> None:
-    """Many historical claim/release markers never block an unowned issue."""
+    """Many historical claim markers never block an unowned issue."""
     _legacy_intake(monkeypatch)
     controller = _controller()
     history = "\n".join(
         "<!-- widgets-factory-implement-claim-v3:issue-2553:opencode-free-model-factory-58:"
         "1750000000:attempt-1 -->"
         for _ in range(5)
-    ) + (
-        "\n<!-- widgets-factory-claim-released-v3:issue-2553:"
-        "opencode-free-model-factory-58:1750000000:controller-release -->\n"
     )
     issues = [
         _issue(2553, "factory", "factory:unowned", body=f"Frozen contract.\n{history}"),

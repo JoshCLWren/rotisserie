@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from factory_issue_intake_guard import split_reason
 from factory_work_policy_base import eligibility
 
 from tests import turso_support as support
+from tests.release_rows import release
 from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,23 +140,23 @@ def test_the_persister_records_one_plan_per_parent_only_for_a_split_lease(env) -
     success = {"outcome_class": "success"}
     keep = [claim("7", "split")]
     assert (
-        plans.persist({**assignment, "action": "implement"}, "7", success, log, keep, record, "1")
+        plans.persist({**assignment, "action": "implement"}, "7", success, log, keep, [], record, "1")
         == "not a split run"
     )
     assert plans.persist(
-        assignment, "7", {"outcome_class": "work_failure"}, log, keep, record, "1"
+        assignment, "7", {"outcome_class": "work_failure"}, log, keep, [], record, "1"
     ).startswith("split run ended")
     assert (
-        plans.persist(assignment, "7", success, log, [claim("7", "implement")], record, "1")
+        plans.persist(assignment, "7", success, log, [claim("7", "implement")], [], record, "1")
         == "no trusted split lease for this worker"
     )
-    assert plans.persist(assignment, "7", success, log, keep, record, "1") == (
+    assert plans.persist(assignment, "7", success, log, keep, [], record, "1") == (
         "recorded a 3-child plan"
     )
     other = copy.deepcopy(plan)
     other["children"][0]["title"] = "Different"
     log2 = f"[factory:7] {plans.SENTINEL}: {json.dumps(other)}\n"
-    assert plans.persist(assignment, "7", success, log2, keep, record, "2") == (
+    assert plans.persist(assignment, "7", success, log2, keep, [], record, "2") == (
         "plan already recorded"
     )
 
@@ -189,17 +191,17 @@ def test_a_rejected_plan_is_recorded_once_with_its_reason_and_noted_on_the_paren
 
     failed = {"outcome_class": "work_failure"}
     keep = [claim("7", "split")]
-    result = plans.persist(assignment, "7", failed, log, keep, record, "45819372061", notes.append)
+    result = plans.persist(assignment, "7", failed, log, keep, [], record, "45819372061", notes.append)
     assert result == f"split plan rejected: child 3 needs 1 to {plans.MAX_FILES} files"
     assert len(notes) == 1 and "forged" not in notes[0]
     assert f"{plans.REJECTED_MARKER}:issue-{PARENT}:run-45819372061" in notes[0]
-    assert plans.persist(assignment, "7", failed, log, keep, record, "45819372061", notes.append)
+    assert plans.persist(assignment, "7", failed, log, keep, [], record, "45819372061", notes.append)
     assert len(notes) == 1
     assert plans.persist(
-        assignment, "7", {"outcome_class": "provider_failure"}, log, keep, record, "2", notes.append
+        assignment, "7", {"outcome_class": "provider_failure"}, log, keep, [], record, "2", notes.append
     ) == "split run ended provider_failure"
     good = f"2026-11-26T12:28:28.4Z {plans.SENTINEL}\n2026-11-26T12:28:28.5Z {json.dumps(raw())}\n"
-    assert plans.persist(assignment, "7", failed, good, keep, record, "3", notes.append) == (
+    assert plans.persist(assignment, "7", failed, good, keep, [], record, "3", notes.append) == (
         "split run ended work_failure"
     )
     assert len(notes) == 1
@@ -220,12 +222,9 @@ def test_the_worker_runs_the_split_path_only_for_a_split_assignment() -> None:
 
 
 def policy_reason_matches(reason: str) -> bool:
-    from factory_work_policy_base import NO_DIFF_ATTEMPT_RE
+    from factory_work_policy import no_diff_attempts
 
-    marker = (
-        f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:issue-{PARENT}:7:1764100000:{reason} -->"
-    )
-    return NO_DIFF_ATTEMPT_RE.search(marker) is not None
+    return bool(no_diff_attempts([release(PARENT, 1764100000, reason)], now_epoch=1764100001))
 
 
 def test_the_dispatcher_turns_a_split_target_into_a_split_action() -> None:
@@ -275,12 +274,6 @@ def test_the_split_history_reads_requests_runs_reasons_and_the_result() -> None:
             f":source=operator:action={action} -->"
         )
 
-    def release(worker: str, end: str) -> str:
-        return (
-            f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:issue-{PARENT}:"
-            f"opencode-free-model-factory-{worker}:1764100100:split-plan-{end} -->"
-        )
-
     request = f"<!-- {REQUEST}:issue-{PARENT} -->\n\nneeds a split"
     reason = f"child 3 needs 1 to {plans.MAX_FILES} files"
     forged = {**bot(claim_marker("9"), "2026-11-26T12:00:00Z"), "user": {"login": "someone"}}
@@ -289,13 +282,15 @@ def test_the_split_history_reads_requests_runs_reasons_and_the_result() -> None:
         bot(request, "2026-11-26T12:22:59Z"),
         forged,
         bot(claim_marker("7"), "2026-11-26T12:24:32Z"),
-        bot(release("7", "rejected"), "2026-11-26T12:28:31Z"),
         bot(claim_marker("8"), "2026-11-26T13:00:00Z"),
-        bot(release("8", "rejected"), "2026-11-26T13:05:00Z"),
         bot(plans.rejected_note(PARENT, "45", reason), "2026-11-26T13:06:00Z"),
         bot(claim_marker("8", "implement"), "2026-11-26T13:30:00Z"),
     ]
-    found = plans.history(comments, PARENT)
+    releases = [
+        release(PARENT, int(datetime.fromisoformat(at).timestamp()), "split-plan-rejected", worker=w)
+        for w, at in (("7", "2026-11-26T12:28:31+00:00"), ("8", "2026-11-26T13:05:00+00:00"))
+    ]
+    found = plans.history(comments, releases, PARENT)
     assert found["requested_at"] == "2026-11-26T12:22:40Z" and found["requests"] == 2
     assert [(r["worker"], r["end"], r["reason"]) for r in found["runs"]] == [
         ("7", "rejected", ""),
@@ -306,7 +301,7 @@ def test_the_split_history_reads_requests_runs_reasons_and_the_result() -> None:
     assert plans.rejected_reason(unmarked) is None
     done_marker = f"<!-- {MARKER_PREFIX}-{plans.DONE_MARKER}:issue-{PARENT} -->"
     done = f"{done_marker}\n\n- [ ] #5001 A\n- [x] #5002 B\n"
-    finished = plans.history([*comments, bot(done, "2026-11-26T14:00:00Z")], PARENT)
+    finished = plans.history([*comments, bot(done, "2026-11-26T14:00:00Z")], releases, PARENT)
     assert finished["done_at"] == "2026-11-26T14:00:00Z" and finished["children"] == 2
 
 

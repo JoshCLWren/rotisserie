@@ -19,6 +19,7 @@ from tests.test_factory_item_loop import heal_budget
 from tests.test_factory_split_plan import PARENT, raw
 
 from tests import turso_support as support
+from tests.release_rows import release
 
 BIG = "x" * 17_000
 
@@ -221,18 +222,11 @@ def test_a_held_issue_gets_one_split_run_on_the_best_model_and_never_a_second_pl
     assert not any(path.endswith("/dispatches") for path, _ in planned.writes)
 
 
-def started(hub: Hub, worker: str, end: str = "") -> None:
-    from factory_adopter import MARKER_PREFIX
+def started(hub: Hub, worker: str) -> None:
     from tests.test_factory_split_plan import claim
 
     rows = hub.posted.setdefault(PARENT, [])
     rows.append(claim(worker, "split"))
-    if end:
-        body = (
-            f"<!-- {MARKER_PREFIX}-factory-claim-released-v3:issue-{PARENT}:"
-            f"opencode-free-model-factory-{worker}:1764100100:split-plan-{end} -->"
-        )
-        rows.append({**claim(worker, "split"), "body": body})
 
 
 def test_a_rejected_plan_is_retried_on_the_next_pass_and_a_silent_run_waits(env) -> None:
@@ -254,11 +248,13 @@ def test_a_rejected_plan_is_retried_on_the_next_pass_and_a_silent_run_waits(env)
     assert sweep(repo, hub)[0]["status"] == "split run dispatched"
 
 
-def test_an_old_rejected_release_marker_also_retries_at_once(env) -> None:
+def test_a_rejected_release_also_retries_at_once(env, monkeypatch) -> None:
     _, repo = env
     hub = Hub(repo, held=[held(PARENT)])
     assert sweep(repo, hub)[0]["status"] == "split run dispatched"
-    started(hub, "7", "rejected")
+    started(hub, "7")
+    rejected = release(PARENT, 1764100100, "split-plan-rejected")
+    monkeypatch.setattr(split.plans.handoffs, "issue_releases", lambda *_: [rejected])
     assert sweep(repo, hub)[0]["status"] == "split run dispatched"
 
 

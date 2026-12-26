@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from tests.release_rows import release
 from pytest import MonkeyPatch
 from tests.shell_split_support import primitives_text, staged_paths
 
@@ -214,17 +215,14 @@ release_target 2010 factory:changes-requested repair-agent-failed pr
 
 
 def test_repair_agent_failure_marker_counts_toward_the_exact_head_retry() -> None:
-    """The Python retry ledger must consume the renamed repair marker."""
-    marker = (
-        f"<!-- {work_policy_base.MARKER_PREFIX}-factory-claim-released-v3:"
-        f"pr-2010:worker:2000000000:repair-agent-failed:sha={HEAD}"
-        ":stage=factory:changes-requested:conflicted=0 -->"
-    )
-    attempts = policy.parse_no_diff_attempts_from_comments(
-        [{"body": marker, "author_association": "OWNER"}],
-        now_epoch=2_000_000_100,
-        reset_seconds=86_400,
-    )
+    """The Python retry ledger must count a dead repair agent."""
+    rows = [
+        release(
+            2010, 2_000_000_000, "repair-agent-failed",
+            kind="pr", sha=HEAD, stage="factory:changes-requested", conflicted=0,
+        )
+    ]
+    attempts = policy.no_diff_attempts(rows, now_epoch=2_000_000_100, reset_seconds=86_400)
 
     assert [attempt.reason for attempt in attempts] == ["repair-agent-failed"]
 
@@ -240,8 +238,6 @@ def test_every_worker_stages_the_review_lease_module() -> None:
     for name in (
         "free-model-factory-worker.sh",
         "free-model-factory-worker-primitives.sh",
-        "nvidia-factory-worker.sh",
-        "omniroute-factory-worker.sh",
     ):
         assert ".github/scripts/factory_review_lease.py" in staged_paths(
             SCRIPTS / name

@@ -199,8 +199,6 @@ def test_exclusion_missing_trailer_excludes_known_contributor_only() -> None:
 def test_writers_emit_a_model_trailer_on_every_advance_commit() -> None:
     primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     assert primitives.count('-m "Model: ${RUNTIME_MODEL}"') == 2
-    for name in ("nvidia-factory-worker.sh", "omniroute-factory-worker.sh"):
-        assert (SCRIPTS / name).read_text().count('-m "Model: ${MODEL}"') == 2, name
     checkpoint = (SCRIPTS / "factory-work-checkpoint.sh").read_text()
     assert "Base-commit: %s\\nModel: %s\\n" in checkpoint
 
