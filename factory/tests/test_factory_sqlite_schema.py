@@ -32,6 +32,7 @@ TABLES = {
     "factory_memory",
     "factory_item_stage",
     "factory_github_delivery",
+    "factory_github_snapshot",
 }
 
 

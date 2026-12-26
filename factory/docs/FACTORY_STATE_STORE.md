@@ -8,6 +8,39 @@ Only trusted control-plane jobs receive its URL and a token file (the
 read get `FACTORY_TURSO_READ_TOKEN`. The factory no longer uses Neon; the
 repository using Rotisserie application database is separate and unaffected.
 
+## Check recorded GitHub state
+
+The receiver keeps signed deliveries for seven days. A quiet issue can predate
+that window. After initial setup or downtime, run the following commands from
+`factory/` with the trusted store configuration and the receiver's repository
+name. Refresh within seven days so that changes remain available.
+
+```sh
+python .github/scripts/factory_github_catchup.py catch-up --repo OWNER/REPO
+python .github/scripts/factory_github_catchup.py compare --repo OWNER/REPO
+```
+
+Catch-up upgrades the store to schema 13 and atomically replaces one
+`factory_github_snapshot` row for the repository after the full read succeeds.
+The snapshot records open item numbers, states, labels and GitHub update times.
+The scan records its start and finish times and the delivery IDs already present
+in its first second. Compare ignores pre-scan deliveries and older GitHub
+update times. Conflicting states with the same GitHub timestamp have no known
+order. Nor does an open delivery dated within the scan establish whether
+pagination passed an omitted item before or after it reopened. For ambiguous
+items, compare exits 1 and asks the operator to run catch-up again. A subsequent
+quiet scan establishes a new baseline without per-item API calls.
+Add `--hook ID` only to request GitHub redelivery as well.
+That option lists delivery history and sends a request for each missed message.
+
+Compare reads the snapshot and overlays deliveries from the start of the scan,
+using GitHub update times to ignore old replays. It makes no writes. Each
+command reads the GitHub issues list once, with up to 100 issues and PRs per
+page. Compare exits 1 for differences, including missing items. Changes during
+pagination or deliveries still in flight can cause temporary differences.
+This check covers open membership and labels only. It grants no authority to
+merge or to infer CI or review status.
+
 ## Execution handoff
 
 The dispatcher discovers candidates once in its trusted Actions job. Small
