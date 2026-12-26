@@ -14,6 +14,9 @@ such change must be called out here and in its release notes.
 - A waiting `/claim` is no longer dropped because a different agent released the
   same item later. Once nobody holds the item, the claim is answered; while
   someone still holds it, the claim waits for that release to be answered.
+- `baste answer` no longer repairs labels after each answer, and asks GitHub only
+  once whether an old command was answered. Before, one claim took about 40
+  seconds, and several together passed the live board's 2 minute limit.
 - The live board keeps a third of the hourly GitHub limit for claims, rebuilds
   at most every two minutes, and retries a claim that it could not answer.
 - `baste pause` now also records the pause in the factory store, and the
