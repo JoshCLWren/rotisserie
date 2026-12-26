@@ -25,6 +25,13 @@ _SPEC.loader.exec_module(base)
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+@pytest.fixture(autouse=True)
+def _readable_review_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake GitHub here serves no review history; read it as complete and undecided."""
+    import factory_review_history
+
+    monkeypatch.setattr(factory_review_history, "review_state_snapshot", lambda *_a: (True, None))
+
 
 def load_controller() -> ModuleType:
     path = SCRIPTS / "factory-review-controller.py"

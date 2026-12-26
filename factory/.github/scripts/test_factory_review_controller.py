@@ -9,7 +9,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from tests.workflow_files import adopter_view
 
-pytestmark = pytest.mark.usefixtures("passthrough_line_review")
+pytestmark = pytest.mark.usefixtures("passthrough_line_review", "readable_review_history")
 SCRIPT_DIR = Path(__file__).parent
 CONTROLLER_PATH = SCRIPT_DIR / "factory-review-controller.py"
 VERDICT_PATH = SCRIPT_DIR / "factory-semantic-verdict.sh"

@@ -116,6 +116,20 @@ def _strict_review_history(pr: int, fetch) -> tuple[list[dict], str] | None:
     return rows, author
 
 
+def review_state_snapshot(repo: str, pr: int, fetch) -> tuple[bool, dict[str, object] | None]:
+    """(readable, PR-level review state) from one read of the review history.
+
+    ``formal_pr_approval`` returns None both when no review decides and when
+    history is unreadable; callers that must fail closed take both answers
+    from the same snapshot so a rejection in it is never discarded.
+    """
+    history = _strict_review_history(pr, fetch)
+    if history is None:
+        return False, None
+    rows, author = history
+    return True, pr_level_review_state(rows, author_login=author or None, repo=repo)
+
+
 def formal_pr_approval(
     repo: str,
     pr: int,

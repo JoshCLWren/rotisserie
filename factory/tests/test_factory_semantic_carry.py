@@ -15,7 +15,7 @@ import factory_semantic_carry as carry
 import pytest
 from pytest import MonkeyPatch
 
-pytestmark = pytest.mark.usefixtures("passthrough_line_review")
+pytestmark = pytest.mark.usefixtures("passthrough_line_review", "readable_review_history")
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 sys.path.insert(0, str(SCRIPTS))

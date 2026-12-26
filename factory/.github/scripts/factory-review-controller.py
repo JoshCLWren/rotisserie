@@ -1164,9 +1164,7 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
             persist_repair_handoff(pr_number=pr_number, findings=str(checks["reason"]),
                 reviewer="controller", note="Required checks failed during CI reconciliation; repair is required.")
         return {"pr": pr_number, "status": "changes-requested" if repair else "retry-ci", "reason": checks["reason"]}
-    if "factory:ci" not in labels:
-        return {"pr": pr_number, "status": "skipped"}
-
+    in_review = "factory:ci" not in labels  # board-reviewed PRs stay at review
     # Approved PRs never re-enter source review for a moved head (#886/#887).
     approval_state = factory_approval.formal_pr_approval(REPO, pr_number, repo_fetch)
     if approval_state and approval_state.get("approved"):
@@ -1201,12 +1199,13 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     review_gate = review_eligibility(
         pr_number, head, approvers=approvers, model_comments=model_comments
     )
-    authorized = head_has_authorized_approval(
-        contributors=contributors,
-        approvers=approvers,
-        provenance_complete=provenance_complete,
-        model_cleared=review_gate.cleared_agents,
-    )
+    authorized = head_has_authorized_approval(contributors=contributors, approvers=approvers,
+        provenance_complete=provenance_complete, model_cleared=review_gate.cleared_agents)
+    authorized, approvers, review_gate = _serial.board_approval(
+        _outside_approval, REPO, pr_number, head, repo_fetch, authorized, approvers, review_gate,
+        approval_state)
+    if in_review and not (authorized and review_gate.eligible):
+        return {"pr": pr_number, "status": "skipped"}
     if not authorized:
         replace_factory_labels(pr_number, "factory:unowned", "factory:review")
         return {"pr": pr_number, "status": "review", "head": head}

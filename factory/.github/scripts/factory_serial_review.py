@@ -12,7 +12,11 @@ head moved waits in the CI stage; review dispatch follows green CI.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import dataclasses
+from collections.abc import Callable
+from typing import Any
+
+import factory_review_history
 
 
 def approved_reconcile(
@@ -116,4 +120,88 @@ def stale_head(
             "required CI, then one source review."
         ),
         status="stale-head",
+    )
+
+
+
+def board_approval(
+    outside: Any,
+    repo: str,
+    pr_number: int,
+    head: str,
+    fetch: Callable[[str], object],
+    authorized: bool,
+    approvers: Any,
+    gate: Any,
+    standing: dict[str, Any] | None,
+) -> tuple[bool, Any, Any]:
+    """The approval reconcile-ci may act on, given the PR's standing review state.
+
+    A board reviewer posts its verdict as a review on the writer's account
+    ("Model: ..." + "Verdict: approve"). The outside-approval reader accepts it
+    at this exact head when that model did not write the PR: the same evidence
+    the merge authority accepts. Nothing else moves a board-reviewed PR to
+    factory:ci, so without this its formal approval is never posted.
+
+    A standing trusted rejection reopens review: no earlier approval, marker or
+    review, may answer it. A later independent verdict of the repaired patch
+    may survive a subsequent content-preserving rebase.
+    """
+    if standing is None:
+        readable, standing = factory_review_history.review_state_snapshot(repo, pr_number, fetch)
+        if not readable:
+            return False, approvers, gate  # unreadable history: a rejection may stand
+    rejected = bool(standing) and not standing.get("approved")
+    if authorized and gate.eligible and not rejected:
+        return authorized, approvers, gate
+    refused = (False, approvers, gate) if rejected else (authorized, approvers, gate)
+    found = outside.authorization(repo, pr_number, head=head, fetch=fetch)
+    if found is None:
+        return refused
+    if rejected and (
+        (standing or {}).get("reviewed_sha") == head
+        or (found.get("carried_patch_id") and not _carried_repaired_head(found, standing or {}))
+        or not _submitted_after(found, standing or {})
+    ):
+        return refused
+    model = str(found.get("model") or "outside-approval")
+    return True, {model}, dataclasses.replace(gate, eligible=True, status="eligible")
+
+
+def _submitted_after(found: dict[str, Any], standing: dict[str, Any]) -> bool:
+    """Compare validated submission receipts, never fetch approval evidence twice.
+
+    Native review ids break ties within that stream only; a same-second
+    conversation comment cannot prove it follows a native rejection.
+    """
+    submission = found.get("submission")
+    if not isinstance(submission, dict):
+        return False
+    source, stamp, rid = (submission.get(k) for k in ("source", "at", "id"))
+    theirs, their_id = standing.get("submitted_at"), standing.get("review_id")
+    if (
+        source not in ("review", "comment")
+        or not factory_review_history._valid_review_timestamp(stamp)
+        or not factory_review_history._valid_review_timestamp(theirs)
+        or type(rid) is not int or type(their_id) is not int
+        or rid <= 0 or their_id <= 0
+        or not isinstance(stamp, str) or not isinstance(theirs, str)
+    ):
+        return False
+    if found.get("carried_patch_id"):
+        return stamp > theirs
+    return stamp > theirs or (source == "review" and stamp == theirs and rid > their_id)
+
+
+def _carried_repaired_head(found: dict[str, Any], standing: dict[str, Any]) -> bool:
+    """A carried approval must name a revision distinct from the rejected one."""
+    receipt = found.get("submission")
+    refs = receipt.get("head_refs") if isinstance(receipt, dict) else None
+    rejected = standing.get("reviewed_sha")
+    return bool(
+        isinstance(rejected, str) and len(rejected) == 40
+        and isinstance(refs, list) and refs
+        and all(isinstance(ref, str) and 7 <= len(ref) <= 40
+                and all(c in "0123456789abcdef" for c in ref.lower())
+                and not rejected.lower().startswith(ref.lower()) for ref in refs)
     )
