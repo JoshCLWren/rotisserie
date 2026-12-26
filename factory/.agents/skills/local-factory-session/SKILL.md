@@ -188,9 +188,9 @@ CI success does not grant merge authorization or replace review of the current c
 
 ## Old pull requests are re-aged
 
-A pull request older than 12 hours is re-aged automatically: its change becomes one fresh commit on
-current `main` in a new pull request, and the old one closes with a link. Continue on the new pull
-request. The old branch stays. A pull request that a worker holds or that is approved is left alone.
+The factory re-ages each pull request that is older than 12 hours. Its change becomes one fresh
+commit on current `main` in a new pull request. The old pull request closes with a link. Continue on
+the new pull request. The old branch stays. The factory does not re-age approved or held work.
 
 ## Never
 

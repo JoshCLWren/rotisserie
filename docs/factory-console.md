@@ -233,7 +233,7 @@ that stays clean on `main` (do your own work in worktrees):
   the computer is off.
 
 - `rotisserie-re-age.timer` runs `baste re-age --stale` every hour in the
-  adopter, and `rotisserie-re-age-self.timer` does so in Rotisserie. The
+  repository that uses Rotisserie. `rotisserie-re-age-self.timer` does so in Rotisserie. The
   dispatcher's own schedule stays as the fallback for when the computer is off.
 
 Read their logs with
