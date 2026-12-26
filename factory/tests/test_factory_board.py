@@ -227,6 +227,17 @@ def test_stuck_cancels_an_earlier_ask_to_keep_the_job(board: Board) -> None:
     assert "Issue 6" in board.ask("dot-1")
 
 
+def test_stuck_after_the_time_ran_out_gives_up_only_the_old_job(board: Board) -> None:
+    board.issue(5, "factory")
+    board.issue(6, "factory")
+    board.ask("dot-1")
+    claim = board.db.read("SELECT claim_id FROM factory_lease LIMIT 1")[0]["claim_id"]
+    support.expire(board.db, board.repo, claim)
+    board.push("next dot-1", "stuck dot-1: no access", "next dot-1")
+    assert "Issue 6" in board.get("/dot-1")[1]
+    assert board.outcomes() == [("dot", 5, "gave-up")]
+
+
 def test_a_job_whose_time_ran_out_goes_back(board: Board) -> None:
     board.issue(5, "factory")
     board.ask("dot-1")

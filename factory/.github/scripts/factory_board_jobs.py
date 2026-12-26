@@ -367,8 +367,13 @@ def settle(repo: str) -> None:
                 _end(repo, claim, "done", note)
         db = core.store()
         for ask in db.read(
-            "SELECT delivery, position, agent, worker, action, note, at FROM factory_board_ask"
-            " WHERE repo = :repo AND answered = 0 ORDER BY delivery, position",
+            # A worker that said it is stuck no longer wants what it asked before that.
+            "SELECT delivery, position, agent, worker, action, note, at FROM factory_board_ask a"
+            " WHERE repo = :repo AND answered = 0 AND NOT (action = 'next' AND EXISTS ("
+            "SELECT 1 FROM factory_board_ask b WHERE b.repo = a.repo AND b.agent = a.agent"
+            " AND b.worker = a.worker AND b.action = 'stuck'"
+            " AND (b.delivery, b.position) > (a.delivery, a.position)))"
+            " ORDER BY delivery, position",
             {"repo": repo},
         ):
             if _answer(repo, ask):
