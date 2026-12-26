@@ -30,6 +30,7 @@ class Computer:
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
         self.interval = "0"
+        self.refresh_interval = "0"
         self.calls = tmp / "calls"
         self.calls.touch()
         source = tmp / "source"
@@ -71,6 +72,7 @@ class Computer:
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "XDG_RUNTIME_DIR": str(self.tmp),
             "BOARD_LIVE_INTERVAL": self.interval,
+            "BOARD_LIVE_REFRESH_INTERVAL": self.refresh_interval,
         }
 
     def update(self) -> subprocess.CompletedProcess[str]:
@@ -151,6 +153,8 @@ def _live(
     answers: list[str],
     board: str = "exit 0",
     labels: str = 'echo "No label changes needed."; exit 0',
+    answer: str = 'echo "No command is waiting."',
+    spare: str = "true",
 ) -> subprocess.CompletedProcess[str]:
     """Run the loop over scripted GitHub answers; the last one ends it by updating the script."""
     script = computer.checkout / "factory/install/board-live.sh"
@@ -158,6 +162,7 @@ def _live(
     replies.write_text("\n".join(answers) + "\n", encoding="utf-8")
     _stub(
         computer.bin / "gh",
+        f'[ "$2" = rate_limit ] && {{ echo {spare}; exit; }}\n'
         f'read -r reply <"{replies}"; sed -i 1d "{replies}"\n'
         f'[ -s "{replies}" ] || echo "# new version" >>"{script}"\n'
         r'[ "$reply" = same ] && printf "HTTP/2.0 304 Not Modified\r\n\r\n" && exit 1'
@@ -166,7 +171,7 @@ def _live(
     )
     _stub(
         computer.adopter / ".venv/bin/baste",
-        f'echo "baste $1" >>"{computer.calls}"; [ "$1" = answer ] && {{ echo "No command is waiting."; exit; }}\n'
+        f'echo "baste $1" >>"{computer.calls}"; [ "$1" = answer ] && {{ {answer}; exit; }}\n'
         f'[ "$1" = labels ] && {{ {labels}; }}\n'
         f"{board}",
     )
@@ -228,6 +233,28 @@ def test_a_failing_board_is_retried_more_and_more_slowly(computer: Computer) -> 
     assert done.returncode == 0, done.stderr
     waits = [call for call in computer.called() if call.startswith("sleep")]
     assert waits == ["sleep 10", "sleep 20", "sleep 40", "sleep 5", "sleep 5"]
+
+
+def test_claims_are_answered_when_little_of_the_limit_is_left(computer: Computer) -> None:
+    done = _live(computer, ['"a"', '"b"', "same"], spare="false")
+    assert done.returncode == 0, done.stderr
+    assert set(computer.called()) == {"baste answer"}
+    assert computer.called().count("baste answer") == 2
+
+
+def test_many_changes_share_one_board_refresh(computer: Computer) -> None:
+    computer.refresh_interval = "3600"
+    done = _live(computer, ['"a"', '"b"', '"c"', "same"])
+    assert done.returncode == 0, done.stderr
+    assert computer.called().count("baste answer") == 3
+    assert computer.called().count("baste board") == 1
+
+
+def test_a_failed_answer_is_tried_again_for_the_same_change(computer: Computer) -> None:
+    fails_once = f'[ "$(grep -c "baste answer" "{computer.calls}")" -gt 1 ]'
+    done = _live(computer, ['"a"', '"a"', '"a"', "same"], answer=fails_once)
+    assert done.returncode == 0, done.stderr
+    assert computer.called().count("baste answer") == 2
 
 
 def test_a_second_copy_for_the_same_board_stops(computer: Computer) -> None:
