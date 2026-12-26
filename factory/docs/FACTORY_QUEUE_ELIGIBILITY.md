@@ -140,22 +140,31 @@ issue state, labels, and body only.
 
 ## Retry-history reads during dispatch
 
-Before deploying this change, complete the catch-up and comparison in #946.
-Check that signed `issue_comment` deliveries cover the full retry window for
-the configured repository. An empty result cannot distinguish a quiet repository
-from a missing subscription. The default window is one day. A window longer
-than the seven days of webhook retention makes retry history unavailable.
+Deployment depends on #946 and schema version 13. Trusted reconciliation
+must verify continuous signed `issue_comment` coverage, including catch-up,
+before publishing the `issue-comment-coverage` cursor for the lowercase
+repository slug. The existing issue and label comparison cannot certify
+comments. Neither a successful webhook nor a quiet database proves coverage.
+
+The cursor's `detail.since` and `cursor_at` are inclusive Unix seconds for
+the verified interval. Every read, including a delta, requires it to span
+the full retry window through query start. Missing, partial, or stale evidence
+stops assignment before ranking. A verified window may contain zero comments.
+The default window is one day. The maximum is seven days of webhook retention.
 
 The controller reads `factory_github_delivery` through the trusted job's store
 connection. A targeted PR reads only that PR's comments. An issue with a
 canonical open PR follows the same path. Other assignments read the repository
-window and include durable failed handoffs. A store read failure follows the
-existing unknown-history policy without a GitHub request.
+window and include durable failed handoffs. A store read failure stops assignment
+without a GitHub request.
 
 The roster pass merges changes by comment ID into its local snapshot. The
-first worker can start with the shared trusted markers for up to six hours.
+first worker can reuse verified shared markers for up to six hours.
 Subsequent reads overlap the previous query start and select by receipt time
-to include late deliveries. GitHub's update time selects the newest body.
+to include late deliveries. Schema 13 indexes receipts and comment IDs so
+only changed IDs need version lookups. Both lookups ignore repository case.
+GitHub's update time selects the newest body. Conflicting edits tied for
+latest stop assignment, even if one delivery arrived later.
 Deletion clears the cached marker even if an older delivery arrives later.
 The same trust rules and retry limits apply after each refresh.
 The `attempt-history` log counts store pages.

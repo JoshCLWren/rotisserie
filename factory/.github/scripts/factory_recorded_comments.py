@@ -10,37 +10,44 @@ from factory_github_webhook import RETENTION_SECONDS
 # Bound the response even when comments approach GitHub's body size limit.
 PAGE = 50
 
-# Select changes by receipt time so catch-up deliveries reach the next delta.
-# Rank over *all* retained versions of those IDs so replaying an old creation
-# cannot undo an edit. Deletion is terminal, even with an old updated_at.
+# Only trusted reconciliation can attest to a complete interval. Even a
+# delta depends on coverage of the full window represented by its snapshot.
+COVERAGE = """
+SELECT 1 FROM factory_cursor
+WHERE repo = :repo AND name = 'issue-comment-coverage'
+  AND cursor_at BETWEEN :now AND max(:now, unixepoch())
+  AND json_type(detail, '$.since') = 'integer'
+  AND json_extract(detail, '$.since') BETWEEN 0 AND :start
+"""
+
+# Drive the join from the small set of changed IDs. A delayed creation
+# must still compete with retained edits and terminal deletions.
 QUERY = """
-WITH versions AS (
-    SELECT rowid AS seq, delivery_id, action, received_at,
-           json_extract(payload, '$.comment.id') AS id,
-           json_extract(payload, '$.comment.updated_at') AS updated
-    FROM factory_github_delivery
-    WHERE repo = :repo AND event = 'issue_comment'
-      AND (:target IS NULL OR number = :target)
+WITH changed AS MATERIALIZED (
+    SELECT DISTINCT json_extract(payload, '$.comment.id') AS id
+    FROM factory_github_delivery INDEXED BY idx_comment_received
+    WHERE repo = :repo COLLATE NOCASE AND event = 'issue_comment'
+      AND received_at >= :since AND (:target IS NULL OR number = :target)
 ), ranked AS (
-    SELECT delivery_id, id,
-           max(received_at) OVER (PARTITION BY id) AS changed,
-           row_number() OVER (
-               PARTITION BY id ORDER BY action = 'deleted' DESC, updated DESC,
-                   action = 'edited' DESC, received_at DESC, seq DESC
+    SELECT delivery_id, changed.id,
+           dense_rank() OVER (
+               PARTITION BY changed.id ORDER BY action = 'deleted' DESC,
+                   json_extract(payload, '$.comment.updated_at') DESC, action = 'edited' DESC
            ) AS position
-    FROM versions
+    FROM changed CROSS JOIN factory_github_delivery INDEXED BY idx_comment_identity
+    WHERE repo = :repo COLLATE NOCASE AND event = 'issue_comment'
+      AND json_extract(payload, '$.comment.id') IS changed.id
+      AND (:target IS NULL OR number = :target)
 )
-SELECT delivery_id FROM ranked
-WHERE position = 1 AND changed >= :since
-ORDER BY id
+SELECT delivery_id FROM ranked WHERE position = 1 ORDER BY id
 """
 
 BODIES = """
 SELECT action, payload -> '$.comment' AS comment
-FROM factory_github_delivery
-WHERE repo = :repo AND event = 'issue_comment'
-  AND delivery_id IN (SELECT value FROM json_each(:ids))
-ORDER BY json_extract(payload, '$.comment.id')
+FROM json_each(:ids) AS page CROSS JOIN factory_github_delivery
+WHERE repo = :repo COLLATE NOCASE AND event = 'issue_comment'
+  AND delivery_id = page.value
+ORDER BY page.key
 """
 
 
@@ -57,14 +64,26 @@ def _replacement(row: libsql.Row) -> Comment:
     return comment
 
 
-def pages(repo: str, target: int | None, since: int) -> list[list[Comment]]:
+def pages(repo: str, target: int | None, since: int, start: int, now: int) -> list[list[Comment]]:
     """Select immutable delivery IDs once, then page their bodies by primary key."""
     store = libsql.connect()
+    if not store.read(COVERAGE, {"repo": repo.lower(), "start": start, "now": now}):
+        raise RuntimeError("retry history lacks current issue_comment coverage")
     selected = store.read(QUERY, {"repo": repo, "target": target, "since": since})
     result: list[list[Comment]] = []
+    previous: Comment | None = None
     for ids in batched((row["delivery_id"] for row in selected), PAGE):
         rows = store.read(BODIES, {"repo": repo, "ids": json.dumps(ids)})
         if len(rows) != len(ids):
             raise RuntimeError("recorded retry history expired during pagination")
-        result.append([_replacement(row) for row in rows])
+        page = []
+        for row in rows:
+            comment = _replacement(row)
+            if previous is not None and previous["id"] == comment["id"]:
+                if previous != comment:
+                    raise RuntimeError("conflicting recorded comment versions")
+                continue
+            page.append(comment)
+            previous = comment
+        result.append(page)
     return result or [[]]

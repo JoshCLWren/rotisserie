@@ -689,7 +689,10 @@ def recent_factory_comments(
 
     def fetch_pages(since_epoch: int) -> tuple[list[dict[str, object]], int]:
         # Overlap minute boundaries across dispatchers and receiver clocks.
-        pages = factory_recorded_comments.pages(REPO, target_pr, since_epoch - since_epoch % 60)
+        pages = factory_recorded_comments.pages(
+            REPO, target_pr, since_epoch - since_epoch % 60,
+            max(0, now_epoch - FACTORY_NO_DIFF_RETRY_RESET_SECONDS), now_epoch,
+        )
         if (
             not isinstance(pages, list) or not pages
             or not all(isinstance(page, list) for page in pages)
@@ -917,16 +920,12 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
         linked_prs = [pr for pr in prs if linked_issue_from_pr(pr) == target[1]
                       and pr_suppresses_issue_candidate(pr, {})]
         target = duplicate_prs.resolve_target(target, linked_prs)
-    try:
-        # A targeted PR wakeup needs only that PR's retry evidence; a full pass needs the window.
-        attempt_records: list[NoDiffAttempt] | None = (
-            load_no_diff_attempt_records(target_pr=target[1])
-            if target is not None and target[0] == 'pr'
-            else load_no_diff_attempt_records()
-        )
-    except RuntimeError as exc:
-        attempt_records = None
-        print(f'[factory-controller] no-diff retry history unavailable; holding fresh issue intake: {exc}', file=sys.stderr)
+    # Unknown retry history must stop both PR and issue assignment before ranking.
+    attempt_records = (
+        load_no_diff_attempt_records(target_pr=target[1])
+        if target is not None and target[0] == 'pr'
+        else load_no_diff_attempt_records()
+    )
     candidates = list(ready_pool(issues, prs, attempt_records, kinds=kinds, target=target, operator_force=operator_force).candidates)
     if target is None:
         factory_issue_intake_guard.request_splits_gh(issues, REPO)

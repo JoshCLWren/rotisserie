@@ -75,7 +75,7 @@ class RecordedPages:
         self.pages: list[int] = []
         self.since: list[int] = []
 
-    def __call__(self, repo: str, target: int | None, since: int) -> object:
+    def __call__(self, repo: str, target: int | None, since: int, start: int, now: int) -> object:
         self.since.append(since)
         response = self.responses.pop(0)
         self.pages.append(len(response))
@@ -211,6 +211,7 @@ def test_handout_reads_only_recorded_retry_comments(
         payload = {"issue": {"number": number}, "action": action, "comment": comment}
         webhook.record(store, delivery, "issue_comment", payload, repo)
 
+    _cover(NOW)
     deliver("first", _attempt(1, NOW - 10))
     deliver("second", _attempt(2, NOW - 8))
     deliver("foreign", _attempt(3, NOW - 7), repo="other/repo")
@@ -224,12 +225,14 @@ def test_handout_reads_only_recorded_retry_comments(
     assert [a.number for a in _job(monkeypatch, tmp_path, "first", NOW)] == [2264, 2264, 2700]
 
     monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW + 90)
+    _cover(NOW + 100)
     deliver("edit", {**_attempt(1, NOW + 80), "body": "withdrawn"}, "edited")
     deliver("delete", _attempt(2, NOW - 8), "deleted")
     assert [a.number for a in _job(monkeypatch, tmp_path, "second", NOW + 100)] == [2700]
 
     # A delayed creation must neither resurrect a marker nor hide a late new one.
     monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW + 200)
+    _cover(NOW + 210)
     deliver("late", _attempt(1, NOW - 10))
     deliver("older", _attempt(2, NOW - 8))
     deliver("missed", _attempt(6, NOW - 3))
@@ -255,6 +258,7 @@ def test_recorded_history_never_caches_an_incomplete_page(
     recorded = CONTROLLER.factory_recorded_comments
     monkeypatch.setattr(recorded.libsql, "connect", lambda: store)
     monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+    _cover(NOW)
     assert CONTROLLER.recent_factory_comments(NOW) == []
     payload = {"issue": {"number": 2264}, "action": "created", "comment": _attempt(1, NOW)}
     webhook.record(store, "first", "issue_comment", payload, CONTROLLER.REPO)
@@ -272,3 +276,119 @@ def test_recorded_history_never_caches_an_incomplete_page(
     with pytest.raises(RuntimeError, match="expired during pagination"):
         CONTROLLER.recent_factory_comments(NOW, target_pr=2264)
     assert not cache.exists()
+
+
+def _cover(now: int, *, start: int | None = None, repo: str = CONTROLLER.REPO) -> None:
+    first = now - CONTROLLER.FACTORY_NO_DIFF_RETRY_RESET_SECONDS
+    assert cursors.advance(repo.lower(), "issue-comment-coverage", now,
+                           {"since": first if start is None else start})
+
+
+@pytest.mark.parametrize("target", [None, 2264])
+@pytest.mark.parametrize("gap", ["absent", "late", "stale", "foreign"])
+def test_dispatch_rejects_unverified_history(store: object, target: int | None, gap: str) -> None:
+    if gap == "late":
+        _cover(NOW, start=NOW - 1)
+    elif gap == "stale":
+        _cover(NOW - 1)
+    elif gap == "foreign":
+        _cover(NOW, repo="other/repo")
+    with pytest.raises(RuntimeError, match="coverage"):
+        CONTROLLER.load_no_diff_attempt_records(NOW, target_pr=target)
+
+
+@pytest.mark.parametrize("target", [None, 2264])
+def test_dispatch_accepts_verified_quiet_window(store: object, target: int | None) -> None:
+    _cover(NOW)
+    assert CONTROLLER.load_no_diff_attempt_records(NOW, target_pr=target) == []
+
+
+def test_dispatch_only_ranks_pr_with_covered_history(
+    store: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    ranked = []
+
+    def rank(issues: object, prs: object, records: object, **kwargs: object) -> SimpleNamespace:
+        ranked.append(records)
+        return SimpleNamespace(candidates=[])
+
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+    monkeypatch.setattr(CONTROLLER, "list_issues", lambda: [])
+    monkeypatch.setattr(CONTROLLER, "list_prs", lambda: [])
+    monkeypatch.setattr(CONTROLLER.factory_dispatch_holds, "stamp", lambda *_: [])
+    monkeypatch.setattr(CONTROLLER, "ready_pool", rank)
+    with pytest.raises(RuntimeError, match="coverage"):
+        CONTROLLER.assign_from_pool("worker", target=("pr", 2264))
+    assert ranked == []
+    _cover(NOW)
+    with pytest.raises(RuntimeError, match="No eligible work"):
+        CONTROLLER.assign_from_pool("worker", target=("pr", 2264))
+    assert ranked == [[]]
+
+
+def test_delta_requires_full_window_coverage(
+    store: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cover(NOW)
+    assert _job(monkeypatch, tmp_path, "initial", NOW) == []
+    _cover(NOW + 10, start=NOW - 100)
+    with pytest.raises(RuntimeError, match="coverage"):
+        _job(monkeypatch, tmp_path, "next", NOW + 10)
+
+
+def test_tied_edits_cannot_restore_retry_marker(store: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    import factory_github_webhook as webhook
+
+    _cover(NOW)
+    monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "PAGE", 1)
+    marker = _attempt(1, NOW - 10)
+    for offset, body in [(2, "withdrawn"), (1, marker["body"])]:
+        monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW - offset)
+        payload = {"issue": {"number": 2264}, "action": "edited", "comment": {**marker, "body": body}}
+        webhook.record(store, str(offset), "issue_comment", payload, CONTROLLER.REPO)
+    with pytest.raises(RuntimeError, match="conflicting"):
+        CONTROLLER.recent_factory_comments(NOW)
+
+
+def test_mixed_case_delivery_scope(store: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    import factory_github_webhook as webhook
+
+    _cover(NOW)
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+    for identity, repo in enumerate([CONTROLLER.REPO.swapcase(), "other/repo"], 1):
+        payload = {"issue": {"number": 2264}, "action": "created", "comment": _attempt(identity, NOW)}
+        webhook.record(store, str(identity), "issue_comment", payload, repo)
+    assert CONTROLLER.recent_factory_comments(NOW, target_pr=2264) == [_attempt(1, NOW)]
+
+
+@pytest.mark.parametrize("target", [2264, None])
+def test_delta_uses_indexed_receipts_and_comment_lookup(store: object, target: int | None) -> None:
+    rows = store.read("EXPLAIN QUERY PLAN " + CONTROLLER.factory_recorded_comments.QUERY,
+                      {"repo": CONTROLLER.REPO, "target": target, "since": NOW})
+    plan = [row["detail"] for row in rows]
+    assert any("SEARCH" in step and "received_at>?" in step for step in plan), plan
+    assert any("SEARCH" in step and "<expr>=?" in step for step in plan), plan
+
+
+def test_body_page_looks_up_delivery_keys(store: object) -> None:
+    rows = store.read("EXPLAIN QUERY PLAN " + CONTROLLER.factory_recorded_comments.BODIES,
+                      {"repo": CONTROLLER.REPO, "ids": '["one"]'})
+    assert any("delivery_id=?" in row["detail"] for row in rows), rows
+
+
+def test_first_verified_job_discards_pre_coverage_snapshot(
+    store: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import factory_github_webhook as webhook
+
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW - 600)
+    payload = {"issue": {"number": 2264}, "action": "created", "comment": _attempt(1, NOW - 600)}
+    webhook.record(store, "before", "issue_comment", payload, CONTROLLER.REPO)
+    cursors.advance(CONTROLLER.REPO, "attempt-history", NOW - 50, {
+        "created_at": NOW - 50, "reset_seconds": CONTROLLER.FACTORY_NO_DIFF_RETRY_RESET_SECONDS,
+        "comments": [],
+    })
+    _cover(NOW)
+    assert [a.number for a in _job(monkeypatch, tmp_path, "verified", NOW)] == [2264]

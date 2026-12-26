@@ -82,7 +82,7 @@ class SharedHistory:
                 file=sys.stderr,
             )
             return None
-        if found is None:
+        if found is None or found[1].get("coverage_verified") is not True:
             return None
         fetched, detail = found
         created, rows = detail.get("created_at"), detail.get("comments")
@@ -99,6 +99,7 @@ class SharedHistory:
             snapshot.comments, now=snapshot.fetched_at, reset_seconds=self.reset_seconds
         )
         detail = {
+            "coverage_verified": True,
             "created_at": snapshot.created_at,
             "full_pages": snapshot.full_pages,
             "reset_seconds": self.reset_seconds,

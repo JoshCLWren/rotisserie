@@ -72,7 +72,7 @@ def test_multiple_assignments_read_fifteen_history_pages_once_and_honor_new_atte
     since_values: list[int] = []
     page_reads: list[int] = []
 
-    def recorded(repo: str, target: int | None, since: int) -> object:
+    def recorded(repo: str, target: int | None, since: int, start: int, now: int) -> object:
         since_values.append(since)
         response = responses.pop(0)
         page_reads.append(len(response))
@@ -135,7 +135,7 @@ def test_new_pass_and_non_cached_callers_read_full_history(
     """A fresh pass never inherits a prior pass's rows or delta watermark."""
     calls: list[int] = []
 
-    def recorded(repo: str, target: int | None, since: int) -> object:
+    def recorded(repo: str, target: int | None, since: int, start: int, now: int) -> object:
         calls.append(since)
         return [[_attempt(len(calls), NOW - 10)]]
 
@@ -158,7 +158,7 @@ def test_recent_comment_history_since_uses_minute_floor_for_shared_cache_keys(
     """Nearby dispatches share the same cutoff without excluding needed comments."""
     requests: list[int] = []
     monkeypatch.delenv("FACTORY_ATTEMPT_HISTORY_CACHE", raising=False)
-    def recorded(repo: str, target: int | None, since: int) -> object:
+    def recorded(repo: str, target: int | None, since: int, start: int, now: int) -> object:
         requests.append(since)
         return [[_attempt(1, NOW - 10)]]
     monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
@@ -225,7 +225,7 @@ def test_unusable_snapshots_refresh_from_authoritative_full_history(
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(cache))
     cutoffs: list[int] = []
 
-    def recorded(repo: str, target: int | None, since: int) -> object:
+    def recorded(repo: str, target: int | None, since: int, start: int, now: int) -> object:
         cutoffs.append(since)
         return [[_attempt(2, NOW - 10)]]
 
@@ -265,7 +265,7 @@ def test_targeted_pr_retry_history_reads_only_its_own_comment_pages(
     """A PR wakeup must not paginate all repository comments."""
     monkeypatch.delenv("FACTORY_ATTEMPT_HISTORY_CACHE", raising=False)
     endpoints: list[tuple[str, int | None]] = []
-    def recorded(repo: str, target: int | None, since: int) -> object:
+    def recorded(repo: str, target: int | None, since: int, start: int, now: int) -> object:
         endpoints.append((repo, target))
         other = dict(_attempt(2, NOW - 8))
         other["body"] = str(other["body"]).replace("pr-2264:", "pr-2700:")
@@ -283,7 +283,7 @@ def test_targeted_pr_snapshot_does_not_masquerade_as_full_retry_history(
 ) -> None:
     monkeypatch.setenv("FACTORY_ATTEMPT_HISTORY_CACHE", str(tmp_path / "history.json"))
     endpoints: list[tuple[str, int | None]] = []
-    def recorded(repo: str, target: int | None, since: int) -> object:
+    def recorded(repo: str, target: int | None, since: int, start: int, now: int) -> object:
         endpoints.append((repo, target))
         return [[_attempt(len(endpoints), NOW - 10)]]
     monkeypatch.setattr(CONTROLLER.factory_recorded_comments, "pages", recorded)
