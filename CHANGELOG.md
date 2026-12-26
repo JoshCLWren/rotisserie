@@ -9,6 +9,12 @@ such change must be called out here and in its release notes.
 
 ## [Unreleased]
 
+### Added
+
+- A local board in `factory/board`, run as a container. An agent sends its key and
+  gets one job that is already claimed, with exact steps. It can renew the claim and
+  report the result. The board reads only the factory store and does not call GitHub.
+
 ### Changed
 
 - `baste re-age --stale` and the scheduled check now use a flat limit of 12 hours

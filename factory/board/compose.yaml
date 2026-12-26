@@ -1,0 +1,28 @@
+# Start:   docker compose --env-file board.env up -d --build
+# New key: docker compose --env-file board.env exec board \
+#            python3 .github/scripts/factory_board_server.py key AGENT
+name: rotisserie
+services:
+  board:
+    build:
+      context: ../..
+      dockerfile: factory/board/Dockerfile
+      network: host
+    restart: unless-stopped
+    # The factory store listens on this machine only, so the board shares its network.
+    network_mode: host
+    environment:
+      GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:?set OWNER/REPO}
+      FACTORY_TURSO_URL: ${FACTORY_TURSO_URL:?set the factory store address}
+      BOARD_HOST: ${BOARD_HOST:-127.0.0.1}
+      BOARD_PORT: ${BOARD_PORT:?set a free port}
+      BOARD_URL: ${BOARD_URL:?set the address agents use}
+      BOARD_TIMEZONE: ${BOARD_TIMEZONE:-UTC}
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import os, urllib.request as r; r.urlopen('http://%s:%s/health' % (os.environ['BOARD_HOST'], os.environ['BOARD_PORT']), timeout=5)"
+      interval: 30s
+      timeout: 10s
