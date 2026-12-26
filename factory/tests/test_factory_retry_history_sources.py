@@ -109,3 +109,24 @@ def test_coverage_gap_preserves_budget_refusal(store: object, monkeypatch: pytes
     with pytest.raises(type(refusal)) as caught:
         CONTROLLER.recent_factory_comments(NOW)
     assert caught.value is refusal
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_malformed_gh_output_defers_the_roster(
+    store: object, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    recorded: bool,
+) -> None:
+    monkeypatch.setenv("FACTORY_RECORDED_RETRY_HISTORY", "1" if recorded else "0")
+    monkeypatch.setattr(CONTROLLER.time, "time", lambda: NOW)
+    if recorded:
+        _cover(NOW - 1)
+    monkeypatch.setattr(CONTROLLER, "list_issues", list)
+    monkeypatch.setattr(CONTROLLER, "list_prs", list)
+    monkeypatch.setattr(CONTROLLER.factory_dispatch_holds, "stamp", lambda *_: [])
+    monkeypatch.setattr(CONTROLLER, "ready_pool", lambda *_a, **_k: pytest.fail("ranked work"))
+    monkeypatch.setattr(CONTROLLER, "is_authorized_fixed_worker", lambda _: True)
+    monkeypatch.setattr(CONTROLLER, "worker_skip_reason", lambda _: None)
+    monkeypatch.setattr(CONTROLLER, "run_gh", lambda *_a, **_k: '[{"id": 1')
+    monkeypatch.setattr(sys, "argv", ["factory-work-controller.py", "assign", "--worker", "1", "--batch-reconciled"])
+    assert CONTROLLER.main() == 0
+    assert '"reason": "retry_history_unavailable"' in capsys.readouterr().out

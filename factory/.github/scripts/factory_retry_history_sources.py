@@ -1,5 +1,6 @@
 """Choose a complete source for retry history before the dispatcher ranks work."""
 
+import json
 import os
 import sys
 from collections.abc import Callable
@@ -47,9 +48,12 @@ def load(
             else:
                 stamp = datetime.fromtimestamp(since, UTC).isoformat().replace("+00:00", "Z")
                 path = f"issues/{target}/comments" if target is not None else "issues/comments"
-                pages = gh_json(
-                    ["api", "--paginate", "--slurp", f"repos/{repo}/{path}?since={stamp}&per_page=100"]
-                )
+                try:
+                    pages = gh_json(
+                        ["api", "--paginate", "--slurp", f"repos/{repo}/{path}?since={stamp}&per_page=100"]
+                    )
+                except json.JSONDecodeError as exc:
+                    raise RuntimeError("GitHub retry history returned malformed JSON") from exc
             if (
                 not isinstance(pages, list) or not pages
                 or any(not isinstance(page, list) for page in pages)
