@@ -22,7 +22,10 @@ python .github/scripts/factory_github_catchup.py compare --repo OWNER/REPO
 
 Catch-up upgrades the store to schema 13 and atomically replaces one
 `factory_github_snapshot` row for the repository after the full read succeeds.
-The snapshot records open item numbers, states and labels. Items closed during
+The snapshot records open item numbers, states, labels and GitHub update times.
+Receipt times have second precision, so the scan also saves the delivery IDs
+already present in its first second. Compare skips those IDs and keeps each
+snapshot item until a delivery has a strictly newer update time. Items closed during
 a gap drop out. Add `--hook ID` only to request GitHub redelivery as well.
 That option lists delivery history and sends a request for each missed message.
 

@@ -161,3 +161,46 @@ def test_compare_before_upgrade_and_catch_up_without_hook(
     argv[1] = "compare"
     assert catchup.main() == 0
     assert capsys.readouterr().out.endswith("no differences\n")
+
+
+def test_pre_scan_delivery_in_same_second_cannot_resurrect_closed_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    now = 1_767_225_600_100_000_000
+    monkeypatch.setattr(webhook.time, "time", lambda: now / 1_000_000_000)
+    monkeypatch.setattr(catchup.time, "time_ns", lambda: now)
+    item = {"number": 1, "state": "open", "updated_at": "2026-01-01T00:00:00Z", "labels": []}
+    webhook.record(store, "before", "issues", {"issue": item}, "o/r")
+    now += 800_000_000
+    assert catchup.refresh(store, "o/r", lambda args: "") == 0
+    for _ in range(2):
+        assert catchup.differences(store, "o/r", lambda args: "") == []
+
+    now += 50_000_000
+    webhook.record(store, "after", "issues", {"issue": item}, "o/r")
+    assert catchup.differences(store, "o/r", lambda args: "") == [
+        "#1: recorded open, closed on GitHub"
+    ]
+
+
+def test_later_page_supersedes_older_delivery_during_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    monkeypatch.setattr(catchup.time, "time_ns", lambda: 1_767_225_600_000_000_000)
+    monkeypatch.setattr(webhook.time, "time", lambda: 1_767_225_603)
+    item = {"number": 2, "state": "open", "updated_at": "2026-01-01T00:00:01Z", "labels": []}
+    page = json.dumps(dict(item, updated_at="2026-01-01T00:00:02Z", labels=["new"]))
+
+    def scan(args: list[str]) -> str:
+        webhook.record(store, "during", "issues", {"issue": item}, "o/r")
+        return page
+
+    catchup.refresh(store, "o/r", scan)
+    assert catchup.differences(store, "o/r", lambda args: page) == []
+    closed = dict(item, state="closed", updated_at="2026-01-01T00:00:04Z")
+    webhook.record(store, "later", "issues", {"issue": closed}, "o/r")
+    assert catchup.differences(store, "o/r", lambda args: "") == []

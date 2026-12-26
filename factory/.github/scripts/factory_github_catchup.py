@@ -72,25 +72,39 @@ def catch_up(repo: str, hook: int, api: Api = gh) -> int:
     return len(again)
 
 
-def open_items(repo: str, api: Api) -> dict[int, State]:
+def open_items(repo: str, api: Api) -> tuple[dict[int, State], dict[int, str]]:
     listed = api(
         [
             "--paginate",
             f"repos/{repo}/issues?state=open&per_page=100",
             "-q",
-            ".[]|{number,state,labels:[.labels[].name]}",
+            ".[]|{number,state,updated_at,labels:[.labels[].name]}",
         ]
     )
     items: dict[int, State] = {}
+    updates: dict[int, str] = {}
     for item in map(json.loads, filter(None, listed.splitlines())):
         items[item["number"]] = {"state": item["state"], "labels": sorted(item["labels"])}
-    return items
+        updates[item["number"]] = item.get("updated_at") or ""
+    return items, updates
 
 
 def refresh(store: libsql.Store, repo: str, api: Api = gh) -> int:
     """Replace the entire baseline, including removal of items closed during a gap."""
     started = time.time_ns()
-    items = open_items(repo, api)
+    # Receipt times have second precision. Remember which deliveries already
+    # existed in this second without discarding arrivals during pagination.
+    prior = store.read(
+        "SELECT delivery_id FROM factory_github_delivery"
+        " WHERE repo = :repo AND received_at = :second",
+        {"repo": repo, "second": started // 1_000_000_000},
+    )
+    items, updates = open_items(repo, api)
+    snapshot = {
+        "items": items,
+        "updates": updates,
+        "prior": [row["delivery_id"] for row in prior],
+    }
     store.batch(
         [
             (
@@ -98,7 +112,7 @@ def refresh(store: libsql.Store, repo: str, api: Api = gh) -> int:
                 " VALUES (:repo, :started, :items) ON CONFLICT (repo) DO UPDATE SET"
                 " started_ns = excluded.started_ns, inventory = excluded.inventory"
                 " WHERE excluded.started_ns > factory_github_snapshot.started_ns",
-                {"repo": repo, "started": started, "items": json.dumps(items)},
+                {"repo": repo, "started": started, "items": json.dumps(snapshot)},
             )
         ]
     )
@@ -134,16 +148,26 @@ def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
         )
     inventory: dict[int, State] = {}
     since, cutoff = 0, ""
+    prior: set[str] = set()
+    updates: dict[int, str] = {}
     if rows:
         since = rows[0]["started_ns"] // 1_000_000_000
         cutoff = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        inventory = {int(k): v for k, v in json.loads(rows[0]["inventory"]).items()}
+        snapshot = json.loads(rows[0]["inventory"])
+        # Earlier v13 snapshots stored the item map directly.
+        inventory = {int(k): v for k, v in snapshot.get("items", snapshot).items()}
+        prior = set(snapshot.get("prior", []))
+        updates = {int(k): v for k, v in snapshot.get("updates", {}).items()}
     newest: dict[int, str] = {}
     for row in stored(store, repo, since):
+        if row["delivery_id"] in prior:
+            continue
         payload = json.loads(str(row["payload"]))
         item = payload.get("pull_request") or payload["issue"]
         updated = str(item.get("updated_at") or "")
         number = item["number"]
+        if number in updates and updated <= updates[number]:
+            continue
         if updated >= newest.get(number, cutoff):
             labels = sorted(label["name"] for label in item["labels"])
             newest[number] = updated
@@ -153,7 +177,7 @@ def recorded(store: libsql.Store, repo: str) -> dict[int, State]:
 
 def differences(store: libsql.Store, repo: str, api: Api = gh) -> list[str]:
     inventory = recorded(store, repo)
-    live = open_items(repo, api)
+    live, _ = open_items(repo, api)
     found = []
     for number in sorted(inventory.keys() | live.keys()):
         state = inventory.get(number)
