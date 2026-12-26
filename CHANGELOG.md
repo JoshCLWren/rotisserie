@@ -11,14 +11,11 @@ such change must be called out here and in its release notes.
 
 ### Fixed
 
-- A waiting `/claim` is no longer skipped because a different agent released
-  the same item later. Only the claimant's own later release ends it.
+- A waiting `/claim` is no longer dropped because a different agent released the
+  same item later. Once nobody holds the item, the claim is answered; while
+  someone still holds it, the claim waits for that release to be answered.
 - The live board keeps a third of the hourly GitHub limit for claims, rebuilds
   at most every two minutes, and retries a claim that it could not answer.
-
-||||||| bc34e3f30
-### Fixed
-
 - `baste pause` now also records the pause in the factory store, and the
   watchdog obeys it. Before, the watchdog kept retrying the turned off
   dispatcher and then started a local worker while the factory was paused.
