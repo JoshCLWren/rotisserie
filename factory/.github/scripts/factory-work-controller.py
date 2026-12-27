@@ -1015,7 +1015,7 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
     fallback_used = False
     while index < len(candidates):
         candidate = assignment_choice.live_candidate(
-            candidates[index], worker, is_live=candidate_is_live_executable, resolve_review=lazy_review,
+            candidates[index], worker, is_live=candidate_is_live_executable, resolve_review=lazy_review, skip=trace.skip,
         )
         index += 1
         if candidate is None:

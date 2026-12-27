@@ -10,7 +10,6 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-import factory_assign_trace as trace
 from factory_work_policy import Candidate, candidate_is_independent_for_worker
 
 SCAN_LIMIT = 8
@@ -39,19 +38,20 @@ def live_candidate(
     *,
     is_live: Callable[[Candidate], bool],
     resolve_review: ReviewReader | None,
+    skip: Callable[[int, str], bool],
 ) -> Candidate | None:
     """Check live CI first; never admit a review before resolving its lineage."""
     if not is_live(candidate):
-        trace.skip(candidate.number, "blocked, ready, or waiting on CI")
+        skip(candidate.number, "blocked, ready, or waiting on CI")
         return None
     if resolve_review is None or candidate.kind != "pr" or candidate.stage != "factory:review":
         return candidate
     resolved = resolve_review([candidate])
     if not resolved:
-        trace.skip(candidate.number, "review lineage incomplete or read budget reached")
+        skip(candidate.number, "review lineage incomplete or read budget reached")
         return None
     if not candidate_is_independent_for_worker(resolved[0], worker):
-        trace.skip(candidate.number, "reviewer contributed to the change")
+        skip(candidate.number, "reviewer contributed to the change")
         return None
     return resolved[0]
 
