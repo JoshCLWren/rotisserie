@@ -117,7 +117,7 @@ def test_unreadable_claims_hold_closed(
     def broken(repo: str, number: int) -> None:
         raise ConnectionError("store down")
 
-    monkeypatch.setattr(ledger, "external_holder", broken)
+    monkeypatch.setattr(ledger, "target_lease", broken)
     reason = controller.outside_claim(44, pr("factory:ready"))
     assert reason == "outside-agent claims could not be read (ConnectionError)"
 
@@ -128,7 +128,7 @@ def test_without_the_store_configured_nothing_changes(
     without_store(monkeypatch)
     monkeypatch.setenv("FACTORY_STATE_REQUIRED", "false")
     monkeypatch.setattr(
-        ledger, "external_holder", lambda *a: pytest.fail("no claim store to read")
+        ledger, "target_lease", lambda *a: pytest.fail("no claim store to read")
     )
     assert controller.outside_claim(44, pr("factory:ready")) is None
 
