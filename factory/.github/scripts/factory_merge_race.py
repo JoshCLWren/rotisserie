@@ -124,15 +124,21 @@ def repaired_main_jobs(repo: str, main: str, product: health.Health) -> bool:
     return witnessed
 
 
+def _wait(pr: int, reason: str) -> tuple[None, str]:
+    """A silent skip leaves an approved pull request stuck with nothing to read."""
+    print(f"PR #{pr} waits: {reason}", file=sys.stderr)
+    return None, "wait"
+
+
 def eligible(
     repo: str, candidate: Candidate, main: str, main_state: str
 ) -> tuple[Ready | None, str]:
     """Return proven readiness and exactly one of direct, sync, verify, or wait."""
     repair = "main-breakage" in candidate.labels
     if main_state not in ("green", "red") or (main_state == "red" and not repair):
-        return None, "wait"
+        return _wait(candidate.pr, "main state does not admit it")
     if hold_labels(candidate.labels) or active_owner_labels(candidate.labels):
-        return None, "wait"
+        return _wait(candidate.pr, "hold or owner label")
     view = read_json(
         "gh",
         "pr",
@@ -144,7 +150,7 @@ def eligible(
         "state,isDraft,headRefOid,headRefName,baseRefName,mergeable,createdAt,labels,isCrossRepository",
     )
     if not isinstance(view, dict):
-        return None, "wait"
+        return _wait(candidate.pr, "pull view unavailable")
     labels = [row["name"] for row in view["labels"]]
     if (
         view.get("state") != "OPEN"
@@ -157,7 +163,7 @@ def eligible(
         or active_owner_labels(labels)
         or (main_state == "red" and "main-breakage" not in labels)
     ):
-        return None, "wait"
+        return _wait(candidate.pr, "state, head, mergeability or labels changed")
     current = head_contains_main(repo, main, candidate.head)
     advisory = {
         name.strip() for name in os.getenv("FACTORY_ADVISORY_CHECKS", "").split(",") if name.strip()
@@ -182,7 +188,7 @@ def eligible(
         or gate.get("authorized") is not True
         or gate.get("head") != candidate.head
     ):
-        return None, "wait"
+        return _wait(candidate.pr, f"authorization {gate.get('decision')}: {gate.get('reason')}")
     approval_at = stamp(gate.get("approval_state", {}).get("submitted_at"))
     ready = Ready(
         Candidate(candidate.pr, candidate.head, tuple(labels)),
@@ -190,7 +196,11 @@ def eligible(
         stamp(view.get("createdAt")),
     )
     if not current:
-        return (ready, "sync") if view.get("isCrossRepository") is False else (None, "wait")
+        return (
+            (ready, "sync")
+            if view.get("isCrossRepository") is False
+            else _wait(candidate.pr, "stale head on a fork")
+        )
     if main_state == "red":
         # Branch/path-scoped PR checks alone cannot prove red main's full
         # product workflows are repaired. Reuse exact-head product evidence.
@@ -202,7 +212,7 @@ def eligible(
             or any(run["conclusion"] != "success" for run in product["runs"])
             or not repaired_main_jobs(repo, main, product)
         ):
-            return None, "wait"
+            return _wait(candidate.pr, "red main: preview did not prove the repair")
     return ready, "direct"
 
 
