@@ -76,15 +76,57 @@ class TestNativeModelReceipt(TestCase):
                 PR, approved, [],
             ))
 
+    def test_explicit_descriptor_model_survives_native_round_trip(self):
+        for actual in ("claude-opus-5-5", "anthropic/claude-opus-5-5"):
+            with self.subTest(actual=actual):
+                ctl, posted = publisher()
+                with patch.dict("os.environ", {"FACTORY_REVIEWER_TOKEN": "fake", "FACTORY_FORMAL_REVIEWER": "oven"}):
+                    self.assertTrue(formal.submit(ctl, PR, HEAD, authorized(f"Claude Code ({actual})")))
+                    payload = posted.call_args.kwargs["input_json"]
+                    self.assertIn(f"\nModel: {actual}\n", payload["body"])
+                    row = {**payload, "state": "APPROVED", "user": {"login": "oven"}, "id": 1,
+                           "submitted_at": "2026-12-27T00:00:00Z"}
+
+                    def fetch(path):
+                        if path == f"pulls/{PR}":
+                            return {"user": {"login": "acme"}}
+                        if path == f"commits/{HEAD}":
+                            return {"commit": {"message": f"Repair\n\nModel: {actual}"}}
+                        return [row] if path.endswith("page=1") else []
+
+                    state = history.formal_pr_approval(REPO, PR, fetch, contributor_models=["gpt-6-luna"])
+                    assert state is not None
+                    self.assertEqual(state["model"], "claude-opus-5-5")
+                    self.assertEqual(state["provider"], "anthropic" if "/" in actual else None)
+                    self.assertTrue(independence.approved_by_author_model(SimpleNamespace(repo_fetch=fetch), PR, state, []))
+                    self.assertIsNone(history.formal_pr_approval(REPO, PR, fetch, contributor_models=[actual]))
+
     def test_unknown_or_untyped_approvers_remain_unknown(self):
-        for evidence in [authorized(""), authorized("unknown"), authorized("unknown-model"), authorized("tool (model unavailable)"), {"worker-1"}, {MODEL}]:
+        for evidence in [authorized(""), authorized("unknown"), authorized("unknown-model"),
+                         authorized("tool (model unavailable)"), authorized("worker-1"),
+                         authorized("claude-code"), authorized("claude-code-2"), authorized("dot-1"),
+                         authorized("Claude Code (claude-opus-5-5) (gpt-6-luna)"),
+                         {"worker-1"}, {MODEL}]:
             with self.subTest(evidence=evidence):
                 ctl, posted = publisher()
                 with patch.dict("os.environ", {"FACTORY_REVIEWER_TOKEN": "fake", "FACTORY_FORMAL_REVIEWER": "oven"}):
                     self.assertTrue(formal.submit(ctl, PR, HEAD, evidence))
-                body = posted.call_args.kwargs["input_json"]["body"]
-                self.assertNotIn("\nModel:", body)
-                self.assertTrue(body.endswith("Verdict: approve"))
+                    payload = posted.call_args.kwargs["input_json"]
+                    body = payload["body"]
+                    self.assertNotIn("\nModel:", body)
+                    self.assertTrue(body.endswith("Verdict: approve"))
+                    row = {**payload, "state": "APPROVED", "user": {"login": "oven"}, "id": 1,
+                           "submitted_at": "2026-12-27T00:00:00Z"}
+
+                    def fetch(path):
+                        if path == f"pulls/{PR}":
+                            return {"user": {"login": "acme"}}
+                        return [row] if path.endswith("page=1") else []
+
+                    state = history.formal_pr_approval(REPO, PR, fetch)
+                    assert state is not None
+                    self.assertIsNone(state["model"])
+                    self.assertIsNone(state["provider"])
 
     def test_unrelated_source_url_not_linked_and_existing_native_not_reposted(self):
         ctl, posted = publisher()

@@ -25,6 +25,34 @@ _UNKNOWN_MODELS = frozenset({
     "unknown", "unavailable", "none", "n/a", "outside-approval", "model-unavailable",
     "unknown-model", "model-unknown", "model-id-unavailable", "not-available",
 })
+_WORKER_ID = re.compile(r"(?i)(?:factory[-_:])?(?:worker|agent|dot)[-_:]?[0-9]+")
+_TOOL_ID = re.compile(r"(?i)(?:claude-code|codex-cli|chatgpt|opencode|freebuff|cursor)(?:[-_:]?[0-9.]+)?")
+
+
+def _source_model(value: str) -> str:
+    """Choose only an unambiguous exact model id already named in the receipt.
+
+    Reuse the outside approval parser, which recognizes both raw model ids and
+    ids inside an explicit tool descriptor. A bare fallback tool/worker name
+    has no executed model to preserve. A provider-qualified named model may
+    lack digits (for example, opencode-go/iceman-contributor-free).
+    """
+    from factory_outside_approval import model_ids, substantive
+    from factory_review_policy import canonical_model_identity
+
+    candidates = set()
+    for token in model_ids(value):
+        if not _MODEL_ID.fullmatch(token) or token.lower() in _UNKNOWN_MODELS:
+            continue
+        model = token.rsplit("/", 1)[-1]
+        if _WORKER_ID.fullmatch(model) or _TOOL_ID.fullmatch(model) or model.lower() in _UNKNOWN_MODELS:
+            continue
+        identity = canonical_model_identity(token)
+        if not any(char.isalpha() for char in identity):
+            continue
+        if substantive(token) or ("/" in token and "-" in identity):
+            candidates.add(token)
+    return next(iter(candidates)) if len(candidates) == 1 else ""
 
 
 @dataclass(frozen=True)
@@ -47,12 +75,9 @@ class BoardApprovers:
         target = re.escape(f"https://github.com/{repo}/pull/{pr}#")
         if re.fullmatch(target + r"(?:pullrequestreview|issuecomment)-[1-9][0-9]*", self.source_url):
             lines.append(f"Source review: {self.source_url}")
-        if (
-            self.model.lower() not in _UNKNOWN_MODELS
-            and _MODEL_ID.fullmatch(self.model)
-            and any(c.isdigit() or c in "/-" for c in self.model)
-        ):
-            lines.append(f"Model: {self.model}")
+        model = _source_model(self.model)
+        if model:
+            lines.append(f"Model: {model}")
         return lines
 
 
