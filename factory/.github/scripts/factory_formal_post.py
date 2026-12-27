@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -80,6 +80,19 @@ class BoardApprovers:
         if model:
             lines.append(f"Model: {model}")
         return lines
+
+
+def stage_labels(
+    approved: Callable[[int, str], bool], pr: int, data: dict[str, Any], labels: set[str]
+) -> set[str]:
+    """Labels CI reconcile acts on: a ready PR with no formal approval is still in review.
+
+    The drain sweep marks an approved PR ready by label alone, and only CI
+    reconcile posts the formal approval the merge authority requires.
+    """
+    if "factory:ready" not in labels or approved(pr, str(data.get("headRefOid") or "")):
+        return labels
+    return labels | {"factory:review"}
 
 
 def ensure(ctl: Any, pr: int, head: str, approvers: Iterable[str]) -> bool:
