@@ -77,9 +77,7 @@ LEASE_ACTIVITY_PATTERNS = (
     re.compile(rf"{MARKER_PREFIX}-factory-review-claim-v2:[^:>]+:[^:>]+:(\d{{10}})"),
     re.compile(rf"{MARKER_PREFIX}-factory-controller-claim-v1:(?:issue|pr)-\d+:\d+:(\d{{10}})"),
 )
-# Bound on exact-head contributor reads per dispatch pass: resolving provenance
-# costs one paginated comment read per review-stage candidate, so the pass is
-# capped rather than scaled with the whole review backlog.
+# Bound the paginated contributor reads in each assignment pass.
 REVIEW_CONTRIBUTOR_LOOKUP_LIMIT = env_positive_int("FACTORY_REVIEW_CONTRIBUTOR_LOOKUP_LIMIT", 40)
 __all__ = ["linked_issue_from_branch", "plan_distinct_assignments", "signal_completion_mode", "signal_roster_mode"]
 
@@ -940,12 +938,13 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
     # Hard candidate, dependency, ownership and live-claim checks remain active.
     if operator_force and target is None:
         print('[factory-controller] operator force: bypassing advisory retry cooldown and soft backlog pressure', file=sys.stderr)
-    candidates = order_candidates_for_worker(
-        resolve_review_head_contributors(candidates, prs), worker
-    )
-    # A bounded Jev decision may reorder ordinary work; live claims, protected lanes,
-    # independence and legacy same-class issue ranking remain authoritative.
     jev_path = os.environ.get("FACTORY_JEV_RANKING_FILE", "") if target is None else ""
+    def resolve_review(rows: list[Candidate]) -> list[Candidate]:
+        return resolve_review_head_contributors(rows, prs)
+    lazy_review = None
+    if batch_reconciled and not (target or operator_force or jev_path):
+        lazy_review = assignment_choice.bound_review_reads(resolve_review, REVIEW_CONTRIBUTOR_LOOKUP_LIMIT)
+    candidates = order_candidates_for_worker(candidates if lazy_review else resolve_review(candidates), worker)
     canonical_candidates = candidates
     jev_used = False
     jev_pr: int | None = None
@@ -1015,10 +1014,11 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
     index = 0
     fallback_used = False
     while index < len(candidates):
-        candidate = candidates[index]
+        candidate = assignment_choice.live_candidate(
+            candidates[index], worker, is_live=candidate_is_live_executable, resolve_review=lazy_review, skip=trace.skip,
+        )
         index += 1
-        if not candidate_is_live_executable(candidate):
-            trace.skip(candidate.number, 'blocked, ready, or waiting on CI')
+        if candidate is None:
             continue
         if candidate.kind == "issue" and issue_excludes_worker_on_strike_retry(candidate.number, worker):
             trace.skip(candidate.number, f'strike retry excludes Factory {worker}')

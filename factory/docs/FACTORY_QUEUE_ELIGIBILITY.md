@@ -193,6 +193,10 @@ The `attempt-history` log counts store pages.
 | Selection | The controller checks native blockers, labels, conflict state, strike exclusions and review contributor comments. Forced work also checks target and linked item details and force markers. Required PR checks, exact-head check runs and CI workflow runs feed `factory_quick_checks`. |
 | Workflow | The dispatcher probes token access to issues, pulls, runs and checks, reads quota and the status snapshot, and checks pending drain, local review and successor runs. Local review also checks owner labels, open PRs and the selected head. |
 
+In a plain roster pass, the controller reads review contributors and predecessor
+lineage only for a candidate it reaches after the live CI gate. It verifies
+independence before taking the lease, and checks CI again at the lease boundary.
+
 Keep final claim verification live. It checks owners, blockers, linked items,
 head, stage, approval evidence (PR, reviews and comments), and label write
 acknowledgements. Recheck the handoff context before starting a worker.

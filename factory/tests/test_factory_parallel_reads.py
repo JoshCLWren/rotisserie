@@ -271,3 +271,133 @@ def test_review_provenance_earliest_input_error_wins(
 
     with pytest.raises(RuntimeError, match="boom-702"):
         controller.resolve_review_head_contributors(controller.build_candidates([], prs), prs)
+
+
+@pytest.fixture
+def roster_review_reads(controller: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Run real roster selection and exact-head CI admission, with GitHub I/O stubbed."""
+    from types import SimpleNamespace
+
+    from tests.test_factory_re_age_provenance import AUTHOR, HEAD, TestReAgeProvenance
+
+    re_age = TestReAgeProvenance()
+    re_age.setUp()
+    prs = []
+    checks = {}
+    provenance_reads = []
+    lineage_reads = []
+    claims = []
+    monkeypatch.delenv("FACTORY_JEV_RANKING_FILE", raising=False)
+    monkeypatch.setattr(controller, "list_issues", list)
+    monkeypatch.setattr(controller, "list_prs", lambda: prs)
+    monkeypatch.setattr(
+        controller.factory_dispatch_holds, "stamp", lambda _repo, rows, _issues: rows
+    )
+    monkeypatch.setattr(controller.factory_dispatch_holds, "released", lambda *_: True)
+    monkeypatch.setattr(controller, "load_no_diff_attempt_records", lambda: [])
+    monkeypatch.setattr(controller.factory_issue_intake_guard, "request_splits_gh", lambda *_: None)
+    monkeypatch.setattr(
+        controller,
+        "ready_pool",
+        lambda *_a, **_k: SimpleNamespace(
+            candidates=[
+                controller.Candidate(
+                    "pr", pr["number"], 3, 0, pr["createdAt"], stage="factory:review"
+                )
+                for pr in prs
+            ],
+        ),
+    )
+    monkeypatch.setattr(
+        controller, "target_json", lambda _n: {"labels": [{"name": "factory:review"}]}
+    )
+
+    def required(number: int) -> str:
+        state = checks[number]
+        if state == "UNREADABLE":
+            raise RuntimeError("inventory unavailable")
+        return '[{"state":"' + state + '"}]'
+
+    def fetch(path: str) -> Any:
+        if path.startswith("pulls/"):
+            row = next(pr for pr in prs if pr["number"] == int(path.split("/")[1]))
+            return {"state": "open", "head": {"sha": row["headRefOid"]}}
+        assert path.startswith("commits/") and "/check-runs?" in path
+        return {"total_count": 0, "check_runs": []}
+
+    def lineage(args: list[str]) -> Any:
+        path = args[-1].removeprefix(f"repos/{controller.REPO}/").partition("?")[0]
+        lineage_reads.append(path)
+        return re_age.read(path)
+
+    def contributor(number: int) -> tuple[set[str], set[str]]:
+        provenance_reads.append(number)
+        return ({"17"} if number == 8001 else set()), set()
+
+    monkeypatch.setattr(controller, "required_check_rows", required)
+    monkeypatch.setattr(controller, "repo_check_fetch", fetch)
+    monkeypatch.setattr(controller, "gh_json", lineage)
+    monkeypatch.setattr(controller, "pr_review_provenance", contributor)
+    monkeypatch.setattr(
+        controller,
+        "assign_candidate",
+        lambda candidate, _worker, **_kw: claims.append(candidate) or True,
+    )
+
+    def add(number: int, state: str) -> None:
+        row = review_pr(number, HEAD)
+        if number == 8153:
+            row["headRefName"] = re_age.current["head"]["ref"]
+        prs.append(row)
+        checks[number] = state
+
+    return SimpleNamespace(
+        add=add,
+        checks=checks,
+        provenance=provenance_reads,
+        lineage=lineage_reads,
+        claims=claims,
+        author=AUTHOR,
+    )
+
+
+def test_roster_held_reviews_make_no_provenance_reads(
+    controller: types.ModuleType,
+    roster_review_reads: Any,
+) -> None:
+    harness = roster_review_reads
+    harness.add(8001, "PENDING")
+    harness.add(8153, "FAILURE")
+    harness.add(8190, "UNREADABLE")
+
+    assert controller.assign_from_pool("17", batch_reconciled=True) is None
+    # Old eager selection read each candidate's comments plus the re-age chain.
+    assert harness.provenance == []
+    assert harness.lineage == []
+    assert harness.claims == []
+
+    # A new observation can make that exact review eligible on the next pass.
+    harness.checks[8153] = "SUCCESS"
+    picked = controller.assign_from_pool("17", batch_reconciled=True)
+    assert picked is not None and picked.number == 8153
+    assert harness.provenance == [8153]
+    assert {"pulls/8081", "issues/8081/comments", "pulls/8081/commits"} <= set(harness.lineage)
+    assert harness.author in picked.head_author_models
+
+
+def test_roster_lazy_lineage_keeps_order_and_blocks_contributor(
+    controller: types.ModuleType,
+    roster_review_reads: Any,
+) -> None:
+    harness = roster_review_reads
+    harness.add(8001, "SUCCESS")
+    harness.add(8153, "SUCCESS")
+    harness.add(8190, "SUCCESS")
+
+    picked = controller.assign_from_pool("17", batch_reconciled=True)
+    # Review the next ranked independent PR, not the contributing worker's own PR
+    # or the younger third PR. No provenance reads on the unneeded third PR.
+    assert picked is not None and picked.number == 8153
+    assert [row.number for row in harness.claims] == [8153]
+    assert harness.provenance == [8001, 8153]
+    assert harness.author in picked.head_author_models
