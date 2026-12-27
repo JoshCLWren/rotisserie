@@ -17,6 +17,7 @@ from collections.abc import Callable
 from typing import Any
 
 import factory_review_history
+from factory_formal_post import BoardApprovers
 
 
 def approved_reconcile(
@@ -164,8 +165,8 @@ def board_approval(
         or not _submitted_after(found, standing or {})
     ):
         return refused
-    model = str(found.get("model") or "outside-approval")
-    return True, {model}, dataclasses.replace(gate, eligible=True, status="eligible")
+    receipt = BoardApprovers(str(found.get("model") or ""), str(found.get("url") or ""))
+    return True, receipt, dataclasses.replace(gate, eligible=True, status="eligible")
 
 
 def _submitted_after(found: dict[str, Any], standing: dict[str, Any]) -> bool:
