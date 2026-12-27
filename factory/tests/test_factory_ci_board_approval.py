@@ -195,3 +195,49 @@ def test_a_rejection_seen_on_the_second_read_still_stands(monkeypatch: MonkeyPat
 
     assert module.reconcile_ci_pr(PR_NUMBER)["status"] == "skipped"
     assert writes == []
+
+
+@pytest.mark.parametrize("held", [PR_NUMBER, PR_NUMBER + 1])
+def test_review_stage_never_promotes_while_internal_target_lease_is_hidden(
+    monkeypatch: MonkeyPatch, held: int
+) -> None:
+    """An unowned label cannot outrank the active target lease."""
+    import factory_state_ledger as ledger
+
+    module = load_review_controller()
+    real_claim = module.outside_claim
+    writes = _green_review_stage(
+        module, monkeypatch, {"approved": True, "head": HEAD, "model": "opencode-go/iceman"}
+    )
+    monkeypatch.setattr(module, "outside_claim", real_claim)
+    monkeypatch.setattr(module, "linked_issue_for_pr", lambda *_a: PR_NUMBER + 1)
+    monkeypatch.setattr(ledger, "enabled", lambda: True)
+    monkeypatch.setattr(ledger, "external_holder", lambda *_a: None)
+    monkeypatch.setattr(
+        ledger, "target_lease",
+        lambda _repo, number: {"active": True, "worker": "43", "claim_id": "internal"}
+        if number == held else None,
+    )
+    posted = []
+    monkeypatch.setattr(module.factory_formal_post, "ensure", lambda *_a: posted.append(True) or True)
+    result = module.reconcile_ci_pr(PR_NUMBER)
+    assert result["status"] == "owned"
+    assert str(held) in result["reason"]
+    assert not posted and not writes
+
+
+def test_canonical_merge_gate_retries_hidden_internal_target_lease(monkeypatch: MonkeyPatch) -> None:
+    import factory_state_ledger as ledger
+
+    module = load_review_controller()
+    payload = review_stage_payload()
+    payload["labels"][-1]["name"] = "factory:ready"
+    monkeypatch.setattr(module, "pr_json", lambda *_: payload)
+    monkeypatch.setattr(module, "linked_issue_for_pr", lambda *_: None)
+    monkeypatch.setattr(ledger, "enabled", lambda: True)
+    monkeypatch.setattr(ledger, "target_lease", lambda *_: {"worker": "43", "claim_id": "hidden", "active": True})
+    monkeypatch.setattr(module, "replace_factory_labels", lambda *_: pytest.fail("no demotion"))
+    result = module.authorize_ready(PR_NUMBER, HEAD)
+    assert result["authorized"] is False
+    assert result["outside_claim"] is True
+    assert "factory worker 43" in result["reason"]
