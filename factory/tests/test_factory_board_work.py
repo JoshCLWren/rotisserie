@@ -30,6 +30,20 @@ def test_a_pull_request_moves_through_its_stages(board: Board) -> None:
     assert board.todo() == []
 
 
+def test_integrated_failure_receipt_routes_approved_pr_to_repair(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "success")
+    board.review(9, "", state="approved")
+    assert board.todo() == []
+    # The preview finished before its tested merge commit became the PR head.
+    board.check(B, "failure", run=2)
+    assert board.todo() == []
+    board.pr(9, B, "synchronize")
+    assert board.todo() == [(9, "ci-repair")]
+    board.check(B, "success", run=3)
+    assert board.todo() == [], "maintenance does not invalidate source approval"
+
+
 @pytest.mark.parametrize("conclusion", ["cancelled", "stale", "startup_failure", "brand_new"])
 def test_a_check_without_a_result_blocks_review_until_it_runs(
     board: Board, conclusion: str

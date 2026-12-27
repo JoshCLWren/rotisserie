@@ -419,6 +419,7 @@ jobs:
           # shellcheck source=/dev/null
           source .github/scripts/factory-canonical-merge-route.sh
           source .github/scripts/factory-dispatch-production-deploy.sh
+          source .github/scripts/factory-handoff-red-singleton.sh
           # GITHUB_TOKEN merges fire no push event, so dispatch Deploy
           # Production after this run's merge (EXIT trap so a later failure
           # cannot skip it).
@@ -776,6 +777,9 @@ jobs:
               preview="$(jq -r '.[-1].state // "error"' "$single_results")"
               if [[ "$preview" != 'green' ]]; then
                 echo "PR #${pr} merge preview onto main ${main_before:0:12} is ${preview}; not merging"
+                if [[ "$preview" == red ]]; then
+                  factory_handoff_red_singleton "$pr" "$expected_head" "$main_before" "$single_results" || true
+                fi
                 python3 "$main_health" release --repo "$GITHUB_REPOSITORY" --sha "$main_before" >/dev/null || true
                 exit 0
               fi
@@ -854,6 +858,12 @@ jobs:
               --results "$results_file"
             probes_done=$((probes_done + 1))
           done
+
+          # A red exact singleton, unlike an ambiguous red wider batch, is
+          # actionable on the source PR without another integration run.
+          if (( landed_len == 0 )); then
+            factory_handoff_red_singleton "$pr" "$expected_head" "$claim_sha" "$results_file" || true
+          fi
 
           # Batch landing: recheck each exact head, verify the CAS chain
           # (claim held, main exactly the expected predecessor), reconcile

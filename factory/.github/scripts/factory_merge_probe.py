@@ -64,6 +64,7 @@ class ProbeResult:
     prefix_len: int
     state: str
     sha: str = ""
+    repairable_red: bool = False
 
 
 def _preview_ref(base_sha: str, prefix: Sequence[Candidate]) -> str:
@@ -370,6 +371,41 @@ def recover_preview(
     return "pending"
 
 
+def has_failed_product_job(repo: str, sha: str, health: mh.Health) -> bool:
+    """Require real nonaggregate product failure, not a failed summary of missing jobs."""
+    if health.get("sha") != sha or health.get("state") != "red":
+        return False
+    try:
+        for run in health.get("runs", []):
+            if run["status"] != "completed" or run["conclusion"] != "failure":
+                continue
+            run_id = run["id"]
+            details = mh.run_details(repo, run_id)
+            if (
+                details.get("id") != run_id
+                or details.get("head_sha") != sha
+                or details.get("event") != "workflow_dispatch"
+                or details.get("status") != "completed"
+                or details.get("conclusion") != "failure"
+            ):
+                continue
+            jobs = mh.complete_jobs_page(mh.failed_jobs_page(repo, run_id))
+            if any(
+                isinstance(job, Mapping)
+                and type(job.get("id")) is int
+                and job.get("status") == "completed"
+                and job.get("conclusion") == "failure"
+                and isinstance(job.get("name"), str)
+                and str(job["name"]).strip()
+                and str(job["name"]).rsplit(" / ", 1)[-1].strip().casefold() != "ci summary"
+                for job in jobs
+            ):
+                return True
+    except (mh.GitHubError, ValueError):
+        return False
+    return False
+
+
 def probe_prefix(
     repo_dir: Path,
     repo: str,
@@ -417,7 +453,13 @@ def probe_prefix(
                     else "green"
                 )
                 terminal = verdict in ("green", "red")
-                return ProbeResult(prefix_len=len(prefix), state=verdict, sha=built.sha)
+                return ProbeResult(
+                    prefix_len=len(prefix), state=verdict, sha=built.sha,
+                    repairable_red=(
+                        len(prefix) == 1 and verdict == "red"
+                        and has_failed_product_job(repo, built.sha, health)
+                    ),
+                )
             if monotonic_fn() >= deadline:
                 return ProbeResult(prefix_len=len(prefix), state="timeout", sha=built.sha)
             sleep_fn(interval)

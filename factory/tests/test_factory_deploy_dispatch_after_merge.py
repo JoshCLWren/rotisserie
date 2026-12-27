@@ -177,6 +177,8 @@ def _run_drain(
     shutil.copy(HELPER, work / ".github/scripts" / HELPER.name)
     route = ROOT / ".github/scripts/factory-canonical-merge-route.sh"
     shutil.copy(route, work / ".github/scripts" / route.name)
+    handoff = ROOT / ".github/scripts/factory-handoff-red-singleton.sh"
+    shutil.copy(handoff, work / ".github/scripts" / handoff.name)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "calls.log"
