@@ -141,6 +141,26 @@ class RetainedPrefix(unittest.TestCase):
             final=b.next_action(widened,{verdict.prefix_len:verdict.state},resume_prefix=resume)
             self.assertEqual((final.kind,final.landed_len),("land",1))
 
+    def test_real_drain_step_passes_retained_prefix_to_planner_and_lands_only_it(self):
+        from tests.test_factory_deploy_dispatch_after_merge import DRAINS, _merge_prs, _run_drain
+        with tempfile.TemporaryDirectory() as tmp:
+            calls=_run_drain(Path(tmp)/"retained",DRAINS[0],prs=3,retained_len=1)
+        self.assertEqual(_merge_prs(calls),["100"])
+        inventory=[c for c in calls if c.startswith("python3 retained-prefix")]
+        probes=[c for c in calls if c.startswith("python3 probe")]
+        self.assertEqual(len(inventory),1)
+        self.assertEqual(len(probes),1)
+        self.assertIn("--prefix-len 1 ",probes[0])
+        self.assertTrue(all("--resume-prefix 1" in c for c in calls if c.startswith("python3 next")))
+        self.assertEqual(len([c for c in calls if c.startswith("gh workflow run")]),1)
+
+    def test_real_drain_step_refuses_unreadable_inventory_without_probe_or_merge(self):
+        from tests.test_factory_deploy_dispatch_after_merge import DRAINS, _merge_prs, _run_drain
+        with tempfile.TemporaryDirectory() as tmp:
+            calls=_run_drain(Path(tmp)/"unreadable",DRAINS[0],prs=3,retained_error=True)
+        self.assertFalse(_merge_prs(calls))
+        self.assertFalse(any(c.startswith(("python3 probe","gh workflow run")) for c in calls))
+
     def test_legacy_single_path_untouched_and_invalid_resume_bounds_refused(self):
         self.assertEqual(b.next_action([PR1],{}).landed_len,1)
         self.assertIsNone(b.retained_prefix(Path("."),BASE,[PR1],git_fn=Mock(
