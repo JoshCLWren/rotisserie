@@ -23,6 +23,7 @@ import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
+from factory_re_age_provenance import formal_state_allows, predecessor_models
 from factory_outside_patch import patch_identity, patch_of
 from factory_outside_patch import patch_lines as patch_lines
 from factory_outside_promotion import native_promotion
@@ -264,11 +265,7 @@ def commit_models(commits: Iterable[Mapping[str, Any]]) -> list[str]:
 def evaluate(
     fetch: Fetch, pr: int, *, owner: str, diff: Diff | None = None, repo: str = ""
 ) -> Approval:
-    """Read outside review evidence for this target.
-
-    ``diff`` reads the PR's own diff; without it no approval carries across a
-    head change. An omitted target repository never opts into the alternate.
-    """
+    """Read outside evidence; without a diff no approval carries across heads."""
     pull = fetch(f"pulls/{pr}")
     pull = pull if isinstance(pull, dict) else {}
     head = str((pull.get("head") or {}).get("sha") or "")
@@ -286,8 +283,6 @@ def _evaluate_history(
 ) -> Approval:
     reviews = strict_paged_records(fetch, f"pulls/{pr}/reviews")
     comments = strict_paged_records(fetch, f"issues/{pr}/comments")
-    # Formal lane: designated reviewer's APPROVED on exact head stands alone
-    # (no Model: line, no patch carry); account independence + model check if named.
     formal = factory_approval.formal_approval(
         reviews, head=head,
         author_login=str((pull.get("user") or {}).get("login") or "") or None,
@@ -300,7 +295,11 @@ def _evaluate_history(
         blocked = change_request(reviews, comments, head=head, owner=owner)
         if blocked:
             return Approval(False, blocked, head, fmodel, url, login)
-        if fmodel and any(same_model(fmodel, a) for a in commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull))):
+        historical = predecessor_models(fetch, pr, pull)
+        if historical and not formal_state_allows(fetch, pr, pull, repo, reviews, comments, historical):
+            return Approval(False, "native re-age approval is not independent", head, fmodel, url, login)
+        authors = commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull))
+        if fmodel and any(same_model(fmodel, a) for a in (*authors, *historical)):
             return Approval(False, f"{fmodel} authored this PR", head, fmodel, url, login)
         return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login, submission=_submission(formal))
     found = latest_approval(reviews, comments, head=head, owner=owner)
@@ -331,6 +330,7 @@ def _evaluate_history(
         head=head,
         base_branch=str((pull.get("base") or {}).get("ref") or ""),
         comments=policy.controller_comment_bodies(comments),
+        pull=pull,
     )
     for author in [*authors, *recorded.excluded]:
         if same_model(model, author):

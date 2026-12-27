@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import factory_review_policy as policy
+from factory_re_age_provenance import predecessor_models
 import factory_self_review_allowance as allowance
 
 Fetch = Callable[[str], object]
@@ -188,7 +189,12 @@ def resolve(
     Keep ``pull`` for callers using this signature; PR labels cannot erase
     contributor evidence. Unknown authorship remains handled by the policy.
     """
-    return _resolve(fetch, pr=pr, head=head, base_branch=base_branch, comments=comments)
+    found = _resolve(fetch, pr=pr, head=head, base_branch=base_branch, comments=comments)
+    historical = predecessor_models(fetch, pr, pull) if pull is not None else ()
+    if historical:
+        return replace(found, excluded=tuple(sorted({*found.excluded, *historical})),
+                       earlier_authors=tuple(sorted({*found.earlier_authors, *historical})))
+    return found
 
 
 def _resolve(
