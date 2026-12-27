@@ -6,11 +6,12 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
+from factory_board_jobs import Job
 import factory_board_receipt as receipts
 import factory_outside_approval as outside
 import factory_serial_review as serial
 from tests.test_factory_board_approval_receipts import (
-    Gate, HEAD, OLD, PR, REPO, fetcher, reject, verdict,
+    DIFF, Gate, HEAD, OLD, PR, REPO, accepted, fetcher, reject, verdict,
 )
 
 
@@ -78,6 +79,22 @@ class TestAttestation(TestCase):
         with patch.object(outside, "record", return_value=True):
             return serial.board_approval(outside, REPO, PR, HEAD, fetcher(self.source, rejection, model),
                                          False, set(), Gate(), standing)[0]
+
+    def test_worker_instructions_match_created_comment(self):
+        steps = "\n".join(Job(PR, "pr", "review", "test", HEAD).steps())
+        self.assertIn("PR conversation comment", steps)
+        self.assertIn(f"Reviewed {HEAD}", steps)
+        self.assertIn("Model:", steps)
+        self.assertIn("Verdict:", steps)
+
+    def test_connector_without_receipt_still_approves_unrejected_pr(self):
+        self.assertTrue(accepted(self.source))
+        identity = outside.patch_identity(DIFF)
+        assert identity is not None
+        carried = verdict(head=OLD, extras=outside.patch_lines(identity))
+        carried["performed_via_github_app"] = self.source["performed_via_github_app"]
+        self.assertTrue(accepted(carried))
+        self.assertFalse(accepted(carried, reject()))
 
     def test_real_board_review_survives_release_and_answers_older_rejection(self):
         self.assertFalse(self.decide())

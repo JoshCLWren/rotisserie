@@ -337,8 +337,6 @@ def _evaluate_history(
     submission = _submission(found)
     if board_receipt.connector(found):
         submission = None if carried else board_receipt.submission(repo, pr, head, found)
-        if submission is None:
-            return Approval(False, "connector verdict has no bound board review receipt", head, model, url, login)
     if carried:
         return Approval(True, f"outside approval carried across a head change: patch-id {carried} is unchanged", head, model, url, login, carried, submission)
     return Approval(True, "outside approval at the current head", head, model, url, login, submission=submission)
