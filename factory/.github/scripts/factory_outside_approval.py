@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass
 from functools import cache
 from typing import Any
 
+import factory_board_receipt as board_receipt
 import factory_approval
 import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
@@ -156,8 +157,6 @@ def _submission(row: Mapping[str, Any]) -> dict[str, object] | None:
         return None
     if source == "comment" and row.get("updated_at") != stamp:
         return None
-    # Native reviews bind to commit_id; conversation verdicts name a head
-    # in unfenced prose. A patch-id is not a revision identifier.
     body = str(row.get("body") or "")
     refs = [str(row.get("commit_id") or "")] if source == "review" else [
         ref for line, fenced in verdicts.lines(body)
@@ -335,10 +334,12 @@ def _evaluate_history(
     for author in [*authors, *recorded.excluded]:
         if same_model(model, author):
             return Approval(False, f"{model} authored this PR ({author})", head, model, url, login)
+    submission = _submission(found)
+    if board_receipt.connector(found):
+        submission = None if carried else board_receipt.submission(repo, pr, head, found)
     if carried:
-        reason = f"outside approval carried across a head change: patch-id {carried} is unchanged"
-        return Approval(True, reason, head, model, url, login, carried, _submission(found))
-    return Approval(True, "outside approval at the current head", head, model, url, login, submission=_submission(found))
+        return Approval(True, f"outside approval carried across a head change: patch-id {carried} is unchanged", head, model, url, login, carried, submission)
+    return Approval(True, "outside approval at the current head", head, model, url, login, submission=submission)
 
 
 def record(repo: str, pr: int, approval: Approval) -> bool:
