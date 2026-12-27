@@ -15,6 +15,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+import factory_board_receipt as receipts
 import factory_turso_core as core
 import factory_turso_cursors as cursors
 
@@ -247,6 +248,7 @@ def _apply(repo: str, row: Mapping[str, Any]) -> list[Statement]:
         if verdict:
             head = str(extra.get("commit_id") or "")
             statements.append(verdict_statement(repo, number, verdict, head, source))
+            statements += receipts.capture(repo, number, row, extra)
         else:
             statements.append(withdraw_statement(repo, number, source))
     return statements
