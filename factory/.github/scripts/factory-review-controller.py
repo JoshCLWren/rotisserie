@@ -1150,10 +1150,8 @@ def reconcile_ci_pr_under_operation(pr_number: int, expected_head: str, *, expec
 def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     """Reconcile one CI PR using exact-head controller authorities."""
     pr = pr_json(pr_number)
-    labels = labels_of(pr)
-    # A ready PR with no formal approval (promoted by label only) still owes one.
-    owed = "factory:ready" in labels and not formal_head_approval(pr_number, str(pr.get("headRefOid") or ""))
-    if str(pr.get("state")) != "OPEN" or not (owed or labels & {"factory:ci", "factory:review"}):
+    labels = factory_formal_post.stage_labels(formal_head_approval, pr_number, pr, labels_of(pr))
+    if str(pr.get("state")) != "OPEN" or not labels & {"factory:ci", "factory:review"}:
         return {"pr": pr_number, "status": "skipped"}
     held = _operation.reason(REPO, pr_number, lambda: outside_claim(pr_number, pr))
     if held is not None:
