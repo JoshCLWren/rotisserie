@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: '2-57/15 * * * *'
   workflow_dispatch:
+    inputs:
+      current-head-race:
+        description: Merge the first green approved PR that already contains current main
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -25,6 +30,8 @@ jobs:
   rotisserie:
     cache-mode: read
     uses: JoshCLWren/rotisserie/.github/workflows/factory-ready-merge-drain.yml@main
+    with:
+      current-head-race: ${{ inputs.current-head-race == true }}
     secrets:
       FACTORY_READER_APP_ID: ${{ secrets.FACTORY_READER_APP_ID }}
       FACTORY_READER_APP_PRIVATE_KEY: ${{ secrets.FACTORY_READER_APP_PRIVATE_KEY }}
