@@ -354,3 +354,55 @@ def test_adopter_job_name_is_not_workflow_title_or_another_adopters_job(
         assert recovery.successful_smokes(run)
     finally:
         load_config.cache_clear()
+
+
+def test_deduplicated_run_does_not_hide_real_deploy(recovery: ModuleType) -> None:
+    """A newer skipped deploy job cannot replace genuine attempted evidence."""
+    real = failed_run()
+    real["conclusion"] = "success"
+    real["jobs"] = [{
+        "name": "Migrate Neon and deploy exact main SHA",
+        "conclusion": "success",
+        "steps": [{"name": n, "conclusion": "success"} for n in recovery.CURRENT_SMOKES],
+    }]
+    dedup = {
+        **real,
+        "id": 12,
+        "updated_at": "2026-11-08T10:15:00Z",
+        "jobs": [{"name": "Migrate Neon and deploy exact main SHA", "conclusion": "skipped"}],
+    }
+    assert recovery.latest_attempted_deploy_run({"workflow_runs": [dedup, real]}) == real
+    assert recovery.latest_attempted_deploy_run({"workflow_runs": [dedup]}) is None
+    assert recovery.successful_smokes(real)
+
+
+@pytest.mark.parametrize("bad_conclusion", ["failure", "skipped", "cancelled", None])
+def test_current_smoke_contract_requires_actual_passes(
+    recovery: ModuleType, bad_conclusion: str | None
+) -> None:
+    """The current route smoke cannot be replaced by a missing or failed check."""
+    run = failed_run()
+    run["conclusion"] = "success"
+    run["jobs"] = [{
+        "name": "Migrate Neon and deploy exact main SHA",
+        "conclusion": "success",
+        "steps": [
+            {"name": "Smoke production Rust health", "conclusion": "success"},
+            {"name": "Smoke production unknown API returns native Rust 404", "conclusion": bad_conclusion},
+        ],
+    }]
+    assert not recovery.successful_smokes(run)
+
+
+def test_current_proven_deploy_closes_stale_recovery_incident(
+    recovery: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = failed_run()
+    run["conclusion"] = "success"
+    run["jobs"] = [{
+        "name": "Migrate Neon and deploy exact main SHA",
+        "conclusion": "success",
+        "steps": [{"name": n, "conclusion": "success"} for n in recovery.CURRENT_SMOKES],
+    }]
+    calls = exercise_reconcile(recovery, monkeypatch, run, [{"number": 8156, "body": recovery.MARKER}])
+    assert "state=closed" in calls[-1]

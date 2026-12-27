@@ -58,7 +58,11 @@ def latest_attempted_deploy_run(
             # Without job evidence we cannot prove this run attempted deploy.
             # Preserve existing incidents and retry on the next scheduled pass.
             return None
-        if any(job.get("name") == job_name for job in mappings(jobs)):
+        if any(
+            job.get("name") == job_name
+            and job.get("conclusion") in RED_CONCLUSIONS | {"success"}
+            for job in mappings(jobs)
+        ):
             return run
     return None
 
@@ -66,6 +70,12 @@ MARKER = f"<!-- {MARKER_PREFIX}-deploy-recovery:v1 -->"
 TITLE = "Production deployment failed: repair release"
 SMOKES = frozenset(
     {"Smoke production Rust health", "Smoke production rejected login on the Rust runtime"}
+)
+# The obsolete synthetic rejected-login probe was intentionally retired in
+# ComicPile #7166. Require both actual production probes in either known
+# contract, not a health-only run or a no-op deduplication.
+CURRENT_SMOKES = frozenset(
+    {"Smoke production Rust health", "Smoke production unknown API returns native Rust 404"}
 )
 
 
@@ -163,12 +173,19 @@ def successful_smokes(run: Mapping[str, object]) -> bool:
     for job in mappings(run.get("jobs") or []):
         if job.get("name") != job_name or job.get("conclusion") != "success":
             continue
+        steps = mappings(job.get("steps"))
         passed = {
             str(step.get("name"))
-            for step in mappings(job.get("steps"))
+            for step in steps
             if step.get("conclusion") == "success"
         }
-        return SMOKES <= passed
+        if any(
+            str(step.get("name")) in SMOKES | CURRENT_SMOKES
+            and step.get("conclusion") != "success"
+            for step in steps
+        ):
+            return False
+        return SMOKES <= passed or CURRENT_SMOKES <= passed
     return False
 
 
@@ -235,7 +252,7 @@ def incident_body(run: Mapping[str, object], selected_sha: str | None = None) ->
         "A new merged deploy-fix on main permits one recovery attempt through the full "
         "deployment pipeline. A repeat failure remains frozen and needs a newer repair.\n\n"
         "Acceptance: successful actual deployment, exact production revision verified, "
-        "both health and rejected-login probes passing. Keep this incident open until "
+        "both required production smoke probes passing. Keep this incident open until "
         "that proof exists. Preserve current worker ownership while updating evidence.\n"
     )
 
