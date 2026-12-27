@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_factory_merge_preview_reuse import probe
 from tests.workflow_files import adopter_view
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/factory-handoff-red-singleton.sh"
@@ -15,6 +16,7 @@ BASE, HEAD, PREVIEW = "a" * 40, "b" * 40, "c" * 40
     ("state", "length", "mode", "should_push"),
     [
         ("red", 1, "normal", True),
+        ("red", 1, "summary-only", False),
         ("red", 2, "normal", False),
         ("error", 1, "normal", False),
         ("timeout", 1, "normal", False),
@@ -34,7 +36,11 @@ def test_singleton_handoff(
     state: str, length: int, mode: str, should_push: bool, tmp_path: Path
 ) -> None:
     results = tmp_path / "results.json"
-    results.write_text(f'[{{"prefix_len":{length},"state":"{state}","sha":"{PREVIEW}"}}]')
+    repairable = "false" if mode == "summary-only" else "true"
+    results.write_text(
+        f'[{{"prefix_len":{length},"state":"{state}","sha":"{PREVIEW}",'
+        f'"repairable_red":{repairable}}}]'
+    )
     script = r'''
 set -eu
 source "$1"
@@ -91,3 +97,35 @@ def test_both_merge_paths_hand_off_before_releasing_main() -> None:
         'factory_handoff_red_singleton "$pr" "$expected_head" "$claim_sha" "$results_file"'
         in workflow
     )
+
+
+@pytest.mark.parametrize(
+    ("jobs", "expected"),
+    [
+        ([("CI Summary", "failure"), ("Rust tests", "cancelled")], False),
+        ([("CI Summary", "failure")], False),
+        ([("CI Summary", "failure"), ("Rust tests", "failure")], True),
+        ([("Rust tests", "failure")], True),
+        ([("Rust tests", "timed_out")], False),
+        ([], False),
+    ],
+)
+def test_product_failure_evidence(
+    monkeypatch: pytest.MonkeyPatch, jobs: list[tuple[str, str]], expected: bool
+) -> None:
+    health = {
+        "sha": PREVIEW, "state": "red", "runs": [
+            {"id": 42, "status": "completed", "conclusion": "failure"}
+        ],
+    }
+    monkeypatch.setattr(probe.mh, "run_details", lambda *_: {
+        "id": 42, "head_sha": PREVIEW, "event": "workflow_dispatch",
+        "status": "completed", "conclusion": "failure",
+    })
+    monkeypatch.setattr(probe.mh, "failed_jobs_page", lambda *_: {
+        "total_count": len(jobs), "jobs": [
+            {"id": index, "name": name, "status": "completed", "conclusion": conclusion}
+            for index, (name, conclusion) in enumerate(jobs)
+        ],
+    })
+    assert probe.has_failed_product_job("owner/repo", PREVIEW, health) is expected

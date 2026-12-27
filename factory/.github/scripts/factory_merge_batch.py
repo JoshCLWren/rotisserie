@@ -329,7 +329,10 @@ def _append_result(path: Path, result: ProbeResult) -> None:
     if path.exists() and path.read_text(encoding="utf-8").strip():
         loaded = json.loads(path.read_text(encoding="utf-8"))
         rows = loaded if isinstance(loaded, list) else []
-    rows.append({"prefix_len": result.prefix_len, "state": result.state, "sha": result.sha})
+    rows.append({
+        "prefix_len": result.prefix_len, "state": result.state, "sha": result.sha,
+        "repairable_red": result.repairable_red,
+    })
     path.write_text(json.dumps(rows), encoding="utf-8")
 
 

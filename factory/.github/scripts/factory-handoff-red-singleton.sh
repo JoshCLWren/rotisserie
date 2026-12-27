@@ -6,7 +6,7 @@ factory_handoff_red_singleton() {
   local pr="$1" head="$2" base="$3" results="$4"
   local preview metadata branch remote_head claim
   [[ "${MAIN_STATE:-}" == green ]] || return 1
-  preview="$(jq -er '.[] | select(.prefix_len == 1 and .state == "red") | .sha | select(test("^[0-9a-f]{40}$"))' "$results")" || return 1
+  preview="$(jq -er '.[] | select(.prefix_len == 1 and .state == "red" and .repairable_red == true) | .sha | select(test("^[0-9a-f]{40}$"))' "$results")" || return 1
   [[ "$preview" =~ ^[0-9a-f]{40}$ ]] || return 1
   # Only the real singleton merge of the original PR into this exact main.
   [[ "$(git show -s --format=%P "$preview")" == "$base $head" ]] || return 1
