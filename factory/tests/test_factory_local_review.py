@@ -139,7 +139,7 @@ def test_live_evidence_is_rechecked_before_attestation(
     monkeypatch.setattr(module.controller, "target_json", issue_snapshot)
     monkeypatch.setattr(module.controller, "reconcile_provenance", lambda **kwargs: {"status": "attested"})
     monkeypatch.setattr(module.controller._review_exclusion, "resolve",
-                        lambda *a, **k: SimpleNamespace(source="marker", excluded=(), allowed_by=""))
+                        lambda *a, **k: SimpleNamespace(source="marker", excluded=(), allowed_by="", historical_authors=()))
     monkeypatch.setattr(module.controller, "review_comment_bodies", lambda *args: [])
     monkeypatch.setattr(module.controller, "model_comment_bodies", lambda *args: [])
     monkeypatch.setattr(module.controller, "linked_issue_mode_for_pr", lambda *args: (456, False))
@@ -198,7 +198,7 @@ def test_released_unattested_only_for_unresolved_authors(
     monkeypatch.setattr(module.controller, "reconcile_provenance",
                         lambda **kwargs: {"status": status})
     monkeypatch.setattr(module.controller._review_exclusion, "resolve",
-                        lambda *a, **k: SimpleNamespace(source=source, excluded=(), allowed_by=""))
+                        lambda *a, **k: SimpleNamespace(source=source, excluded=(), allowed_by="", historical_authors=()))
     monkeypatch.setattr(module.controller, "review_comment_bodies", lambda *args: [])
     monkeypatch.setattr(module.controller, "model_comment_bodies", lambda *args: [])
     monkeypatch.setattr(module.controller, "linked_issue_mode_for_pr", lambda *args: (456, False))

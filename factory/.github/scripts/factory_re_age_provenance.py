@@ -44,7 +44,46 @@ def _trusted_close(row: Mapping[str, Any], owner: str) -> int | None:
     return int(found[1]) if found else None
 
 
-def predecessor_models(fetch: Fetch, pr: int, pull: Mapping[str, Any]) -> tuple[str, ...]:
+def _current_pull(
+    fetch: Fetch, pr: int, pull: Mapping[str, Any], expected_head: str | None
+) -> Mapping[str, Any]:
+    """Normalize only recognized re-age GraphQL inventory; prove the same REST target."""
+    flat = str(pull.get("headRefName") or "")
+    nested = pull.get("head")
+    ref = str(nested.get("ref") or "") if isinstance(nested, Mapping) else ""
+    if not (flat.startswith("factory/re-age-") or ref.startswith("factory/re-age-")):
+        return pull
+    if flat and ref and flat != ref:
+        raise IncompleteHistory(f"ambiguous re-age branch on PR #{pr}")
+    if flat.startswith("factory/re-age-"):
+        sha = str(pull.get("headRefOid") or "")
+        if not HEAD.fullmatch(sha) or (expected_head is not None and sha != expected_head):
+            raise IncompleteHistory(f"re-age PR #{pr} has an unverified current head")
+        try:
+            current = fetch(f"pulls/{pr}")
+        except Exception as exc:  # noqa: BLE001 - incomplete authority holds closed
+            raise IncompleteHistory(f"cannot read re-age PR #{pr}") from exc
+        if not isinstance(current, Mapping):
+            raise IncompleteHistory(f"cannot read re-age PR #{pr}")
+        nested = current.get("head")
+        if (
+            not isinstance(nested, Mapping) or nested.get("ref") != flat
+            or nested.get("sha") != sha or current.get("state") != "open"
+        ):
+            raise IncompleteHistory(f"re-age PR #{pr} moved during provenance read")
+        pull = current
+    if (
+        pull.get("number") != pr or not isinstance(nested, Mapping)
+        or not HEAD.fullmatch(str(nested.get("sha") or ""))
+        or (expected_head is not None and nested.get("sha") != expected_head)
+    ):
+        raise IncompleteHistory(f"invalid re-age target or current head on PR #{pr}")
+    return pull
+
+
+def predecessor_models(
+    fetch: Fetch, pr: int, pull: Mapping[str, Any], *, expected_head: str | None = None
+) -> tuple[str, ...]:
     """Known model pairs on a verified bounded re-age lineage.
 
     Missing/mismatching evidence on a re-age branch is incomplete history,
@@ -52,7 +91,7 @@ def predecessor_models(fetch: Fetch, pr: int, pull: Mapping[str, Any]) -> tuple[
     """
     models: set[str] = set()
     seen = {pr}
-    current = pull
+    current = _current_pull(fetch, pr, pull, expected_head)
     for depth in range(MAX_ANCESTORS + 1):
         side = current.get("head")
         branch = str(side.get("ref") or "") if isinstance(side, Mapping) else ""

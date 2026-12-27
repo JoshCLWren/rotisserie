@@ -2,12 +2,16 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
+import json
+import os
 import re
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 import factory_outside_approval as outside
+import factory_external_review as external
+import factory_review_policy as policy
 from factory_merge_authority import evaluate as authorize_merge
 from factory_re_age_provenance import IncompleteHistory, predecessor_models, roster_candidates
 from factory_review_history import formal_pr_approval, review_state_snapshot
@@ -245,3 +249,100 @@ class TestReAgeProvenance(TestCase):
 
         self.assertTrue(outside.evaluate(read, 8153, owner="JoshCLWren", repo=REPO).approved)
         self.assertFalse(any("/commits" in path or "/8081" in path for path in reads), reads)
+
+    def graphql(self):
+        return {
+            "state": "OPEN", "isDraft": False, "headRefName": self.current["head"]["ref"],
+            "headRefOid": HEAD, "baseRefName": "main", "labels": [],
+        }
+
+    def reaged_controller(self):
+        # An unknown current squash author must not erase the known predecessor.
+        self.rows[f"commits/{HEAD}"]["commit"]["message"] = "Unknown squashed author"
+        writes = []
+        ctrl = SimpleNamespace(
+            _review_policy=policy, _review_exclusion=outside.exclusion, REPO=REPO,
+            pr_json=lambda _: self.graphql(), repo_fetch=self.read, labels_of=lambda _: set(),
+            active_factory_owner=lambda _: None, model_comment_bodies=lambda _: [],
+            review_comment_bodies=lambda _: [], head_contributor_provenance=lambda *_a, **_k: (set(), False),
+            reconcile_provenance=lambda **_k: writes.append("provenance") or {"status": "released-unattested"},
+            persist_repair_handoff=lambda **kw: writes.append(kw),
+            linked_issue_mode_for_pr=lambda *_: (7359, False),
+            target_json=lambda _: {"body": "issue acceptance"},
+            issue_acceptance=SimpleNamespace(
+                report_from_text=lambda _: object(), validate=lambda *_a, **_k: [],
+                marker=lambda *_: "<!-- acceptance -->", deferred_note=lambda _: "",
+            ),
+            implementation_delivery_gate=lambda *_: {"decision": "pass"},
+            json_object=lambda obj: obj if isinstance(obj, dict) else None,
+            gh_json=lambda *_a, **_k: {"event": "workflow_dispatch", "head_branch": "main",
+                "actor": {"login": "JoshCLWren"}, "path": ".github/workflows/factory-local-review.yml"},
+            run_gh=lambda args: (writes.append(args) if args[:2] == ["issue", "comment"] else None)
+                or SimpleNamespace(stdout="changed.py\n"),
+            redact_review_text=lambda text: text,
+            replace_factory_labels=lambda *args: writes.append(args),
+        )
+        return ctrl, writes
+
+    def test_actual_external_handoff_rejects_predecessor_even_if_current_author_unknown(self):
+        ctrl, writes = self.reaged_controller()
+        review = {"user": {"login": "alice"}, "commit_id": HEAD,
+                  "state": "APPROVED", "body": f"Review\nModel: {AUTHOR}"}
+        with patch.object(external, "_controller", ctrl):
+            for state in ("APPROVED", "CHANGES_REQUESTED"):
+                with self.assertRaisesRegex(ValueError, "authored"):
+                    external.record(pr_number=8153, head=HEAD, actor="alice",
+                                    review={**review, "state": state},
+                                    environment={"GITHUB_ACTIONS": "true"})
+                self.assertFalse(writes)
+            independent = {**review, "state": "CHANGES_REQUESTED", "body": "Model: gpt-6.2-terra"}
+            result = external.record(pr_number=8153, head=HEAD, actor="alice",
+                                     review=independent, environment={"GITHUB_ACTIONS": "true"})
+            self.assertEqual("repair", result["verdict"])
+            self.assertEqual(1, len(writes))
+            result = external.record(pr_number=8153, head=HEAD, actor="alice",
+                                     review={**independent, "state": "APPROVED"},
+                                     environment={"GITHUB_ACTIONS": "true"})
+            self.assertEqual("approve", result["verdict"])
+            self.assertEqual((8153, "factory:unowned", "factory:ci"), writes[-1])
+
+    def test_actual_local_handoff_rejects_predecessor_before_receipts(self):
+        import factory_local_review as local
+
+        ctrl, writes = self.reaged_controller()
+        payload = {
+            "pr": 8153, "head": HEAD, "issue": 7359, "contributors": ["local-other-author"],
+            "acceptance_reviewer": "local-codex-reviewer", "acceptance": {},
+            "lanes": [
+                {"identity": "local-alpha-reviewer", "head": HEAD, "verdict": "approve",
+                 "kind": "alpha-acp", "model": "openrouter/stealth/crouton-alpha",
+                 "state": "complete", "model_confirmed": True, "session": "actual-acp-session",
+                 "report": "Independent review found no actionable findings. " * 3 + "FACTORY_GATE_READY"},
+                {"identity": "local-codex-reviewer", "head": HEAD, "verdict": "approve",
+                 "kind": "codex", "state": "complete", "model": AUTHOR,
+                 "report": "Independent review found no actionable findings. " * 3},
+            ],
+        }
+        env = {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "42"}
+        with patch.object(local, "controller", ctrl), patch.object(local, "policy", policy):
+            with patch.dict(os.environ, {**env, "LOCAL_REVIEW_EVIDENCE": json.dumps(payload)}):
+                with self.assertRaisesRegex(ValueError, "verified predecessor"):
+                    local.main()
+                self.assertEqual([], writes)
+            payload["lanes"][1]["model"] = "gpt-6.2-terra"
+            with patch.dict(os.environ, {**env, "LOCAL_REVIEW_EVIDENCE": json.dumps(payload)}):
+                local.main()
+                self.assertEqual((8153, "factory:unowned", "factory:ci"), writes[-1])
+
+    def test_graphql_lineage_normalization_requires_current_rest_head_and_branch(self):
+        self.assertIn(AUTHOR, predecessor_models(self.read, 8153, self.graphql(), expected_head=HEAD))
+        for field, value in (("sha", "f" * 40), ("ref", "different")):
+            with self.subTest(field=field):
+                flat = self.graphql()
+                before = self.current["head"][field]
+                self.current["head"][field] = value
+                with self.assertRaises(IncompleteHistory):
+                    predecessor_models(self.read, 8153, flat, expected_head=HEAD)
+                self.current["head"][field] = before
+        ordinary = {**self.graphql(), "headRefName": "not-re-aged"}
+        self.assertEqual((), predecessor_models(lambda path: self.fail(path), 8153, ordinary))
