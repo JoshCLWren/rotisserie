@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -81,22 +81,45 @@ def _current_pull(
     return pull
 
 
+@dataclass(frozen=True)
+class HistoricalEvidence:
+    """Keep explicit commit model strings distinct from controller record tokens."""
+
+    trailers: tuple[str, ...]
+    records: tuple[str, ...]
+
+    @property
+    def models(self) -> tuple[str, ...]:
+        return tuple(sorted({*self.trailers, *self.records}))
+
+    def __bool__(self) -> bool:
+        return bool(self.trailers or self.records)
+
+
 def predecessor_models(
     fetch: Fetch, pr: int, pull: Mapping[str, Any], *, expected_head: str | None = None
 ) -> tuple[str, ...]:
+    """Selection-time model exclusions; canonical decisions retain typed evidence."""
+    return predecessor_evidence(fetch, pr, pull, expected_head=expected_head).models
+
+
+def predecessor_evidence(
+    fetch: Fetch, pr: int, pull: Mapping[str, Any], *, expected_head: str | None = None
+) -> HistoricalEvidence:
     """Known model pairs on a verified bounded re-age lineage.
 
     Missing/mismatching evidence on a re-age branch is incomplete history,
     not unknown contributor identity. Ordinary PRs have zero additional reads.
     """
-    models: set[str] = set()
+    trailers: set[str] = set()
+    records: set[str] = set()
     seen = {pr}
     current = _current_pull(fetch, pr, pull, expected_head)
     for depth in range(MAX_ANCESTORS + 1):
         side = current.get("head")
         branch = str(side.get("ref") or "") if isinstance(side, Mapping) else ""
         if not branch.startswith("factory/re-age-"):
-            return tuple(sorted(models))
+            return HistoricalEvidence(tuple(sorted(trailers)), tuple(sorted(records)))
         match = BRANCH.fullmatch(branch)
         repo = _repo(side)
         if not match or not repo or repo.lower() != _repo(current.get("base")).lower():
@@ -130,24 +153,39 @@ def predecessor_models(
         if closes != {pr}:
             raise IncompleteHistory(f"predecessor PR #{old} has no unique trusted closure to #{pr}")
         for commit in strict_pr_commits(fetch, old, head=sha, pull=previous):
-            models.update(commit_trailer_models(commit["commit"]["message"]))
-        models.update(policy.known_author_models(policy.controller_comment_bodies(comments), pr=old))
+            trailers.update(commit_trailer_models(commit["commit"]["message"]))
+        records.update(policy.known_author_models(policy.controller_comment_bodies(comments), pr=old))
         pr, current = old, previous
     raise AssertionError("bounded ancestor loop must return or fail")
 
 
-def known_historical_pair(state: Mapping[str, Any], authors: Sequence[str]) -> bool:
-    """Compare explicit model pair evidence without inferring a missing provider."""
+def known_historical_pair(state: Mapping[str, Any], evidence: HistoricalEvidence) -> bool:
+    """Compare the authoritative record encoding or exact raw provider/model pair."""
     model = state.get("model")
     provider = state.get("provider")
     if not isinstance(model, str) or not model:
         return False
+    record_tokens = {token.casefold() for token in evidence.records}
     if state.get("source") == "controller_comment":
-        # Compare the controller's actual marker encoding, not a guessed provider alias.
-        return any(policy.marker_model_token(a) == model for a in authors)
+        # The v2 writer preserves the provider boundary with a plus. No suffix or
+        # provider alias inference: compare tokens produced by the actual codec.
+        recorded = {policy.model_record_token(a).casefold() for a in evidence.trailers}
+        if model.casefold() in record_tokens | recorded:
+            return True
+        # Only a proved v1 reviewer receipt permits its legacy hyphen spelling.
+        if state.get("legacy_model_record") is True:
+            legacy = {policy.marker_model_token(a).casefold() for a in evidence.trailers}
+            legacy.update(policy.marker_model_token(a.replace("+", "/")).casefold()
+                          for a in evidence.records)
+            return model.casefold() in legacy
+        return False
     full = f"{provider}/{model}" if provider else model
     pair = _reviewer_pair(f"Model: {full}")
-    return any(_reviewer_pair(f"Model: {author}") == pair for author in authors)
+    if any(_reviewer_pair(f"Model: {author}") == pair for author in evidence.trailers):
+        return True
+    # Encode explicit native Model evidence using the writer codec; never parse
+    # an opaque legacy marker token as an invented raw provider/model identifier.
+    return policy.model_record_token(full).casefold() in record_tokens
 
 
 def _stamp(value: object) -> str:
@@ -180,7 +218,7 @@ def _matches_source(row: Mapping[str, Any], owner: str, name: str, head: str, be
 
 def _mirror_historical_state(
     fetch: Fetch, pr: int, pull: Mapping[str, Any], state: dict[str, Any],
-    authors: Sequence[str], reviews: Sequence[Mapping[str, Any]], comments: Sequence[Mapping[str, Any]] | None,
+    authors: HistoricalEvidence, reviews: Sequence[Mapping[str, Any]], comments: Sequence[Mapping[str, Any]] | None,
 ) -> dict[str, Any]:
     """Bind a legacy generated native mirror only to an exact matching source receipt.
 
@@ -202,7 +240,7 @@ def _mirror_historical_state(
         return state
     names = [
         name for name in mirror[1].split(", ")
-        if any(_reviewer_pair(f"Model: {a}") == _reviewer_pair(f"Model: {name}") for a in authors)
+        if known_historical_pair(_reviewer_pair(f"Model: {name}"), authors)
     ]
     if not names:
         return state
@@ -219,10 +257,10 @@ def _mirror_historical_state(
 def formal_state(
     fetch: Fetch, pr: int, pull: Mapping[str, Any], state: dict[str, Any] | None,
     reviews: Sequence[Mapping[str, Any]] = (), comments: Sequence[Mapping[str, Any]] | None = None,
-    authors: Sequence[str] | None = None,
+    authors: HistoricalEvidence | None = None,
 ) -> dict[str, Any] | None:
     """A named historical author cannot grant native authority to its own re-age."""
-    history = predecessor_models(fetch, pr, pull) if authors is None else authors
+    history = predecessor_evidence(fetch, pr, pull) if authors is None else authors
     if not history or not state or not state.get("approved"):
         return state
     if known_historical_pair(state, history):
@@ -234,7 +272,7 @@ def formal_state(
 
 def formal_state_allows(
     fetch: Fetch, pr: int, pull: Mapping[str, Any], repo: str,
-    reviews: list[dict[str, Any]], comments: list[dict[str, Any]], authors: Sequence[str],
+    reviews: list[dict[str, Any]], comments: list[dict[str, Any]], authors: HistoricalEvidence,
 ) -> bool:
     """Use the same state guard for outside formal lane without rereading history."""
     state = pr_level_review_state(reviews, author_login=str((pull.get("user") or {}).get("login") or ""), repo=repo)

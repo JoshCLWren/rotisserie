@@ -222,6 +222,7 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
             continue
         verdict, head, reviewer = marker["verdict"], marker["head"], marker["reviewer"]
         model = None
+        legacy_model_record = False
         if verdict == "approve":
             # The external bridge writes its validated approval before its
             # reviewer-model marker. Bind those records by PR, revision AND
@@ -236,6 +237,14 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
             if len(models) > 1:
                 continue
             model = next(iter(models), None)
+            if model is not None:
+                legacy_model_record = any(
+                    (record := semantic.parse_agent_model_review_marker(candidate)) is not None
+                    and int(record["pr"]) == pr and record["head"] == head
+                    and semantic.marker_model_token(record["reviewer_agent"]) == semantic.marker_model_token(reviewer)
+                    and record["reviewer"] == model
+                    for candidate in bodies
+                )
             if model is not None and any(semantic.same_actual_model(model, a) for a in authors):
                 continue
             if model is None and (reviewer == marker["producer"] or reviewer in contributors):
@@ -259,6 +268,7 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
                 "model": model,
                 "provider": None,
                 "source": "controller_comment",
+                **({"legacy_model_record": True} if legacy_model_record else {}),
             }
         )
     return decisions
@@ -280,7 +290,7 @@ def pr_source_review_state(repo: str, pr: int, fetch) -> dict[str, Any] | None:
     try:
         comments = strict_paged_records(fetch, f"issues/{pr}/comments")
         decisions = _source_comments(pr, comments, repo.split("/", 1)[0])
-        authors = re_age.predecessor_models(fetch, pr, pull)
+        authors = re_age.predecessor_evidence(fetch, pr, pull)
     except _READ_ERRORS:
         return None
     decisions = [

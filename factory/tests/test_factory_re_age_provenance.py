@@ -14,7 +14,7 @@ import factory_external_review as external
 import factory_review_policy as policy
 from factory_merge_authority import evaluate as authorize_merge
 from factory_re_age_provenance import IncompleteHistory, predecessor_models, roster_candidates
-from factory_review_history import formal_pr_approval, review_state_snapshot
+from factory_review_history import formal_pr_approval, pr_source_review_state, review_state_snapshot
 from factory_review_model_guard import self_review
 
 
@@ -346,3 +346,61 @@ class TestReAgeProvenance(TestCase):
                 self.current["head"][field] = before
         ordinary = {**self.graphql(), "headRefName": "not-re-aged"}
         self.assertEqual((), predecessor_models(lambda path: self.fail(path), 8153, ordinary))
+
+    @staticmethod
+    def controller_receipt(body, ident, stamp="2026-12-26T23:41:00Z"):
+        return {
+            "id": ident, "body": body, "user": {"login": "github-actions[bot]", "type": "Bot"},
+            "created_at": stamp, "updated_at": stamp, "author_association": "NONE",
+        }
+
+    def controller_approval(self, model, *, legacy=False):
+        identity = "external-source-reviewer"
+        receipt = policy.review_marker(
+            pr=8153, head=HEAD, reviewer=identity, producer=None, verdict="approve"
+        )
+        if legacy:
+            attestation = policy.agent_model_review_marker(
+                pr=8153, head=HEAD, reviewer_model=model, reviewer_agent=identity,
+                author_model="unknown", author_agent="42",
+            )
+        else:
+            attestation = policy.reviewer_model_marker(
+                pr=8153, head=HEAD, reviewer_model=model, reviewer_agent=identity,
+            )
+        self.rows["issues/8153/comments"] = [
+            self.controller_receipt(receipt, 101),
+            self.controller_receipt(attestation, 102, "2026-12-26T23:42:00Z"),
+        ]
+        return pr_source_review_state(REPO, 8153, self.read)
+
+    def test_trailer_only_predecessor_excludes_actual_v2_source_record(self):
+        self.assertIsNone(self.controller_approval(AUTHOR))
+        self.assertTrue(self.controller_approval("other-provider/iceman-contributor-free")["approved"])
+        self.assertTrue(self.controller_approval("gpt-6.2-terra")["approved"])
+        # The hyphen spelling is an exact known legacy identity only for a real
+        # v1 record. A v2 record of that literal bare model is not guessed to
+        # mean the provider/model pair.
+        self.assertIsNone(self.controller_approval(AUTHOR, legacy=True))
+        bare = policy.marker_model_token(AUTHOR)
+        self.assertTrue(self.controller_approval(bare)["approved"])
+
+    def test_marker_only_predecessor_excludes_explicit_native_pair(self):
+        self.rows["pulls/8081/commits"][1]["commit"]["message"] = "Conflict resolution without trailer"
+        self.rows["issues/8081/comments"].append(self.controller_receipt(
+            policy.agent_model_author_marker(pr=8081, head=OLD_SHA, model=AUTHOR, agent="43"),
+            103, "2026-12-26T22:30:00Z",
+        ))
+        self.native(AUTHOR)
+        same = formal_pr_approval(REPO, 8153, self.read)
+        self.assertFalse(same["approved"])
+        self.assertEqual("not_independent", same["status"])
+        self.assertFalse(outside.evaluate(self.read, 8153, owner="JoshCLWren", repo=REPO).approved)
+        self.assertFalse(outside.native_promotion(REPO, 8153, self.read, later_veto=outside.change_request)["approved"])
+        self.rows["pulls/8153/reviews"] = []
+        self.assertIsNone(self.controller_approval(AUTHOR))
+        self.native("other-provider/iceman-contributor-free")
+        self.assertTrue(formal_pr_approval(REPO, 8153, self.read)["approved"])
+        self.assertTrue(outside.evaluate(self.read, 8153, owner="JoshCLWren", repo=REPO).approved)
+        self.native()
+        self.assertTrue(formal_pr_approval(REPO, 8153, self.read)["approved"])
