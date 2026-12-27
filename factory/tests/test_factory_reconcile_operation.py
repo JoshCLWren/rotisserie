@@ -234,11 +234,15 @@ class Candidate(unittest.TestCase):
 
     def test_canonical_owner_hold_or_manual_only_before_acquisition(self):
         for target in (self.p,self.issue):
-            for kind in ("label","manual"):
+            for kind in ("label","manual","claim"):
+                hold_label="factory:claimed" if kind=="claim" else "factory:blocked"
                 with self.subTest(target=target["body"],kind=kind):
+                    self.posts.clear()
+                    self.ledger.acquire.clear()
+                    self.ledger.releases.clear()
                     old_body=target["body"]
-                    if kind=="label":
-                        target["labels"].append("factory:blocked")
+                    if kind!="manual":
+                        target["labels"].append(hold_label)
                     else:
                         target["body"] += "\n\n<!-- factory-execution:manual-only -->"
                     try:
@@ -246,18 +250,22 @@ class Candidate(unittest.TestCase):
                         self.assertEqual(self.ledger.acquire,[])
                         self.assert_no_writes()
                     finally:
-                        if kind=="label": target["labels"].remove("factory:blocked")
+                        if kind!="manual": target["labels"].remove(hold_label)
                         target["body"]=old_body
 
     def test_late_hold_or_manual_only_before_native_publish(self):
         original=formal.ensure
         for target in (self.p,self.issue):
-            for kind in ("label","manual"):
+            for kind in ("label","manual","claim"):
+                hold_label="factory:claimed" if kind=="claim" else "factory:blocked"
                 with self.subTest(target=target["body"],kind=kind):
+                    self.posts.clear()
+                    self.ledger.acquire.clear()
+                    self.ledger.releases.clear()
                     old_body=target["body"]
                     def change(*args,**kwargs):
-                        if kind=="label":
-                            target["labels"].append("factory:blocked")
+                        if kind!="manual":
+                            target["labels"].append(hold_label)
                         else:
                             target["body"] += "\n\n<!-- factory-execution:manual-only -->"
                         return original(*args,**kwargs)
@@ -266,46 +274,54 @@ class Candidate(unittest.TestCase):
                             self.assertEqual(self.owned()["status"],"owned")
                         self.assert_no_writes()
                         self.assertEqual(self.ledger.rows,{})
-                        if kind=="label": self.assertIn("factory:blocked",target["labels"])
+                        if kind!="manual": self.assertIn(hold_label,target["labels"])
                         else: self.assertIn("manual-only",target["body"])
                     finally:
-                        if kind=="label": target["labels"].remove("factory:blocked")
+                        if kind!="manual": target["labels"].remove(hold_label)
                         target["body"]=old_body
 
     def test_late_owner_hold_between_native_post_and_label_put(self):
         for target in (self.p,self.issue):
-            for kind in ("label","manual"):
+            for kind in ("label","manual","claim"):
+                hold_label="factory:claimed" if kind=="claim" else "factory:blocked"
                 with self.subTest(target=target["body"],kind=kind):
                     self.posts.clear()
                     old_body=target["body"]
                     def add_hold():
-                        if kind=="label":
-                            target["labels"].append("factory:blocked")
+                        if kind!="manual":
+                            target["labels"].append(hold_label)
                         else:
                             target["body"] += "\n\n<!-- factory-execution:manual-only -->"
                     self.after_post=add_hold
                     try:
                         self.assertEqual(self.owned()["status"],"owned")
                         self.assertEqual([c[3] for c in self.posts],["POST"])
-                        if kind=="label": self.assertIn("factory:blocked",target["labels"])
+                        if kind!="manual": self.assertIn(hold_label,target["labels"])
                         else: self.assertIn("manual-only",target["body"])
                         self.assertEqual(self.ledger.rows,{})
                     finally:
-                        if kind=="label": target["labels"].remove("factory:blocked")
+                        if kind!="manual": target["labels"].remove(hold_label)
                         target["body"]=old_body
 
     def test_late_hold_prevents_second_actual_write_attempt(self):
-        def retry(command,call,**kwargs):
-            result=call()
-            if command[1:4]==["api","--method","PUT"]:
-                self.issue["labels"].append("security-review")
-                return call()
-            return result
-        self.env["factory_crash"].gh_with_retry=retry
-        self.assertEqual(self.owned()["status"],"owned")
-        self.assertEqual([c[3] for c in self.posts],["POST","PUT"])
-        self.assertIn("security-review",self.issue["labels"])
-        self.assertEqual(self.ledger.rows,{})
+        for target in (self.p,self.issue):
+            for hold_label in ("security-review","factory:claimed"):
+                with self.subTest(target=target["body"],hold=hold_label):
+                    self.posts.clear()
+                    def retry(command,call,**kwargs):
+                        result=call()
+                        if command[1:4]==["api","--method","PUT"]:
+                            target["labels"].append(hold_label)
+                            return call()
+                        return result
+                    self.env["factory_crash"].gh_with_retry=retry
+                    try:
+                        self.assertEqual(self.owned()["status"],"owned")
+                        self.assertEqual([c[3] for c in self.posts],["POST","PUT"])
+                        self.assertIn(hold_label,target["labels"])
+                        self.assertEqual(self.ledger.rows,{})
+                    finally:
+                        target["labels"].remove(hold_label)
 
     def test_release_failure_is_explicit(self):
         self.ledger.release_operation_lease=Mock(return_value=False)

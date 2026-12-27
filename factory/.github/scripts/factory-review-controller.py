@@ -34,6 +34,7 @@ import factory_review_terminal as _factory_review_terminal  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
 import factory_merge_authority  # noqa: E402
+import factory_self_heal  # noqa: E402
 import factory_reconcile_operation as _operation  # noqa: E402
 import factory_quick_checks  # noqa: E402
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
@@ -1136,8 +1137,7 @@ def reconcile_ci_pr_under_operation(pr_number: int, expected_head: str, *, expec
             labels |= labels_of(issue)
             manual |= eligibility.is_manual_only(str(issue.get("body") or ""))
         return _operation.Snapshot(str(current.get("headRefOid") or ""), branch, linked,
-            current.get("state") == "OPEN", active_factory_owner(labels) is None and
-            not any(label.startswith("agent:") for label in labels),
+            current.get("state") == "OPEN", factory_self_heal.label_holder(labels) is None,
             manual or bool(factory_merge_guard.hold_labels(labels)))
     try:
         ledger = importlib.import_module("factory_state_ledger")
