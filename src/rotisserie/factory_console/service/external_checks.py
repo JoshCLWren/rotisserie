@@ -94,13 +94,22 @@ def review_ci_receipt(github: GitHub, number: int, head: str | None) -> dict[str
     if not head:
         return None
     quick = runtime.module("factory_quick_checks")
-    return quick.review_ci_receipt(
+    receipt: object = quick.review_ci_receipt(
         github.repo,
         number,
         head,
         github.repo_api,
         lambda: _required_check_rows(github, number),
     )
+    expected: dict[str, object] = {
+        "repo": github.repo,
+        "pr": number,
+        "head": head,
+        "state": "passed",
+    }
+    if not isinstance(receipt, dict) or type(receipt.get("pr")) is not int:
+        return None
+    return expected if receipt == expected else None
 
 
 def _review_ci_passed(github: GitHub, number: int, head: str | None) -> bool:

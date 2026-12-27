@@ -9,6 +9,7 @@ import pytest
 
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import external, external_target, frontier
+from rotisserie.factory_console.service.external_reserve import handoff_packet
 
 REPO = "acme/widgets"
 ALL = external.ACTIONS
@@ -250,7 +251,7 @@ def test_review_packet_rejects_unbound_receipt(receipt: dict[str, object] | None
     github = cast(GitHub, Fake({}))
     offer = external_target._offer(github, "pr:12", "review", item, "a" * 40)
     with pytest.raises(ValueError, match="exact-head trusted CI receipt"):
-        external_target.handoff_packet(
+        handoff_packet(
             github,
             offer,
             claim_id="claim",
