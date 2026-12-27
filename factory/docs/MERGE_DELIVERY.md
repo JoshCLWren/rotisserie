@@ -45,6 +45,30 @@ inventory read stops the job. The memo grants no merge authority: live review,
 lease, hold, exact-head CI, main-health and expected-head merge gates remain
 unchanged. Production request-count observation for #950 remains separate.
 
+## First-ready current-main race (opt-in)
+
+Call the reusable drain with `current-head-race: true` to replace ordered
+synthetic batches for this adopter. A ready PR starts racing once its latest
+head contains current main, its checks pass, and its trusted independent
+approval is valid. The later of approval and check completion establishes
+readiness; older creation time breaks a tie only. Pending, held, conflicting,
+or still-behind PRs do not block a ready candidate.
+
+The drain never starts a merge preview in this mode. It acquires the existing
+main-SHA merge claim only to land the winner, then rechecks authorization,
+holds, main ancestry and the exact base and PR head. Ready behind candidates
+instead use the existing bounded target-lease synchronization and expected-head
+update before their normal PR CI. The drain does not wait on those checks and
+a previous approval survives a routine sync.
+
+On red main, only labeled `main-breakage` repairs enter this mode. A stale
+ready repair can sync its own branch. A current repair needs successful
+configured product workflows on its exact head and proof that the jobs red on
+main actually passed, in addition to the normal PR checks; only missing verification is dispatched, and no pending workflow is
+treated as green. Normal main-health rules and native repository protections
+still apply. The default false keeps the existing preview/batch route for
+other adopters. Adopt after the reusable workflow update has landed.
+
 ## Red-main repairs
 
 A red default branch admits ready PRs carrying `main-breakage` on the direct
