@@ -62,7 +62,7 @@ STEPS = {
         "Read the whole change in pull request #{n} at commit {head}, with the code around it.",
         "Judge correctness, security and the linked issue's acceptance list. The tests already"
         " passed; do not run them again and do not edit code.",
-        "Submit one GitHub review with a comment on each blocking problem. End it with a line"
+        "Post one new PR conversation comment with `Reviewed {head}` and any blockers. End with a line"
         " `Model: <your exact model id>` and a last line `Verdict: approve` or"
         " `Verdict: changes-requested`.",
         "Done means: the review is posted on GitHub.",
@@ -116,7 +116,7 @@ class Job:
     def steps(self) -> list[str]:
         values = {
             "n": self.number,
-            "head": self.head[:10],
+            "head": self.head,
             "branch": self.branch,
             "failing": ", ".join(self.failing),
         }

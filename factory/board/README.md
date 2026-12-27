@@ -43,3 +43,22 @@ hour goes back to the list.
 ## Move it
 
 Copy `board.env`, restore the factory store, and start it on the new machine.
+
+## Board-assigned connector reviews
+
+For a review job, the repository owner's authorized ChatGPT GitHub connector
+must post an unedited PR comment naming the exact assigned 40-character head,
+one actual `Model: <id>` and final `Verdict: approve`. The signed created
+event is recorded against the active review claim before the board releases it.
+A matching owner-authored push asking for that assignment is required. The
+model is the worker's declaration, not a cryptographic execution attestation.
+The existing trusted review controller compares the live comment to the receipt
+and checks model independence, current review history and CI; native GitHub
+approval is still mandatory. Other connector comments gain no new authority.
+
+After merging this change, rebuild the board on the existing host (from this
+directory: `docker compose --env-file board.env up -d --build`). The existing
+trusted controller must run the same release and read the existing board store.
+No new credentials, permissions or schema are needed. Prior completed claims
+are not retroactively attested: arrange a new independent board review, or use
+the existing trusted reviewer route. Never recreate a historical lease.
