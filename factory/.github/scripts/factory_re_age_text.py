@@ -118,15 +118,17 @@ def commit_message(pull: Mapping[str, Any], commits: Iterable[Mapping[str, Any]]
     models: dict[str, None] = {}
     for entry in commits:
         commit = entry["commit"]
-        if len(entry.get("parents") or []) > 1:
-            continue  # merges of main are not the pull request's own work
+        # A merge may resolve conflicts in PR-specific code. Preserve explicit
+        # model credits even for a main sync: an unknown merge author is not
+        # invented, and the caller never walks upstream main history.
+        is_merge = len(entry.get("parents") or []) > 1
         author = commit.get("author") or {}
-        if author.get("name") and author.get("email"):
+        if not is_merge and author.get("name") and author.get("email"):
             people[f"Co-Authored-By: {author['name']} <{author['email']}>"] = None
         for name, value in TRAILER.findall(str(commit.get("message") or "")):
             if name.lower() == "model":
                 models[f"Model: {value.strip()}"] = None
-            else:
+            elif not is_merge:
                 people[f"Co-Authored-By: {value.strip()}"] = None
     credits = [*people, *models]
     text = f"{pull['title']}\n\nRe-aged from #{pull['number']}."

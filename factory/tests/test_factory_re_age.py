@@ -44,6 +44,54 @@ def test_the_change_becomes_one_commit_on_main_in_a_new_pull_request(hub) -> Non
     assert "fix/shelf" not in hub.refs
 
 
+def test_re_age_retains_explicit_merge_contributors_for_review_exclusion(hub) -> None:
+    """The #8081 conflict fix survived re-age, so its model must survive too."""
+    import factory_outside_approval as outside
+
+    hub.add()
+    hub.log.extend(
+        [
+            {
+                "parents": [{"sha": HEAD}, {"sha": MAIN}],
+                "commit": {
+                    "message": (
+                        "Resolve preview mapping conflict\n\n"
+                        "Model: opencode-go/iceman-contributor-free"
+                    ),
+                    "author": {"name": "Merge worker", "email": "merge@example.com"},
+                },
+            },
+            {
+                "parents": [{"sha": HEAD}, {"sha": MAIN}],
+                "commit": {
+                    "message": "Sync main\n\nModel: glm-5.3\nModel: gpt-6.2-sol",
+                    "author": {"name": "Sync worker", "email": "sync@example.com"},
+                },
+            },
+            {
+                "parents": [{"sha": HEAD}, {"sha": MAIN}],
+                "commit": {
+                    "message": "Sync main\n\nCo-Authored-By: Main <main@example.com>",
+                    "author": {"name": "Unknown", "email": "unknown@example.com"},
+                },
+            },
+        ]
+    )
+    assert ager(hub).run(7).status == re_age.RE_AGED
+    commit = hub.commits[hub.pulls[8]["head"]["sha"]]
+    assert commit["tree"]["sha"] == "tree-both"
+    assert commit["message"].endswith(
+        "Co-Authored-By: Ada <ada@example.com>\n"
+        "Model: glm-5.3\nModel: opencode-go/iceman-contributor-free\nModel: gpt-6.2-sol\n"
+    )
+    authors = outside.commit_models([{"commit": commit}])
+    assert authors == ["glm-5.3", "opencode-go/iceman-contributor-free", "gpt-6.2-sol"]
+    assert any(outside.same_model("opencode-go/iceman-contributor-free", a) for a in authors)
+    assert not any(outside.same_model("gpt-6.2-astra", a) for a in authors)
+    assert "Main <main@example.com>" not in commit["message"]
+    assert "Unknown <unknown@example.com>" not in commit["message"]
+
+
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
