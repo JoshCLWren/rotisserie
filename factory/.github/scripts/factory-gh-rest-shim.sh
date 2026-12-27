@@ -383,7 +383,9 @@ if [[ "$command_group" == pr && "$command_name" == view ]]; then
       headRefOid: .head.sha,
       author: {login: .user.login},
       isCrossRepository: (.head.repo.full_name != .base.repo.full_name),
+      baseRefName: .base.ref,
       headRefName: .head.ref,
+      baseRefName: .base.ref,
       createdAt: .created_at,
       mergedAt: .merged_at,
       mergeCommit: (if .merged_at != null then {oid: .merge_commit_sha} else null end)
