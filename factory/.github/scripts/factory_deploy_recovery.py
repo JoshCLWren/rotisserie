@@ -72,7 +72,7 @@ SMOKES = frozenset(
     {"Smoke production Rust health", "Smoke production rejected login on the Rust runtime"}
 )
 # The obsolete synthetic rejected-login probe was intentionally retired in
-# ComicPile #7166. Require both actual production probes in either known
+# the deploy workflow. Require both actual production probes in either known
 # contract, not a health-only run or a no-op deduplication.
 CURRENT_SMOKES = frozenset(
     {"Smoke production Rust health", "Smoke production unknown API returns native Rust 404"}
