@@ -34,6 +34,7 @@ import factory_review_terminal as _factory_review_terminal  # noqa: E402
 import factory_crash  # noqa: E402
 import factory_merge_guard  # noqa: E402
 import factory_merge_authority  # noqa: E402
+import factory_reconcile_operation as _operation  # noqa: E402
 import factory_quick_checks  # noqa: E402
 issue_acceptance = importlib.import_module("factory_issue_acceptance")
 acceptance_escalation = importlib.import_module("factory_acceptance_escalation")
@@ -125,9 +126,10 @@ def run_gh(
         _COMMENT_RECORDS.clear()
     command, stdin = ["gh", *args], None if input_json is None else json.dumps(input_json)
     try:
-        proc = factory_crash.gh_with_retry(command, lambda: subprocess.run(
-            command, input=stdin, text=True, capture_output=True, check=False,
-            timeout=GH_TIMEOUT_SECONDS, env=env,
+        proc = factory_crash.gh_with_retry(command, lambda: _operation.guarded_attempt(
+            lambda: subprocess.run(command, input=stdin, text=True, capture_output=True,
+                                   check=False, timeout=GH_TIMEOUT_SECONDS, env=env),
+            repo=REPO, mutates=_mutates(args),
         ), stdin=stdin)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"{' '.join(command)} timed out") from exc
@@ -1118,13 +1120,35 @@ def start_full_ci(pr_number: int, head: str) -> tuple[str, str] | None:
     return factory_quick_checks.start_full_run(repo_fetch, dispatch, repo=REPO, pr=pr_number, head=head)
 
 
+def reconcile_ci_pr_under_operation(pr_number: int, expected_head: str, *, expected_repo: str) -> dict[str, Any]:
+    """Explicit trusted self-host entrypoint; no caller-supplied lease token."""
+    if expected_repo != REPO:
+        raise ValueError("controller repository differs from expected repository")
+    def read():
+        current = pr_json(pr_number)
+        labels = labels_of(current)
+        branch = str(current.get("headRefName") or "")
+        linked = linked_issue_mode_for_pr(pr_number, branch, body=str(current.get("body") or ""))[0]
+        if linked is not None and linked != pr_number:
+            labels |= labels_of(target_json(linked))
+        return _operation.Snapshot(str(current.get("headRefOid") or ""), branch, linked,
+            current.get("state") == "OPEN", active_factory_owner(labels) is None and
+            not any(label.startswith("agent:") for label in labels))
+    try:
+        ledger = importlib.import_module("factory_state_ledger")
+    except ImportError:
+        return {"pr": pr_number, "status": "owned", "reason": "required store module unavailable"}
+    return _operation.run(repo=REPO, pr=pr_number, expected_head=expected_head,
+        read=read, ledger=ledger, reconcile=reconcile_ci_pr)
+
+
 def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     """Reconcile one CI PR using exact-head controller authorities."""
     pr = pr_json(pr_number)
     labels = labels_of(pr)
     if str(pr.get("state")) != "OPEN" or not labels & {"factory:ci", "factory:review"}:
         return {"pr": pr_number, "status": "skipped"}
-    held = outside_claim(pr_number, pr)
+    held = _operation.reason(REPO, pr_number, lambda: outside_claim(pr_number, pr))
     if held is not None:
         return {"pr": pr_number, "status": "owned", "reason": held}
 
@@ -1336,32 +1360,6 @@ def transition_pr_and_linked_issue(
     issue_stage: str | None = None,
 ) -> None:
     return _factory_review_merge_gates.transition_pr_and_linked_issue(_gate_deps(), pr_number=pr_number, branch=branch, worker=worker, pr_stage=pr_stage, issue_stage=issue_stage)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def validate_review_lease(
@@ -1930,12 +1928,7 @@ def record_contribution(*, worker: str, pr_number: int, head: str) -> dict[str, 
     return _factory_review_terminal.record_contribution(_terminal_deps(), worker=worker, pr_number=pr_number, head=head)
 
 
-
-
-
 @comment_snapshot
-
-
 
 
 def main() -> int:

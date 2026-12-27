@@ -42,6 +42,7 @@ review .github/scripts/factory_post_merge_closure_github.py
 review .github/scripts/factory_post_merge_closure_policy.py
 review .github/scripts/factory_provider_registry.py
 review .github/scripts/factory_quick_checks.py
+review .github/scripts/factory_reconcile_operation.py
 review .github/scripts/factory_review_blockers.py
 review .github/scripts/factory_review_controller_checks.py
 review .github/scripts/factory_review_exclusion.py
