@@ -118,7 +118,7 @@ def test_first_red_stops_landing_and_nothing_past_it_lands() -> None:
 
     landed, probes, action = drive(batch(1, 2, 3, 4, 5), probe)
     assert landed == [1]
-    assert probes == [5, 1, 2]
+    assert probes == [5, 1]
     assert action.stopped_at_pr == 2
 
 
@@ -141,11 +141,13 @@ def test_pending_full_validation_lands_nothing() -> None:
     assert action.stopped_at_pr == 1
 
 
-def test_pending_prefix_lands_only_confirmed_green_prefix() -> None:
-    states = {3: "red", 1: "green", 2: "pending"}
-    landed, _, action = drive(batch(1, 2, 3), lambda k: Result(k, states[k]))
-    assert landed == [1]
-    assert action.stopped_at_pr == 2
+@pytest.mark.parametrize("state", ["red", "pending", "unverified", "timeout", "error"])
+def test_unproven_oldest_prefix_never_lands(state: str) -> None:
+    states = {4: "red", 1: state}
+    landed, probes, action = drive(batch(1, 2, 3, 4), lambda k: Result(k, states[k]))
+    assert landed == []
+    assert probes == [4, 1]
+    assert action.stopped_at_pr == 1
 
 
 def test_single_candidate_needs_no_synthetic_probe() -> None:
@@ -157,12 +159,15 @@ def test_single_candidate_needs_no_synthetic_probe() -> None:
     assert probes == []
 
 
-def test_red_at_full_batch_lands_green_prefix_only() -> None:
-    states = {3: "red", 1: "green", 2: "green"}
-    landed, probes, action = drive(batch(1, 2, 3), lambda k: Result(k, states[k]))
-    assert landed == [1, 2]
-    assert probes == [3, 1, 2]
-    assert action.stopped_at_pr == 3
+def test_red_batch_lands_first_green_prefix_without_another_probe() -> None:
+    # The incident: a four-PR red batch, then singleton green. A wider
+    # probe is not required to land that exact validated oldest candidate.
+    states = {4: "red", 1: "green"}
+    landed, probes, action = drive(batch(8118, 8133, 8136, 8148),
+                                   lambda k: Result(k, states[k]))
+    assert landed == [8118]
+    assert probes == [4, 1]
+    assert action.stopped_at_pr == 8133
 
 
 # --- per-merge CAS step --------------------------------------------------------
