@@ -435,3 +435,16 @@ def test_an_approval_with_no_name_is_refused() -> None:
     found = check(comments=[verdict("approve", model="Model: ???")])
     assert not found.approved
     assert found.reason == "the approval names no model id"
+
+
+@pytest.mark.parametrize("approved, skipped", [(True, True), (False, False)])
+def test_ready_pr_is_reconciled_only_while_approval_is_owed(
+    monkeypatch: MonkeyPatch, approved: bool, skipped: bool
+) -> None:
+    ctrl = load_controller()
+    pr = {"state": "OPEN", "headRefOid": "a" * 40, "labels": [{"name": "factory:ready"}]}
+    monkeypatch.setattr(ctrl, "pr_json", lambda _n: pr)
+    monkeypatch.setattr(ctrl, "formal_head_approval", lambda *_a: approved)
+    monkeypatch.setattr(ctrl, "outside_claim", lambda *_a: "claimed elsewhere")
+    result = ctrl.reconcile_ci_pr(7)
+    assert (result["status"] == "skipped") is skipped

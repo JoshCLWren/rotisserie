@@ -1011,7 +1011,7 @@ def list_ci_pr_numbers() -> list[int]:
                 "api",
                 "--paginate",
                 "--slurp",
-                f"search/issues?per_page=100&q=repo:{REPO}+type:pr+state:open+label:factory:ci,factory:review",
+                f"search/issues?per_page=100&q=repo:{REPO}+type:pr+state:open+label:factory:ci,factory:review,factory:ready",
             ]
         )
         flat = flatten_pages(pages)
@@ -1042,7 +1042,7 @@ def list_ci_pr_numbers() -> list[int]:
         pass
     # Fallback: high-limit pr list (handles pagination internally) for resilience.
     rows = gh_json(["pr", "list", "--repo", REPO, "--state", "open",
-                    "--search", "label:factory:ci,factory:review", "--limit", "1000", "--json", "number"])
+                    "--search", "label:factory:ci,factory:review,factory:ready", "--limit", "1000", "--json", "number"])
     if not isinstance(rows, list):
         raise RuntimeError("factory:ci PR listing was unavailable")
     return [int(row["number"]) for row in rows if isinstance(row, dict) and row.get("number")]
@@ -1151,7 +1151,9 @@ def reconcile_ci_pr(pr_number: int) -> dict[str, Any]:
     """Reconcile one CI PR using exact-head controller authorities."""
     pr = pr_json(pr_number)
     labels = labels_of(pr)
-    if str(pr.get("state")) != "OPEN" or not labels & {"factory:ci", "factory:review"}:
+    # A ready PR with no formal approval (promoted by label only) still owes one.
+    owed = "factory:ready" in labels and not formal_head_approval(pr_number, str(pr.get("headRefOid") or ""))
+    if str(pr.get("state")) != "OPEN" or not (owed or labels & {"factory:ci", "factory:review"}):
         return {"pr": pr_number, "status": "skipped"}
     held = _operation.reason(REPO, pr_number, lambda: outside_claim(pr_number, pr))
     if held is not None:
