@@ -207,9 +207,9 @@ def next_action(batch: Sequence[Candidate], results: Mapping[int, str], *,
 
     A retained proper prefix is probed before widening. Otherwise the full
     combined tree is probed first (the one-validation success path). Only a
-    red/conflicting tree falls back to sequential prefix probes; nothing
-    past the first failure can land. A transient verdict lands only the
-    prefix already proven green.
+    red/conflicting tree falls back to smaller prefix probes. After genuine
+    red, land the first verified green prefix without widening. A transient
+    verdict lands only the prefix already proven green.
     """
     if resume_prefix is not None:
         if not 1 <= resume_prefix < len(batch):
@@ -270,6 +270,11 @@ def next_action(batch: Sequence[Candidate], results: Mapping[int, str], *,
                 return Action("probe", prefix_len=conflict_at - 1)
             return Action("probe", prefix_len=nxt)
         if state == "green":
+            if full == "red":
+                return Action(
+                    "land", landed_len=nxt, stopped_at_pr=batch[nxt].pr,
+                    reason="oldest prefix validated green; defer wider batch",
+                )
             confirmed = nxt
             continue
         return Action(
