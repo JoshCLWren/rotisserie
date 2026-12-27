@@ -65,6 +65,7 @@ class BoardApprovers:
 
     model: str = ""
     source_url: str = ""
+    recovered_dismissal: tuple[str, int, str, int] | None = None
 
     def __iter__(self) -> Iterator[str]:
         yield self.model or "outside-approval"
@@ -101,7 +102,16 @@ def submit(ctl: Any, pr: int, head: str, approvers: Iterable[str]) -> bool:
     if login is None:
         return False
     standing = ctl.factory_approval.formal_pr_approval(ctl.REPO, pr, ctl.repo_fetch)
-    if standing and not standing["approved"] and standing["reviewed_sha"] == head:
+    recovery = approvers.recovered_dismissal if isinstance(approvers, BoardApprovers) else None
+    if recovery is not None:
+        # Bind the one-shot exception to the same current native veto. A new
+        # rejection or unreadable history between reconciliation and posting blocks it.
+        if not standing or standing.get("native_review_state") != "DISMISSED" or (
+            standing.get("reviewed_sha") != head
+            or recovery != (ctl.REPO, pr, head, standing.get("review_id"))
+        ):
+            return False
+    elif standing and not standing["approved"] and standing["reviewed_sha"] == head:
         return False
     owner_approves = login.lower() != formal_reviewer().lower()
     token = os.environ.get(OWNER_TOKEN_ENV if owner_approves else REVIEWER_TOKEN_ENV, "")

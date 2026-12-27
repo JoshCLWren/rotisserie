@@ -180,7 +180,18 @@ def pr_level_review_state(
     contributors = {_model_key(model) for model in contributor_models if model}
     if state == "APPROVED" and pair["model"] and _model_key(pair["model"]) in contributors:
         return None
+    # The REST review loses its original state when dismissed. Never infer it
+    # here; only mark a unique dismissal that has no competing same-head veto.
+    single_dismissal = state == "DISMISSED" and not any(
+        other is not review and (
+            other.get("id") == review.get("id") or (
+                other.get("commit_id") == review.get("commit_id")
+                and str(other.get("state") or "").upper() != "APPROVED"
+            )
+        ) for _, _, other in deciding
+    )
     return {
+        **({"native_review_state": "DISMISSED"} if single_dismissal else {}),
         "status": "approved" if state == "APPROVED" else "changes_requested",
         "approved": state == "APPROVED",
         "reviewer": str((review.get("user") or {}).get("login") or "").lower(),
