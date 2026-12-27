@@ -1128,12 +1128,17 @@ def reconcile_ci_pr_under_operation(pr_number: int, expected_head: str, *, expec
         current = pr_json(pr_number)
         labels = labels_of(current)
         branch = str(current.get("headRefName") or "")
-        linked = linked_issue_mode_for_pr(pr_number, branch, body=str(current.get("body") or ""))[0]
+        body = str(current.get("body") or "")
+        linked = linked_issue_mode_for_pr(pr_number, branch, body=body)[0]
+        manual = eligibility.is_manual_only(body)
         if linked is not None and linked != pr_number:
-            labels |= labels_of(target_json(linked))
+            issue = target_json(linked)
+            labels |= labels_of(issue)
+            manual |= eligibility.is_manual_only(str(issue.get("body") or ""))
         return _operation.Snapshot(str(current.get("headRefOid") or ""), branch, linked,
             current.get("state") == "OPEN", active_factory_owner(labels) is None and
-            not any(label.startswith("agent:") for label in labels))
+            not any(label.startswith("agent:") for label in labels),
+            manual or bool(factory_merge_guard.hold_labels(labels)))
     try:
         ledger = importlib.import_module("factory_state_ledger")
     except ImportError:

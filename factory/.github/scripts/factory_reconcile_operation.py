@@ -31,6 +31,7 @@ class Snapshot:
     linked: int | None
     opened: bool
     unowned: bool
+    held: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,8 @@ class Operation:
             if not self.ledger.enabled():
                 raise Refused("required store unavailable")
             before = self.read()
+            if before.held:
+                raise Refused("PR or linked issue has an execution hold")
             if before != self.snapshot or not before.opened or not before.unowned:
                 raise Refused("PR head, linkage, state or ownership changed")
             targets = {self.pr, before.linked} if before.linked is not None else {self.pr}
@@ -114,6 +117,8 @@ def run(*, repo: str, pr: int, expected_head: str, read: Any, ledger: Any,
     if not ledger.enabled():
         return {"pr": pr, "status": "owned", "reason": "required store unavailable"}
     snapshot = read()
+    if snapshot.held:
+        return {"pr": pr, "status": "owned", "reason": "PR or linked issue has an execution hold"}
     if snapshot.head != expected_head or not snapshot.opened or not snapshot.unowned:
         return {"pr": pr, "status": "owned", "reason": "PR head/state/ownership changed"}
     targets = sorted({pr, snapshot.linked} if snapshot.linked is not None else {pr})

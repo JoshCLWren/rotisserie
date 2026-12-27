@@ -88,7 +88,7 @@ class Candidate(unittest.TestCase):
             "factory_approval": SimpleNamespace(formal_pr_approval=lambda *_: None),
             "formal_head_approval": lambda *_: any(c[1:4] == ["api","--method","POST"] for c in self.posts),
             "pr_json": lambda _: self.p, "target_json": lambda n: self.p if n == PR else self.issue,
-            "linked_issue_mode_for_pr": lambda n,b,body=None: (ISSUE if self.p["body"] == "Part of #682" else 683, True),
+            "linked_issue_mode_for_pr": lambda n,b,body=None: (ISSUE if "Part of #682" in self.p["body"] else 683, True),
             "linked_issue_for_pr": lambda n,b: ISSUE,
             "required_checks_gate": Mock(return_value=self.passed), "FULL_RUN_OWED_REASONS": set(),
             "producer_worker_from_pr": lambda **_: "producer",
@@ -109,6 +109,7 @@ class Candidate(unittest.TestCase):
         patch.dict(os.environ, {"GITHUB_REPOSITORY":REPO, "FACTORY_STATE_REQUIRED":"true",
                                 "FACTORY_REVIEWER_TOKEN":"fixture-only"}, clear=True).start()
         module = load_review_controller()
+        self.env.pop("eligibility")
         module.__dict__.update(self.env)
         self.env = module.__dict__
         patch.dict(sys.modules, {"factory_state_ledger":self.ledger}).start()
@@ -230,6 +231,81 @@ class Candidate(unittest.TestCase):
              patch.object(formal,"ensure",side_effect=change):
             self.assertEqual(self.owned()["status"],"owned")
         self.assert_no_writes()
+
+    def test_canonical_owner_hold_or_manual_only_before_acquisition(self):
+        for target in (self.p,self.issue):
+            for kind in ("label","manual"):
+                with self.subTest(target=target["body"],kind=kind):
+                    old_body=target["body"]
+                    if kind=="label":
+                        target["labels"].append("factory:blocked")
+                    else:
+                        target["body"] += "\n\n<!-- factory-execution:manual-only -->"
+                    try:
+                        self.assertEqual(self.owned()["status"],"owned")
+                        self.assertEqual(self.ledger.acquire,[])
+                        self.assert_no_writes()
+                    finally:
+                        if kind=="label": target["labels"].remove("factory:blocked")
+                        target["body"]=old_body
+
+    def test_late_hold_or_manual_only_before_native_publish(self):
+        original=formal.ensure
+        for target in (self.p,self.issue):
+            for kind in ("label","manual"):
+                with self.subTest(target=target["body"],kind=kind):
+                    old_body=target["body"]
+                    def change(*args,**kwargs):
+                        if kind=="label":
+                            target["labels"].append("factory:blocked")
+                        else:
+                            target["body"] += "\n\n<!-- factory-execution:manual-only -->"
+                        return original(*args,**kwargs)
+                    try:
+                        with patch.object(formal,"ensure",side_effect=change):
+                            self.assertEqual(self.owned()["status"],"owned")
+                        self.assert_no_writes()
+                        self.assertEqual(self.ledger.rows,{})
+                        if kind=="label": self.assertIn("factory:blocked",target["labels"])
+                        else: self.assertIn("manual-only",target["body"])
+                    finally:
+                        if kind=="label": target["labels"].remove("factory:blocked")
+                        target["body"]=old_body
+
+    def test_late_owner_hold_between_native_post_and_label_put(self):
+        for target in (self.p,self.issue):
+            for kind in ("label","manual"):
+                with self.subTest(target=target["body"],kind=kind):
+                    self.posts.clear()
+                    old_body=target["body"]
+                    def add_hold():
+                        if kind=="label":
+                            target["labels"].append("factory:blocked")
+                        else:
+                            target["body"] += "\n\n<!-- factory-execution:manual-only -->"
+                    self.after_post=add_hold
+                    try:
+                        self.assertEqual(self.owned()["status"],"owned")
+                        self.assertEqual([c[3] for c in self.posts],["POST"])
+                        if kind=="label": self.assertIn("factory:blocked",target["labels"])
+                        else: self.assertIn("manual-only",target["body"])
+                        self.assertEqual(self.ledger.rows,{})
+                    finally:
+                        if kind=="label": target["labels"].remove("factory:blocked")
+                        target["body"]=old_body
+
+    def test_late_hold_prevents_second_actual_write_attempt(self):
+        def retry(command,call,**kwargs):
+            result=call()
+            if command[1:4]==["api","--method","PUT"]:
+                self.issue["labels"].append("security-review")
+                return call()
+            return result
+        self.env["factory_crash"].gh_with_retry=retry
+        self.assertEqual(self.owned()["status"],"owned")
+        self.assertEqual([c[3] for c in self.posts],["POST","PUT"])
+        self.assertIn("security-review",self.issue["labels"])
+        self.assertEqual(self.ledger.rows,{})
 
     def test_release_failure_is_explicit(self):
         self.ledger.release_operation_lease=Mock(return_value=False)
