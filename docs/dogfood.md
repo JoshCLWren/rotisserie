@@ -115,5 +115,5 @@ It releases only its own claims.
 
 This prerequisite does not merge a PR or authorize a new trigger. Native
 approval, independent source review, current green PR CI, and the existing
-pinned ready-drain/main serialization and recovery boundary all remain
-required. A separate approved self-host activation is still outstanding.
+pinned merge workflow, serialized main checks and recovery boundary all
+remain required. A separate approved self-host activation is still outstanding.
