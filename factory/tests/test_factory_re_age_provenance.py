@@ -232,3 +232,16 @@ class TestReAgeProvenance(TestCase):
         self.rows["pulls/8000"]["head"]["ref"] = "factory/re-age-8153-" + HEAD[:12]
         with self.assertRaises(IncompleteHistory):
             predecessor_models(self.read, 8153, self.current)
+
+    def test_ordinary_unnamed_native_approval_does_not_read_commit_history(self):
+        self.native()
+        self.current["head"]["ref"] = "ordinary"
+        del self.current["commits"]
+        reads = []
+
+        def read(path):
+            reads.append(path)
+            return self.read(path)
+
+        self.assertTrue(outside.evaluate(read, 8153, owner="JoshCLWren", repo=REPO).approved)
+        self.assertFalse(any("/commits" in path or "/8081" in path for path in reads), reads)

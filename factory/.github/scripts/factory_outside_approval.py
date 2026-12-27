@@ -298,7 +298,7 @@ def _evaluate_history(
         historical = predecessor_models(fetch, pr, pull)
         if historical and not formal_state_allows(fetch, pr, pull, repo, reviews, comments, historical):
             return Approval(False, "native re-age approval is not independent", head, fmodel, url, login)
-        authors = commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull))
+        authors = commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull)) if fmodel else []
         if fmodel and any(same_model(fmodel, a) for a in (*authors, *historical)):
             return Approval(False, f"{fmodel} authored this PR", head, fmodel, url, login)
         return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login, submission=_submission(formal))
