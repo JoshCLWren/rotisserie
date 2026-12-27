@@ -66,7 +66,7 @@ def authorize_ready(ctx, pr_number: int, expected_head: str | None=None, *, skip
     if early == 'claim':
         return {'authorized': False, 'head': public['head'], 'reason': public['reason'], 'outside_claim': True}
     if early is None and public.get('authorized') is True:
-        fields = ('authorized', 'decision', 'reason', 'head', 'producer', 'contributors', 'provenance_complete', 'approvers', 'cross_model_review', 'outside_approval', 'formal_approval')
+        fields = ('authorized', 'decision', 'reason', 'head', 'producer', 'contributors', 'provenance_complete', 'approvers', 'cross_model_review', 'outside_approval', 'formal_approval', 'approval_state')
         return {key: public[key] for key in fields if key in public}
     if demote and early is None and (public.get('reason') in ctx.FULL_RUN_OWED_REASONS):
         full = ctx.start_full_ci(pr_number, str(public['head']))
