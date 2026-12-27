@@ -58,12 +58,17 @@ def latest_attempted_deploy_run(
             # Without job evidence we cannot prove this run attempted deploy.
             # Preserve existing incidents and retry on the next scheduled pass.
             return None
-        if any(
-            job.get("name") == job_name
-            and job.get("conclusion") in RED_CONCLUSIONS | {"success"}
-            for job in mappings(jobs)
-        ):
-            return run
+        matching = [job for job in mappings(jobs) if job.get("name") == job_name]
+        if not matching or all(job.get("conclusion") == "skipped" for job in matching):
+            continue
+        # An unfinished or unrecognized named job is not deduplication. It
+        # may be a newer real deployment, so do not reuse older evidence.
+        known = RED_CONCLUSIONS | {"success", "skipped"}
+        if any(job.get("conclusion") not in known for job in matching):
+            return None
+        if run.get("conclusion") not in RED_CONCLUSIONS | {"success"}:
+            return None
+        return run
     return None
 
 MARKER = f"<!-- {MARKER_PREFIX}-deploy-recovery:v1 -->"
