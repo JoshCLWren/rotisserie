@@ -85,3 +85,45 @@ Rollback is immediate: set `ROTISSERIE_CANARY_ENABLED` to any value other than
 `true`, or disable `canary-merge.yml`. The plan called for cancellation and stale-head
 drills before issue #9 closed. Schedules remain prohibited until a
 separate approval.
+
+## Pinned local reconciliation prerequisite (not activated)
+
+Part of #682 and #233.
+
+A trusted local operator can inspect a plan for one PR at a specified commit.
+Use a clean checkout at an independently verified runtime revision.
+Select and verify the recovery revision independently.
+
+This command is not a service, scheduler, or auto-merge trigger.
+It does not install or activate anything.
+
+Both revisions must have green product CI in the configured repository.
+The runtime must be current main.
+The recovery revision must be in its history.
+
+From the trusted checkout (with the normal factory runtime dependencies):
+
+```bash
+python3 factory/install/self_host_reconcile.py \
+  --repo OWNER/REPO --runtime-pin FULL_RUNTIME_SHA \
+  --recovery-pin FULL_PRIOR_SHA --pr NUMBER --head FULL_PR_HEAD
+```
+
+The default only prints the verified plan.
+Get explicit owner approval of the self-host operating boundary before execution.
+Only a trusted operator may use `--execute`.
+Use the existing authorized controller credentials and store configuration.
+
+The controller obtains exact operation leases for the PR and linked issue.
+It verifies their ownership and remaining lifetime before each GitHub write attempt.
+It calls the ordinary reconciliation authority once.
+A foreign or unreadable lease holds closed.
+It releases only its own claims.
+
+This prerequisite does not merge a PR or authorize a new trigger.
+Native approval and independent source review remain required.
+Current green PR CI remains required.
+
+Use the existing pinned merge workflow and serialized main checks.
+Keep the existing recovery boundary.
+A separate approved self-host activation is still outstanding.
