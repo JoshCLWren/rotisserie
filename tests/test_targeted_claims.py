@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, cast
 
 import pytest
 
 from rotisserie.factory_console.github import GitHub
 from rotisserie.factory_console.service import external, external_target, frontier
+from rotisserie.factory_console.service.external_reserve import handoff_packet
 
 REPO = "acme/widgets"
 ALL = external.ACTIONS
@@ -46,8 +48,18 @@ class Fake:
         self.items = items
         self.after_first_read: dict[str, dict[str, Any]] = {}
         self.reads: dict[str, int] = {}
+        self.check_states = ["SUCCESS"]
+        self.check_reads = 0
+
+    def gh(self, *args: str, **kwargs: Any) -> str:
+        assert args[:2] == ("pr", "checks")
+        state = self.check_states[min(self.check_reads, len(self.check_states) - 1)]
+        self.check_reads += 1
+        return json.dumps([{"state": state}])
 
     def repo_api(self, route: str) -> Any:
+        if route.startswith("commits/") and "/check-runs?" in route:
+            return {"total_count": 1, "check_runs": [{"name": "Required lint"}]}
         self.reads[route] = self.reads.get(route, 0) + 1
         if self.reads[route] > 1 and route in self.after_first_read:
             return self.after_first_read[route]
@@ -167,7 +179,14 @@ def test_a_pull_request_claim_takes_its_stage_action_and_fences_its_issue() -> N
 def test_new_commits_during_the_claim_undo_it() -> None:
     store = Store()
     github = Fake({"pulls/12": pull(12, ("factory:review",)), "issues/9": issue(9)})
-    github.after_first_read["pulls/12"] = pull(12, ("factory:review",), head="b" * 40)
+    original_reserve = store.reserve_external
+
+    def reserve(*args: Any, **kwargs: Any) -> dict[str, object]:
+        result = original_reserve(*args, **kwargs)
+        github.after_first_read["pulls/12"] = pull(12, ("factory:review",), head="b" * 40)
+        return result
+
+    store.reserve_external = reserve  # type: ignore[method-assign]
     result = claim(github, store, "pr:12")
     assert result["status"] == "conflict"
     assert result["reason"] == "new commits arrived while it was being claimed"
@@ -181,3 +200,65 @@ def test_a_review_stage_pr_by_the_claimant_is_worked_not_reviewed() -> None:
         "review-findings"
     )
     assert external_target.action_for(cast(GitHub, github), "pr", 12, item, "alice") == "review"
+
+
+@pytest.mark.parametrize("state", ["FAILURE", "PENDING", "UNKNOWN", "SKIPPED"])
+def test_review_label_does_not_override_required_ci(state: str) -> None:
+    github = Fake({"pulls/12": pull(12, ("factory:review",)), "issues/9": issue(9)})
+    github.check_states = [state]
+    store = Store()
+    result = claim(github, store, "pr:12")
+    assert result["status"] == "conflict"
+    assert "not proven green" in str(result["reason"])
+    assert not store.reserved
+
+
+def test_review_ci_rechecks_after_reservation_and_rolls_back() -> None:
+    github = Fake({"pulls/12": pull(12, ("factory:review",)), "issues/9": issue(9)})
+    github.check_states = ["SUCCESS", "PENDING"]
+    store = Store()
+    result = claim(github, store, "pr:12")
+    assert result["status"] == "conflict"
+    assert store.released == ["11111111-2222-3333-4444-555555555555"]
+    assert github.check_reads == 2
+
+
+def test_review_handoff_carries_exact_controller_receipt() -> None:
+    github = Fake({"pulls/12": pull(12, ("factory:review",)), "issues/9": issue(9)})
+    result = claim(github, Store(), "pr:12")
+    assert result["status"] == "reserved"
+    assert cast(dict[str, Any], result["handoff"])["review_ci_receipt"] == {
+        "repo": REPO,
+        "pr": 12,
+        "head": "a" * 40,
+        "state": "passed",
+    }
+    assert github.check_reads == 2
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        {"repo": "other/repo", "pr": 12, "head": "a" * 40, "state": "passed"},
+        {"repo": REPO, "pr": 99, "head": "a" * 40, "state": "passed"},
+        {"repo": REPO, "pr": 12, "head": "b" * 40, "state": "passed"},
+        {"repo": REPO, "pr": 12, "head": "a" * 40, "state": "pending"},
+    ],
+)
+def test_review_packet_rejects_unbound_receipt(receipt: dict[str, object] | None) -> None:
+    item = pull(12, ("factory:review",))
+    github = cast(GitHub, Fake({}))
+    offer = external_target._offer(github, "pr:12", "review", item, "a" * 40)
+    with pytest.raises(ValueError, match="exact-head trusted CI receipt"):
+        handoff_packet(
+            github,
+            offer,
+            claim_id="claim",
+            client="label",
+            actor="alice",
+            expires_at="2999-01-01T00:00:00+00:00",
+            title="PR",
+            acceptance="",
+            review_receipt=receipt,
+        )

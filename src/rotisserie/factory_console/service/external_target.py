@@ -17,6 +17,7 @@ from rotisserie.factory_console.service import frontier, handoff_receipt
 from rotisserie.factory_console.service.external_checks import (
     _linked_open_issue,
     _required_checks_outcome,
+    review_ci_receipt,
 )
 from rotisserie.factory_console.service.external_reserve import _rollback, handoff_packet
 
@@ -101,6 +102,9 @@ def reserve_target(
     if action not in abilities:
         return _refused(f"the next step is {action}, which this agent cannot do", "")
     head = string(obj(item.get("head")), "sha") if kind == "pr" else None
+    if action == "review" and review_ci_receipt(github, number, head) is None:
+        return _refused("required CI is not proven green for this PR head", "Wait for CI.")
+    review_receipt: dict[str, object] | None = None
     link = _linked_open_issue(github, number, item) if kind == "pr" else None
     numbers = [link, number] if link is not None else [number]
     outcome: dict[str, object] = store.reserve_external(
@@ -125,6 +129,12 @@ def reserve_target(
             raise ValueError(f"{target} closed while it was being claimed")
         if kind == "pr" and string(obj(live.get("head")), "sha") != head:
             raise ValueError("new commits arrived while it was being claimed")
+        if action == "review":
+            if action_for(github, kind, number, live, actor) != action:
+                raise ValueError("review stage changed while it was being claimed")
+            review_receipt = review_ci_receipt(github, number, head)
+            if review_receipt is None:
+                raise ValueError("required CI is no longer proven green for this PR head")
     except (GitHubError, ValueError) as exc:
         if not _rollback(store, github, actor, client, claim_id, "target changed during claim"):
             return {
@@ -171,6 +181,7 @@ def reserve_target(
         expires_at=str(outcome.get("expires_at") or ""),
         title=string(item, "title"),
         acceptance=issue_body,
+        review_receipt=review_receipt,
     )
     return outcome
 
