@@ -88,13 +88,18 @@ separate approval.
 
 ## Pinned local reconciliation prerequisite (not activated)
 
-Part of #682 and #233: a trusted local operator can inspect a reconciliation
-plan for one exact PR using a clean, independently verified runtime checkout
-and its independently selected recovery revision. This command is not a
-service, scheduler, or auto-merge trigger. It does not install or activate
-anything. Both revisions must have green product CI in the configured
-repository. The runtime must be current main and the recovery revision must
-be available in its history.
+Part of #682 and #233.
+
+A trusted local operator can inspect a plan for one PR at a specified commit.
+Use a clean checkout at an independently verified runtime revision.
+Select and verify the recovery revision independently.
+
+This command is not a service, scheduler, or auto-merge trigger.
+It does not install or activate anything.
+
+Both revisions must have green product CI in the configured repository.
+The runtime must be current main.
+The recovery revision must be in its history.
 
 From the trusted checkout (with the normal factory runtime dependencies):
 
@@ -104,16 +109,21 @@ python3 factory/install/self_host_reconcile.py \
   --recovery-pin FULL_PRIOR_SHA --pr NUMBER --head FULL_PR_HEAD
 ```
 
-The default only prints the verified plan. Only after explicit owner
-approval of the self-host operating boundary may the trusted operator invoke
-the same command with `--execute` and the existing authorized controller
-credentials/store configuration. The controller obtains exact operation
-leases for the PR and linked issue, verifies their ownership and remaining
-lifetime before every actual GitHub write attempt, and calls the ordinary
-reconciliation authority once. A foreign or unreadable lease holds closed.
+The default only prints the verified plan.
+Get explicit owner approval of the self-host operating boundary before execution.
+Only a trusted operator may use `--execute`.
+Use the existing authorized controller credentials and store configuration.
+
+The controller obtains exact operation leases for the PR and linked issue.
+It verifies their ownership and remaining lifetime before each GitHub write attempt.
+It calls the ordinary reconciliation authority once.
+A foreign or unreadable lease holds closed.
 It releases only its own claims.
 
-This prerequisite does not merge a PR or authorize a new trigger. Native
-approval, independent source review, current green PR CI, and the existing
-pinned merge workflow, serialized main checks and recovery boundary all
-remain required. A separate approved self-host activation is still outstanding.
+This prerequisite does not merge a PR or authorize a new trigger.
+Native approval and independent source review remain required.
+Current green PR CI remains required.
+
+Use the existing pinned merge workflow and serialized main checks.
+Keep the existing recovery boundary.
+A separate approved self-host activation is still outstanding.
