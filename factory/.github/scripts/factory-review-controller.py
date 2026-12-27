@@ -1087,12 +1087,7 @@ def persist_repair_handoff(
 
 @comment_snapshot
 def outside_claim(pr_number: int, pr: Mapping[str, Any]) -> str | None:
-    """Describe an outside agent's shared claim on this PR or its linked issue.
-
-    Outside agents hold store target leases but set no GitHub owner label, so
-    label-based gates cannot see them. Promotion and merge must wait until the
-    claim is released, handed off or revoked. Unreadable claims hold closed.
-    """
+    """Describe any active authoritative target lease; unreadable claims hold closed."""
     try:
         ledger = importlib.import_module("factory_state_ledger")
         if not ledger.enabled():
@@ -1109,12 +1104,9 @@ def outside_claim(pr_number: int, pr: Mapping[str, Any]) -> str | None:
         if linked is not None and linked != pr_number:
             numbers.append(int(linked))
         for number in numbers:
-            holder = ledger.external_holder(REPO, number)
+            holder = ledger.target_lease(REPO, number)
             if holder and holder.get("active") is not False:
-                return (
-                    f"outside agent {holder.get('client')} ({holder.get('actor')}) holds "
-                    f"#{number} under claim {holder.get('claim_id')}"
-                )
+                return _review_lease.target_holder_reason(number, holder)
     except Exception as exc:  # noqa: BLE001 - unknown claim state must not merge
         return f"outside-agent claims could not be read ({type(exc).__name__})"
     return None
