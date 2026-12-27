@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # A singleton's real integrated CI failure belongs on the repair queue, not
 # another identical preview. Use the already tested merge commit as ordinary
 # maintenance of the same PR. The caller holds the serialized main claim.
