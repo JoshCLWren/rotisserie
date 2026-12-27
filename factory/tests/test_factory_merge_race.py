@@ -8,9 +8,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import factory_merge_authority
 import factory_merge_race as race
+import factory_review_terminal
 import yaml
 
 MAIN = "a" * 40
@@ -67,6 +70,44 @@ class TestRace(unittest.TestCase):
             result = race.plan("owner/repo", MAIN, "green", [OLD, NEW])
         self.assertEqual([row["pr"] for row in result["direct"]], [NEW.pr])
         auth.assert_called_once_with(NEW.pr, NEW.head)
+
+    def test_real_authorize_ready_public_contract_feeds_direct_and_sync(self) -> None:
+        """Exercise the actual controller's public projection before ranking."""
+        context = SimpleNamespace(factory_merge_authority=factory_merge_authority)
+        candidates = [OLD, NEW, REPAIR]
+
+        def authority(_context, pr, expected_head, **_kwargs):
+            candidate = next(item for item in candidates if item.pr == pr)
+            assert candidate.head == expected_head
+            return {
+                **gate(candidate, T2 if candidate == OLD else T0),
+                "formal_approval": True,
+                "approval_state": {
+                    "approved": True,
+                    "submitted_at": T2 if candidate == OLD else T0,
+                    "reviewed_sha": "f" * 40,
+                    "merge_sha": expected_head,
+                },
+                "mechanical": {"decision": "pass"},
+            }
+
+        def public_gate(pr, head):
+            return factory_review_terminal.authorize_ready(context, pr, head, demote=False)
+
+        with (
+            patch.object(factory_merge_authority, "evaluate", side_effect=authority),
+            patch.object(race, "authorize", side_effect=public_gate),
+            patch.object(race, "head_contains_main", side_effect=[True, True, False]),
+            patch.object(
+                race,
+                "read_json",
+                side_effect=[view(OLD), [check()], view(NEW), [check()], view(REPAIR), [check()]],
+            ),
+        ):
+            result = race.plan("owner/repo", MAIN, "green", candidates)
+
+        self.assertEqual([row["pr"] for row in result["direct"]], [NEW.pr, OLD.pr])
+        self.assertEqual([row["pr"] for row in result["sync"]], [REPAIR.pr])
 
     def test_readiness_includes_the_latest_approval(self) -> None:
         with (
