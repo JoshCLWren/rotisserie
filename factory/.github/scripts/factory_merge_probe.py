@@ -13,15 +13,18 @@ polling so a long validation cannot go stale mid-flight.
 
 from __future__ import annotations
 
-import re
+import hashlib
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import factory_drain_quota as quota
 import factory_main_health as mh
 
 
@@ -32,12 +35,15 @@ class Candidate:
     labels: tuple[str, ...] = ()
 
 
-def _git(repo_dir: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _git(
+    repo_dir: Path, *args: str, check: bool = True, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         ["git", "-C", str(repo_dir), *args],
         text=True,
         capture_output=True,
         check=False,
+        env=env,
     )
     if check and proc.returncode:
         raise mh.GitHubError(
@@ -60,9 +66,39 @@ class ProbeResult:
     sha: str = ""
 
 
-def _safe_run_id(raw: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9-]", "-", raw or "manual").strip("-")
-    return cleaned or "manual"
+def _preview_ref(base_sha: str, prefix: Sequence[Candidate]) -> str:
+    """One identity for this exact base and ordered candidate revisions, across runs."""
+    key = json.dumps([base_sha, [(cand.pr, cand.head) for cand in prefix]])
+    return f"factory-drain-batch/v2-{hashlib.sha256(key.encode()).hexdigest()}"
+
+
+def _merge_env(worktree: Path, head: str) -> dict[str, str]:
+    """Derive synthetic commit metadata from the parents, not wall-clock time."""
+    date = max(
+        int(_git(worktree, "show", "-s", "--format=%ct", ref).stdout)
+        for ref in ("HEAD", head)
+    )
+    stamp = f"@{date + 1} +0000"
+    return dict(
+        os.environ,
+        GIT_AUTHOR_NAME=mh.TAGGER["name"],
+        GIT_AUTHOR_EMAIL=mh.TAGGER["email"],
+        GIT_COMMITTER_NAME=mh.TAGGER["name"],
+        GIT_COMMITTER_EMAIL=mh.TAGGER["email"],
+        GIT_AUTHOR_DATE=stamp,
+        GIT_COMMITTER_DATE=stamp,
+    )
+
+
+def _publish_preview(worktree: Path, branch: str, sha: str) -> None:
+    """Reuse the exact ref or create it atomically; never replace other content."""
+    ref = f"refs/heads/{branch}"
+    existing = _git(worktree, "ls-remote", "--heads", "origin", ref).stdout.strip()
+    if existing:
+        if existing.split() != [sha, ref]:
+            raise mh.GitHubError(f"synthetic preview {branch} points at unexpected content")
+        return
+    _git(worktree, "push", f"--force-with-lease={ref}:", "origin", f"HEAD:{ref}")
 
 
 def _expire_synthetic_refs(repo_dir: Path) -> list[str]:
@@ -97,8 +133,8 @@ def _log_cleanup_failures(failures: Sequence[str], context: str) -> None:
 def build_synthetic(
     repo_dir: Path, base_sha: str, prefix: Sequence[Candidate], run_id: str
 ) -> Built:
-    """Merge ``prefix`` heads in order onto base in a throwaway worktree."""
-    branch = f"factory-drain-batch/{_safe_run_id(run_id)}-{base_sha[:12]}-p{len(prefix)}"
+    """Build the exact ordered prefix independent of the caller's run ID."""
+    branch = _preview_ref(base_sha, prefix)
     worktree = Path(tempfile.mkdtemp(prefix="factory-drain-batch-"))
     try:
         _git(repo_dir, "config", "user.name", mh.TAGGER["name"])
@@ -122,11 +158,15 @@ def build_synthetic(
         for index, cand in enumerate(prefix, start=1):
             proc = _git(
                 worktree,
+                "-c",
+                "commit.gpgSign=false",
                 "merge",
                 "--no-ff",
-                "--no-edit",
+                "-m",
+                f"factory merge preview: pr={cand.pr} head={cand.head}",
                 f"refs/drain-batch/{cand.pr}",
                 check=False,
+                env=_merge_env(worktree, cand.head),
             )
             if proc.returncode:
                 _git(worktree, "merge", "--abort", check=False)
@@ -135,10 +175,7 @@ def build_synthetic(
         if conflict_at is not None:
             return Built(sha="", branch=branch, conflict_at=conflict_at)
         sha = _git(worktree, "rev-parse", "HEAD").stdout.strip()
-        # Disposable branch named for this run/base/prefix: force-replacing a
-        # same-name branch a crashed attempt left behind is a single atomic
-        # ref update, and the batch claim serializes concurrent probes.
-        _git(worktree, "push", "--force", "origin", f"HEAD:refs/heads/{branch}")
+        _publish_preview(worktree, branch, sha)
         return Built(sha=sha, branch=branch, conflict_at=None)
     finally:
         _git(repo_dir, "worktree", "remove", "--force", str(worktree), check=False)
@@ -146,7 +183,7 @@ def build_synthetic(
         _log_cleanup_failures(_expire_synthetic_refs(repo_dir), "synthetic ref cleanup")
 
 
-def delete_branch(repo_dir: Path, branch: str) -> list[str]:
+def delete_branch(repo_dir: Path, branch: str, expected_sha: str | None = None) -> list[str]:
     """Remove the synthetic branch after its verdict; return real failures.
 
     An already-absent remote/local branch is the desired end state, not a
@@ -154,7 +191,13 @@ def delete_branch(repo_dir: Path, branch: str) -> list[str]:
     silently accumulating ``factory-drain-batch/*`` branches.
     """
     failures: list[str] = []
-    for args in (("push", "origin", "--delete", branch), ("branch", "-D", branch)):
+    ref = f"refs/heads/{branch}"
+    push = (
+        ("push", f"--force-with-lease={ref}:{expected_sha}", "origin", f":{ref}")
+        if expected_sha
+        else ("push", "origin", "--delete", branch)
+    )
+    for args in (push, ("branch", "-D", branch)):
         proc = _git(repo_dir, *args, check=False)
         if not proc.returncode:
             continue
@@ -224,6 +267,109 @@ def batch_step(repo: str, claim_sha: str, expected_main: str, pr: int) -> dict[s
     }
 
 
+INFRASTRUCTURE_CONCLUSIONS = frozenset({"cancelled", "startup_failure", "timed_out"})
+
+
+def recover_preview(
+    repo: str,
+    base_sha: str,
+    sha: str,
+    health: mh.Health,
+    claim_sha: str | None,
+    claim_pr: int,
+    refresh_fn: Callable[..., bool],
+) -> str:
+    """Retry at most one exact infrastructure-ended CI run; never retry code red.
+
+    A successful request is pending evidence, not a new green verdict. Leave
+    its ref for the next bounded drain, using GitHub's durable run_attempt
+    rather than creating a separate retry store or a replacement workflow.
+    """
+    failed = [
+        run
+        for run in health.get("runs", [])
+        if run["status"] == "completed" and run["conclusion"] not in mh.PASS_CONCLUSIONS
+    ]
+    if any(run["conclusion"] == "failure" for run in failed):
+        return "red"
+
+    def hold(reason: str) -> str:
+        print(f"Preview {sha}: {reason}; inspect the existing Actions receipt.", file=sys.stderr)
+        return "error"
+
+    if len(failed) != 1:
+        return hold(f"no single failed workflow receipt: {[run['id'] for run in failed]}")
+    run = failed[0]
+    run_id = run["id"]
+    if health.get("pending") or health.get("missing"):
+        return hold(f"run {run_id} retry deferred: other required CI is incomplete")
+    if run["conclusion"] not in INFRASTRUCTURE_CONCLUSIONS:
+        return hold(f"run {run_id} concluded {run['conclusion']!r}; operator action required")
+    if claim_sha != base_sha or health.get("sha") != sha:
+        return hold(f"run {run_id} lacks exact-base claim or exact-sha evidence")
+
+    def details_match(details: Mapping[str, object]) -> bool:
+        return (
+            details.get("head_sha") == sha
+            and details.get("id") == run_id
+            and details.get("event") == "workflow_dispatch"
+            and details.get("status") == "completed"
+            and details.get("conclusion") == run["conclusion"]
+        )
+
+    try:
+        details = mh.run_details(repo, run_id)
+        if not details_match(details):
+            return hold(f"run {run_id} changed or is not the same completed preview")
+        attempt = details.get("run_attempt")
+        if type(attempt) is not int or attempt != mh.RERUN_ATTEMPT_LIMIT:
+            return hold(f"run {run_id} attempt {attempt!r}: bounded retry spent or unknown")
+        jobs = mh.complete_jobs_page(mh.failed_jobs_page(repo, run_id))
+        conclusions: set[str] = set()
+        job_ids: set[int] = set()
+        for job in jobs:
+            if (
+                not isinstance(job, Mapping)
+                or type(job.get("id")) is not int
+                or job["id"] in job_ids
+                or job.get("status") != "completed"
+            ):
+                return hold(f"run {run_id} has unreadable or nonterminal job evidence")
+            job_ids.add(job["id"])
+            conclusions.add(str(job.get("conclusion") or ""))
+        job_failures = conclusions - mh.PASS_CONCLUSIONS
+        if "failure" in job_failures:
+            return "red"
+        if job_failures - INFRASTRUCTURE_CONCLUSIONS or (jobs and not job_failures):
+            return hold(f"run {run_id} has ambiguous or operator-held job outcomes")
+        _, budget_ok = quota.check(os.environ)
+        if not budget_ok:
+            return hold(f"run {run_id} retry deferred by GitHub API budget")
+        if mh.main_sha(repo) != base_sha or not refresh_fn(repo, base_sha, claim_pr):
+            return hold(f"run {run_id} retry deferred because main/claim changed")
+        latest = mh.run_details(repo, run_id)
+        if (
+            not details_match(latest)
+            or type(latest.get("run_attempt")) is not int
+            or latest["run_attempt"] != attempt
+        ):
+            return hold(f"run {run_id} changed before recovery")
+        if jobs:
+            mh.rerun_failed_jobs(repo, run_id)
+        else:
+            # No jobs started (e.g. startup failure), so there are no passed
+            # jobs to preserve; GitHub has no failed-job subset to rerun.
+            mh._gh(["api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun"])
+    except (mh.GitHubError, ValueError) as exc:
+        return hold(f"run {run_id} retry refused/unverified ({type(exc).__name__})")
+    print(
+        f"Preview {sha}: requested one same-run infrastructure retry of {run_id}; "
+        "await its verdict on the next drain.",
+        file=sys.stderr,
+    )
+    return "pending"
+
+
 def probe_prefix(
     repo_dir: Path,
     repo: str,
@@ -244,31 +390,48 @@ def probe_prefix(
     monotonic_fn: Callable[[], float] = time.monotonic,
 ) -> ProbeResult:
     """Build one prefix tree, run product CI on it once, poll to a verdict."""
+    if claim_sha and not refresh_fn(repo, claim_sha, claim_pr):
+        return ProbeResult(prefix_len=len(prefix), state="error")
     built = build_fn(repo_dir, base_sha, prefix, run_id)
     if built.conflict_at is not None:
         return ProbeResult(prefix_len=built.conflict_at, state="conflict")
+    terminal = False
     try:
+        if claim_sha and not refresh_fn(repo, claim_sha, claim_pr):
+            return ProbeResult(prefix_len=len(prefix), state="error", sha=built.sha)
         dispatch_fn(repo, built.sha, built.branch)
         deadline = monotonic_fn() + timeout
         while True:
             if claim_sha and not refresh_fn(repo, claim_sha, claim_pr):
                 return ProbeResult(prefix_len=len(prefix), state="error", sha=built.sha)
-            state = evaluate_fn(repo, built.sha)["state"]
+            health = evaluate_fn(repo, built.sha)
+            state = health["state"]
             if state in ("green", "red"):
-                return ProbeResult(prefix_len=len(prefix), state=state, sha=built.sha)
+                if claim_sha and not refresh_fn(repo, claim_sha, claim_pr):
+                    return ProbeResult(prefix_len=len(prefix), state="error", sha=built.sha)
+                verdict = (
+                    recover_preview(
+                        repo, base_sha, built.sha, health, claim_sha, claim_pr, refresh_fn
+                    )
+                    if state == "red"
+                    else "green"
+                )
+                terminal = verdict in ("green", "red")
+                return ProbeResult(prefix_len=len(prefix), state=verdict, sha=built.sha)
             if monotonic_fn() >= deadline:
                 return ProbeResult(prefix_len=len(prefix), state="timeout", sha=built.sha)
             sleep_fn(interval)
     finally:
-        # A cleanup failure must be visible, never mask the probe verdict
-        # (and a green verdict on a kept synthetic branch is still green;
-        # the branch name is logged here so operators can remove it).
-        try:
-            failures = delete_fn(repo_dir, built.branch)
-        except Exception as exc:  # surfaced below, verdict unchanged
-            print(
-                f"warning: could not delete synthetic branch {built.branch}: {exc}",
-                file=sys.stderr,
-            )
-        else:
-            _log_cleanup_failures(failures or [], f"synthetic branch {built.branch} cleanup")
+        # A timeout/lost claim is inconclusive: keep the exact ref and in-flight
+        # workflow. The next drain rebuilds the same SHA and polls it, rather
+        # than spending another CI run. Clean only terminal evidence we own.
+        if terminal:
+            try:
+                failures = delete_fn(repo_dir, built.branch, built.sha)
+            except Exception as exc:  # surfaced below, verdict unchanged
+                print(
+                    f"warning: could not delete synthetic branch {built.branch}: {exc}",
+                    file=sys.stderr,
+                )
+            else:
+                _log_cleanup_failures(failures or [], f"synthetic branch {built.branch} cleanup")

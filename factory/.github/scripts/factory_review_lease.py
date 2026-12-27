@@ -9,7 +9,7 @@ module owns only the lease decision so it can be tested in isolation.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from factory_adopter import MARKER_PREFIX
@@ -109,3 +109,16 @@ def parse_blocked_receipt(body: str) -> dict[str, str] | None:
     if reason.startswith(_DETAILS):
         reason = ""
     return {**receipt.groupdict(), "detail": reason or receipt["status"]}
+
+
+def target_holder_reason(number: int, holder: Mapping[str, Any]) -> str:
+    """Describe the authoritative active target row, with no second store read."""
+    operation = str(holder.get("operation") or "")
+    if operation.startswith("external:"):
+        actor, _, client = operation.removeprefix("external:").partition("/")
+        name = f"outside agent {client} ({actor})"
+    elif holder.get("worker"):
+        name = f"factory worker {holder['worker']}"
+    else:
+        name = f"factory operation {operation or 'unknown'}"
+    return f"{name} holds #{number} under claim {holder.get('claim_id')}"

@@ -70,8 +70,8 @@ def test_probe_polls_until_green_and_refreshes_claim(tmp_path: Path) -> None:
         sleep_fn=lambda s: None,
     )
     assert result.state == "green" and result.prefix_len == 2
-    assert calls[0] == "dispatch" and calls[-1] == "delete"
-    assert calls.count("refresh") == 3
+    assert calls[:3] == ["refresh", "refresh", "dispatch"] and calls[-1] == "delete"
+    assert calls.count("refresh") == 6
 
 
 def test_probe_timeout_is_inconclusive_never_green(tmp_path: Path) -> None:
@@ -188,7 +188,7 @@ def test_probe_waits_for_a_green_preview_across_claim_renewals(tmp_path: Path) -
         sleep_fn=lambda s: None,
     )
     assert result.state == "green" and result.prefix_len == 2
-    assert len(renewals) == 6
+    assert len(renewals) == 9
 
 
 def test_delete_branch_surfaces_real_failures_but_not_already_absent(
