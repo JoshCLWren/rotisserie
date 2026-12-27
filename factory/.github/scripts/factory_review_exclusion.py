@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import factory_review_policy as policy
+from factory_re_age_provenance import predecessor_models
 import factory_self_review_allowance as allowance
 
 Fetch = Callable[[str], object]
@@ -133,6 +134,7 @@ class Exclusion:
     source: str = ""  # marker, trailer, a FAIL_CLOSED key, or "" (no evidence)
     allowed_by: str = ""  # legacy grant field retained for callers
     lifted: tuple[str, ...] = ()  # legacy grant field retained for callers
+    historical_authors: tuple[str, ...] = ()  # proven re-age contributors, independent of head attribution
 
     @property
     def via_sync(self) -> bool:
@@ -185,10 +187,16 @@ def resolve(
 ) -> Exclusion:
     """Resolve known contributors without consulting legacy self-review grants.
 
-    Keep ``pull`` for callers using this signature; PR labels cannot erase
-    contributor evidence. Unknown authorship remains handled by the policy.
+    Normalize recognized re-age provenance from either PR metadata shape.
+    Ordinary metadata requires no extra lineage read.
     """
-    return _resolve(fetch, pr=pr, head=head, base_branch=base_branch, comments=comments)
+    found = _resolve(fetch, pr=pr, head=head, base_branch=base_branch, comments=comments)
+    historical = predecessor_models(fetch, pr, pull, expected_head=head) if pull is not None else ()
+    if historical:
+        return replace(found, excluded=tuple(sorted({*found.excluded, *historical})),
+                       earlier_authors=tuple(sorted({*found.earlier_authors, *historical})),
+                       historical_authors=historical)
+    return found
 
 
 def _resolve(

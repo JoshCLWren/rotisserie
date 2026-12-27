@@ -8,6 +8,7 @@ from typing import Any
 
 import factory_approval
 import factory_review_policy as policy
+from factory_re_age_provenance import predecessor_models
 from factory_approval_policy import _reviewer_pair, reviewer_for
 from factory_strict_pagination import Fetch, strict_paged_records, strict_pr_commits
 
@@ -86,6 +87,7 @@ def native_promotion(
         # Read the complete contributor inventory even when identity is unknown:
         # missing identity is allowed, incomplete authority is not.
         authors = policy.known_author_models(policy.controller_comment_bodies(comments), pr=pr)
+        authors.extend(predecessor_models(read, pr, pull))
         for commit in strict_pr_commits(read, pr, head=head, pull=pull):
             authors.extend(factory_approval.commit_trailer_models(commit["commit"]["message"]))
         reviewed = str(state["reviewed_sha"])

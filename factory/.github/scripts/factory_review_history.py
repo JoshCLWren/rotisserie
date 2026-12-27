@@ -17,6 +17,7 @@ from typing import Any
 from factory_approval_evidence import _gh
 from factory_approval_policy import _READ_ERRORS, pr_level_review_state
 from factory_strict_pagination import strict_paged_records
+import factory_re_age_provenance as re_age
 
 
 def formal_approved_at_head(
@@ -78,7 +79,7 @@ def _valid_review_timestamp(stamp: object) -> bool:
     return True
 
 
-def _strict_review_history(pr: int, fetch) -> tuple[list[dict], str] | None:
+def _strict_review_history(pr: int, fetch) -> tuple[list[dict], str, dict] | None:
     """Complete validated review history plus PR author, or None.
 
     Malformed, truncated, or duplicate-identity history fails closed:
@@ -110,10 +111,12 @@ def _strict_review_history(pr: int, fetch) -> tuple[list[dict], str] | None:
                 return None
             seen.add(review_id)
         pull = fetch(f"pulls/{pr}")
+        if not isinstance(pull, dict):
+            return None
         author = str(((pull or {}).get("user") or {}).get("login") or "")
     except Exception:  # noqa: BLE001 - unreadable reviews never approve
         return None
-    return rows, author
+    return rows, author, pull
 
 
 def review_state_snapshot(repo: str, pr: int, fetch) -> tuple[bool, dict[str, object] | None]:
@@ -126,8 +129,12 @@ def review_state_snapshot(repo: str, pr: int, fetch) -> tuple[bool, dict[str, ob
     history = _strict_review_history(pr, fetch)
     if history is None:
         return False, None
-    rows, author = history
-    return True, pr_level_review_state(rows, author_login=author or None, repo=repo)
+    rows, author, pull = history
+    try:
+        state = pr_level_review_state(rows, author_login=author or None, repo=repo)
+        return True, re_age.formal_state(fetch, pr, pull, state, rows)
+    except _READ_ERRORS:
+        return False, None
 
 
 def formal_pr_approval(
@@ -146,10 +153,14 @@ def formal_pr_approval(
     history = _strict_review_history(pr, fetch)
     if history is None:
         return None
-    rows, author = history
-    return pr_level_review_state(
-        rows, author_login=author or None, contributor_models=contributor_models, repo=repo
-    )
+    rows, author, pull = history
+    try:
+        state = pr_level_review_state(
+            rows, author_login=author or None, contributor_models=contributor_models, repo=repo
+        )
+        return re_age.formal_state(fetch, pr, pull, state, rows)
+    except _READ_ERRORS:
+        return None
 
 
 def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[dict]:
@@ -211,6 +222,7 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
             continue
         verdict, head, reviewer = marker["verdict"], marker["head"], marker["reviewer"]
         model = None
+        legacy_model_record = False
         if verdict == "approve":
             # The external bridge writes its validated approval before its
             # reviewer-model marker. Bind those records by PR, revision AND
@@ -225,6 +237,14 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
             if len(models) > 1:
                 continue
             model = next(iter(models), None)
+            if model is not None:
+                legacy_model_record = any(
+                    (record := semantic.parse_agent_model_review_marker(candidate)) is not None
+                    and int(record["pr"]) == pr and record["head"] == head
+                    and semantic.marker_model_token(record["reviewer_agent"]) == semantic.marker_model_token(reviewer)
+                    and record["reviewer"] == model
+                    for candidate in bodies
+                )
             if model is not None and any(semantic.same_actual_model(model, a) for a in authors):
                 continue
             if model is None and (reviewer == marker["producer"] or reviewer in contributors):
@@ -248,6 +268,7 @@ def _source_comments(pr: int, rows: list[dict[str, Any]], owner: str) -> list[di
                 "model": model,
                 "provider": None,
                 "source": "controller_comment",
+                **({"legacy_model_record": True} if legacy_model_record else {}),
             }
         )
     return decisions
@@ -263,15 +284,20 @@ def pr_source_review_state(repo: str, pr: int, fetch) -> dict[str, Any] | None:
     history = _strict_review_history(pr, fetch)
     if history is None:
         return None
-    reviews, author = history
+    reviews, author, pull = history
     if not author.strip() or author.lower() == "null":
         return None
     try:
         comments = strict_paged_records(fetch, f"issues/{pr}/comments")
         decisions = _source_comments(pr, comments, repo.split("/", 1)[0])
+        authors = re_age.predecessor_evidence(fetch, pr, pull)
     except _READ_ERRORS:
         return None
+    decisions = [
+        d for d in decisions if not (d["approved"] and re_age.known_historical_pair(d, authors))
+    ]
     formal = pr_level_review_state(reviews, author_login=author, repo=repo)
+    formal = re_age.formal_state(fetch, pr, pull, formal, reviews, comments, authors)
     if formal:
         decisions.append({**formal, "source": "native_review"})
     # GitHub retains the original submitted_at when a review is dismissed.
