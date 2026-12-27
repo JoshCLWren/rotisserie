@@ -89,19 +89,22 @@ def _required_checks_outcome(github: GitHub, number: int) -> str:
     )
 
 
-def _review_ci_passed(github: GitHub, number: int, head: str | None) -> bool:
+def review_ci_receipt(github: GitHub, number: int, head: str | None) -> dict[str, object] | None:
+    """Read the canonical controller receipt, never infer it from a stage label."""
+    if not head:
+        return None
     quick = runtime.module("factory_quick_checks")
-    return (
-        head is not None
-        and quick.review_ci_receipt(
-            github.repo,
-            number,
-            head,
-            github.repo_api,
-            lambda: _required_check_rows(github, number),
-        )
-        is not None
+    return quick.review_ci_receipt(
+        github.repo,
+        number,
+        head,
+        github.repo_api,
+        lambda: _required_check_rows(github, number),
     )
+
+
+def _review_ci_passed(github: GitHub, number: int, head: str | None) -> bool:
+    return review_ci_receipt(github, number, head) is not None
 
 
 def _conflict_without_ci(github: GitHub, number: int, head: str | None) -> bool:
@@ -231,7 +234,11 @@ def _bypasses_wip(github: GitHub, offer: frontier.Offer) -> bool:
 
 
 def _post_claim_change(
-    github: GitHub, offer: frontier.Offer, numbers: list[int], live: dict[str, Any]
+    github: GitHub,
+    offer: frontier.Offer,
+    numbers: list[int],
+    live: dict[str, Any],
+    review_receipt: dict[str, object],
 ) -> str:
     """Recheck ownership, priority, dependencies, PR stage and CI after CAS."""
     core = runtime.module("factory_work_policy")
@@ -295,10 +302,11 @@ def _post_claim_change(
         )
         if core.completion_action_for(core.stage_of(labels), conflicting) != offer.action:
             return "PR stage or merge state changed after reservation"
-        if offer.action == "review" and not _review_ci_passed(
-            github, int(number_text), offer.head_sha
-        ):
-            return "required CI is no longer proven green for this PR head"
+        if offer.action == "review":
+            receipt = review_ci_receipt(github, int(number_text), offer.head_sha)
+            if receipt is None:
+                return "required CI is no longer proven green for this PR head"
+            review_receipt.update(receipt)
         checks = (
             "passed"
             if offer.action == "review"

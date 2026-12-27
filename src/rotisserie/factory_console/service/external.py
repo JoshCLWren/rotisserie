@@ -209,6 +209,7 @@ def reserve_next(
     # Verify after cross-system CAS. A changed head or rank invalidates the
     # newly acquired token; only our own identity-fenced release can undo it.
     claim_id = str(outcome["claim_id"])
+    review_receipt: dict[str, object] = {}
     try:
         live = obj(
             github.repo_api(
@@ -224,7 +225,7 @@ def reserve_next(
             raise ValueError("pull request head changed after reservation")
         if string(live, "state") != "open":
             raise ValueError("target closed after reservation")
-        changed = _post_claim_change(github, chosen, numbers, live)
+        changed = _post_claim_change(github, chosen, numbers, live, review_receipt)
         if changed:
             raise ValueError(changed)
     except (GitHubError, ValueError) as exc:
@@ -292,6 +293,7 @@ def reserve_next(
         expires_at=str(outcome.get("expires_at") or ""),
         title=string(target_info, "title"),
         acceptance=issue_body,
+        review_receipt=review_receipt,
     )
     return outcome
 

@@ -53,6 +53,7 @@ def handoff_packet(
     expires_at: str,
     title: str,
     acceptance: str,
+    review_receipt: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Portable, secret-free task packet for whichever agent won the claim."""
     repo = github.repo
@@ -61,7 +62,17 @@ def handoff_packet(
         f"gh workflow run {WORKFLOW} --repo {repo} --ref main "
         f"-f client={client} -f claim_id={claim_id}"
     )
+    if offer.action == "review":
+        expected = {
+            "repo": repo,
+            "pr": int(offer.target.split(":")[1]),
+            "head": offer.head_sha,
+            "state": "passed",
+        }
+        if review_receipt != expected or not offer.head_sha:
+            raise ValueError("review handoff lacks an exact-head trusted CI receipt")
     return {
+        **({"review_ci_receipt": review_receipt} if offer.action == "review" else {}),
         "schema_version": 1,
         "repository": repo,
         "target": offer.target,

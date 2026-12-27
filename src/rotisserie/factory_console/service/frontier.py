@@ -230,8 +230,8 @@ def from_snapshot(
         goal = {
             "implement": "Implement the issue's acceptance criteria and produce a PR",
             "review": (
-                "Source-only independent review of the assigned head: the controller "
-                "verified all required CI passed before assigning it. Do not run or "
+                "Source-only independent review of the assigned head after the controller "
+                "supplies its trusted green-CI receipt. Do not run or "
                 "rerun tests or CI, poll check state, edit code, rebase, or merge; "
                 "report valid source findings"
             ),
