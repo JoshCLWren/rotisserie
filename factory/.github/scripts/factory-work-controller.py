@@ -39,6 +39,7 @@ import factory_claim_label_write as claim_labels
 import factory_gh_budget
 import factory_retry_history_sources as retry_history
 import factory_recorded_comments
+from factory_re_age_provenance import roster_candidates
 import factory_lease_owners
 import factory_state_ledger
 from factory_lease_owners import ActiveWorkerResult, github_timestamp_epoch
@@ -632,11 +633,9 @@ def resolve_review_head_contributors(
 ) -> list[Candidate]:
     """Bind exact-head contributor workers and author models to review candidates.
 
-    #3059 makes every worker that authored the exact head ineligible to attest
-    it. Resolving provenance here lets queue selection hand the head to another
-    eligible reviewer instead of repeatedly dispatching a refused contributor.
-    Only ``factory:review`` candidates need it; the bounded comment reads are
-    independent, so they run in parallel and assemble in candidate order.
+    Keep both original worker records and verified predecessor models. Reads
+    run in parallel and assemble in candidate order; unverified re-age lineage
+    is not an eligible review assignment.
     """
     heads = {int(pr['number']): str(pr.get('headRefOid') or '') for pr in prs if 'number' in pr}
     review_numbers = [
@@ -656,7 +655,8 @@ def resolve_review_head_contributors(
         workers, models = pair
         return replace(candidate, head_contributors=frozenset(workers),
                        head_author_models=frozenset(models))
-    return [_resolved(candidate) for candidate in candidates]
+    return roster_candidates([_resolved(candidate) for candidate in candidates], prs,
+                             lambda path: gh_json(['api', f'repos/{REPO}/{path}']))
 
 
 def latest_lease_activity_epoch(number: int) -> int | None:

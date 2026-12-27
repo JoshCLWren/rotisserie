@@ -299,9 +299,9 @@ def test_reprobe_after_non_fast_forward_head_change_in_same_repo(
     work, base = git_repo
     first = MODULE.build_synthetic(work, base, [live_cand(work, 1), live_cand(work, 2)], "reprobe")
     assert _git(work, "show", f"{first.sha}:a.txt") == "a"
-    # PR #1's head is rewritten (non-fast-forward) in the same checkout, a
-    # stale same-name synthetic remote branch exists, and a stale local ref
-    # still points at a divergent commit: the re-probe must still succeed.
+    # PR #1's head is rewritten (non-fast-forward), and a stale local ref
+    # still points at a divergent commit. A new candidate must get a new
+    # preview identity, without replacing the earlier preview.
     divergent = _divergent(work, base, {"z.txt": "z\n"}, "divergent")
     _git(work, "checkout", "-q", base)
     _commit(work, {"c.txt": "c2\n", "shared.txt": "pr1v2\n"}, "pr1v2")
@@ -309,10 +309,10 @@ def test_reprobe_after_non_fast_forward_head_change_in_same_repo(
     _git(work, "checkout", "-q", "main")
     _git(work, "reset", "-q", "--hard", base)
     _git(work, "update-ref", "refs/drain-batch/1", divergent)
-    stale_branch = f"factory-drain-batch/reprobe-{base[:12]}-p2"
-    _git(work, "push", "-q", "-f", "origin", f"{divergent}:refs/heads/{stale_branch}")
     built = MODULE.build_synthetic(work, base, [live_cand(work, 1), live_cand(work, 2)], "reprobe")
     assert built.conflict_at is None
+    assert built.branch != first.branch and built.sha != first.sha
+    assert _git(work, "ls-remote", "origin", f"refs/heads/{first.branch}").split()[0] == first.sha
     assert _git(work, "show", f"{built.sha}:c.txt") == "c2"
     assert _git(work, "show", f"{built.sha}:shared.txt") == "pr1v2"
     assert _git(work, "show", f"{built.sha}:b.txt") == "b"

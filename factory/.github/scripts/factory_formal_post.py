@@ -7,14 +7,78 @@ the independent-reviewer and required-check gates have allowed the head.
 from __future__ import annotations
 
 import os
+import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 from factory_approval_policy import formal_reviewer, reviewer_for
 
 REVIEWER_TOKEN_ENV = "FACTORY_REVIEWER_TOKEN"
 OWNER_TOKEN_ENV = "FACTORY_OWNER_REVIEWER_TOKEN"
+
+# A model receipt is a single exact token, not a worker ID, tool description,
+# or an invented substitute for missing execution identity.
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]*")
+_UNKNOWN_MODELS = frozenset({
+    "unknown", "unavailable", "none", "n/a", "outside-approval", "model-unavailable",
+    "unknown-model", "model-unknown", "model-id-unavailable", "not-available",
+})
+_WORKER_ID = re.compile(r"(?i)(?:factory[-_:])?(?:worker|agent|dot)[-_:]?[0-9]+")
+_TOOL_ID = re.compile(r"(?i)(?:claude-code|codex-cli|chatgpt|opencode|freebuff|cursor)(?:[-_:]?[0-9.]+)?")
+
+
+def _source_model(value: str) -> str:
+    """Choose only an unambiguous exact model id already named in the receipt.
+
+    Reuse the outside approval parser, which recognizes both raw model ids and
+    ids inside an explicit tool descriptor. A bare fallback tool/worker name
+    has no executed model to preserve. A provider-qualified named model may
+    lack digits (for example, opencode-go/iceman-contributor-free).
+    """
+    from factory_outside_approval import model_ids, substantive
+    from factory_review_policy import canonical_model_identity
+
+    candidates = set()
+    for token in model_ids(value):
+        if not _MODEL_ID.fullmatch(token) or token.lower() in _UNKNOWN_MODELS:
+            continue
+        model = token.rsplit("/", 1)[-1]
+        if _WORKER_ID.fullmatch(model) or _TOOL_ID.fullmatch(model) or model.lower() in _UNKNOWN_MODELS:
+            continue
+        identity = canonical_model_identity(token)
+        if not any(char.isalpha() for char in identity):
+            continue
+        if substantive(token) or ("/" in token and "-" in identity):
+            candidates.add(token)
+    return next(iter(candidates)) if len(candidates) == 1 else ""
+
+
+@dataclass(frozen=True)
+class BoardApprovers:
+    """Already-authorized outside review evidence, carried through CI promotion.
+
+    The iterable retains the original display/approver contract. Its separate
+    source model field is never inferred from an ordinary approver iterable.
+    """
+
+    model: str = ""
+    source_url: str = ""
+
+    def __iter__(self) -> Iterator[str]:
+        yield self.model or "outside-approval"
+
+    def receipt_lines(self, repo: str, pr: int) -> list[str]:
+        lines = []
+        # Only link to the matching target's GitHub source review/comment.
+        target = re.escape(f"https://github.com/{repo}/pull/{pr}#")
+        if re.fullmatch(target + r"(?:pullrequestreview|issuecomment)-[1-9][0-9]*", self.source_url):
+            lines.append(f"Source review: {self.source_url}")
+        model = _source_model(self.model)
+        if model:
+            lines.append(f"Model: {model}")
+        return lines
 
 
 def ensure(ctl: Any, pr: int, head: str, approvers: Iterable[str]) -> bool:
@@ -44,11 +108,12 @@ def submit(ctl: Any, pr: int, head: str, approvers: Iterable[str]) -> bool:
     if not token:
         return False
     names = ", ".join(sorted(approvers))
+    source = approvers.receipt_lines(ctl.REPO, pr) if isinstance(approvers, BoardApprovers) else []
     payload = {
         "commit_id": head,
         "event": "APPROVE",
         "body": f"Independent factory review ({names}) approved {head} "
-        "and the required checks pass.\n\nVerdict: approve",
+        "and the required checks pass.\n\n" + "\n".join([*source, "Verdict: approve"]),
     }
     env = {**os.environ, "GH_TOKEN": token}
     try:

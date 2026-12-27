@@ -221,12 +221,10 @@ def _record_verified(
         comments=ctrl.model_comment_bodies(pr_number),
         pull=pr,
     )
-    # Owner ruling 2026-12-15: an unresolved author (unattributable or
-    # unrecorded-worker) proves no model authored the head, so the
-    # fail-closed recorded-author list cannot clash; any recorded review
-    # counts by attestation. Resolved head authors still clash above all.
+    # Unknown head authorship does not erase verified re-age contributors.
     unresolved = exclusion.source in ("unattributable", "unrecorded-worker")
-    clash = [] if unresolved else exclusion.matches(model)
+    clash = ([a for a in exclusion.historical_authors if policy.same_actual_model(model, a)]
+             if unresolved else exclusion.matches(model))
     if clash:
         raise ValueError(
             f"model {model} authored the current head ({clash[0]}); it cannot review it"

@@ -5,7 +5,7 @@ import importlib.util
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -23,7 +23,10 @@ controller = load("local_review_controller", "factory-review-controller.py")
 policy = controller._review_policy
 
 
-def validate_lanes(payload: Mapping[str, object], head: str, contributors: set[str]) -> list[dict[str, object]]:
+def validate_lanes(
+    payload: Mapping[str, object], head: str, contributors: set[str],
+    historical_authors: Sequence[str] = (),
+) -> list[dict[str, object]]:
     """Require two truthful, independent completed local lanes, including actual Alpha."""
     lanes = payload.get("lanes")
     if not isinstance(lanes, list) or len(lanes) != 2:
@@ -46,6 +49,8 @@ def validate_lanes(payload: Mapping[str, object], head: str, contributors: set[s
         model = lane.get("model")
         if not isinstance(report, str) or len(report.strip()) < 80 or not isinstance(model, str):
             raise ValueError("actual report and model required")
+        if any(policy.same_actual_model(model, author) for author in historical_authors):
+            raise ValueError(f"model {model} authored a verified predecessor of this PR")
         if lane.get("state") != "complete":
             raise ValueError("actual completed review required")
         gate_tokens = set(re.findall(r"FACTORY_GATE_[A-Z_]+", report))
@@ -102,6 +107,9 @@ def main() -> None:
     # unrecorded-worker) may be released unattested; resolved heads still
     # require exact-head attestation, mirroring factory_external_review.
     unresolved = exclusion.source in ("unattributable", "unrecorded-worker")
+    if exclusion.historical_authors:
+        # Reject a known predecessor model before reconciliation can publish any receipt.
+        validate_lanes(payload, head, set(), exclusion.historical_authors)
     provenance = controller.reconcile_provenance(pr_number=pr_number, expected_head=head)
     if provenance.get("status") not in {"attested", "already-attested"} and not (
         unresolved and provenance.get("status") == "released-unattested"
@@ -113,7 +121,7 @@ def main() -> None:
     if not isinstance(declared, list) or not declared or not all(isinstance(x, str) for x in declared):
         raise ValueError("complete local contributor identities required")
     contributors.update(declared)
-    lanes = validate_lanes(payload, head, contributors)
+    lanes = validate_lanes(payload, head, contributors, exclusion.historical_authors)
     if payload.get("acceptance_reviewer") not in {lane["identity"] for lane in lanes}:
         raise ValueError("original acceptance reviewer must identify its actual lane")
     issue, non_closing = controller.linked_issue_mode_for_pr(pr_number, str(pr.get("headRefName") or ""))

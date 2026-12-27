@@ -167,6 +167,8 @@ def _run_drain(
     prs: int = 2,
     merge_exit: int = 0,
     landed_len: int | None = None,
+    retained_len: int | None = None,
+    retained_error: bool = False,
     step_refuse_pr: int = 0,
     head_mismatch_pr: int = 0,
 ) -> list[str]:
@@ -183,6 +185,7 @@ def _run_drain(
     main_file = tmp_path / "main.sha"
     main_file.write_text("0" * 40 + "\n", encoding="utf-8")
     landed = prs if landed_len is None else landed_len
+    retained_json = json.dumps({"resume_prefix": retained_len})
     rows = "".join(f"{100 + i}\\tsha{100 + i}\\tfactory,factory:ready\\n" for i in range(prs))
     _write_exe(
         bin_dir / "gh",
@@ -205,7 +208,8 @@ esac
   gate) echo '{{"allow":true,"lane":"normal","reason":"green","main":{{"sha":"{"0" * 40}","state":"green"}}}}' ;;
   after-merge) echo '{{"main":{{"explanation":"main verified pending"}}}}' ;;
   plan) echo "python3 plan $*" >> {log}; printf '{{"batch":['; for ((i=0;i<{prs};i++)); do n=$((100+i)); if (( i > 0 )); then printf ','; fi; printf '{{"pr":%s,"head":"sha%s","labels":["factory:ready"]}}' "$n" "$n"; done; printf '],"reason":"fake batch"}}' ;;
-  next) echo "python3 next $*" >> {log}; if grep -q '"state":"green"' "${{6:-}}" 2>/dev/null; then echo '{{"action":"land","landed_prefix_len":{landed},"stopped_at_pr":null,"reason":"fake combined green"}}'; else echo '{{"action":"probe","prefix_len":{prs},"landed_prefix_len":0,"stopped_at_pr":null,"reason":""}}'; fi ;;
+  retained-prefix) echo "python3 retained-prefix $*" >> {log}; if (( {int(retained_error)} )); then exit 1; fi; echo '{retained_json}' ;;
+  next) echo "python3 next $*" >> {log}; n={prs}; for ((i=1;i<=$#;i++)); do if [[ "${{!i}}" == "--resume-prefix" ]]; then j=$((i+1)); n="${{!j}}"; fi; done; if grep -q '"state":"green"' "${{6:-}}" 2>/dev/null; then k={landed}; if (( k > n )); then k=$n; fi; printf '{{"action":"land","landed_prefix_len":%s,"stopped_at_pr":null,"reason":"fake combined green"}}\n' "$k"; else printf '{{"action":"probe","prefix_len":%s,"landed_prefix_len":0,"stopped_at_pr":null,"reason":""}}\n' "$n"; fi ;;
   probe) echo "python3 probe $*" >> {log}; out=''; k=''; for ((i=1;i<=$#;i++)); do if [[ "${{!i}}" == "--results" ]]; then j=$((i+1)); out="${{!j}}"; fi; if [[ "${{!i}}" == "--prefix-len" ]]; then j=$((i+1)); k="${{!j}}"; fi; done; printf '[{{"prefix_len":%s,"state":"green","sha":""}}]' "$k" > "$out"; echo '{{"prefix_len":0,"state":"green","sha":""}}' ;;
   step) echo "python3 step $*" >> {log}; spr=''; sexp=''; for ((i=1;i<=$#;i++)); do if [[ "${{!i}}" == "--expected-main" ]]; then j=$((i+1)); sexp="${{!j}}"; fi; if [[ "${{!i}}" == "--pr" ]]; then j=$((i+1)); spr="${{!j}}"; fi; done; if [[ "$spr" == "{step_refuse_pr}" ]]; then echo '{{"allow":false,"reason":"fake step refusal","main_sha":"x"}}'; elif [[ "$sexp" != "$(cat {main_file})" ]]; then echo '{{"allow":false,"reason":"main moved","main_sha":"x"}}'; else echo '{{"allow":true,"reason":"fake step","main_sha":"x"}}'; fi ;;
   *) exit 0 ;;
