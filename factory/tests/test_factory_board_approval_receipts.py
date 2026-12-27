@@ -1,8 +1,10 @@
 """Board reconciliation consumes verified outside approvals, not URL guesses."""
 from dataclasses import dataclass
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+import factory_formal_post as formal_post
 import factory_outside_approval as outside
 import factory_serial_review as serial
 
@@ -121,3 +123,96 @@ class TestBoardApprovalReceipts(TestCase):
         ]:
             with self.subTest(candidate=candidate, rejection=rejection, model=model, diff=diff):
                 self.assertFalse(accepted(candidate, rejection, model, diff))
+
+
+class TestDismissedApprovalRecovery(TestCase):
+    """Use real outside authorization and native-history selection around a fake REST API."""
+
+    DISMISSED_AT = "2026-12-26T20:30:00Z"
+
+    def event(self, **updates):
+        return {
+            "id": 1001, "event": "review_dismissed",
+            "actor": {"login": "acme", "type": "User"},
+            "created_at": self.DISMISSED_AT,
+            "dismissed_review": {"review_id": 10, "state": "approved"},
+            **updates,
+        }
+
+    def reconcile(self, events, *, review="DISMISSED", source=None, model="gpt-6.2-sol", extra=()):
+        source = verdict() if source is None else source
+        native = {**reject(HEAD), "state": review}
+        base = fetcher(source, native, model)
+        calls = []
+
+        def fetch(path):
+            if path.startswith(f"issues/{PR}/events?"):
+                calls.append(path)
+                return events
+            result = base(path)
+            if path.startswith(f"pulls/{PR}/reviews?") and path.endswith("page=1"):
+                return [*extra, *result]
+            return result
+
+        with patch.object(outside, "_diff", return_value=lambda _: DIFF), patch.object(
+            outside, "record", return_value=True
+        ):
+            allowed, _, _ = serial.board_approval(
+                outside, REPO, PR, HEAD, fetch, False, set(), Gate(), None
+            )
+        return allowed, calls
+
+    def test_later_independent_verdict_can_replace_owner_dismissed_approval(self):
+        allowed, calls = self.reconcile([self.event()])
+        self.assertTrue(allowed)
+        self.assertEqual(calls, [f"issues/{PR}/events?per_page=100&page=1"])
+
+    def test_missing_ambiguous_or_untrusted_event_never_reopens_same_head(self):
+        for events in [
+            None, [], [self.event(), self.event(id=1002)], [self.event(event="commented")],
+            [self.event(dismissed_review={"review_id": 11, "state": "approved"})],
+            [self.event(dismissed_review={"review_id": 10, "state": "changes_requested"})],
+            [self.event(dismissed_review={"review_id": 10})],
+            [self.event(actor={"login": "other", "type": "User"})],
+            [self.event(actor={"login": "acme", "type": "Bot"})],
+            [self.event(performed_via_github_app={"slug": "worker"})],
+            [self.event(created_at="2026-12-26T19:30:00Z")],
+            [self.event(created_at="not-a-time")],
+        ]:
+            with self.subTest(events=events):
+                self.assertFalse(self.reconcile(events)[0])
+
+    def test_replacement_must_be_newer_independent_current_head_and_not_rejected(self):
+        for src in [verdict(stamp=self.DISMISSED_AT), verdict(stamp=OLDER),
+                    verdict(head=OLD), {**verdict(), "updated_at": NEWER + "edited"}]:
+            with self.subTest(src=src):
+                self.assertFalse(self.reconcile([self.event()], source=src)[0])
+        self.assertFalse(self.reconcile([self.event()], model="gpt-6-luna")[0])
+        prior_reject = {**reject(HEAD), "id": 5, "submitted_at": "2026-12-26T19:00:00Z"}
+        self.assertFalse(self.reconcile([self.event()], extra=[prior_reject])[0])
+        note = {**prior_reject, "state": "COMMENTED", "body": "Model: reviewer\nVerdict: repair"}
+        self.assertFalse(self.reconcile([self.event()], extra=[note])[0])
+
+    def test_real_rejection_and_normal_approval_do_not_read_dismissal_events(self):
+        self.assertEqual(self.reconcile([self.event()], review="CHANGES_REQUESTED"), (False, []))
+        self.assertEqual(self.reconcile([], review="COMMENTED"), (True, []))
+
+    def test_formal_submit_rechecks_scope_and_live_native_veto_before_post(self):
+        recovery = formal_post.BoardApprovers("gpt-6-luna", "", (REPO, PR, HEAD, 10))
+        veto = {"reviewed_sha": HEAD, "review_id": 10, "approved": False,
+                "native_review_state": "DISMISSED"}
+        for state, expected in [
+            (veto, True), (None, False), ({**veto, "review_id": 11}, False),
+            ({**veto, "native_review_state": "CHANGES_REQUESTED"}, False),
+            ({**veto, "reviewed_sha": OLD}, False),
+        ]:
+            calls = []
+            ctl = SimpleNamespace(
+                REPO=REPO, repo_fetch=None, json_object=lambda value: value,
+                pr_json=lambda _: {"author": {"login": "acme"}, "headRefOid": HEAD},
+                factory_approval=SimpleNamespace(formal_pr_approval=lambda *_: state),
+                gh_json=lambda *_, **kw: calls.append(kw["input_json"]) or {"id": 101},
+            )
+            with self.subTest(state=state), patch.dict("os.environ", {"FACTORY_REVIEWER_TOKEN": "test"}):
+                self.assertEqual(formal_post.submit(ctl, PR, HEAD, recovery), expected)
+                self.assertEqual([c["event"] for c in calls], ["APPROVE"] if expected else [])

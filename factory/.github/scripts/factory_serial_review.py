@@ -17,7 +17,8 @@ from collections.abc import Callable
 from typing import Any
 
 import factory_review_history
-from factory_formal_post import BoardApprovers
+from factory_formal_post import BoardApprovers, _source_model
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 
 
 def approved_reconcile(
@@ -159,14 +160,61 @@ def board_approval(
     found = outside.authorization(repo, pr_number, head=head, fetch=fetch)
     if found is None:
         return refused
-    if rejected and (
-        (standing or {}).get("reviewed_sha") == head
-        or (found.get("carried_patch_id") and not _carried_repaired_head(found, standing or {}))
-        or not _submitted_after(found, standing or {})
-    ):
-        return refused
-    receipt = BoardApprovers(str(found.get("model") or ""), str(found.get("url") or ""))
+    recovery = None
+    if rejected:
+        veto = standing or {}
+        if not _submitted_after(found, veto):
+            return refused
+        if veto.get("reviewed_sha") == head:
+            if not _replaces_dismissal(found, veto, repo, pr_number, head, fetch):
+                return refused
+            recovery = (repo, pr_number, head, veto["review_id"])
+        elif found.get("carried_patch_id") and not _carried_repaired_head(found, veto):
+            return refused
+    receipt = BoardApprovers(str(found.get("model") or ""), str(found.get("url") or ""), recovery)
     return True, receipt, dataclasses.replace(gate, eligible=True, status="eligible")
+
+
+def _replaces_dismissal(found, veto, repo, pr, head, fetch) -> bool:
+    """Require GitHub's typed owner dismissal of that approval, not a body or a guessed state."""
+    if (
+        veto.get("native_review_state") != "DISMISSED"
+        or found.get("carried_patch_id") or not _source_model(str(found.get("model") or ""))
+    ):
+        return False
+    submission = found["submission"]  # _submitted_after validated its identity and time
+    refs = submission.get("head_refs")
+    if found.get("head") != head or not isinstance(refs, list) or not any(
+        isinstance(ref, str) and 7 <= len(ref) <= 40 and head.lower().startswith(ref.lower())
+        for ref in refs
+    ):
+        return False
+    try:
+        events = strict_paged_records(fetch, f"issues/{pr}/events")
+    except IncompleteHistory:
+        return False
+    matches = []
+    for event in events:
+        if event.get("event") != "review_dismissed":
+            continue
+        target = event.get("dismissed_review")
+        if not isinstance(target, dict) or type(target.get("review_id")) is not int:
+            return False
+        if target["review_id"] == veto["review_id"]:
+            matches.append(event)
+    if len(matches) != 1:
+        return False
+    event = matches[0]
+    actor, stamp = event.get("actor"), event.get("created_at")
+    return (
+        type(event.get("id")) is int and event["id"] > 0
+        and event.get("performed_via_github_app") is None
+        and isinstance(actor, dict) and actor.get("type") == "User"
+        and str(actor.get("login") or "").casefold() == repo.split("/")[0].casefold()
+        and str(event["dismissed_review"].get("state") or "").upper() == "APPROVED"
+        and factory_review_history._valid_review_timestamp(stamp)
+        and veto["submitted_at"] <= stamp < submission["at"]
+    )
 
 
 def _submitted_after(found: dict[str, Any], standing: dict[str, Any]) -> bool:
