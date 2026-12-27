@@ -20,10 +20,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import factory_drain_quota as quota
 import factory_main_health as mh
 
 
@@ -266,6 +267,109 @@ def batch_step(repo: str, claim_sha: str, expected_main: str, pr: int) -> dict[s
     }
 
 
+INFRASTRUCTURE_CONCLUSIONS = frozenset({"cancelled", "startup_failure", "timed_out"})
+
+
+def recover_preview(
+    repo: str,
+    base_sha: str,
+    sha: str,
+    health: mh.Health,
+    claim_sha: str | None,
+    claim_pr: int,
+    refresh_fn: Callable[..., bool],
+) -> str:
+    """Retry at most one exact infrastructure-ended CI run; never retry code red.
+
+    A successful request is pending evidence, not a new green verdict. Leave
+    its ref for the next bounded drain, using GitHub's durable run_attempt
+    rather than creating a separate retry store or a replacement workflow.
+    """
+    failed = [
+        run
+        for run in health.get("runs", [])
+        if run["status"] == "completed" and run["conclusion"] not in mh.PASS_CONCLUSIONS
+    ]
+    if any(run["conclusion"] == "failure" for run in failed):
+        return "red"
+
+    def hold(reason: str) -> str:
+        print(f"Preview {sha}: {reason}; inspect the existing Actions receipt.", file=sys.stderr)
+        return "error"
+
+    if len(failed) != 1:
+        return hold(f"no single failed workflow receipt: {[run['id'] for run in failed]}")
+    run = failed[0]
+    run_id = run["id"]
+    if health.get("pending") or health.get("missing"):
+        return hold(f"run {run_id} retry deferred: other required CI is incomplete")
+    if run["conclusion"] not in INFRASTRUCTURE_CONCLUSIONS:
+        return hold(f"run {run_id} concluded {run['conclusion']!r}; operator action required")
+    if claim_sha != base_sha or health.get("sha") != sha:
+        return hold(f"run {run_id} lacks exact-base claim or exact-sha evidence")
+
+    def details_match(details: Mapping[str, object]) -> bool:
+        return (
+            details.get("head_sha") == sha
+            and details.get("id") == run_id
+            and details.get("event") == "workflow_dispatch"
+            and details.get("status") == "completed"
+            and details.get("conclusion") == run["conclusion"]
+        )
+
+    try:
+        details = mh.run_details(repo, run_id)
+        if not details_match(details):
+            return hold(f"run {run_id} changed or is not the same completed preview")
+        attempt = details.get("run_attempt")
+        if type(attempt) is not int or attempt != mh.RERUN_ATTEMPT_LIMIT:
+            return hold(f"run {run_id} attempt {attempt!r}: bounded retry spent or unknown")
+        jobs = mh.complete_jobs_page(mh.failed_jobs_page(repo, run_id))
+        conclusions: set[str] = set()
+        job_ids: set[int] = set()
+        for job in jobs:
+            if (
+                not isinstance(job, Mapping)
+                or type(job.get("id")) is not int
+                or job["id"] in job_ids
+                or job.get("status") != "completed"
+            ):
+                return hold(f"run {run_id} has unreadable or nonterminal job evidence")
+            job_ids.add(job["id"])
+            conclusions.add(str(job.get("conclusion") or ""))
+        job_failures = conclusions - mh.PASS_CONCLUSIONS
+        if "failure" in job_failures:
+            return "red"
+        if job_failures - INFRASTRUCTURE_CONCLUSIONS or (jobs and not job_failures):
+            return hold(f"run {run_id} has ambiguous or operator-held job outcomes")
+        _, budget_ok = quota.check(os.environ)
+        if not budget_ok:
+            return hold(f"run {run_id} retry deferred by GitHub API budget")
+        if mh.main_sha(repo) != base_sha or not refresh_fn(repo, base_sha, claim_pr):
+            return hold(f"run {run_id} retry deferred because main/claim changed")
+        latest = mh.run_details(repo, run_id)
+        if (
+            not details_match(latest)
+            or type(latest.get("run_attempt")) is not int
+            or latest["run_attempt"] != attempt
+        ):
+            return hold(f"run {run_id} changed before recovery")
+        if jobs:
+            mh.rerun_failed_jobs(repo, run_id)
+        else:
+            # No jobs started (e.g. startup failure), so there are no passed
+            # jobs to preserve; GitHub has no failed-job subset to rerun.
+            mh._gh(["api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun"])
+    except (mh.GitHubError, ValueError) as exc:
+        return hold(f"run {run_id} retry refused/unverified ({type(exc).__name__})")
+    print(
+        f"Preview {sha}: requested one same-run infrastructure retry of {run_id}; "
+        "await its verdict on the next drain.",
+        file=sys.stderr,
+    )
+    return "pending"
+
+
 def probe_prefix(
     repo_dir: Path,
     repo: str,
@@ -300,12 +404,20 @@ def probe_prefix(
         while True:
             if claim_sha and not refresh_fn(repo, claim_sha, claim_pr):
                 return ProbeResult(prefix_len=len(prefix), state="error", sha=built.sha)
-            state = evaluate_fn(repo, built.sha)["state"]
+            health = evaluate_fn(repo, built.sha)
+            state = health["state"]
             if state in ("green", "red"):
                 if claim_sha and not refresh_fn(repo, claim_sha, claim_pr):
                     return ProbeResult(prefix_len=len(prefix), state="error", sha=built.sha)
-                terminal = True
-                return ProbeResult(prefix_len=len(prefix), state=state, sha=built.sha)
+                verdict = (
+                    recover_preview(
+                        repo, base_sha, built.sha, health, claim_sha, claim_pr, refresh_fn
+                    )
+                    if state == "red"
+                    else "green"
+                )
+                terminal = verdict in ("green", "red")
+                return ProbeResult(prefix_len=len(prefix), state=verdict, sha=built.sha)
             if monotonic_fn() >= deadline:
                 return ProbeResult(prefix_len=len(prefix), state="timeout", sha=built.sha)
             sleep_fn(interval)

@@ -149,7 +149,10 @@ def test_claim_loss_or_red_preview_is_not_green(tmp_path: Path) -> None:
         claim_pr=candidate.pr,
         dispatch_fn=lambda *args: [],
         refresh_fn=lambda *args: True,
-        evaluate_fn=lambda *args: {"state": "red"},
+        evaluate_fn=lambda *args: {
+            "state": "red",
+            "runs": [{"status": "completed", "conclusion": "failure"}],
+        },
     )
     assert result.state == "red" and result.sha == built.sha
     assert not git(work, "ls-remote", "origin", ref)
