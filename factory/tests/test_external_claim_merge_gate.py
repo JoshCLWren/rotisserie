@@ -192,4 +192,4 @@ def test_every_claim_gated_controller_step_reads_outside_claims() -> None:
             )
             earlier = "".join(steps[:index])
             assert "uses: ./.github/actions/factory-store" in earlier, workflow.name
-    assert found == 4
+    assert found == 5

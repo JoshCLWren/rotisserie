@@ -24,6 +24,11 @@ on:
         required: false
       FACTORY_READER_APP_PRIVATE_KEY:
         required: false
+      # The accounts that post the formal approval the merge requires.
+      FACTORY_REVIEWER_TOKEN:
+        required: false
+      FACTORY_OWNER_REVIEWER_TOKEN:
+        required: false
 
 env:
   # The store is required wherever the adopter configured one; missing
@@ -348,6 +353,20 @@ jobs:
             --repo "$GITHUB_REPOSITORY" || echo 'Stale-approved strip failed; retrying on the next drain' >&2
           python3 .github/scripts/factory_outside_approval.py sweep \
             --repo "$GITHUB_REPOSITORY" || echo 'Formal-approval promotion sweep failed; retrying on the next drain' >&2
+
+      # The sweep above only labels a pull request ready. The merge also needs
+      # a formal approval, which this posts; no model worker has to be running.
+      - name: Post formal approvals for reviewed pull requests
+        if: steps.idle_probe.outputs.run_full == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_REVIEWER_TOKEN: ${{ secrets.FACTORY_REVIEWER_TOKEN }}
+          FACTORY_OWNER_REVIEWER_TOKEN: ${{ secrets.FACTORY_OWNER_REVIEWER_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          python3 .github/scripts/factory-review-controller.py reconcile-ci \
+            || echo 'Approval reconciliation failed; retrying on the next drain' >&2
 
       # Main moving sends no event for the pull requests it leaves in conflict,
       # so the board only learns about them from here.
