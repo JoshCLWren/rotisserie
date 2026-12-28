@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 SCRIPT_DIR = Path(__file__).parent
 CONTROLLER_PATH = SCRIPT_DIR / "factory-review-controller.py"
 HEAD = "a" * 40
@@ -210,3 +212,18 @@ def test_thread_blocks_without_an_approval(monkeypatch):
     )
 
     assert result["decision"] == "deny"
+
+
+CARRIED_FROM_NOON = {"carried_patch_id": "patch", "submission": {"at": "2026-12-27T12:00:00Z"}}
+
+
+@pytest.mark.parametrize(
+    "commented_at, decision",
+    [("2026-12-27T11:00:00Z", "pass"), ("2026-12-27T13:00:00Z", "deny")],
+)
+def test_carried_approval_answers_only_what_came_before_it(monkeypatch, commented_at, decision):
+    result = approved_thread_gate(
+        monkeypatch, commented_at=commented_at, approval=CARRIED_FROM_NOON
+    )
+
+    assert result["decision"] == decision

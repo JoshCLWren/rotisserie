@@ -49,10 +49,13 @@ def current_head_review_gate(ctx, pr_number: int, head: str) -> ctx.GateResult:
 
 
 def threads_after_approval(ctx, pr_number: int, head: str, nodes: list[Any]) -> list[Any]:
-    """Drop threads written before an approval of this exact head.
+    """Drop threads written before the approval that authorizes this head.
 
     Owner decision, Dec 28: an approval answers older review comments. A thread with
     any later comment, or without readable times, still blocks.
+
+    An approval carried across an unchanged patch counts, as it does for the merge
+    itself. It keeps its original time, so comments made since then still block.
     """
     approval = ctx._outside_approval.authorization(ctx.REPO, pr_number, head=head, fetch=ctx.repo_fetch, store=False)
     approved_at = str(((approval or {}).get('submission') or {}).get('at') or '')
