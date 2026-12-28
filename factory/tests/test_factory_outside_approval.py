@@ -203,9 +203,10 @@ def test_a_formal_approved_review_with_a_model_line_authorizes() -> None:
     assert not check(reviews=[review("APPROVED", "Looks right.")]).approved
 
 
-def test_an_approval_on_an_older_head_does_not_authorize() -> None:
-    assert not check(comments=[verdict("approve", head=OLD)]).approved
-    assert not check(reviews=[review("APPROVED", SONNET, commit=OLD)]).approved
+def test_an_approval_of_an_older_head_stands_until_changes_are_requested() -> None:
+    assert check(comments=[verdict("approve", head=OLD)]).approved
+    later = verdict("changes-requested") | {"created_at": "2026-11-25T19:00:00Z"}
+    assert not check(comments=[verdict("approve", head=OLD), later]).approved
 
 
 @pytest.mark.parametrize(

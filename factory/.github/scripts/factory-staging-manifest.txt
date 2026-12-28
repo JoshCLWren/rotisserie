@@ -33,6 +33,7 @@ review .github/scripts/factory_board_receipt.py
 review .github/scripts/factory_turso_core.py
 review .github/scripts/factory_libsql.py
 review .github/scripts/factory_outside_approval.py
+review .github/scripts/factory_outside_changes.py
 review .github/scripts/factory_outside_patch.py
 review .github/scripts/factory_outside_promotion.py
 review .github/scripts/factory_outside_verdict.py

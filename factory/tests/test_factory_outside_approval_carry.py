@@ -1,4 +1,4 @@
-"""An outside approval survives a rebase when the PR's own patch is byte-identical."""
+"""An outside approval stands after later pushes until somebody asks for changes."""
 
 from __future__ import annotations
 
@@ -59,10 +59,11 @@ def test_an_identical_patch_after_a_rebase_is_carried_with_its_evidence() -> Non
 
 
 @pytest.mark.parametrize("current", [CHANGED_HUNK, INDENT_ONLY, RESOLVED])
-def test_any_patch_difference_needs_a_new_approval(current: str) -> None:
+def test_an_approval_stands_after_a_repair(current: str) -> None:
     found = carry(current, comments=[approval_comment(PATCH)])
-    assert not found.approved
-    assert found.reason == "no outside approval on the current head"
+    assert found.approved, found.reason
+    assert found.reason == "outside approval of an earlier head still stands"
+    assert found.carried_patch_id == ""
 
 
 def test_a_formal_review_with_patch_lines_is_carried_too() -> None:
@@ -74,28 +75,14 @@ def test_a_formal_review_with_patch_lines_is_carried_too() -> None:
 
 
 @pytest.mark.parametrize("diff", [None, "", "   \n", "not a diff"])
-def test_missing_or_unreadable_patch_data_carries_nothing(diff: str | None) -> None:
-    assert not carry(diff, comments=[approval_comment(PATCH)]).approved
+def test_an_approval_stands_without_readable_patch_data(diff: str | None) -> None:
+    assert carry(diff, comments=[approval_comment(PATCH)]).approved
 
 
-def test_a_failing_diff_read_carries_nothing() -> None:
-    def broken(_pr: int) -> str:
-        raise RuntimeError("diff too large")
-
-    found = outside.evaluate(
-        base.fetcher(comments=[approval_comment(PATCH)]), base.PR, owner="acme", diff=broken
-    )
+def test_nothing_stands_when_nobody_approved() -> None:
+    found = carry(REBASED, comments=[base.verdict("changes-requested", head=base.OLD)])
     assert not found.approved
-
-
-def test_an_approval_without_patch_lines_is_head_bound() -> None:
-    assert not carry(REBASED, comments=[base.verdict("approve", head=base.OLD)]).approved
-
-
-def test_a_matching_patch_id_with_a_different_digest_is_not_carried() -> None:
-    row = approval_comment(INDENT_ONLY)
-    assert outside.patch_identity(INDENT_ONLY)[0] == outside.patch_identity(REBASED)[0]  # type: ignore[index]
-    assert not carry(REBASED, comments=[row]).approved
+    assert found.reason == "no outside approval of this PR"
 
 
 def test_the_head_author_model_still_cannot_use_a_carried_approval() -> None:

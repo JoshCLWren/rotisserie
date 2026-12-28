@@ -163,7 +163,8 @@ def board_approval(
     recovery = None
     if rejected:
         veto = standing or {}
-        if not _submitted_after(found, veto):
+        # An approval of an earlier head never lifts a rejection.
+        if found.get("standing") or not _submitted_after(found, veto):
             return refused
         if veto.get("reviewed_sha") == head:
             if not _replaces_dismissal(found, veto, repo, pr_number, head, fetch):
