@@ -17,7 +17,11 @@ import factory_deps
 import factory_turso_core as core
 import factory_turso_cursors as cursors
 from factory_turso_external import external_lease_action, reserve_external
-from factory_work_policy import FACTORY_NO_DIFF_RETRY_LIMIT, linked_issue_from_pr
+from factory_work_policy import (
+    FACTORY_NO_DIFF_RETRY_LIMIT,
+    FACTORY_PR_WIP_LIMIT,
+    linked_issue_from_pr,
+)
 from factory_work_policy_base import BLOCKED_LABELS
 from factory_work_policy_priority import priority_rank
 
@@ -204,6 +208,12 @@ def jobs(repo: str) -> list[Job]:
         and not graph.held(int(row["number"]))
     ]
     ready.sort(key=lambda r: -priority_rank(labels[int(r["number"])]))
+    # Every open change takes runners, held by a worker or not. Claimed issues are
+    # changes about to open. At the limit only a broken-main repair starts.
+    claimed = _held(repo)
+    building = sum(int(r["number"]) in claimed - delivered for r, _ in issues)
+    if sum(r["kind"] == "pr" for r in rows) + building >= FACTORY_PR_WIP_LIMIT:
+        ready = [row for row in ready if "main-breakage" in labels[int(row["number"])]]
     return found + [Job(int(r["number"]), "issue", "implement", str(r["title"])) for r in ready]
 
 

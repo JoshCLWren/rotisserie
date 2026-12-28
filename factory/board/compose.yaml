@@ -18,6 +18,8 @@ services:
       BOARD_URL: ${BOARD_URL:?set the address agents use}
       BOARD_BRANCH: ${BOARD_BRANCH:-board}
       BOARD_TIMEZONE: ${BOARD_TIMEZONE:-UTC}
+      # Open changes allowed before the board stops handing out new issues.
+      FACTORY_PR_WIP_LIMIT: ${FACTORY_PR_WIP_LIMIT:-12}
     healthcheck:
       test:
         - CMD
