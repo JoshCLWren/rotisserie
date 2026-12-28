@@ -94,6 +94,11 @@ class TestBoardApprovalReceipts(TestCase):
         self.assertFalse(accepted(row, reject()))
 
 
+    def test_standing_approval_never_lifts_a_rejection(self):
+        row = verdict(head=REPAIRED)
+        self.assertTrue(accepted(row))
+        self.assertFalse(accepted(row, reject()))
+
     def test_carried_approval_after_rejection_on_third_revision(self):
         identity = outside.patch_identity(DIFF)
         assert identity is not None

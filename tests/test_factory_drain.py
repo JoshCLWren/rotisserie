@@ -261,13 +261,11 @@ def test_approved_green_pr_is_armable(fake: FakeGitHub) -> None:
     assert data["mode"] == "dry-run"
 
 
-def test_approval_naming_an_earlier_head_is_skipped(fake: FakeGitHub) -> None:
+def test_approval_naming_an_earlier_head_still_arms(fake: FakeGitHub) -> None:
     fake.routes["graphql"] = graphql(node(41))
     routes(fake, runs=[check("Lint")], comments=[approval(OLD_HEAD)])
     _, data = run("drain")
-    row = one(data)
-    assert row["verdict_text"] == "SKIP-no-approval"
-    assert "no outside approval on the current head" in row["reason"]
+    assert one(data)["verdict_text"] == "ARM"
 
 
 def test_standing_repair_verdict_at_the_same_head_is_skipped(fake: FakeGitHub) -> None:

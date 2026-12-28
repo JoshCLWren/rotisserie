@@ -2,12 +2,12 @@
 
 The ready-merge drain normally needs a worker per pull request: move it to
 ready, wait for checks, merge. This service makes that decision once for the
-whole open backlog, oldest first. A pull request is armable when its exact
-current head is approved by an outside model that did not author it, no repair
-verdict stands at that head, it has no merge conflict and no hold label, its
-head contains the current base head (a stale base is never armed: auto-merge
-would land an unvalidated tree), and its checks are green, waiting, or only
-cancelled/missing (re-run first).
+whole open backlog, oldest first. A pull request is armable when an outside
+model that did not author it approved it, on this head or an earlier one with
+no later change request. No repair verdict may stand at this head, it has no
+merge conflict and no hold label, and its head contains the current base head
+(a stale base is never armed: auto-merge would land an unvalidated tree). Its
+checks are green, waiting, or only cancelled/missing (re-run first).
 
 Dry run is the default; ``execute`` performs the writes. Reads and writes are
 bounded per pull request: a call that does not answer becomes ``unknown`` and
@@ -371,7 +371,7 @@ def _classify(github: GitHub, pull: pull_backlog.Pull, *, include_owned: bool) -
             checks_now=state,
         )
 
-    approval = pr_why.approval_verdict(github, pull.number, carry=False)
+    approval = pr_why.approval_verdict(github, pull.number)
     model = str(approval.get("model") or "")
     if approval.get("approved") is not True:
         reason = str(approval.get("reason") or "no approval at this head")

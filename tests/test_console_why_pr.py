@@ -110,8 +110,7 @@ def test_every_blocker_is_named_with_the_fix(fake: FakeGitHub) -> None:
             _run(3, "Lint"),
         ]
     }
-    # The only approval names an earlier head, so it does not count.
-    fake.routes[r"issues/41/comments"] = [_approval_comment(OLD_HEAD)]
+    fake.routes[r"issues/41/comments"] = []
 
     code, data = _why("pr:41")
 
