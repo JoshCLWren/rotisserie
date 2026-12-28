@@ -20,7 +20,7 @@ Arm every approved pull request for a safe unattended merge.
   baste drain --json           Output one JSON document.
 
 For each open PR, oldest first, check the requirements for an unattended squash merge.
-An outside approval must name the current head in a comment or review.
+An outside approval stands after later pushes until a change request follows it.
 It needs a Model: line distinct from the authors of the head and a final "Verdict: approve".
 It must have no standing repair verdict at that head.
 

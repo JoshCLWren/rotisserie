@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Recognize outside evidence and project ready labels.
 
-Legacy outside merge evidence stays exact-head or identical-patch. The ready
-sweep also honors canonical PR-level native approval; it never authorizes a
-merge. The merge controller independently enforces its current-revision gates.
+An outside approval stands after later pushes until somebody asks for changes
+(owner decision). The model that wrote any commit still cannot approve. The
+merge controller independently enforces its current-revision gates.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import factory_outside_verdict as verdicts
 import factory_review_exclusion as exclusion
 import factory_review_policy as policy
 from factory_re_age_provenance import formal_state_allows, predecessor_evidence
+from factory_outside_changes import UNTRUSTED_REVIEWERS, change_request
 from factory_outside_patch import patch_identity, patch_of
 from factory_outside_patch import patch_lines as patch_lines
 from factory_outside_promotion import native_promotion
@@ -34,8 +35,6 @@ Fetch = Callable[[str], object]
 Diff = Callable[[int], str]
 ORIGIN = "outside-approval"
 MODEL_VALUE = re.compile(r"(?m)^Model:[ \t]*(?P<value>\S.*?)[ \t]*$")
-LEGACY_REPAIR = re.compile(r"-factory-review-v\d+:(?P<head>[0-9a-f]{40}):changes-required -->")
-UNTRUSTED_REVIEWERS = frozenset({"coderabbitai", "coderabbitai[bot]"})
 HELD = frozenset(
     {
         "factory:building",
@@ -58,6 +57,7 @@ class Approval:
     login: str = ""
     carried_patch_id: str = ""
     submission: dict[str, object] | None = None
+    standing: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -109,16 +109,16 @@ def latest_approval(
     reviews: Iterable[Mapping[str, Any]],
     comments: Iterable[Mapping[str, Any]],
     *,
-    head: str,
+    head: str | None,
     owner: str,
     carry: tuple[str, str] | None = None,
 ) -> Mapping[str, Any] | None:
-    """The newest owner approval on ``head``, or (with ``carry``) on any head of the same patch."""
+    """The newest owner approval on ``head``; on any head when it is None or ``carry`` is given."""
     rows: list[tuple[str, Mapping[str, Any]]] = []
     for review in reviews:
         if not verdicts.owner_authored(review, owner):
             continue
-        if carry is None and review.get("commit_id") != head:
+        if carry is None and head is not None and review.get("commit_id") != head:
             continue
         if carry is not None and patch_of(str(review.get("body") or "")) != carry:
             continue
@@ -130,7 +130,13 @@ def latest_approval(
         body = str(comment.get("body") or "")
         if (
             verdicts.owner_authored(comment, owner)
-            and (patch_of(body) == carry if carry is not None else verdicts.names_head(body, head))
+            and (
+                patch_of(body) == carry
+                if carry is not None
+                else verdicts.SHA.search(body) is not None
+                if head is None
+                else verdicts.names_head(body, head)
+            )
             and verdicts.verdict_of(body) == "approve"
         ):
             rows.append((str(comment.get("created_at") or ""), comment))
@@ -175,8 +181,39 @@ def carried_approval(
 ) -> Mapping[str, Any] | None:
     """An owner approval of this same patch on an earlier head, unless a later change request exists."""
     found = latest_approval(reviews, comments, head="", owner=owner, carry=current)
+    return None if found is None else _unanswered(found, reviews, comments, owner=owner)
+
+
+def standing_approval(
+    reviews: list[dict[str, Any]],
+    comments: list[Mapping[str, Any]],
+    *,
+    owner: str,
+    pr: int,
+) -> Mapping[str, Any] | None:
+    """The newest owner approval of any head of this PR, unless a later change request exists."""
+    found = latest_approval(reviews, comments, head=None, owner=owner)
     if found is None:
         return None
+    since = _stamp(found)
+    later = change_request(
+        [row for row in reviews if _stamp(row) > since],
+        [row for row in comments if _stamp(row) > since],
+        head="",
+        owner=owner,
+        pr=pr,
+    )
+    return None if later else _unanswered(found, reviews, comments, owner=owner)
+
+
+def _unanswered(
+    found: Mapping[str, Any],
+    reviews: list[dict[str, Any]],
+    comments: list[Mapping[str, Any]],
+    *,
+    owner: str,
+) -> Mapping[str, Any] | None:
+    """``found``, or None when a change request came after it."""
     approved_at = _stamp(found)
     for review in reviews:
         login = str((review.get("user") or {}).get("login") or "")
@@ -198,59 +235,6 @@ def carried_approval(
         ):
             return None
     return found
-
-
-def change_request(
-    reviews: Iterable[Mapping[str, Any]],
-    comments: Iterable[Mapping[str, Any]],
-    *,
-    head: str,
-    owner: str,
-    pr: int | None = None,
-) -> str:
-    """Why a change request stands on head, or across this PR when head is empty."""
-    comments = list(comments)
-    target = "this head" if head else "this PR"
-    for review in reviews:
-        login = str((review.get("user") or {}).get("login") or "")
-        if (head and review.get("commit_id") != head) or login in UNTRUSTED_REVIEWERS:
-            continue
-        # The PR-level native reader has already considered authoritative
-        # review states; do not promote an unrelated outsider to a PR veto.
-        if not head and not (
-            verdicts.owner_authored(review, owner)
-            or review.get("author_association") in policy.TRUSTED_COMMENT_ASSOCIATIONS
-        ):
-            continue
-        if str(review.get("state") or "").upper() == "CHANGES_REQUESTED":
-            return f"{login} requested changes on {target}"
-        if (
-            verdicts.owner_authored(review, owner)
-            and verdicts.verdict_of(str(review.get("body") or "")) == "changes-requested"
-        ):
-            return f"an outside agent's review requested changes on {target}"
-    for comment in comments:
-        body = str(comment.get("body") or "")
-        if (
-            verdicts.owner_authored(comment, owner)
-            and (verdicts.names_head(body, head) if head else verdicts.SHA.search(body))
-            and f"{policy.MARKER_PREFIX}-factory-" not in body
-            and verdicts.verdict_of(body) == "changes-requested"
-        ):
-            return f"an outside agent's summary requested changes on {target}"
-    for body in policy.controller_comment_bodies(comments):
-        for line in body.splitlines():
-            marker = policy.REVIEW_MARKER_RE.match(line.strip())
-            if (
-                marker
-                and (marker["head"] == head if head else marker["pr"] == str(pr))
-                and marker["verdict"] in ({"repair"} if head else {"repair", "reject"})
-            ):
-                return f"a factory reviewer requested repair on {target}"
-            legacy = LEGACY_REPAIR.search(line)
-            if legacy and (not head or legacy["head"] == head):
-                return f"a factory reviewer requested changes on {target}"
-    return ""
 
 
 def commit_models(commits: Iterable[Mapping[str, Any]]) -> list[str]:
@@ -310,9 +294,13 @@ def _evaluate_history(
             current = None
         if current is not None:
             found = carried_approval(reviews, comments, owner=owner, current=current)
-            carried = current[0]
+            carried = current[0] if found is not None else ""
+    standing = False
     if found is None:
-        return Approval(False, "no outside approval on the current head", head)
+        found = standing_approval(reviews, comments, owner=owner, pr=pr)
+        standing = found is not None
+    if found is None:
+        return Approval(False, "no outside approval of this PR", head)
     body = str(found.get("body") or "")
     model = approver_model(body)
     url = str(found.get("html_url") or "")
@@ -336,10 +324,15 @@ def _evaluate_history(
             return Approval(False, f"{model} authored this PR ({author})", head, model, url, login)
     submission = _submission(found)
     if board_receipt.connector(found):
-        submission = None if carried else board_receipt.submission(repo, pr, head, found)
+        submission = None if carried or standing else board_receipt.submission(repo, pr, head, found)
     if carried:
         return Approval(True, f"outside approval carried across a head change: patch-id {carried} is unchanged", head, model, url, login, carried, submission)
-    return Approval(True, "outside approval at the current head", head, model, url, login, submission=submission)
+    reason = (
+        "outside approval of an earlier head still stands"
+        if standing
+        else "outside approval at the current head"
+    )
+    return Approval(True, reason, head, model, url, login, standing=standing, submission=submission)
 
 
 def record(repo: str, pr: int, approval: Approval) -> bool:

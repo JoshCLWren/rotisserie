@@ -468,11 +468,10 @@ The serialized runner that works through all ready PRs normally takes one pull r
 approved, `baste drain` makes that decision for the whole open backlog in one
 bounded pass, oldest first, and can arm them all:
 
-- **approval on the current commit**: the merge gate's own verdict at the current head --
-  a comment or review naming that head, a `Model:` line, a final
-  `Verdict: approve`, a model distinct from the head's authors, and no
-  standing repair or change-request verdict at the same head. An approval
-  carried from an earlier head by patch identity does not count here.
+- **approval**: the merge gate's own verdict -- a comment or review with a
+  `Model:` line, a final `Verdict: approve`, and a model distinct from the
+  head's authors. It stands after later pushes until a change request follows
+  it. No repair verdict may stand at the current head.
 - **checks**: green or still running becomes `ARM` (auto-merge waits);
   cancelled or no check run becomes `RERUN+ARM`; a failed check becomes
   `SKIP-checks-failed` with the check names.
@@ -1052,9 +1051,7 @@ committed and pushed to the PR's own branch; a snapshot-only conflict is
 resolved by running `--regenerate-command` and then `--check-command` in the
 clone and committing only the regenerated snapshot. If the branch moved, the
 push is refused and reported. Labels and claims are never touched. A refreshed
-head is a new head, so its approval on the current commit has to be renewed (a pure sync
-merge keeps its approval under the review policy; a merge that edited files,
-such as a regenerated snapshot, does not).
+head keeps its approval until somebody requests changes.
 
 `baste re-age` is for a pull request that has become old. GitHub keeps a trial
 merge of each open pull request with main. The command puts that result in one

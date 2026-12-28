@@ -142,19 +142,14 @@ def _named(names: tuple[str, ...]) -> str:
     return f"{shown} and {extra} more" if extra > 0 else shown
 
 
-def approval_verdict(github: GitHub, number: int, *, carry: bool = True) -> dict[str, object]:
-    """The merge gate's own outside-approval verdict for the current head.
-
-    With ``carry=False`` an approval from an earlier head of the same patch is
-    not accepted: only a marker that names the exact current head counts. That
-    is what a batch drain needs before arming an unattended merge.
-    """
+def approval_verdict(github: GitHub, number: int) -> dict[str, object]:
+    """The merge gate's own outside-approval verdict."""
     gate = runtime.module("factory_outside_approval")
     fetch: Callable[[str], object] = github.repo_api
     owner = github.repo.split("/", 1)[0]
     try:
         found: dict[str, object] = gate.evaluate(
-            fetch, number, owner=owner, diff=github.diff if carry else None
+            fetch, number, owner=owner, diff=github.diff
         ).to_dict()
     except (GitHubError, RuntimeError, ValueError) as exc:
         return {"approved": False, "reason": f"the approval could not be read ({exc})"}
