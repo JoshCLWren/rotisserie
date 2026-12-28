@@ -92,6 +92,7 @@ def test_current_head_inline_comment_still_requires_thread_resolution(monkeypatc
         raise AssertionError(f"unexpected call: {args}")
 
     monkeypatch.setattr(controller, "gh_json", fake_gh_json)
+    monkeypatch.setattr(controller._outside_approval, "authorization", lambda *_a, **_k: None)
     result = controller.current_head_review_gate(1507, HEAD)
 
     assert result == {
@@ -157,3 +158,55 @@ def test_quota_only_greptile_review_does_not_block_current_head(monkeypatch):
     assert controller.interpret_required_checks(
         [{"name": "CI Summary", "state": "FAILURE"}], command_status=1, stderr=""
     )["decision"] == "deny"
+
+
+def approved_thread_gate(monkeypatch, *, commented_at, approval):
+    controller = load_controller()
+    thread = {
+        "isResolved": False,
+        "comments": {
+            "nodes": [{"commit": {"oid": HEAD}, "createdAt": commented_at}],
+            "pageInfo": {"hasNextPage": False},
+        },
+    }
+
+    def fake_gh_json(args, **_kwargs):
+        if "reviews?per_page=100" in args[-1]:
+            return [[]]
+        if "comments?per_page=100" in args[-1]:
+            return [[{"commit_id": HEAD}]]
+        threads = {"nodes": [thread], "pageInfo": {"hasNextPage": False}}
+        return {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}
+
+    monkeypatch.setattr(controller, "gh_json", fake_gh_json)
+    monkeypatch.setattr(
+        controller._outside_approval, "authorization", lambda *_args, **_kwargs: approval
+    )
+    return controller.current_head_review_gate(1507, HEAD)
+
+
+APPROVED_AT_NOON = {"submission": {"at": "2026-12-27T12:00:00Z"}}
+
+
+def test_approval_answers_a_thread_written_before_it(monkeypatch):
+    result = approved_thread_gate(
+        monkeypatch, commented_at="2026-12-27T11:00:00Z", approval=APPROVED_AT_NOON
+    )
+
+    assert result["decision"] == "pass"
+
+
+def test_thread_written_after_the_approval_still_blocks(monkeypatch):
+    result = approved_thread_gate(
+        monkeypatch, commented_at="2026-12-27T13:00:00Z", approval=APPROVED_AT_NOON
+    )
+
+    assert result["decision"] == "deny"
+
+
+def test_thread_blocks_without_an_approval(monkeypatch):
+    result = approved_thread_gate(
+        monkeypatch, commented_at="2026-12-27T11:00:00Z", approval=None
+    )
+
+    assert result["decision"] == "deny"

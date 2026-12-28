@@ -35,12 +35,37 @@ def current_head_review_gate(ctx, pr_number: int, head: str) -> ctx.GateResult:
         return rest_result
     owner, name = ctx.REPO.split('/', 1)
     try:
-        result = ctx.cast(dict[str, ctx.Any], ctx.gh_json(['api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}', '-F', f'number={pr_number}', '-f', 'query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved comments(first:100){nodes{commit{oid} author{login} body} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}']))
+        result = ctx.cast(dict[str, ctx.Any], ctx.gh_json(['api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}', '-F', f'number={pr_number}', '-f', 'query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved comments(first:100){nodes{commit{oid} author{login} body createdAt} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}']))
     except RuntimeError as exc:
         detail = ctx.redact_review_text(str(exc))[-500:]
         return ctx.gate_result('retry', f'review threads could not be inspected: {detail}')
     threads = result.get('data', {}).get('repository', {}).get('pullRequest', {}).get('reviewThreads', {})
-    return ctx.interpret_review_threads(threads.get('nodes'), head=head, has_next_page=bool((threads.get('pageInfo') or {}).get('hasNextPage')))
+    nodes = threads.get('nodes')
+    has_next = bool((threads.get('pageInfo') or {}).get('hasNextPage'))
+    verdict = ctx.interpret_review_threads(nodes, head=head, has_next_page=has_next)
+    if verdict['decision'] != 'deny':
+        return verdict
+    return ctx.interpret_review_threads(threads_after_approval(ctx, pr_number, head, nodes), head=head, has_next_page=has_next)
+
+
+def threads_after_approval(ctx, pr_number: int, head: str, nodes: list[Any]) -> list[Any]:
+    """Drop threads written before an approval of this exact head.
+
+    Owner decision, Dec 28: an approval answers older review comments. A thread with
+    any later comment, or without readable times, still blocks.
+    """
+    approval = ctx._outside_approval.authorization(ctx.REPO, pr_number, head=head, fetch=ctx.repo_fetch, store=False)
+    approved_at = str(((approval or {}).get('submission') or {}).get('at') or '')
+    if not approved_at:
+        return nodes
+
+    def answered(node: Any) -> bool:
+        comments = ((node or {}).get('comments') or {})
+        stamps = [str(c.get('createdAt') or '') for c in comments.get('nodes') or []]
+        complete = not (comments.get('pageInfo') or {}).get('hasNextPage')
+        return bool(stamps) and complete and all(stamps) and max(stamps) < approved_at
+
+    return [node for node in nodes if not answered(node)]
 
 
 def poll_mergeable_gate(ctx, pr_number: int, expected_head: str, *, poll_attempts: int | None=None, poll_interval: float | None=None) -> ctx.GateResult:

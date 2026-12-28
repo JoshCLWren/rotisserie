@@ -1024,7 +1024,6 @@ def test_review_controller_has_three_repairs_then_cancel_circuit_breaker():
 def test_review_thread_query_uses_named_graphql_field(
     monkeypatch: pytest.MonkeyPatch, resolved: bool, decision: str
 ) -> None:
-    """Inspect current-head threads through a valid gh field without bypassing blockers."""
     controller = load_controller()
     calls: list[list[str]] = []
 
@@ -1046,6 +1045,7 @@ def test_review_thread_query_uses_named_graphql_field(
         return [[]]
 
     monkeypatch.setattr(controller, "gh_json", github_json)
+    monkeypatch.setattr(controller._outside_approval, "authorization", lambda *_a, **_k: None)
     result = controller.current_head_review_gate(123, HEAD)
     assert result["decision"] == decision
     assert len(calls) == 3
