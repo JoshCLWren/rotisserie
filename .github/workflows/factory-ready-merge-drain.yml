@@ -349,6 +349,24 @@ jobs:
           python3 .github/scripts/factory_outside_approval.py sweep \
             --repo "$GITHUB_REPOSITORY" || echo 'Formal-approval promotion sweep failed; retrying on the next drain' >&2
 
+      # Main moving sends no event for the pull requests it leaves in conflict,
+      # so the board only learns about them from here.
+      - name: Tell the board which pull requests conflict with main
+        if: steps.idle_probe.outputs.run_full == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          # shellcheck disable=SC2016
+          query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
+            pullRequests(states:OPEN,first:100){nodes{number headRefOid mergeable}}}}'
+          gh api graphql -f query="$query" \
+            -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" \
+            --jq '.data.repository.pullRequests.nodes' \
+            | python3 .github/scripts/factory_board_items.py conflicts "$GITHUB_REPOSITORY" \
+            || echo 'Conflict report failed; retrying on the next drain' >&2
+
       # Red-main flake protocol (issue #711): classify the newest failed main
       # run, spend at most ONE failed-job rerun only for a single-job first
       # attempt, then wait for its verdict. A rerun reports pending, never
