@@ -45,7 +45,8 @@ def test_existing_ticket_is_the_lease_target_not_another_issue(monkeypatch):
     monkeypatch.setattr(owner, "trusted_issue", lambda *_: {"number": 21, "body": MAIN + "/actions/runs/71"})
     monkeypatch.setattr(owner.health, "main_sha", lambda *_: MAIN)
     monkeypatch.setattr(owner, "reserve", lambda *_: pytest.fail("must use existing lease target"))
-    assert owner.ensure(REPO, RED) == {"issue": 21, "state": "existing"}
+    monkeypatch.setattr(owner, "reconcile_ready_repair", lambda repo, sha, issue: 41 if (repo, sha, issue) == (REPO, MAIN, 21) else pytest.fail("wrong incident"))
+    assert owner.ensure(REPO, RED) == {"issue": 21, "state": "existing", "repair_pr": 41}
 
 
 def test_a_failed_run_on_another_branch_is_not_main_red(monkeypatch):
@@ -110,3 +111,58 @@ def test_two_drains_reserving_same_main_failure_only_one_can_publish(tmp_path, m
             futures = [pool.submit(support.in_child, env, owner.reserve, repo, MAIN) for _ in range(2)]
             assert sorted(f.result() for f in futures) == [False, True]
         assert support.count(db, "SELECT count(*) AS n FROM factory_state_events WHERE repo=:r", r=repo) == 1
+
+
+@pytest.mark.parametrize("condition,expected", [
+    ("valid", 41), ("already-labeled", None), ("owned", None),
+    ("hold", None), ("head-moved", None), ("main-moved", None),
+    ("foreign", None), ("draft", None), ("ambiguous", None),
+    ("truncated", None), ("missing", None), ("graphql-error", None),
+    ("not-ready", None),
+])
+def test_only_unique_native_ready_closer_inherits_main_repair(monkeypatch, condition, expected):
+    node = {
+        "number": 41, "state": "OPEN", "isDraft": condition == "draft",
+        "baseRefName": "main", "headRefOid": HEAD,
+        "repository": {"nameWithOwner": REPO},
+        "headRepository": {"nameWithOwner": "other/repo" if condition == "foreign" else REPO},
+    }
+    nodes = [] if condition == "missing" else [node]
+    if condition == "ambiguous":
+        nodes.append({**node, "number": 42})
+    connection = {"pageInfo": {"hasNextPage": condition == "truncated"}, "nodes": nodes}
+    graph = {"data": {"repository": {"issue": {"closedByPullRequestsReferences": connection}}}}
+    if condition == "graphql-error":
+        graph["errors"] = [{"message": "incomplete"}]
+    labels = ["factory", "factory:ready", "factory:unowned"]
+    if condition == "already-labeled":
+        labels.append("main-breakage")
+    elif condition == "owned":
+        labels.append("factory:123")
+    elif condition == "hold":
+        labels.append("factory:changes-requested")
+    elif condition == "not-ready":
+        labels.remove("factory:ready")
+    pull = {
+        "state": "open", "draft": False,
+        "labels": [{"name": label} for label in labels],
+        "base": {"ref": "main", "repo": {"full_name": REPO}},
+        "head": {"sha": BLOB if condition == "head-moved" else HEAD, "repo": {"full_name": REPO}},
+    }
+    writes = []
+
+    def api(path, *, method="GET", payload=None):
+        if path == "graphql":
+            assert method == "POST"
+            assert payload["variables"] == {"o": "org", "n": "repo", "i": 21}
+            return graph
+        if path == f"repos/{REPO}/pulls/41":
+            return pull
+        assert path == f"repos/{REPO}/issues/41/labels" and method == "POST"
+        writes.append(payload)
+        return []
+
+    monkeypatch.setattr(owner.health, "_api", api)
+    monkeypatch.setattr(owner.health, "main_sha", lambda _: BLOB if condition == "main-moved" else MAIN)
+    assert owner.reconcile_ready_repair(REPO, MAIN, 21) == expected
+    assert writes == ([{"labels": ["main-breakage"]}] if expected else [])
