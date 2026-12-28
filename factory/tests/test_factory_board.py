@@ -327,3 +327,14 @@ def test_a_conflict_nobody_announced_becomes_a_repair_job(board: Board) -> None:
     assert board.todo() == [(9, "merge-conflict")], "no answer, or another head, changes nothing"
     board.items.mark_conflicts(board.repo, [found | {"mergeable": "MERGEABLE"}])
     assert board.todo() == [(9, "ci-repair")]
+
+
+def test_an_approved_change_left_in_conflict_is_not_stranded(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "success")
+    board.review(9, "Verdict: approve")
+    assert board.todo() == []
+    board.items.mark_conflicts(
+        board.repo, [{"number": 9, "headRefOid": A, "mergeable": "CONFLICTING"}]
+    )
+    assert board.todo() == [(9, "merge-conflict")]
