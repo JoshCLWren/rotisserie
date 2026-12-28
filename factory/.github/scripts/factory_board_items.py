@@ -293,6 +293,31 @@ def prune(repo: str) -> None:
     )
 
 
+def mark_conflicts(repo: str, pulls: list[dict[str, Any]]) -> int:
+    """Record which open pull requests clash with main; returns how many do.
+
+    Main moving sends no event for the pull requests it leaves in conflict, so the
+    merge job reports them. ``UNKNOWN`` is GitHub still computing and changes nothing.
+    """
+    known = [p for p in pulls if p.get("mergeable") in ("MERGEABLE", "CONFLICTING")]
+    statements: list[Statement] = [
+        (
+            "UPDATE factory_board_item SET conflict = :conflict WHERE repo = :repo"
+            " AND number = :number AND head = :head AND kind = 'pr'",
+            {
+                "repo": repo,
+                "number": int(p["number"]),
+                "head": str(p["headRefOid"]),
+                "conflict": int(p["mergeable"] == "CONFLICTING"),
+            },
+        )
+        for p in known
+    ]
+    if statements:
+        core.store().batch(statements)
+    return sum(p["mergeable"] == "CONFLICTING" for p in known)
+
+
 def load(repo: str, subjects: list[dict[str, Any]]) -> int:
     """Take one full copy of the open items, in the shape GitHub's list call returns."""
     statements: list[Statement] = []
@@ -324,12 +349,17 @@ def load(repo: str, subjects: list[dict[str, Any]]) -> int:
 
 
 def main() -> int:
-    if len(sys.argv) != 3 or sys.argv[1] != "load":
-        raise SystemExit("usage: factory_board_items.py load OWNER/REPO < items.json")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("load", "conflicts"):
+        raise SystemExit("usage: factory_board_items.py load|conflicts OWNER/REPO < items.json")
     print(f"applied {refresh(sys.argv[2])} deliveries")
+    if sys.argv[1] == "conflicts":
+        print(f"marked {mark_conflicts(sys.argv[2], json.load(sys.stdin))} conflicting")
+        return 0
     print(f"loaded {load(sys.argv[2], json.load(sys.stdin))} items")
     return 0
 
 
 if __name__ == "__main__":
+    with __import__("contextlib").suppress(ImportError):
+        __import__("factory_crash").install()
     raise SystemExit(main())

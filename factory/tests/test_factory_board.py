@@ -313,3 +313,17 @@ def test_work_that_arrives_before_the_release_counts_as_done(
     board.pr(8, body="Closes #5")
     board.jobs.settle(board.repo)
     assert board.outcomes() == [("dot", 5, "done")]
+
+
+def test_a_conflict_nobody_announced_becomes_a_repair_job(board: Board) -> None:
+    board.pr(9)
+    board.check(A, "failure")
+    assert board.todo() == [(9, "ci-repair")]
+    found = {"number": 9, "headRefOid": A, "mergeable": "CONFLICTING"}
+    assert board.items.mark_conflicts(board.repo, [found]) == 1
+    assert board.todo() == [(9, "merge-conflict")]
+    board.items.mark_conflicts(board.repo, [found | {"mergeable": "UNKNOWN"}])
+    board.items.mark_conflicts(board.repo, [found | {"headRefOid": B, "mergeable": "MERGEABLE"}])
+    assert board.todo() == [(9, "merge-conflict")], "no answer, or another head, changes nothing"
+    board.items.mark_conflicts(board.repo, [found | {"mergeable": "MERGEABLE"}])
+    assert board.todo() == [(9, "ci-repair")]
