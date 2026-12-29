@@ -1,7 +1,7 @@
 """Regression coverage for durable factory attempt evidence in the runner workflow."""
 from pathlib import Path
-
 from tests.shell_split_support import entry_plus_modules
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT.parent / ".github" / "workflows" / "free-model-factory-run.yml"

@@ -4,7 +4,6 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
-
 from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]

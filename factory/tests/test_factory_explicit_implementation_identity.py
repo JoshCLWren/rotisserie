@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pytest
+
 from tests.test_factory_work_policy import human_pr_fixture, issue_fixture, policy
 
 

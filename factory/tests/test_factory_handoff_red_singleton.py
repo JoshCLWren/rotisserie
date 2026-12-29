@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
 from tests.test_factory_merge_preview_reuse import probe
 from tests.workflow_files import adopter_view
 

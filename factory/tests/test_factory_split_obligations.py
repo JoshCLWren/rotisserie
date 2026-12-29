@@ -8,10 +8,9 @@ import factory_split_identity as identity
 import factory_turso_external as external
 import factory_work_policy_candidates as candidates
 import pytest
+from tests import test_factory_self_heal_split as lifecycle
 from tests.test_factory_self_heal_split import Hub, record_plan, sweep
 from tests.test_factory_split_plan import PARENT
-
-from tests import test_factory_self_heal_split as lifecycle
 
 # Parametrized over the repository's isolated SQLite and libSQL fixtures.
 env = lifecycle.env

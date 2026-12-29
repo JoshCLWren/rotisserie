@@ -10,8 +10,9 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from tests.shell_split_support import script_text, staged_paths
+
 from tests.workflow_files import adopter_view
+from tests.shell_split_support import script_text, staged_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / ".github" / "scripts" / "factory_main_health.py"

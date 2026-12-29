@@ -7,8 +7,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from tests.shell_split_support import entry_plus_modules
+
 from tests.workflow_files import adopter_view
+from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 WAIT_SCRIPT = ROOT / ".github/scripts/wait-opencode-model.sh"

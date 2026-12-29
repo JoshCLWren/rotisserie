@@ -3,8 +3,10 @@
 from pathlib import Path
 
 import pytest
+
 from tests.roster_dispatch_source import roster_dispatch_source
 from tests.workflow_files import adopter_view, own_steps
+
 
 WORKFLOW = (
     Path(__file__).resolve().parents[2]

@@ -1,9 +1,11 @@
 """Declared-dependency merge gating."""
 from __future__ import annotations
 
-import pytest
 from pytest import MonkeyPatch
+import pytest
+
 from tests.review_gate_merge_support import _wire_dependency_gate
+
 from tests.review_gate_support import (
     REVIEWED_HEAD,
     load_review_controller,

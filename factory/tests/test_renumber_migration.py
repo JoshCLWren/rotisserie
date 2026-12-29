@@ -57,8 +57,8 @@ def make_repo(
 
 
 def run(root: Path, *args: str) -> tuple[int, dict[str, Any]]:
-    import contextlib
     import io
+    import contextlib
 
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):

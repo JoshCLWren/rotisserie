@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import yaml
+
 from tests.roster_dispatch_source import ROSTER_SCRIPT, roster_dispatch_source
 from tests.workflow_files import adopter_view, own_steps
 

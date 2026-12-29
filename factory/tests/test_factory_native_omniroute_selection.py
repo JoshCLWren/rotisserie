@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 SCRIPT = SCRIPTS / "factory_candidate_health.py"
 

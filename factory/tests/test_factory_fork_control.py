@@ -6,11 +6,11 @@ import base64
 import importlib.util
 import io
 import json
+from pathlib import Path
 import subprocess
 import sys
-import zipfile
-from pathlib import Path
 from types import ModuleType
+import zipfile
 
 import pytest
 import yaml

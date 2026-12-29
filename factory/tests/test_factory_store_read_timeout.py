@@ -20,11 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 
 import factory_libsql as libsql  # noqa: E402
-import factory_state_operations as operations  # noqa: E402
 import factory_turso_core as core  # noqa: E402
 import factory_turso_operations as turso_operations  # noqa: E402
-
 from tests import turso_support as support  # noqa: E402
+
+import factory_state_operations as operations  # noqa: E402
 
 REPO = "acme/widgets"
 

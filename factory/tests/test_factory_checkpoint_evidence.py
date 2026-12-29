@@ -14,7 +14,8 @@ import factory_libsql as libsql
 import factory_turso_core as core
 import factory_turso_events as events
 import factory_turso_runtime as runtime
-from tests.test_factory_checkpoint_handoff import HEAD, REPO, RUN, handoff
+
+from tests.test_factory_checkpoint_handoff import harness, handoff, REPO, RUN, HEAD
 
 
 def test_resumed_branch_evidence_uses_source_commit(harness):

@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import factory_deploy_dispatch
 import pytest
-from factory_approval import exact_head_approved
 from tests.test_factory_merge_guard import MODULE
+from factory_approval import exact_head_approved
+import factory_deploy_dispatch
 
 
 def test_arm_decision_covers_pending_success_failed_and_stale_base() -> None:

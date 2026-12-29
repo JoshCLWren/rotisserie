@@ -3,8 +3,8 @@
 import ast
 import json
 import os
-import subprocess
 from pathlib import Path
+import subprocess
 from typing import cast
 
 import pytest

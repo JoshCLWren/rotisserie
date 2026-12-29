@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+
 from tests.test_factory_attempt_history_shared import (
     CONTROLLER,
     NOW,

@@ -1,17 +1,13 @@
 """Evidence-only verification cannot turn a no-op into implementation credit."""
 
-import hashlib
 from dataclasses import replace
+import hashlib
+
+import pytest
 
 import factory_implementation_delivery as delivery
-import pytest
 from factory_verification_evidence import (
-    Observation,
-    PriorDelivery,
-    VerificationContext,
-    decide,
-    is_verification_only,
-    verification_criteria,
+    Observation, PriorDelivery, VerificationContext, decide, is_verification_only, verification_criteria,
 )
 
 BODY = (

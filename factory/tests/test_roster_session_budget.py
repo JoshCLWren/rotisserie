@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from tests.workflow_files import CALLERS, adopter_view
 
 DISPATCH = "fixed-model-factory-dispatch.yml"

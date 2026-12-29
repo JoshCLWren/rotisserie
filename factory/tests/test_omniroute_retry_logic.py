@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-
 from tests.shell_split_support import script_text
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / ".github" / "scripts"

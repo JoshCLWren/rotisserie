@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import pytest
 from pytest import MonkeyPatch
+from tests.workflow_files import adopter_view
+from tests.shell_split_support import entry_plus_modules
+
 from tests.review_gate_merge_support import MERGE_HEAD, OURS, _merge_world
+
 from tests.review_gate_support import (
     MOVED_HEAD,
     REVIEWED_HEAD,
@@ -15,8 +19,6 @@ from tests.review_gate_support import (
     review_gate_fixture,
     wire_controller,
 )
-from tests.shell_split_support import entry_plus_modules
-from tests.workflow_files import adopter_view
 
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 

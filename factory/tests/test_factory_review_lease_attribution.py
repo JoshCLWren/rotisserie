@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 from pytest import MonkeyPatch
-from tests.shell_split_support import staged_paths
+from tests.shell_split_support import primitives_text, staged_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"

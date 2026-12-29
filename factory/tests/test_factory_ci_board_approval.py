@@ -6,8 +6,9 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from factory_review_policy import ReviewEligibility
 from pytest import MonkeyPatch
+
+from factory_review_policy import ReviewEligibility
 from tests.ci_reconciliation_support import HEAD, PR_NUMBER, ci_pr_payload, load_review_controller
 
 pytestmark = pytest.mark.usefixtures("readable_review_history")

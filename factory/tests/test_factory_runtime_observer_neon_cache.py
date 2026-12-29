@@ -3,6 +3,7 @@ from pathlib import Path
 
 from tests.workflow_files import adopter_view
 
+
 WORKFLOW = Path("../.github/workflows/fixed-model-runtime-observer.yml")
 
 

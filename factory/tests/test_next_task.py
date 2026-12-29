@@ -3,6 +3,7 @@
 from unittest.mock import Mock
 
 import pytest
+
 import scripts.next_task as next_task
 from scripts.next_task import _issue_context, select_next
 

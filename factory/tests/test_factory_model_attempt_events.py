@@ -10,9 +10,9 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-import factory_outcome_reconcile as reconcile  # noqa: E402
-import factory_state_ledger as ledger  # noqa: E402
 from factory_model_attempt_events import model_attempt_events  # noqa: E402
+import factory_state_ledger as ledger  # noqa: E402
+import factory_outcome_reconcile as reconcile  # noqa: E402
 
 WORKER = "1004230852001"
 RUN = "44908459888"

@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-
 import pytest
 from pytest import MonkeyPatch
+
 from tests.review_gate_support import (
     FACTORY_GIT_IDENTITY,
     REVIEWED_HEAD,

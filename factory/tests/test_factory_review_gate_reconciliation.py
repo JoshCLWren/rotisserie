@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-
 import pytest
 from pytest import MonkeyPatch
+from tests.workflow_files import adopter_view
+from tests.shell_split_support import staged_paths
+
 from tests.review_gate_support import (
     MOVED_HEAD,
     REVIEWED_HEAD,
@@ -18,8 +20,6 @@ from tests.review_gate_support import (
     reconcile_harness,
     wire_controller,
 )
-from tests.shell_split_support import staged_paths
-from tests.workflow_files import adopter_view
 
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 

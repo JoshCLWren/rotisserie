@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from tests.shell_split_support import entry_plus_modules
+
 from tests.workflow_files import adopter_view, own_steps
+from tests.shell_split_support import entry_plus_modules
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github/scripts"
 sys.path.insert(0, str(SCRIPTS))

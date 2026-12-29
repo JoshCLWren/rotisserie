@@ -6,11 +6,12 @@ import json
 import os
 import sqlite3
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
 import yaml
+
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"

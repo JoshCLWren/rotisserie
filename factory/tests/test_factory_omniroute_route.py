@@ -9,6 +9,7 @@ from types import ModuleType
 
 import pytest
 
+
 SCRIPT = (
     Path(__file__).resolve().parents[1]
     / ".github"

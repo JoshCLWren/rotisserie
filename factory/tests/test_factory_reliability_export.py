@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +24,7 @@ def test_summary_counts_deliveries_idles_and_failure_reasons():
     ]
     health = [{'source': 'opencode-free', 'model': 'hy4-flash-free', 'status': 'healthy',
                'last_outcome': 'success', 'cooldown_until': None}]
-    now = datetime(2026, 11, 21, tzinfo=UTC)
+    now = datetime(2026, 11, 21, tzinfo=timezone.utc)
     report = operations.summarize_reliability(rows, health, now)
     hy4 = next(m for m in report['models'] if m['model'] == 'hy4-flash-free')
     assert hy4['windows']['24h'] == {'runs': 5, 'delivered': 3, 'completed': 3, 'idle': 0,

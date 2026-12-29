@@ -1,8 +1,8 @@
 """Regression contracts for trusted fixed-model terminal handoffs."""
 
 from pathlib import Path
-
 from tests.shell_split_support import entry_plus_modules, primitives_text
+
 
 WORKER = Path('.github/scripts/free-model-factory-worker.sh')
 

@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import factory_partial_dispatch as dispatch
 import factory_verification_controller as controller
-import pytest
 from factory_partial_reconciliation import History, disposition, history, mission, partial_target
 from tests.test_factory_verification_controller import ISSUE, PR, assign, env, execute  # noqa: F401
 

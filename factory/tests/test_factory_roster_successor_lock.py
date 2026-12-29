@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from tests.workflow_files import adopter_view, own_steps, resolved_group
+
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 DISPATCHER_PATH = WORKFLOWS / "fixed-model-factory-dispatch.yml"
@@ -186,7 +188,7 @@ def _run_chain(
         (runner_temp / "factory-discovery.json").write_text(discovery, encoding="utf-8")
     trace = tmp_path / "calls"
     gh = tmp_path / "gh"
-    gh.write_text("#!/bin/sh\nprintf '%s %s\\n' gh \"$*\" >> \"$TRACE\"\n", encoding="utf-8")
+    gh.write_text(f"#!/bin/sh\nprintf '%s %s\\n' gh \"$*\" >> \"$TRACE\"\n", encoding="utf-8")
     gh.chmod(0o755)
     env = {
         **os.environ,
