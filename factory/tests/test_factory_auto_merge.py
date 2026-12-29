@@ -47,6 +47,8 @@ def test_strangers_and_the_writing_model_do_not_approve() -> None:
     native = row("RotisserieOven", state="APPROVED", model="claude-x-5")
     assert decide([native], writer="claude-x-5") is None
     assert decide([row(model="claude-x-5")], writer="") == "verdict"
+    assert decide([row(model="Claude X 5")], writer="claude-x-5") is None
+    assert decide([row(model="OpenCode (big-free)")], writer="go/big-free") is None
 
 
 def test_a_repair_by_the_approver_keeps_the_approval() -> None:

@@ -41,13 +41,14 @@ def pages(gh: Run, path: str) -> list[dict[str, Any]]:
 
 
 def model_of(text: str) -> str:
-    """``Sonnet 5.6 (claude-sonnet-5-6)`` and ``zai/glm-5.1`` compare by their id."""
+    """``Claude Sonnet 5.6``, ``x (claude-sonnet-5-6)`` and ``a/claude-sonnet-5-6`` match."""
     found = MODEL.findall(text)
     if not found:
         return ""
     value = found[-1].lower()
-    inner = re.search(r"\(([^()]*[0-9][^()]*)\)", value)
-    return (inner[1] if inner else value.split("(")[0]).strip().rsplit("/", 1)[-1]
+    inner = re.search(r"\(([^()]*[0-9-][^()]*)\)", value)
+    name = (inner[1] if inner else value.split("(")[0]).strip().rsplit("/", 1)[-1]
+    return re.sub(r"[^a-z0-9]", "", name)
 
 
 def login(row: Mapping[str, Any]) -> str:
@@ -110,6 +111,8 @@ def arm(repo: str, number: int, *, gh: Run, env: Mapping[str, str]) -> str:
         return "already armed"
     # A person's token, so the merge to main still starts the deploy workflows.
     token = env.get("PR_REBASE_TOKEN") or env.get("FACTORY_OWNER_REVIEWER_TOKEN") or ""
+    if not token:
+        print("::warning::no person token: this merge will not start deploy workflows")
     merge = ["pr", "merge", str(number), "--repo", repo, "--auto", "--squash"]
     gh(merge + (["--match-head-commit", head] if fork else []), token=token)
     return "armed"
