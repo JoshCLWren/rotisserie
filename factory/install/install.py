@@ -109,7 +109,9 @@ def configure(target: Path, *, check: str | None, gh=_gh) -> str:
     rules = json.loads(gh(target, "api", f"repos/{name}/rules/branches/{branch}"))
     if not any(rule.get("type") == "required_status_checks" for rule in rules):
         if not check:
-            raise InstallError(f"{name} requires no CI check; add CI, then pass --require-check NAME")
+            raise InstallError(
+                f"{name} requires no CI check; add CI, then pass --require-check NAME"
+            )
         ruleset = {
             "name": f"Require {check} before merge",
             "target": "branch",
@@ -127,8 +129,15 @@ def configure(target: Path, *, check: str | None, gh=_gh) -> str:
         }
         gh(target, "api", f"repos/{name}/rulesets", "--input", "-", body=json.dumps(ruleset))
     gh(
-        target, "api", "-X", "PATCH", f"repos/{name}",
-        "-F", "allow_auto_merge=true", "-F", "delete_branch_on_merge=true",
+        target,
+        "api",
+        "-X",
+        "PATCH",
+        f"repos/{name}",
+        "-F",
+        "allow_auto_merge=true",
+        "-F",
+        "delete_branch_on_merge=true",
     )
     return f"{name}: auto-merge on, CI required"
 

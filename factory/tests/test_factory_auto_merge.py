@@ -17,7 +17,9 @@ import install
 REPO = "acme/widgets"
 
 
-def row(user: str = "acme", *, state: str = "COMMENTED", verdict: str = "approve", model: str = "b"):
+def row(
+    user: str = "acme", *, state: str = "COMMENTED", verdict: str = "approve", model: str = "b"
+):
     return {"user": {"login": user}, "state": state, "body": f"Model: {model}\nVerdict: {verdict}"}
 
 

@@ -57,9 +57,7 @@ def verdict_approves(row: Mapping[str, Any]) -> bool:
     return bool(found) and found[1].lower() == "approve"
 
 
-def approval(
-    rows: list[dict[str, Any]], *, owner: str, reviewer: str, writer: str
-) -> str | None:
+def approval(rows: list[dict[str, Any]], *, owner: str, reviewer: str, writer: str) -> str | None:
     """``"native"``, ``"verdict"`` or None. The repository may be public: two accounts count."""
     trusted = {owner.lower(), reviewer.lower()}
     if any(r.get("state") == "APPROVED" and login(r) in trusted for r in rows):
@@ -124,7 +122,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), required=False)
     parser.add_argument("--pr", type=int, help="one pull request; default is every open one")
     args = parser.parse_args(argv)
-    numbers = [args.pr] if args.pr else [p["number"] for p in pages(run, f"repos/{args.repo}/pulls")]
+    numbers = (
+        [args.pr] if args.pr else [p["number"] for p in pages(run, f"repos/{args.repo}/pulls")]
+    )
     failed = 0
     for number in numbers:
         try:
