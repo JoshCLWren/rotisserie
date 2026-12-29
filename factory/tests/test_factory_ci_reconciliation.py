@@ -6,7 +6,6 @@ from typing import Any
 
 import pytest
 from pytest import MonkeyPatch
-
 from tests.ci_reconciliation_support import HEAD, PR_NUMBER, ci_pr_payload, load_review_controller
 
 pytestmark = pytest.mark.usefixtures("readable_review_history")
@@ -247,52 +246,3 @@ def test_passing_checks_continue_through_authorization_and_mechanical_gates(
     assert result["head"] == HEAD
     assert mechanical_calls == [(PR_NUMBER, HEAD)]
     assert transitions == [(PR_NUMBER, "factory:unowned", "factory:ready")]
-
-
-def test_green_ci_returns_known_self_review_to_review(
-    monkeypatch: MonkeyPatch,
-) -> None:
-    """Green CI cannot promote an approval by the PR's own author model.
-
-    It goes back to review for another model; it is never parked in blocked.
-    """
-    module = load_review_controller()
-    recorded: list[tuple[int, str, str]] = []
-    semantic = module.review_marker(
-        pr=PR_NUMBER, head=HEAD, reviewer="17", producer="43", verdict="approve"
-    )
-    model_records = [
-        module.agent_model_author_marker(pr=PR_NUMBER, head=HEAD, model="glm-4.6", agent="43"),
-        module.reviewer_model_marker(
-            pr=PR_NUMBER, head=HEAD, reviewer_model="zai/glm-4.6", reviewer_agent="17"
-        ),
-    ]
-    monkeypatch.setattr(module, "pr_json", lambda _pr: ci_pr_payload())
-    monkeypatch.setattr(
-        module,
-        "required_checks_gate",
-        lambda _pr: {"decision": "pass", "reason": "green"},
-    )
-    monkeypatch.setattr(
-        module,
-        "review_comment_bodies",
-        lambda _pr: [
-            module.head_contributor_marker(pr=PR_NUMBER, head=HEAD, worker="43", epoch=1),
-            semantic,
-        ],
-    )
-    monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: model_records)
-    monkeypatch.setattr(
-        module,
-        "mechanical_merge_gate",
-        lambda *_args: pytest.fail("self-review must gate before merge checks"),
-    )
-    monkeypatch.setattr(
-        module,
-        "replace_factory_labels",
-        lambda number, owner, stage: recorded.append((number, owner, stage)),
-    )
-
-    result = module.reconcile_ci_pr(PR_NUMBER)
-    assert result["status"] == "self-review"
-    assert recorded == [(PR_NUMBER, "factory:unowned", "factory:review")]

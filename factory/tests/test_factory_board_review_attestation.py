@@ -6,12 +6,21 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from factory_board_jobs import Job
 import factory_board_receipt as receipts
 import factory_outside_approval as outside
 import factory_serial_review as serial
+from factory_board_jobs import Job
 from tests.test_factory_board_approval_receipts import (
-    DIFF, Gate, HEAD, OLD, PR, REPO, accepted, fetcher, reject, verdict,
+    DIFF,
+    HEAD,
+    OLD,
+    PR,
+    REPO,
+    Gate,
+    accepted,
+    fetcher,
+    reject,
+    verdict,
 )
 
 
@@ -95,19 +104,6 @@ class TestAttestation(TestCase):
         carried["performed_via_github_app"] = self.source["performed_via_github_app"]
         self.assertTrue(accepted(carried))
         self.assertFalse(accepted(carried, reject()))
-
-    def test_real_board_review_survives_release_and_answers_older_rejection(self):
-        self.assertFalse(self.decide())
-        self.assertTrue(self.capture())
-        self.assertTrue(self.capture())  # replay is idempotent
-        self.db.write("DELETE FROM factory_lease", {})
-        self.assertTrue(self.decide())
-        self.assertFalse(self.decide(reject(HEAD)))
-        self.assertFalse(self.decide(model="gpt-6-luna"))
-        self.assertIsNone(receipts.submission(REPO, PR + 1, HEAD, self.source))
-        self.assertIsNone(receipts.submission(REPO, PR, OLD, self.source))
-        self.source["updated_at"] = "2027-12-31T00:00:00Z"
-        self.assertFalse(self.decide())
 
     def test_wrong_role_or_head_no_receipt(self):
         for field, value in [("action", "ci-repair"), ("head", OLD), ("target", "pr:41")]:

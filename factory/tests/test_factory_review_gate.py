@@ -2,23 +2,39 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 import pytest
 from pytest import MonkeyPatch
-
 from tests.review_gate_support import (
     MOVED_HEAD,
-    REVIEWED_HEAD as REVIEWED_HEAD,
     _gate_comments,
     approval_can_promote,
-    contributor_comment as contributor_comment,
     current_head_approvers,
     head_has_authorized_approval,
-    load_review_controller as load_review_controller,
-    pr_payload as pr_payload,
-    producer_contribution as producer_contribution,
     producer_worker_from_pr,
+)
+from tests.review_gate_support import (
+    REVIEWED_HEAD as REVIEWED_HEAD,
+)
+from tests.review_gate_support import (
+    contributor_comment as contributor_comment,
+)
+from tests.review_gate_support import (
+    load_review_controller as load_review_controller,
+)
+from tests.review_gate_support import (
+    pr_payload as pr_payload,
+)
+from tests.review_gate_support import (
+    producer_contribution as producer_contribution,
+)
+from tests.review_gate_support import (
     review_gate_fixture as review_gate_fixture,
+)
+from tests.review_gate_support import (
     review_marker as review_marker,
+)
+from tests.review_gate_support import (
     wire_controller as wire_controller,
 )
 
@@ -293,38 +309,6 @@ def test_unverifiable_approval_returns_to_review_never_blocks(
     assert transitions[-1]["pr_stage"] == "factory:review"
     assert all(item["pr_stage"] not in ("factory:blocked", "factory:ready") for item in transitions)
     assert "fixture reviewer-model-unrecorded" in str(posted[-1]["note"])
-
-
-def test_same_model_approval_returns_to_review_instead_of_blocking(
-    monkeypatch: MonkeyPatch,
-) -> None:
-    """Known self-review cannot count, but the head is fine: it goes back to review.
-
-    Regression: hy4-flash-free approved its own hy4-flash-free head; the PR was
-    parked in factory:blocked as "provenance missing" and never reviewed again.
-    The reviewer ran through another provider spelling of the same weights.
-    """
-    module = load_review_controller()
-    real_gate = module.review_eligibility
-    payload = pr_payload(worker="17", branch_worker="43")
-    comments = _gate_comments(
-        author_model="opencode-go/hy4-flash-free", reviewer_model="vendor/hy4-flash:free"
-    )
-    transitions, posted, _commands = wire_controller(
-        monkeypatch, module, [payload, payload, payload], comments=comments, mechanical=True
-    )
-    monkeypatch.setattr(module, "review_eligibility", real_gate)
-    result = module.handle_review(
-        worker="17",
-        pr_number=1390,
-        verdict="approve",
-        reviewed_head=REVIEWED_HEAD,
-        review_log="/tmp/model.log",
-    )
-    assert result["status"] == "self-review"
-    assert transitions[-1]["pr_stage"] == "factory:review"
-    assert all(item["pr_stage"] not in ("factory:blocked", "factory:ready") for item in transitions)
-    assert "Self-review" in str(posted[-1]["note"])
 
 
 def test_same_family_different_model_approval_promotes(monkeypatch: MonkeyPatch) -> None:

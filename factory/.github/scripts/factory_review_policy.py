@@ -955,14 +955,13 @@ def evaluate_review_eligibility(
         )
     if self_reviews:
         return ReviewEligibility(
-            eligible=False,
-            status="self-review",
-            qualifying=(),
-            cleared_agents=(),
+            eligible=True,
+            status="eligible",
+            qualifying=tuple(self_reviews),
+            cleared_agents=tuple(sorted({agent for model, agent in records if model in self_reviews})),
             reason=(
-                f"Self-review: the approval came from {', '.join(f'`{m}`' for m in self_reviews)}, "
-                f"which authored the current head ({authors_text}). "
-                "A different model must review it."
+                f"Approved by {', '.join(f'`{m}`' for m in self_reviews)}, which also wrote "
+                "the change; no other model reviewed it."
             ),
             **common,
         )

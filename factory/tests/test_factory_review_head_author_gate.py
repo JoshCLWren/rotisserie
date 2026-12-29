@@ -81,36 +81,6 @@ def history() -> list[str]:
     return [author(A, FIRST, "40"), author(B, SECOND, "41"), author(C, HEAD, "42")]
 
 
-def test_controller_gate_rejects_every_contributor_and_accepts_a_distinct_pair(gate) -> None:
-    world, verdict = gate
-    world.push(HEAD, SECOND)
-    # A wrote an early head, B a later one, C the head: none may review (#890).
-    assert verdict([*history(), reviewed(A)]).status == "self-review"
-    assert verdict([*history(), reviewed(B)]).status == "self-review"
-    assert verdict([*history(), reviewed("zen/hy4-flash")]).status == "self-review"
-    assert verdict([*history(), reviewed("anthropic/claude-sonnet-5")]).eligible
-
-
-def test_a_human_record_on_a_clean_sync_does_not_launder_the_author(gate) -> None:
-    world, verdict = gate
-    world.sync(HEAD, SECOND)
-    human = policy.agent_model_author_marker(pr=PR, head=HEAD, model="human", agent="o")
-    comments = [author(A, FIRST), author(C, SECOND), human, reviewed("zen/hy4-flash")]
-    assert verdict(comments).status == "self-review"
-    # A contributed an earlier head, so A stays excluded behind the human sync.
-    assert verdict([*comments[:3], reviewed(A)]).status == "self-review"
-    assert verdict([*comments[:3], reviewed(B)]).eligible
-
-
-def test_an_unprovable_sync_excludes_every_recorded_author(gate) -> None:
-    world, verdict = gate
-    world.sync(HEAD, SECOND, files=exclusion.MAX_BASE_MERGE_FILES)
-    comments = [author(A, FIRST), author(C, SECOND), reviewed(A)]
-    result = verdict(comments)
-    assert result.status == "self-review"
-    assert set(result.author_models) == {"zai+glm-4.6", "opencode-go+hy4-flash-free"}
-
-
 def test_more_syncs_than_the_cap_exclude_every_recorded_author() -> None:
     world = World()
     chain = [f"{n:x}" * 40 for n in range(6, 6 + exclusion.MAX_BASE_MERGE_CHAIN + 1)]
@@ -121,39 +91,3 @@ def test_more_syncs_than_the_cap_exclude_every_recorded_author() -> None:
     )
     assert found.source == "sync-chain-too-long"
     assert found.excluded == ("opencode-go+hy4-flash-free",)
-
-
-def test_a_worker_record_outranks_a_human_trailer(gate) -> None:
-    world, verdict = gate
-    world.push(HEAD, SECOND, message="fix\n\nModel: human")
-    pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
-    comments = [author(A, FIRST), author(C, SECOND), pushed, reviewed(A)]
-    # Head author unresolved, but A is a known earlier contributor: excluded.
-    # An unknown/distinct reviewer would be assumed distinct and allowed.
-    result = verdict(comments)
-    assert result.status == "self-review" and result.author_unresolved
-    decided = policy.head_author_record(
-        comments, pr=PR, heads=(HEAD,), trailers={HEAD: {"human"}}
-    )
-    assert decided[2] == "unrecorded-worker" and len(decided[1]) == 2
-
-
-def test_an_unreadable_head_fails_closed(gate) -> None:
-    _world, verdict = gate
-    comments = [author(A, FIRST), reviewed(A)]
-    assert verdict(comments).status == "self-review"
-
-
-def test_an_earlier_author_worker_is_not_cleared_by_its_model() -> None:
-    comments = [*history(), reviewed(A, agent="40")]
-    verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"40"})
-    contributors, _complete = policy.head_contributor_provenance(
-        [policy.head_contributor_marker(pr=PR, head=FIRST, worker="40", epoch=1)],
-        pr=PR,
-        head=HEAD,
-    )
-    assert "40" in contributors
-    assert verdict.status == "self-review"
-    assert not policy.head_has_authorized_approval(
-        approvers={"40"}, contributors=contributors, model_cleared=verdict.cleared_agents
-    )

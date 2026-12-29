@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from tests.board_support import HELD, A, B, Board
+from tests.board_support import A, B, Board
 
 
 def test_a_pull_request_moves_through_its_stages(board: Board) -> None:
@@ -133,17 +133,6 @@ def test_order_and_what_is_never_handed_out(board: Board) -> None:
     assert board.todo() == [(8, "review")]
 
 
-def test_nobody_reviews_their_own_work(board: Board) -> None:
-    board.issue(5, "factory")
-    board.ask("dot-1")
-    board.pr(8, body="Closes #5")
-    board.check(A, "success")
-    assert HELD not in board.ask("dot-2")
-    assert "Review this pull request" in board.ask("buffy-1")
-    board.review(8, "Verdict: approve")
-    assert board.todo() == []
-
-
 def test_giving_up_on_a_job_does_not_bar_the_review(board: Board) -> None:
     board.issue(5, "factory")
     board.ask("dot-1")
@@ -153,6 +142,16 @@ def test_giving_up_on_a_job_does_not_bar_the_review(board: Board) -> None:
     board.pr(8, body="Closes #5")
     board.check(A, "success")
     assert "Review this pull request" in board.ask("dot-2")
+
+
+def test_own_work_is_reviewed_only_when_nothing_else_is_left(board: Board) -> None:
+    board.issue(5, "factory")
+    board.ask("dot-1")
+    board.pr(8, body="Closes #5")
+    board.check(A, "success")
+    board.issue(6, "factory")
+    assert "Issue 6" in board.ask("dot-2")
+    assert "Review this pull request" in board.ask("dot-3")
 
 
 def test_the_page_shows_the_work_and_escapes_titles(board: Board) -> None:

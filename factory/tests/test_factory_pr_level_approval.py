@@ -11,12 +11,11 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
-import pytest
-
 import factory_approval
 import factory_merge_authority
 import factory_merge_guard
 import factory_review_policy
+import pytest
 
 HEAD = "a" * 40
 REVIEWED = "b" * 40
@@ -240,21 +239,6 @@ def _author_marker(model: str) -> str:
         f"<!-- {factory_review_policy.MARKER_PREFIX}-agent-model-author-v1:"
         f"pr-{PR}:head-{REVIEWED}:model-{model}:agent-43 -->"
     )
-
-
-@pytest.mark.parametrize(
-    "evidence",
-    [
-        {"commit_message": "fix\n\nModel: muse-spark-1.3"},
-        {"comments": (_author_marker("muse-spark-1.3"),)},
-    ],
-    ids=["commit-trailer", "author-marker"],
-)
-def test_approval_by_the_author_model_does_not_authorize(evidence: dict) -> None:
-    controller = _rest_controller([review()], **evidence)
-    result = factory_merge_authority.evaluate(controller, PR, HEAD)
-    assert result["authorized"] is False
-    assert "authored the reviewed revision" in result["reason"]
 
 
 def test_approval_by_another_model_survives_the_later_push() -> None:

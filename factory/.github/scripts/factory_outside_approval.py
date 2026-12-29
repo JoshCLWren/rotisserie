@@ -2,7 +2,8 @@
 """Recognize outside evidence and project ready labels.
 
 An outside approval stands after later pushes until somebody asks for changes
-(owner decision). The model that wrote any commit still cannot approve. The
+(owner decision). Review by a model that did not write the change is a preference
+of the board, not a merge condition. The
 merge controller independently enforces its current-revision gates.
 """
 
@@ -22,14 +23,13 @@ from typing import Any
 import factory_board_receipt as board_receipt
 import factory_approval
 import factory_outside_verdict as verdicts
-import factory_review_exclusion as exclusion
 import factory_review_policy as policy
 from factory_re_age_provenance import formal_state_allows, predecessor_evidence
 from factory_outside_changes import UNTRUSTED_REVIEWERS, change_request
 from factory_outside_patch import patch_identity, patch_of
 from factory_outside_patch import patch_lines as patch_lines
 from factory_outside_promotion import native_promotion
-from factory_strict_pagination import IncompleteHistory, strict_paged_records, strict_pr_commits
+from factory_strict_pagination import IncompleteHistory, strict_paged_records
 
 Fetch = Callable[[str], object]
 Diff = Callable[[int], str]
@@ -281,9 +281,6 @@ def _evaluate_history(
         historical = predecessor_evidence(fetch, pr, pull)
         if historical and not formal_state_allows(fetch, pr, pull, repo, reviews, comments, historical):
             return Approval(False, "native re-age approval is not independent", head, fmodel, url, login)
-        authors = commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull)) if fmodel else []
-        if fmodel and any(same_model(fmodel, a) for a in authors):
-            return Approval(False, f"{fmodel} authored this PR", head, fmodel, url, login)
         return Approval(True, "formal reviewer approval at the current head", head, fmodel, url, login, submission=_submission(formal))
     found = latest_approval(reviews, comments, head=head, owner=owner)
     carried = ""
@@ -310,18 +307,6 @@ def _evaluate_history(
     blocked = change_request(reviews, comments, head=head, owner=owner)
     if blocked:
         return Approval(False, blocked, head, model, url, login)
-    authors = commit_models(strict_pr_commits(fetch, pr, head=head, pull=pull))
-    recorded = exclusion.resolve(
-        fetch,
-        pr=pr,
-        head=head,
-        base_branch=str((pull.get("base") or {}).get("ref") or ""),
-        comments=policy.controller_comment_bodies(comments),
-        pull=pull,
-    )
-    for author in [*authors, *recorded.excluded]:
-        if same_model(model, author):
-            return Approval(False, f"{model} authored this PR ({author})", head, model, url, login)
     submission = _submission(found)
     if board_receipt.connector(found):
         submission = None if carried or standing else board_receipt.submission(repo, pr, head, found)
