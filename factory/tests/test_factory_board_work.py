@@ -148,6 +148,8 @@ def test_giving_up_on_a_job_does_not_bar_the_review(board: Board) -> None:
     board.issue(5, "factory")
     board.ask("dot-1")
     board.push("stuck dot-1: no access")
+    board.get("/dot-1")
+    assert board.outcomes() == [("dot", 5, "gave-up")]
     board.pr(8, body="Closes #5")
     board.check(A, "success")
     assert "Review this pull request" in board.ask("dot-2")
