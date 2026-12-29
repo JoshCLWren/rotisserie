@@ -251,6 +251,7 @@ def _allowed(repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]]) ->
         return False
     wrote = any(
         o["agent"] == agent and o["number"] in job.targets and o["action"] != "review"
+        and o["result"] == "done"  # an attempt that gave up wrote nothing
         for o in outcomes
     )
     return not (job.action == "review" and wrote)
