@@ -144,6 +144,15 @@ def test_nobody_reviews_their_own_work(board: Board) -> None:
     assert board.todo() == []
 
 
+def test_giving_up_on_a_job_does_not_bar_the_review(board: Board) -> None:
+    board.issue(5, "factory")
+    board.ask("dot-1")
+    board.push("stuck dot-1: no access")
+    board.pr(8, body="Closes #5")
+    board.check(A, "success")
+    assert "Review this pull request" in board.ask("dot-2")
+
+
 def test_the_page_shows_the_work_and_escapes_titles(board: Board) -> None:
     board.issue(5, "factory", title="<script>alert(1)</script>")
     text = board.get("/")[1]
