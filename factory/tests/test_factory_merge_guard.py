@@ -97,62 +97,6 @@ def test_no_auto_merge_and_non_factory_prs_are_left_alone() -> None:
     )
 
 
-def test_disarm_disables_only_stale_factory_auto_merges_and_reports_errors() -> None:
-    calls: list[list[str]] = []
-
-    def gh(args: list[str]) -> str:
-        calls.append(list(args))
-        if args[:2] == ["api", "--paginate"]:
-            return "\n".join(
-                json.dumps(row)
-                for row in [
-                    {
-                        "number": 1,
-                        "node_id": "PR_1",
-                        "head_ref": "factory/1-2-x",
-                        "labels": ["factory", "factory:ready"],
-                        "auto_merge": True,
-                    },
-                    {
-                        "number": 2,
-                        "node_id": "PR_2",
-                        "head_ref": "human-fix",
-                        "labels": ["bug"],
-                        "auto_merge": True,
-                    },
-                    {
-                        "number": 3,
-                        "node_id": "PR_3",
-                        "head_ref": "factory/3-4-y",
-                        "labels": ["factory", "factory:blocked"],
-                        "auto_merge": True,
-                    },
-                    {
-                        "number": 4,
-                        "node_id": "PR_4",
-                        "head_ref": "factory/5-6-z",
-                        "labels": ["factory", "factory:ready"],
-                        "auto_merge": False,
-                    },
-                ]
-            )
-        if args[:2] == ["api", "graphql"]:
-            if "PR_3" in " ".join(args):
-                raise RuntimeError("could not disable")
-            return "{}"
-        raise AssertionError(args)
-
-    result = MODULE.disarm("owner/repo", gh=gh)
-    # PR 1 is ready and unheld: labels alone no longer disarm it. PR 3 is
-    # held, so its disable is attempted and its failure reported.
-    assert result["disarmed"] == []
-    assert result["errors"] == [{"pr": 3, "error": "could not disable"}]
-    disabled = [" ".join(call) for call in calls if call[:2] == ["api", "graphql"]]
-    assert len(disabled) == 1
-    assert any("PR_3" in call for call in disabled)
-    assert not any("PR_1" in call or "PR_2" in call or "PR_4" in call for call in disabled)
-
-
 @pytest.mark.parametrize(
     ("status", "contains"),
     [("ahead", True), ("identical", True), ("behind", False), ("diverged", False)],
@@ -377,3 +321,10 @@ def test_a_hold_label_refuses_the_mechanical_gate_before_mergeability(
 
     assert result["decision"] == "deny"
     assert result["reason"] == "hold labels present: do-not-merge"
+
+
+def test_auto_merge_is_never_switched_off() -> None:
+    def gh(_args: list[str]) -> str:
+        raise AssertionError("no GitHub call may be made")
+
+    assert MODULE.disarm("acme/widgets", gh=gh) == {"disarmed": [], "errors": []}
