@@ -26,7 +26,10 @@ Run = Callable[..., str]
 
 def run(args: list[str], *, token: str = "") -> str:
     env = {**os.environ, "GH_TOKEN": token} if token else None
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, env=env, timeout=60)
+    try:
+        done = subprocess.run(["gh", *args], capture_output=True, text=True, env=env, timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("gh timed out") from exc
     if done.returncode:
         raise RuntimeError(done.stderr.strip()[-400:])
     return done.stdout
@@ -57,28 +60,48 @@ def verdict_approves(row: Mapping[str, Any]) -> bool:
     return bool(found) and found[1].lower() == "approve"
 
 
-def approval(rows: list[dict[str, Any]], *, owner: str, reviewer: str, writer: str) -> str | None:
+def writer_of(row: Mapping[str, Any], commits: list[dict[str, Any]]) -> str:
+    """Model that wrote the commit this approval looked at, not whatever came later."""
+    seen = str(row.get("commit_id") or "")
+    at = str(row.get("submitted_at") or row.get("created_at") or "")
+    reviewed = [c for c in commits if c["sha"] == seen] or [
+        c for c in commits if not at or c["commit"]["committer"]["date"] <= at
+    ]
+    return model_of(reviewed[-1]["commit"]["message"]) if reviewed else ""
+
+
+def approval(
+    rows: list[dict[str, Any]], commits: list[dict[str, Any]], *, owner: str, reviewer: str
+) -> str | None:
     """``"native"``, ``"verdict"`` or None. The repository may be public: two accounts count."""
     trusted = {owner.lower(), reviewer.lower()}
-    if any(r.get("state") == "APPROVED" and login(r) in trusted for r in rows):
-        return "native"
+    kinds = set()
     for row in rows:
-        if login(row) in trusted and verdict_approves(row):
-            by = model_of(str(row.get("body") or ""))
-            if not (by and writer and by == writer):
-                return "verdict"
-    return None
+        native = row.get("state") == "APPROVED"
+        if login(row) not in trusted or not (native or verdict_approves(row)):
+            continue
+        by = model_of(str(row.get("body") or ""))
+        if by and by == writer_of(row, commits):
+            continue
+        kinds.add("native" if native else "verdict")
+    return "native" if "native" in kinds else "verdict" if kinds else None
 
 
 def arm(repo: str, number: int, *, gh: Run, env: Mapping[str, str]) -> str:
     pull = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     if pull.get("state") != "open" or pull.get("draft"):
         return "not open and ready"
-    head = gh(["api", f"repos/{repo}/commits/{pull['head']['sha']}", "--jq", ".commit.message"])
+    head = pull["head"]["sha"]
+    fork = (pull["head"].get("repo") or {}).get("full_name") != repo
     reviewer = env.get("FACTORY_FORMAL_REVIEWER") or DEFAULT_REVIEWER
     rows = pages(gh, f"repos/{repo}/pulls/{number}/reviews")
-    rows += pages(gh, f"repos/{repo}/issues/{number}/comments")
-    kind = approval(rows, owner=repo.split("/")[0], reviewer=reviewer, writer=model_of(head))
+    if fork:
+        # Outsiders control these commits: only a real approval of exactly this one counts.
+        rows = [r for r in rows if r.get("state") == "APPROVED" and r.get("commit_id") == head]
+    else:
+        rows += pages(gh, f"repos/{repo}/issues/{number}/comments")
+    commits = pages(gh, f"repos/{repo}/pulls/{number}/commits")
+    kind = approval(rows, commits, owner=repo.split("/")[0], reviewer=reviewer)
     if kind is None:
         return "not approved"
     if kind == "verdict":
@@ -87,7 +110,8 @@ def arm(repo: str, number: int, *, gh: Run, env: Mapping[str, str]) -> str:
         return "already armed"
     # A person's token, so the merge to main still starts the deploy workflows.
     token = env.get("PR_REBASE_TOKEN") or env.get("FACTORY_OWNER_REVIEWER_TOKEN") or ""
-    gh(["pr", "merge", str(number), "--repo", repo, "--auto", "--squash"], token=token)
+    merge = ["pr", "merge", str(number), "--repo", repo, "--auto", "--squash"]
+    gh(merge + (["--match-head-commit", head] if fork else []), token=token)
     return "armed"
 
 

@@ -101,10 +101,12 @@ def _gh(target: Path, *args: str, body: str | None = None) -> str:
 
 def configure(target: Path, *, check: str | None, gh=_gh) -> str:
     """Turn on auto-merge and require CI, so an approval can never merge untested code."""
-    try:
-        repo = json.loads(gh(target, "repo", "view", "--json", "nameWithOwner,defaultBranchRef"))
-    except InstallError:
-        return "settings skipped: no GitHub repository for this checkout"
+    remotes = subprocess.run(
+        ["git", "remote", "-v"], cwd=target, capture_output=True, text=True, timeout=30
+    )
+    if "github.com" not in remotes.stdout:
+        return "settings skipped: no GitHub remote on this checkout"
+    repo = json.loads(gh(target, "repo", "view", "--json", "nameWithOwner,defaultBranchRef"))
     name, branch = repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
     rules = json.loads(gh(target, "api", f"repos/{name}/rules/branches/{branch}"))
     if not any(rule.get("type") == "required_status_checks" for rule in rules):
@@ -137,6 +139,8 @@ def configure(target: Path, *, check: str | None, gh=_gh) -> str:
         "-F",
         "allow_auto_merge=true",
         "-F",
+        "allow_squash_merge=true",
+        "-F",
         "delete_branch_on_merge=true",
     )
     return f"{name}: auto-merge on, CI required"
@@ -159,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-check", help="CI check to require if none is required yet")
     args = parser.parse_args(argv)
     try:
-        if not args.workflows:
+        if not args.workflows or "factory-auto-merge.yml" in args.workflows:
             print(configure(args.target.resolve(), check=args.require_check))
         written, removed = install(
             args.target.resolve(), source=args.source, ref=args.ref, names=args.workflows

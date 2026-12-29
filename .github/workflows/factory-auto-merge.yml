@@ -28,7 +28,10 @@ permissions:
 
 jobs:
   arm:
-    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    # Fork events carry no secrets; a comment or a manual run arms those.
+    if: >-
+      (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
+      (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -49,6 +52,7 @@ jobs:
           FACTORY_REVIEWER_TOKEN: ${{ secrets.FACTORY_REVIEWER_TOKEN }}
           FACTORY_OWNER_REVIEWER_TOKEN: ${{ secrets.FACTORY_OWNER_REVIEWER_TOKEN }}
           PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
+          FACTORY_FORMAL_REVIEWER: ${{ vars.FACTORY_FORMAL_REVIEWER }}
           PR_NUMBER: ${{ inputs.pr || github.event.pull_request.number || github.event.issue.number }}
         run: |
           set -Eeuo pipefail
