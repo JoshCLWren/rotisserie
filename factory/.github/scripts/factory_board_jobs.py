@@ -57,7 +57,7 @@ STEPS = {
         "Start a new branch from current main. Do only what the issue asks, with a test for it.",
         "Run the checks AGENTS.md names for the files you changed, and fix what fails.",
         MODEL_LINE,
-        "Open one pull request with the labels `factory` and `factory:review`, whose body says"
+        "Open one pull request with the labels `factory`, `factory:unowned` and `factory:review`, whose body says"
         " `Closes #{n}`. The merge job ignores a pull request without them. Do not merge it.",
         "Done means: the pull request is open and your checks pass.",
     ),
