@@ -1,0 +1,31 @@
+name: Factory auto-merge
+on:
+  pull_request_review:
+    types: [submitted]
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [synchronize, ready_for_review, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: One pull request number; blank means every open one
+        type: string
+        default: ''
+permissions:
+  contents: write
+  issues: read
+  pull-requests: write
+concurrency:
+  group: factory-auto-merge-${{ github.event.pull_request.number || github.event.issue.number || 'all' }}
+  cancel-in-progress: false
+jobs:
+  rotisserie:
+    cache-mode: read
+    uses: JoshCLWren/rotisserie/.github/workflows/factory-auto-merge.yml@main
+    with:
+      pr: ${{ inputs.pr }}
+    secrets:
+      FACTORY_REVIEWER_TOKEN: ${{ secrets.FACTORY_REVIEWER_TOKEN }}
+      FACTORY_OWNER_REVIEWER_TOKEN: ${{ secrets.FACTORY_OWNER_REVIEWER_TOKEN }}
+      PR_REBASE_TOKEN: ${{ secrets.PR_REBASE_TOKEN }}
