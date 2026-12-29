@@ -12,7 +12,9 @@ adopter.
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -88,6 +90,62 @@ def install(
     return written, removed
 
 
+def _gh(target: Path, *args: str, body: str | None = None) -> str:
+    done = subprocess.run(
+        ["gh", *args], cwd=target, input=body, capture_output=True, text=True, timeout=60
+    )
+    if done.returncode:
+        raise InstallError(f"gh {' '.join(args)}: {done.stderr.strip()[-300:]}")
+    return done.stdout
+
+
+def configure(target: Path, *, check: str | None, gh=_gh) -> str:
+    """Turn on auto-merge and require CI, so an approval can never merge untested code."""
+    remotes = subprocess.run(
+        ["git", "remote", "-v"], cwd=target, capture_output=True, text=True, timeout=30
+    )
+    if "github.com" not in remotes.stdout:
+        return "settings skipped: no GitHub remote on this checkout"
+    repo = json.loads(gh(target, "repo", "view", "--json", "nameWithOwner,defaultBranchRef"))
+    name, branch = repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
+    rules = json.loads(gh(target, "api", f"repos/{name}/rules/branches/{branch}"))
+    if not any(rule.get("type") == "required_status_checks" for rule in rules):
+        if not check:
+            raise InstallError(
+                f"{name} requires no CI check; add CI, then pass --require-check NAME"
+            )
+        ruleset = {
+            "name": f"Require {check} before merge",
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [
+                {
+                    "type": "required_status_checks",
+                    "parameters": {
+                        "required_status_checks": [{"context": check}],
+                        "strict_required_status_checks_policy": False,
+                    },
+                }
+            ],
+        }
+        gh(target, "api", f"repos/{name}/rulesets", "--input", "-", body=json.dumps(ruleset))
+    gh(
+        target,
+        "api",
+        "-X",
+        "PATCH",
+        f"repos/{name}",
+        "-F",
+        "allow_auto_merge=true",
+        "-F",
+        "allow_squash_merge=true",
+        "-F",
+        "delete_branch_on_merge=true",
+    )
+    return f"{name}: auto-merge on, CI required"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", type=Path, help="adopter repository checkout")
@@ -102,8 +160,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--workflow", action="append", dest="workflows", help="install only this caller"
     )
+    parser.add_argument("--require-check", help="CI check to require if none is required yet")
     args = parser.parse_args(argv)
     try:
+        if not args.workflows or "factory-auto-merge.yml" in args.workflows:
+            print(configure(args.target.resolve(), check=args.require_check))
         written, removed = install(
             args.target.resolve(), source=args.source, ref=args.ref, names=args.workflows
         )
