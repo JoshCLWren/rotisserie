@@ -107,7 +107,6 @@ def test_skip_is_written_to_outputs_and_summary(tmp_path: Path, monkeypatch: pyt
 
 def test_workflow_runs_the_precheck_outside_the_lock_and_fails_open() -> None:
     import yaml
-
     from tests.workflow_files import adopter_view, resolved_group
 
     jobs = yaml.safe_load(adopter_view("fixed-model-factory-dispatch.yml"))["jobs"]

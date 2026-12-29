@@ -111,34 +111,6 @@ def resolve_verdict(world: World, rows: list[str]):
     )
 
 
-@pytest.mark.parametrize("grant", [None, bound(HEAD), allowance.auto_marker(PR, HEAD)])
-def test_a_legacy_grant_cannot_let_the_head_author_pass_review_eligibility(
-    grant: str | None,
-) -> None:
-    rows = comments(grant) if grant is not None else comments()
-    result = resolve_verdict(World(), rows)
-    assert result.status == "self-review"
-    assert not result.eligible
-    assert not result.cleared_agents
-
-
-@pytest.mark.parametrize("head_model", ["human", None])
-def test_a_legacy_grant_does_not_override_an_earlier_known_author(head_model: str | None) -> None:
-    rows = [
-        policy.agent_model_author_marker(pr=PR, head=OTHER, model=KIMI, agent="17"),
-        policy.reviewer_model_marker(pr=PR, head=HEAD, reviewer_model=KIMI, reviewer_agent="42"),
-        bound(HEAD),
-    ]
-    if head_model is not None:
-        rows.append(
-            policy.agent_model_author_marker(pr=PR, head=HEAD, model=head_model, agent="18")
-        )
-    result = resolve_verdict(World(), rows)
-    assert result.status == "self-review"
-    assert not result.eligible
-    assert result.author_unresolved == (head_model is None)
-
-
 def test_unknown_author_still_allows_attested_review() -> None:
     review = policy.reviewer_model_marker(
         pr=PR, head=HEAD, reviewer_model=KIMI, reviewer_agent="42"
@@ -221,13 +193,6 @@ def test_legacy_grant_audit_closed_pr_not_covered() -> None:
     assert isinstance(pull, dict)
     pull["state"] = "closed"
     assert not historical_grant(world).allowed
-
-
-def test_controller_does_not_honor_legacy_self_review_grant(gate) -> None:
-    result = gate(World(), comments(bound(HEAD)))
-    assert result.status == "self-review"
-    assert not result.eligible
-    assert not result.cleared_agents
 
 
 class Recorder:

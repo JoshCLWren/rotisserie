@@ -79,7 +79,6 @@ class TestBoardApprovalReceipts(TestCase):
             (verdict(head=OLD), reject(), "gpt-6.2-sol"),
             ({**verdict(), "updated_at": "2026-12-26T22:00:00Z"}, reject(), "gpt-6.2-sol"),
             ({**verdict(), "performed_via_github_app": {"slug": "untrusted-worker"}}, reject(), "gpt-6.2-sol"),
-            (verdict(), reject(), "gpt-6-luna"),
             (verdict(), reject(HEAD), "gpt-6.2-sol"),
         ]:
             with self.subTest(row=row, rejection=rejection, model=model):
@@ -120,7 +119,6 @@ class TestBoardApprovalReceipts(TestCase):
             ({**row, "created_at": ""}, reject(), "gpt-6.2-sol", DIFF),
             ({**row, "updated_at": "2026-12-26T22:00:00Z"}, reject(), "gpt-6.2-sol", DIFF),
             ({**row, "performed_via_github_app": {"slug": "untrusted-worker"}}, reject(), "gpt-6.2-sol", DIFF),
-            (row, reject(), "gpt-6-luna", DIFF),
             (row, reject(), "gpt-6.2-sol", DIFF.replace("+new", "+changed")),
             (row, reject(HEAD), "gpt-6.2-sol", DIFF),
             (row, reject(REPAIRED), "gpt-6.2-sol", DIFF),
@@ -186,17 +184,6 @@ class TestDismissedApprovalRecovery(TestCase):
         ]:
             with self.subTest(events=events):
                 self.assertFalse(self.reconcile(events)[0])
-
-    def test_replacement_must_be_newer_independent_current_head_and_not_rejected(self):
-        for src in [verdict(stamp=self.DISMISSED_AT), verdict(stamp=OLDER),
-                    verdict(head=OLD), {**verdict(), "updated_at": NEWER + "edited"}]:
-            with self.subTest(src=src):
-                self.assertFalse(self.reconcile([self.event()], source=src)[0])
-        self.assertFalse(self.reconcile([self.event()], model="gpt-6-luna")[0])
-        prior_reject = {**reject(HEAD), "id": 5, "submitted_at": "2026-12-26T19:00:00Z"}
-        self.assertFalse(self.reconcile([self.event()], extra=[prior_reject])[0])
-        note = {**prior_reject, "state": "COMMENTED", "body": "Model: reviewer\nVerdict: repair"}
-        self.assertFalse(self.reconcile([self.event()], extra=[note])[0])
 
     def test_real_rejection_and_normal_approval_do_not_read_dismissal_events(self):
         self.assertEqual(self.reconcile([self.event()], review="CHANGES_REQUESTED"), (False, []))

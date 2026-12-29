@@ -16,6 +16,7 @@ import subprocess
 import uuid
 from pathlib import Path
 from typing import NotRequired, TypedDict
+
 from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]

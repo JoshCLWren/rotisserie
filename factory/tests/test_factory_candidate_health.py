@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
-
 SCRIPT = (
     Path(__file__).resolve().parents[1]
     / ".github"

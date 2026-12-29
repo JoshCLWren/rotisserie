@@ -9,11 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 
+from factory_kilo_catalog import choose as kilo_choose  # noqa: E402
 from factory_model_failover import select_next, select_next_fleet  # noqa: E402
 from factory_opencode_go import choose as go_choose  # noqa: E402
 from factory_published_model_catalog import choose_model  # noqa: E402
 from factory_runtime_model_select import select as runtime_select  # noqa: E402
-from factory_kilo_catalog import choose as kilo_choose  # noqa: E402
 from tests.shell_split_support import entry_plus_modules
 
 

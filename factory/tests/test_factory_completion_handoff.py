@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
+
 from tests.shell_split_support import primitives_text
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"

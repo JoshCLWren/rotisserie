@@ -2,16 +2,14 @@
 
 import importlib.util
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from types import ModuleType
 
 import pytest
 import yaml
-
 from tests.roster_dispatch_source import roster_dispatch_source
 from tests.workflow_files import adopter_view, own_steps
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"

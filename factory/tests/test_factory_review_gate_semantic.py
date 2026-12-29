@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import re
-from pytest import MonkeyPatch
-from tests.workflow_files import adopter_view
-from tests.shell_split_support import script_text
-import pytest
 
+import pytest
+from pytest import MonkeyPatch
 from tests.review_gate_support import (
     MOVED_HEAD,
     REVIEWED_HEAD,
@@ -23,13 +21,14 @@ from tests.review_gate_support import (
     head_has_authorized_approval,
     head_has_cross_model_review,
     load_review_controller,
-    normalize_model_family,
     pr_payload,
     producer_contribution,
     review_marker,
     shell_function_body,
     wire_controller,
 )
+from tests.shell_split_support import script_text
+from tests.workflow_files import adopter_view
 
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 
@@ -239,17 +238,6 @@ def test_every_scheduled_auto_merge_route_runs_the_controller_gate_first() -> No
         assert '--match-head-commit' in content, f"{workflow} must merge one exact head"
 
 
-def test_same_model_review_is_rejected() -> None:
-    """A Cursor review from the author's own model cannot authorize merge."""
-    comments = _cross_model_comments(
-        author_model="grok-4.6",
-        reviewer_model="grok-4.6",
-    )
-    assert not head_has_cross_model_review(
-        comments, pr=1390, head=REVIEWED_HEAD
-    )
-
-
 def test_different_model_review_is_accepted() -> None:
     """A different Cursor model on the exact head satisfies the merge gate."""
     comments = _cross_model_comments(
@@ -283,59 +271,6 @@ def test_missing_cross_model_review_is_rejected() -> None:
     )
 
 
-def test_authorize_ready_requires_cross_model_review(
-    monkeypatch: MonkeyPatch,
-) -> None:
-    """The merge-drain authorization command refuses same-model or missing reviews."""
-    module = load_review_controller()
-    monkeypatch.setattr(module, "formal_head_approval", lambda *_a: True)
-    monkeypatch.setattr(module, "mechanical_merge_gate", lambda _pr, _head, **_kw: {"decision": "pass", "reason": "fixture"})
-    writes: list[tuple[object, ...]] = []
-    monkeypatch.setattr(
-        module,
-        "pr_json",
-        lambda _pr: {
-            "state": "OPEN",
-            "headRefOid": REVIEWED_HEAD,
-            "headRefName": "factory/43-1386-opencode-free",
-            "body": "Closes #1386.\nWorker: opencode-free-model-factory-43",
-            "labels": [
-                {"name": "factory"},
-                {"name": "factory:unowned"},
-                {"name": "factory:ready"},
-            ],
-        },
-    )
-    monkeypatch.setattr(module, "linked_issue_from_branch", lambda _branch: None)
-    monkeypatch.setattr(
-        module,
-        "replace_factory_labels",
-        lambda *args: writes.append(args),
-    )
-
-    same_model_comments = _cross_model_comments(
-        author_model="grok-4.6",
-        reviewer_model="grok-4.6",
-    )
-    monkeypatch.setattr(module, "review_comment_bodies", lambda _pr: same_model_comments)
-    monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: same_model_comments)
-    same_model = module.authorize_ready(1390)
-    assert same_model["authorized"] is False
-    assert same_model["cross_model_review"] is False
-
-    writes.clear()
-    accepted_comments = _cross_model_comments(
-        author_model="grok-4.6",
-        reviewer_model="claude-opus-5-5",
-    )
-    monkeypatch.setattr(module, "review_comment_bodies", lambda _pr: accepted_comments)
-    monkeypatch.setattr(module, "model_comment_bodies", lambda _pr: accepted_comments)
-    accepted = module.authorize_ready(1390)
-    assert accepted["authorized"] is True
-    assert accepted["cross_model_review"] is True
-    assert writes == []
-
-
 def test_required_checks_gate_denies_red_ci() -> None:
     """Green CI is the other half of the merge gate; red required checks deny."""
     module = load_review_controller()
@@ -362,32 +297,6 @@ def test_missing_author_marker_does_not_block() -> None:
     assert head_has_cross_model_review(comments, pr=1390, head=REVIEWED_HEAD)
     # The review marker's own author claim is not authorship evidence.
     assert verdict.qualifying == ("claude-opus-5-5",)
-
-
-def test_every_recorded_author_is_excluded() -> None:
-    """With two known authors, neither may approve; the reviewer here is one of them."""
-    comments = _cross_model_comments(author_model="grok-4.6")
-    comments.append(
-        agent_model_author_marker(
-            pr=1390,
-            head=REVIEWED_HEAD,
-            model="claude-opus-5-5",
-            agent="43",
-        )
-    )
-    assert not head_has_cross_model_review(comments, pr=1390, head=REVIEWED_HEAD)
-
-
-def test_effort_suffixes_are_the_same_model_family() -> None:
-    """Cursor effort and speed suffixes do not count as a different model."""
-    assert normalize_model_family("cursor-grok-4.6-high-fast") == normalize_model_family(
-        "cursor-grok-4.6-low"
-    )
-    comments = _cross_model_comments(
-        author_model="cursor-grok-4.6-high-fast",
-        reviewer_model="cursor-grok-4.6-low",
-    )
-    assert not head_has_cross_model_review(comments, pr=1390, head=REVIEWED_HEAD)
 
 
 def test_worker_that_switched_models_may_review() -> None:

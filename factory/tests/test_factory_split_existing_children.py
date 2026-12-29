@@ -8,8 +8,8 @@ import factory_self_heal as heal
 import factory_self_heal_split as split
 import factory_split_plan as plans
 import pytest
-from tests.test_factory_self_heal_split import Hub, env, record_plan  # noqa: F401
 from tests.test_factory_item_loop import heal_budget
+from tests.test_factory_self_heal_split import Hub, env, record_plan  # noqa: F401
 from tests.test_factory_split_plan import PARENT
 
 

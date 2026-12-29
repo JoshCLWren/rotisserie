@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import factory_implementation_delivery as delivery
-import factory_split_plan as plans
 from pathlib import Path
 
-from tests.test_factory_split_plan import PARENT
+import factory_implementation_delivery as delivery
+import factory_split_plan as plans
 from tests.shell_split_support import primitives_text
+from tests.test_factory_split_plan import PARENT
 
 
 def child_body(*files: str) -> str:
@@ -52,11 +52,9 @@ def test_an_ordinary_issue_or_unnamed_docs_file_still_needs_production_source() 
 def test_the_guard_runs_from_the_trusted_review_stage_alone(tmp_path) -> None:
     """#349 imported factory_split_plan, which the review stage does not copy; every verdict crashed."""
     import os
-    import re
     import shutil
     import subprocess
     import sys
-    from pathlib import Path
 
     scripts = Path(delivery.__file__).parent
     primitives = primitives_text(Path(__file__).resolve().parents[1] / ".github/scripts/free-model-factory-worker-primitives.sh")

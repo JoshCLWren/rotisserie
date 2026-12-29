@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from tests.shell_split_support import entry_plus_modules, primitives_text, script_text
+from tests.shell_split_support import primitives_text, script_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVES = ROOT / ".github/scripts/free-model-factory-worker-primitives.sh"

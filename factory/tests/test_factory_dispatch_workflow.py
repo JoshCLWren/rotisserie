@@ -5,7 +5,6 @@ from pathlib import Path
 from tests.roster_dispatch_source import ROSTER_SCRIPT, RUN_COMMAND, workflow_with_roster_source
 from tests.workflow_files import adopter_view, own_steps
 
-
 WORKFLOW = (
     Path(__file__).resolve().parents[2]
     / ".github"
@@ -375,7 +374,6 @@ def test_non_quota_roster_keeps_normal_cadence_and_stops_on_no_work(tmp_path: Pa
     """Productive ticks chain; idle ticks end only on a proven-empty backlog."""
     import os
     import subprocess
-    import textwrap
 
     import yaml
 

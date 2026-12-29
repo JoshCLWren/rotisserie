@@ -5,7 +5,6 @@ import re
 from pathlib import Path
 
 import yaml
-
 from tests.workflow_files import adopter_view, own_steps
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,7 +61,7 @@ def test_empty_workflow_call_secret_declaration_normalizes_to_no_secrets() -> No
     # A valid empty `workflow_call:` YAML mapping parses as None, not {}.
     doc = yaml.safe_load("name: x\non:\n  workflow_call:\n")
     workflow_call = ((doc.get(True) or {}).get("workflow_call") or {})
-    declared = set((workflow_call.get("secrets") or {}))
+    declared = set(workflow_call.get("secrets") or {})
     assert declared == set()
 
 
@@ -86,7 +85,7 @@ def test_callers_pass_store_secrets_and_neon_only_to_the_migration() -> None:
         if (WORKFLOWS / name).exists():
             wf = yaml.safe_load((WORKFLOWS / name).read_text()) or {}
             workflow_call = (wf.get(True) or {}).get("workflow_call") or {}
-            declared = set((workflow_call.get("secrets") or {}))
+            declared = set(workflow_call.get("secrets") or {})
             passed = set(re.findall(r"^\s+([A-Z0-9_]+):\s+\$\{\{\s*secrets\.", text, re.MULTILINE))
             assert passed <= declared, (name, passed - declared)
 

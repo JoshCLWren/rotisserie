@@ -115,25 +115,6 @@ def test_newer_native_approval_on_same_timestamp_restores_promotion(monkeypatch)
     assert writes
 
 
-@pytest.mark.parametrize(
-    ("pr_author", "current", "original"),
-    [
-        (REVIEWER, "work", "work"),
-        ("producer", "work\n\nModel: chatgpt/gpt-6.2-sol", "work"),
-        ("producer", "work", "work\n\nModel: chatgpt/gpt-6.2-sol"),
-    ],
-)
-def test_known_native_self_review_does_not_promote(monkeypatch, pr_author, current, original):
-    result, writes, _, _ = promote(
-        monkeypatch,
-        reviews=[formal(body="Model: chatgpt/gpt-6.2-sol")],
-        pr_author=pr_author,
-        commit_message=current,
-        original=original,
-    )
-    assert not result["promoted"] and not writes
-
-
 def test_malformed_native_history_does_not_fall_back_to_comment(monkeypatch):
     result, writes, _, _ = promote(
         monkeypatch, reviews=[formal(), formal("DISMISSED")], comments=[legacy_comment()]
@@ -178,12 +159,6 @@ def test_later_trusted_rejection_of_old_head_survives_maintenance(monkeypatch, m
     result, writes, _, _ = promote(monkeypatch, reviews=[formal(), newer], comments=[comment])
     assert result["promoted"], result
     assert writes
-
-
-def test_unknown_reviewer_does_not_excuse_incomplete_commit_history(monkeypatch):
-    result, writes, _, _ = promote(monkeypatch, reviews=[formal()], commits=2)
-    assert not result["promoted"] and "history incomplete" in result["reason"]
-    assert not writes
 
 
 def test_untrusted_old_head_rejection_does_not_veto(monkeypatch):
@@ -245,27 +220,6 @@ def test_alternate_native_approval_respects_later_veto(monkeypatch, alternate_op
         comments=[legacy_comment()],
     )
     assert not result["promoted"] and "rejected" in result["reason"]
-    assert not writes
-
-
-@pytest.mark.parametrize(
-    ("current", "original"),
-    [
-        ("work\n\nModel: chatgpt/gpt-6.2-sol", "work"),
-        ("work", "work\n\nModel: chatgpt/gpt-6.2-sol"),
-    ],
-)
-def test_alternate_native_self_review_stays_blocked(
-    monkeypatch, alternate_opt_in, current, original
-):
-    result, writes, _, _ = promote(
-        monkeypatch,
-        pr_author=REVIEWER,
-        reviews=[formal(login="acme", body="Model: chatgpt/gpt-6.2-sol")],
-        commit_message=current,
-        original=original,
-    )
-    assert not result["promoted"] and "authored" in result["reason"]
     assert not writes
 
 

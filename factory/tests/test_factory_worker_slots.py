@@ -6,9 +6,8 @@ import importlib
 import sys
 from pathlib import Path
 
-from tests.roster_dispatch_source import roster_dispatch_source
-
 import pytest
+from tests.roster_dispatch_source import roster_dispatch_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/scripts"))
 SLOTS = importlib.import_module("factory_worker_slots")

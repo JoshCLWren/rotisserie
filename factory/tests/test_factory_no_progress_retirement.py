@@ -1,8 +1,8 @@
 """No-progress retirement must not discard active or newly changed work."""
 from __future__ import annotations
 
-import sys
 import importlib
+import sys
 from pathlib import Path
 
 import pytest

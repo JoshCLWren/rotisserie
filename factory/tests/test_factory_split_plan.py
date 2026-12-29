@@ -15,9 +15,9 @@ import pytest
 from factory_adopter import MARKER_PREFIX
 from factory_issue_intake_guard import split_reason
 from factory_work_policy_base import eligibility
+from tests.shell_split_support import entry_plus_modules, primitives_text
 
 from tests import turso_support as support
-from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "factory" / ".github" / "scripts"

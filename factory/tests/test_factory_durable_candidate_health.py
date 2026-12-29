@@ -1,5 +1,6 @@
 """No registry pagination required for catalog candidate selection."""
 from __future__ import annotations
+
 import importlib
 import sys
 from pathlib import Path

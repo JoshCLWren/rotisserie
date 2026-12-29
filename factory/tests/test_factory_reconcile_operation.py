@@ -7,14 +7,14 @@ import os
 import re
 import subprocess
 import sys
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
 import uuid
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from factory_state_ledger_core import _target_key
-import factory_reconcile_operation as op
 import factory_formal_post as formal
+import factory_reconcile_operation as op
+from factory_state_ledger_core import _target_key
 from tests.ci_reconciliation_support import load_review_controller
 
 REPO = "JoshCLWren/rotisserie"

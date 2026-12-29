@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import pytest
 from pytest import MonkeyPatch
-from tests.shell_split_support import script_text
-
 from tests.review_gate_support import (
     REVIEWED_HEAD,
     SCRIPTS,
@@ -17,6 +15,7 @@ from tests.review_gate_support import (
     producer_contribution,
     wire_controller,
 )
+from tests.shell_split_support import script_text
 
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 

@@ -1,8 +1,7 @@
 """Fail-closed CI inventories through the existing trusted completion path."""
 
 import pytest
-
-from tests.test_factory_verification_controller import assign, dependent_blocked, env, execute
+from tests.test_factory_verification_controller import assign, dependent_blocked, execute
 
 
 @pytest.mark.parametrize(

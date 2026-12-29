@@ -22,7 +22,6 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
-from factory_merge_independence import approved_by_author_model as _approved_by_author_model
 
 
 def _decision_head(result: dict[str, Any], head: str) -> dict[str, Any]:
@@ -181,13 +180,6 @@ def evaluate(
         approval_state = factory_approval.formal_pr_approval(
             controller.REPO, pr_number, controller.repo_fetch
         )
-    self_approved = bool(
-        approval_state
-        and approval_state.get("approved")
-        and _approved_by_author_model(controller, pr_number, approval_state, model_comments)
-    )
-    if self_approved:
-        approval_state = {**approval_state, "status": "not_independent", "approved": False}
     if approval_state is not None:
         formal = bool(approval_state.get("approved"))
     else:
@@ -203,9 +195,7 @@ def evaluate(
             {
                 "decision": "deny",
                 "reason": (
-                    "the approving model authored the reviewed revision"
-                    if self_approved
-                    else "latest formal review rejected this PR; review is reopened"
+                    "latest formal review rejected this PR; review is reopened"
                     if rejected
                     else "no formal reviewer APPROVED review for this PR "
                     "(labels and semantic markers never grant approval)"

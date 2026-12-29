@@ -14,9 +14,9 @@ import factory_work_policy as policy
 import pytest
 import yaml
 from factory_work_policy_base import MARKER_PREFIX
+from tests.workflow_files import own_steps
 
 from tests import turso_support as support
-from tests.workflow_files import own_steps
 
 
 @pytest.fixture

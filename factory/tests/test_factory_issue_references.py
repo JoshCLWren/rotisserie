@@ -1,7 +1,6 @@
 """End-to-end reference policy through the reviewer, escalation, and closure entry points."""
 
 import pytest
-
 from factory_acceptance_criteria import requirements
 from factory_acceptance_escalation import findings
 from factory_issue_acceptance import linked_issue_mode

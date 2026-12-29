@@ -12,10 +12,10 @@ import factory_self_heal_duplicates as dups
 import factory_self_heal_rules as rules
 import factory_state_labels as state
 import pytest
+from tests.shell_split_support import primitives_text, staged_paths
 from tests.test_factory_item_loop import heal_budget
 
 from tests import turso_support as support
-from tests.shell_split_support import entry_plus_modules, primitives_text, staged_paths
 
 ISSUE = 5695
 OLD, NEW = 5768, 5775

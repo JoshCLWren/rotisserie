@@ -2,21 +2,33 @@
 from __future__ import annotations
 
 from typing import Any
+
 import pytest
 from pytest import MonkeyPatch
-from tests.workflow_files import adopter_view
-from tests.shell_split_support import entry_plus_modules, staged_paths
-
 from tests.review_gate_support import (
     MOVED_HEAD,
-    REVIEWED_HEAD as REVIEWED_HEAD,
     SCRIPTS,
+)
+from tests.review_gate_support import (
+    REVIEWED_HEAD as REVIEWED_HEAD,
+)
+from tests.review_gate_support import (
     load_review_controller as load_review_controller,
+)
+from tests.review_gate_support import (
     pr_payload as pr_payload,
+)
+from tests.review_gate_support import (
     producer_contribution as producer_contribution,
+)
+from tests.review_gate_support import (
     review_marker as review_marker,
+)
+from tests.review_gate_support import (
     wire_controller as wire_controller,
 )
+from tests.shell_split_support import entry_plus_modules, staged_paths
+from tests.workflow_files import adopter_view
 
 pytestmark = pytest.mark.usefixtures("passthrough_line_review")
 

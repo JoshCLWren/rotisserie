@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from typing import Any
+
 import pytest
 from pytest import MonkeyPatch
-
 from tests.review_gate_support import (
     REVIEWED_HEAD,
     agent_model_author_marker,

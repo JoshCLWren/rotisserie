@@ -9,8 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from rotisserie.factory_console.runtime_manifest import derive_sources
 from tests.shell_split_support import script_text
+
+from rotisserie.factory_console.runtime_manifest import derive_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github" / "scripts"
@@ -216,7 +217,6 @@ def test_merge_guard_sibling_is_staged_by_every_worker() -> None:
         assert ".github/scripts/factory_approval_policy.py" in staged, name
         assert ".github/scripts/factory_review_history.py" in staged, name
         assert ".github/scripts/factory_merge_authority.py" in staged, name
-        assert ".github/scripts/factory_merge_independence.py" in staged, name
         assert ".github/scripts/factory_serial_review.py" in staged, name
 
 

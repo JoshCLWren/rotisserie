@@ -7,7 +7,6 @@ callability. These tests keep that contract from regressing.
 
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT.parent / ".github" / "workflows"
 FACTORY_RUN = WORKFLOWS / "free-model-factory-run.yml"

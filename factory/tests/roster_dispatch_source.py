@@ -4,7 +4,6 @@ from pathlib import Path
 from textwrap import indent
 
 import yaml
-
 from tests.workflow_files import adopter_view, own_steps
 
 FACTORY = Path(__file__).resolve().parents[1]

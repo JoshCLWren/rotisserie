@@ -1,11 +1,11 @@
 """Regression coverage for confirmed conflicts on ready PRs."""
 from __future__ import annotations
 
-import pytest
-
 import importlib.util
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 if str(SCRIPTS) not in sys.path:

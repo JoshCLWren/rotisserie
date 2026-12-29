@@ -9,10 +9,9 @@ import sys
 import types
 from pathlib import Path
 
-import pytest
-
 import factory_crash
 import factory_self_heal
+import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 BAD_GATEWAY = "gh: Server Error (HTTP 502)"

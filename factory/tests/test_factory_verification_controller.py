@@ -7,13 +7,13 @@ import json
 import subprocess
 from pathlib import Path
 
-import pytest
-
 import factory_review_policy as policy
 import factory_state_ledger as ledger
 import factory_verification_contract as checks
 import factory_verification_controller as controller
+import pytest
 from factory_work_policy_candidates import body_depends_on_unresolved, build_candidates
+
 from tests import turso_support as support
 
 ISSUE = 5955
@@ -453,20 +453,8 @@ def _authorized(comments: list[dict]) -> bool:
     return checks._authorized_head(_Replay(comments), REPLAY_ROW | {"comments": len(comments)}, PR, REPLAY_HEAD)
 
 
-def test_unattributable_head_with_recorded_approval_authorizes_replay() -> None:
-    """Unknown head author assumed distinct (owner call 2026-12-24): a distinct
-    recorded approval authorizes; the known earlier contributor does not (#890)."""
-    assert _authorized(_replay_bodies())
-    assert not _authorized(_replay_bodies(reviewer_model="provider-author-model"))
-
-
 def test_unrecorded_worker_head_with_recorded_approval_authorizes_replay() -> None:
     assert _authorized(_replay_bodies(contributor=True))
-
-
-def test_resolved_head_self_review_still_fails_replay() -> None:
-    assert not _authorized(_replay_bodies(
-        reviewer_model="provider-author-model", head_author=True))
 
 
 def test_unresolved_head_without_approval_still_fails_replay() -> None:

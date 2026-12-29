@@ -11,9 +11,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 from factory_opencode_go import GoCatalogError, choose
-
-from tests.workflow_files import adopter_view
 from tests.shell_split_support import entry_plus_modules
+from tests.workflow_files import adopter_view
 
 
 def test_opencode_accepts_go_and_zen_exact_routes():

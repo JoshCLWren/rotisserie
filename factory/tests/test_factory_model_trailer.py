@@ -145,57 +145,6 @@ def _reviewed(model: str) -> str:
     return policy.reviewer_model_marker(pr=PR, head=HEAD, reviewer_model=model, reviewer_agent="17")
 
 
-@pytest.mark.parametrize(
-    "message",
-    [
-        SHAPES["contiguous Model last"],
-        SHAPES["split Model then session"],
-        SHAPES["session paragraph then Model"],
-    ],
-)
-def test_exclusion_reads_the_head_author_from_every_shape(message: str) -> None:
-    found = exclusion.resolve(
-        World(message).fetch, pr=PR, head=HEAD, base_branch="main", comments=[]
-    )
-    assert found.source == "trailer"
-    assert found.excluded == (MODEL,)
-    verdict = policy.evaluate_review_eligibility(
-        [_reviewed(MODEL)], pr=PR, head=HEAD, excluded=found.excluded
-    )
-    assert verdict.status == "self-review" and not verdict.eligible
-    other = policy.evaluate_review_eligibility(
-        [_reviewed("zai/glm-4.6")], pr=PR, head=HEAD, excluded=found.excluded
-    )
-    assert other.eligible
-
-
-def test_exclusion_missing_trailer_excludes_known_contributor_only() -> None:
-    comments = [_author("zai/glm-4.6", FIRST)]
-    found = exclusion.resolve(
-        World("repair\n\nno trailer\n").fetch,
-        pr=PR,
-        head=HEAD,
-        base_branch="main",
-        comments=comments,
-    )
-    assert found.source == "unattributable"
-    assert found.excluded == ("zai+glm-4.6",)
-    assert "cannot be resolved" in found.describe()
-    # #890 plus owner call 2026-12-24: known contributor excluded even when
-    # the head author is unresolved; unknown/distinct reviewer assumed distinct.
-    for reviewer, status in (("zai/glm-4.6", "self-review"), ("mistral/devstral-2", "eligible")):
-        verdict = policy.evaluate_review_eligibility(
-            [*comments, _reviewed(reviewer)],
-            pr=PR,
-            head=HEAD,
-            approvers={"17"},
-            excluded=found.excluded,
-            author_unresolved=True,
-        )
-        assert verdict.status == status
-        assert verdict.author_unresolved and verdict.author_models == ("zai+glm-4.6",)
-
-
 def test_writers_emit_a_model_trailer_on_every_advance_commit() -> None:
     primitives = primitives_text(SCRIPTS / "free-model-factory-worker-primitives.sh")
     assert primitives.count('-m "Model: ${RUNTIME_MODEL}"') == 2

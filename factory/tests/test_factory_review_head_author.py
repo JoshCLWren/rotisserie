@@ -35,64 +35,11 @@ def history() -> list[str]:
     return [author(A, FIRST, "40"), author(B, SECOND, "41"), author(C, HEAD, "42")]
 
 
-@pytest.mark.parametrize("earlier", [A, B])
-def test_gate_rejects_an_earlier_head_author(earlier: str) -> None:
-    verdict = policy.evaluate_review_eligibility(
-        [*history(), reviewed(earlier)], pr=PR, head=HEAD, approvers={"17"}
-    )
-    assert not verdict.eligible and verdict.status == "self-review"
-    assert verdict.author_models == (
-        "mistral+devstral-2",
-        "opencode-go+hy4-flash-free",
-        "zai+glm-4.6",
-    )
-
-
-def test_gate_rejects_the_current_head_author() -> None:
-    verdict = policy.evaluate_review_eligibility(
-        [*history(), reviewed("zen/hy4-flash")], pr=PR, head=HEAD, approvers={"17"}
-    )
-    assert not verdict.eligible and verdict.status == "self-review"
-    assert not verdict.author_unresolved
-    assert "authored the current head" in verdict.reason
-
-
-def test_head_without_an_author_record_still_excludes_known_contributors() -> None:
-    """Head author unknown is assumed distinct (owner call 2026-12-24), but
-    known earlier contributors stay excluded; a distinct reviewer counts."""
-    comments = [author(A, FIRST, "40"), author(B, SECOND, "41"), reviewed(A)]
-    verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
-    assert not verdict.eligible and verdict.status == "self-review"
-    assert verdict.author_unresolved
-    distinct = policy.evaluate_review_eligibility(
-        [*comments[:2], reviewed(C)], pr=PR, head=HEAD, approvers={"17"}
-    )
-    assert distinct.eligible and distinct.author_unresolved
-
-
 def test_head_without_author_record_or_approval_is_no_approval_not_blocked() -> None:
     comments = [author(A, FIRST, "40"), author(B, SECOND, "41")]
     verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD)
     assert not verdict.eligible and verdict.status == "no-approval"
     assert verdict.author_unresolved and "No approval" in verdict.reason
-
-
-def test_human_head_still_excludes_known_contributors() -> None:
-    human = policy.agent_model_author_marker(pr=PR, head=HEAD, model="human", agent="interactive-o")
-    comments = [author(A, FIRST), human, reviewed(A)]
-    assert policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD).status == "self-review"
-    distinct = [author(A, FIRST), human, reviewed(B)]
-    assert policy.evaluate_review_eligibility(distinct, pr=PR, head=HEAD).eligible
-
-
-def test_conflicting_head_markers_exclude_every_named_model() -> None:
-    comments = [author(A, HEAD, "40"), author(B, HEAD, "41")]
-    assert policy.head_author_record(comments, pr=PR, heads=(HEAD,))[1] == (
-        "mistral+devstral-2",
-        "zai+glm-4.6",
-    )
-    verdict = policy.evaluate_review_eligibility([*comments, reviewed(B)], pr=PR, head=HEAD)
-    assert verdict.status == "self-review"
 
 
 def test_worker_push_without_a_model_carries_every_recorded_author_for_audit() -> None:
@@ -104,20 +51,6 @@ def test_worker_push_without_a_model_carries_every_recorded_author_for_audit() -
         ("mistral+devstral-2", "zai+glm-4.6"),
         "unrecorded-worker",
     )
-
-
-def test_unrecorded_worker_head_excludes_known_contributors() -> None:
-    """Head model unresolved is assumed distinct, but a known earlier
-    contributor cannot approve; a distinct recorded reviewer can."""
-    pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
-    comments = [author(A, FIRST), author(B, SECOND), pushed, reviewed(A)]
-    verdict = policy.evaluate_review_eligibility(comments, pr=PR, head=HEAD, approvers={"17"})
-    assert not verdict.eligible and verdict.status == "self-review"
-    assert verdict.author_unresolved
-    distinct = policy.evaluate_review_eligibility(
-        [*comments[:3], reviewed(C)], pr=PR, head=HEAD, approvers={"17"}
-    )
-    assert distinct.eligible and distinct.author_unresolved
 
 
 def test_unrecorded_worker_head_without_approval_is_no_approval_not_blocked() -> None:

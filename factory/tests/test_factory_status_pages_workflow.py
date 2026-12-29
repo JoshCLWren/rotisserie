@@ -4,7 +4,6 @@ from pathlib import Path
 
 from tests.workflow_files import adopter_view, own_steps
 
-
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "factory-status-pages.yml"
 
 
@@ -120,6 +119,6 @@ def test_published_status_reads_use_the_raw_media_type_not_the_1mb_capped_conten
 
     assert workflow.count("Accept: application/vnd.github.raw+json") >= 4
     for path in ("factory-stats.json", "funnel-cache.json"):
-        assert f"--jq '.content'" not in workflow
+        assert "--jq '.content'" not in workflow
     assert "base64 -d" not in workflow
     assert "base64 --decode" not in workflow

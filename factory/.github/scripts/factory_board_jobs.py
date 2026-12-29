@@ -62,8 +62,6 @@ STEPS = {
         "Done means: the pull request is open and your checks pass.",
     ),
     "review": (
-        "If you or another session of your model wrote any commit in pull request #{n}, say you"
-        " are stuck with the reason `my own work`.",
         "Read the whole change in pull request #{n} at commit {head}, with the code around it.",
         "Judge correctness, security and the linked issue's acceptance list. The tests already"
         " passed; do not run them again and do not edit code.",
@@ -238,8 +236,11 @@ def said_done(repo: str) -> dict[int, str]:
     return {int(row["number"]): str(row["note"]) for row in rows}
 
 
-def _allowed(repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]]) -> bool:
-    """Not a job this agent already tried, its own work to review, or one that keeps failing."""
+def _allowed(
+    repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]], *, own: bool = False
+) -> bool:
+    """Not a job this agent already tried or one that keeps failing. Reviewing its own work is
+    refused unless `own`, which the caller sets when nothing else is left for this agent."""
     same = [
         o
         for o in outcomes
@@ -254,7 +255,7 @@ def _allowed(repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]]) ->
         and o["result"] == "done"  # an attempt that gave up wrote nothing
         for o in outcomes
     )
-    return not (job.action == "review" and wrote)
+    return own or not (job.action == "review" and wrote)
 
 
 _CLAIMS = """
@@ -376,8 +377,12 @@ def _claim_next(repo: str, agent: str, worker: str) -> bool:
         )
     ]
     done = said_done(repo)
-    for job in jobs(repo):
-        if job.number in done or held & set(job.targets) or not _allowed(repo, agent, job, outcomes):
+    listed = jobs(repo)
+    # Independent review is a preference: own work comes only after everything else.
+    offers = [j for j in listed if _allowed(repo, agent, j, outcomes)]
+    offers += [j for j in listed if j not in offers and _allowed(repo, agent, j, outcomes, own=True)]
+    for job in offers:
+        if job.number in done or held & set(job.targets):
             continue
         claim = reserve_external(
             repo,

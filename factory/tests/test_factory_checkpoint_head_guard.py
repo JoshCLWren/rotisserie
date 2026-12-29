@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from tests.shell_split_support import primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMITIVES = ROOT / ".github/scripts/free-model-factory-worker-primitives.sh"

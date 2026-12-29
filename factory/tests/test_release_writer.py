@@ -5,7 +5,6 @@ import json
 import os
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest

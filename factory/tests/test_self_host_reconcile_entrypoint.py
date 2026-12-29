@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import importlib.util
-from pathlib import Path
 import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 PATH = Path(__file__).resolve().parents[1] / "install/self_host_reconcile.py"

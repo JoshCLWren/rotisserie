@@ -1,8 +1,8 @@
 """Shared fixed-model review-gate fixtures and trusted-controller bindings."""
 from __future__ import annotations
 
-import importlib.util
 import importlib
+import importlib.util
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -11,9 +11,6 @@ from types import ModuleType
 from typing import Any
 
 from pytest import MonkeyPatch
-
-
-
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
 

@@ -1,6 +1,5 @@
 """Regression coverage for the factory ready-drain and stale-head cancellation."""
 
-from pathlib import Path
 
 from tests.workflow_files import adopter_view
 

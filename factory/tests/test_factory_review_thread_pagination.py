@@ -14,6 +14,7 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import TypedDict
+
 from tests.shell_split_support import script_text
 
 ROOT = Path(__file__).resolve().parents[1]

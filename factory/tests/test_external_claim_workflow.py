@@ -43,8 +43,6 @@ def test_manual_neon_claim_workflow_is_a_controller_not_a_factory_worker() -> No
 
 
 def test_installed_workflow_has_pinned_authoritative_runtime() -> None:
-    import importlib.util
-    import sys
 
     spec = importlib.util.spec_from_file_location("external_claim_installer", ROOT / "install" / "install.py")
     assert spec is not None and spec.loader is not None

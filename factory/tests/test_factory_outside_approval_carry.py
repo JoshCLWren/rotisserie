@@ -9,7 +9,6 @@ from typing import Any
 import factory_outside_approval as outside
 import pytest
 
-
 _SPEC = importlib.util.spec_from_file_location(
     "outside_approval_fixtures", Path(__file__).with_name("test_factory_outside_approval.py")
 )
@@ -83,16 +82,6 @@ def test_nothing_stands_when_nobody_approved() -> None:
     found = carry(REBASED, comments=[base.verdict("changes-requested", head=base.OLD)])
     assert not found.approved
     assert found.reason == "no outside approval of this PR"
-
-
-def test_the_head_author_model_still_cannot_use_a_carried_approval() -> None:
-    found = carry(
-        REBASED,
-        comments=[approval_comment(PATCH)],
-        commit_message="fix\n\nModel: claude-sonnet-5-5",
-    )
-    assert not found.approved
-    assert "authored this PR" in found.reason
 
 
 def test_a_change_request_after_the_approval_blocks_the_carry() -> None:

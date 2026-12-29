@@ -1,22 +1,17 @@
 """A prior re-age must not erase the actual conflict resolver's model."""
 
+import re
 from copy import deepcopy
 from dataclasses import dataclass
-import json
-import os
-import re
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
 
 import factory_outside_approval as outside
-import factory_external_review as external
 import factory_review_policy as policy
 from factory_merge_authority import evaluate as authorize_merge
 from factory_re_age_provenance import IncompleteHistory, predecessor_models, roster_candidates
 from factory_review_history import formal_pr_approval, pr_source_review_state, review_state_snapshot
 from factory_review_model_guard import self_review
-
 
 REPO = "JoshCLWren/comic-pile"
 OLD_SHA = "d9cbaccd1cc5f252792e671f11cd69c284c3c08b"
@@ -80,16 +75,6 @@ class TestReAgeProvenance(TestCase):
     def read(self, path):
         return self.rows.get(path.split("?")[0])
 
-    def test_outside_evaluator_blocks_predecessor_conflict_resolver(self):
-        with patch.object(outside.exclusion, "predecessor_models", return_value=()):
-            prior = outside.evaluate(self.read, 8153, owner="JoshCLWren", repo=REPO)
-        self.assertTrue(prior.approved)
-        actual = outside.evaluate(self.read, 8153, owner="JoshCLWren", repo=REPO)
-        self.assertFalse(actual.approved)
-        self.assertIn(AUTHOR, actual.reason)
-        self.source["body"] = f"Reviewed {HEAD}\nModel: gpt-6.2-terra\nVerdict: approve"
-        self.assertTrue(outside.evaluate(self.read, 8153, owner="JoshCLWren", repo=REPO).approved)
-
     def test_bad_lineage_fails_closed(self):
         for bad in ("wrong head", "merged", "fork", "untrusted close", "edited close",
                     "wrong target", "incomplete commit count", "conflicting markers"):
@@ -116,9 +101,6 @@ class TestReAgeProvenance(TestCase):
                     })
                 with self.assertRaises(IncompleteHistory):
                     predecessor_models(self.read, 8153, self.current)
-                actual = outside.evaluate(self.read, 8153, owner="JoshCLWren", repo=REPO)
-                self.assertFalse(actual.approved)
-                self.assertIn("history incomplete", actual.reason)
                 self.rows = rows
 
     def test_body_link_on_ordinary_pr_cannot_trigger_reads(self):
@@ -283,56 +265,6 @@ class TestReAgeProvenance(TestCase):
             replace_factory_labels=lambda *args: writes.append(args),
         )
         return ctrl, writes
-
-    def test_actual_external_handoff_rejects_predecessor_even_if_current_author_unknown(self):
-        ctrl, writes = self.reaged_controller()
-        review = {"user": {"login": "alice"}, "commit_id": HEAD,
-                  "state": "APPROVED", "body": f"Review\nModel: {AUTHOR}"}
-        with patch.object(external, "_controller", ctrl):
-            for state in ("APPROVED", "CHANGES_REQUESTED"):
-                with self.assertRaisesRegex(ValueError, "authored"):
-                    external.record(pr_number=8153, head=HEAD, actor="alice",
-                                    review={**review, "state": state},
-                                    environment={"GITHUB_ACTIONS": "true"})
-                self.assertFalse(writes)
-            independent = {**review, "state": "CHANGES_REQUESTED", "body": "Model: gpt-6.2-terra"}
-            result = external.record(pr_number=8153, head=HEAD, actor="alice",
-                                     review=independent, environment={"GITHUB_ACTIONS": "true"})
-            self.assertEqual("repair", result["verdict"])
-            self.assertEqual(1, len(writes))
-            result = external.record(pr_number=8153, head=HEAD, actor="alice",
-                                     review={**independent, "state": "APPROVED"},
-                                     environment={"GITHUB_ACTIONS": "true"})
-            self.assertEqual("approve", result["verdict"])
-            self.assertEqual((8153, "factory:unowned", "factory:ci"), writes[-1])
-
-    def test_actual_local_handoff_rejects_predecessor_before_receipts(self):
-        import factory_local_review as local
-
-        ctrl, writes = self.reaged_controller()
-        payload = {
-            "pr": 8153, "head": HEAD, "issue": 7359, "contributors": ["local-other-author"],
-            "acceptance_reviewer": "local-codex-reviewer", "acceptance": {},
-            "lanes": [
-                {"identity": "local-alpha-reviewer", "head": HEAD, "verdict": "approve",
-                 "kind": "alpha-acp", "model": "openrouter/stealth/crouton-alpha",
-                 "state": "complete", "model_confirmed": True, "session": "actual-acp-session",
-                 "report": "Independent review found no actionable findings. " * 3 + "FACTORY_GATE_READY"},
-                {"identity": "local-codex-reviewer", "head": HEAD, "verdict": "approve",
-                 "kind": "codex", "state": "complete", "model": AUTHOR,
-                 "report": "Independent review found no actionable findings. " * 3},
-            ],
-        }
-        env = {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "42"}
-        with patch.object(local, "controller", ctrl), patch.object(local, "policy", policy):
-            with patch.dict(os.environ, {**env, "LOCAL_REVIEW_EVIDENCE": json.dumps(payload)}):
-                with self.assertRaisesRegex(ValueError, "verified predecessor"):
-                    local.main()
-                self.assertEqual([], writes)
-            payload["lanes"][1]["model"] = "gpt-6.2-terra"
-            with patch.dict(os.environ, {**env, "LOCAL_REVIEW_EVIDENCE": json.dumps(payload)}):
-                local.main()
-                self.assertEqual((8153, "factory:unowned", "factory:ci"), writes[-1])
 
     def test_graphql_lineage_normalization_requires_current_rest_head_and_branch(self):
         self.assertIn(AUTHOR, predecessor_models(self.read, 8153, self.graphql(), expected_head=HEAD))

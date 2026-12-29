@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+
 from tests.shell_split_support import entry_plus_modules, primitives_text
 
 ROOT = Path(__file__).resolve().parents[1]

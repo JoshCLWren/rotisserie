@@ -9,6 +9,7 @@ from typing import Any
 import factory_review_findings as findings
 import pytest
 from pytest import MonkeyPatch
+from tests.shell_split_support import entry_plus_modules
 from tests.test_factory_line_review import (
     FILES,
     REVIEWED_HEAD,
@@ -17,7 +18,6 @@ from tests.test_factory_line_review import (
     review,
     wire,
 )
-from tests.shell_split_support import entry_plus_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / ".github/scripts/factory_review_findings.py"

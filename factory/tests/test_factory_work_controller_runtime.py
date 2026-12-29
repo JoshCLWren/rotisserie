@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from tests.shell_split_support import script_text
 from tests.workflow_files import adopter_view
 

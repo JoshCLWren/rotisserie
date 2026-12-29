@@ -9,7 +9,6 @@ import textwrap
 from pathlib import Path
 
 import pytest
-
 from tests.workflow_files import adopter_view
 
 ROOT = Path(__file__).resolve().parents[1]

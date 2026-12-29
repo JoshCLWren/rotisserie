@@ -9,7 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 
 from factory_provider_registry import PROVIDERS, compatible_config, credential_status  # noqa: E402
-from factory_runtime_model_select import catalog_url, select, CandidateUnavailableError  # noqa: E402
+from factory_runtime_model_select import (  # noqa: E402
+    CandidateUnavailableError,
+    catalog_url,
+    select,
+)
 from factory_worker_slots import slots  # noqa: E402
 
 
