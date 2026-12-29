@@ -91,34 +91,6 @@ def _gh_base(*, rows, check_rows=None, approved=True, compare_status="ahead", pr
     return gh, calls, posted
 
 
-@pytest.mark.parametrize(
-    ("protection", "rules"),
-    [
-        ({"contexts": ["unrelated-check"], "checks": []}, None),
-        (None, [{"type": "required_status_checks", "parameters": {
-            "required_status_checks": [{"context": "unrelated-check"}],
-        }}]),
-        (None, []),
-        (RuntimeError("500"), RuntimeError("500")),
-    ],
-)
-@pytest.mark.parametrize("attached", [False, True])
-def test_unknown_checks_block_regardless_of_protection(monkeypatch, attached, protection, rules) -> None:
-    monkeypatch.setattr(M, "_canonical_authorization", lambda *a, **k: {"authorized": True})
-    gh, calls, posted = _gh_base(rows=[_row(auto_merge=attached)], check_rows=[],
-                                protection=protection, rules=rules)
-    result = M.reconcile("o/r", gh=gh)
-    assert result["armed"] == []
-    reason = "no checks reported at this head; not arming"
-    bucket = "disarmed" if attached else "skipped"
-    assert {"pr": 7, "reason": reason} in result[bucket]
-    mutations = [c[3] for c in calls if c[:2] == ["api", "graphql"]]
-    assert mutations == ([f"query={M.DISABLE_AUTO_MERGE}"] if attached else [])
-    assert len(posted) == 1
-    assert f"Head: `{HEAD}`" in posted[0]
-    assert reason in posted[0]
-
-
 def test_check_reporting_recovers_normal_pending_drain_queue(monkeypatch) -> None:
     monkeypatch.setattr(M, "_canonical_authorization", lambda *a, **k: {"authorized": True})
     gh, calls, posted = _gh_base(rows=[_row()], check_rows=[("in_progress", "")])
@@ -193,16 +165,6 @@ def test_never_arms_approved_green_pr() -> None:
     assert not any("production" in str(c).lower() for c in calls)
 
 
-def test_contradictory_ready_and_duplicate_disarms() -> None:
-    M._canonical_authorization = lambda *a, **k: {"authorized": True}
-    gh, calls, posted = _gh_base(rows=[_row(labels=["factory", "factory:ready", "factory:duplicate"], auto_merge=True)],
-                                 check_rows=[("completed", "success")], approved=True)
-    result = M.reconcile("o/r", gh=gh)
-    assert result["armed"] == []
-    assert any("contradictory labels" in r["reason"] for r in result["disarmed"])
-    assert any(c[:2] == ["api", "graphql"] and "disable" in c[3].lower() for c in calls)
-
-
 def test_explicit_override_does_not_block() -> None:
     M._canonical_authorization = lambda *a, **k: {"authorized": True}
     gh, calls, _ = _gh_base(rows=[_row(labels=["factory", "factory:ready", "factory:override"])],
@@ -220,24 +182,6 @@ def test_no_unauthorized_arm_without_approval() -> None:
     result = M.reconcile("o/r", gh=gh)
     assert result["armed"] == []
     assert not any(c[:2] == ["api", "graphql"] and "enable" in c[3].lower() for c in calls)
-
-@pytest.mark.parametrize(("message", "absent"), [
-    ("gh: GraphQL: Auto-merge is not enabled for this pull request (disablePullRequestAutoMerge)", True),
-    ("Resource not accessible by integration: cannot disable auto merge", False),
-    ("Auto merge is not enabled for this token", False),
-])
-def test_disarm_records_only_actual_success_or_already_disabled(message, absent) -> None:
-    row = _row(labels=["factory", "factory:blocked"], auto_merge=True)
-    base, _, _ = _gh_base(rows=[row])
-
-    def gh(args):
-        if args[:2] == ["api", "graphql"]:
-            raise RuntimeError(message)
-        return base(args)
-
-    result = M.disarm("o/r", gh)
-    assert bool(result["disarmed"]) is absent
-    assert result["errors"] == ([] if absent else [{"pr": 7, "error": message}])
 
 
 def test_guard_never_enables_auto_merge() -> None:

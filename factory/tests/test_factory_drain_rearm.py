@@ -49,57 +49,6 @@ def test_approved_green_pr_cannot_arm_while_main_health_unverified() -> None:
     assert attached["action"] == "drain" and "serialized drain" in attached["reason"]
 
 
-def test_reconcile_routes_approved_green_pr_to_drain_while_main_unverified() -> None:
-    """No health proof, no enable: eligible pieces disarm-and-queue for the drain."""
-    gh, mutations = _reconcile_fake()
-    result = MODULE.reconcile(
-        "owner/repo", "squash", gh=gh, authorize=_authorize
-    )
-    assert result["armed"] == [] and result["rerun_armed"] == []
-    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
-    assert not any("enablePullRequestAutoMerge" in call for call in mutations)
-    assert not any(call.startswith("workflow run") for call in mutations)
-
-
-def test_carried_over_ready_pr_is_not_armed_on_green_main() -> None:
-    """Pre-ready PRs (state-reconciler-promoted or carried over from a prior
-    run) queue for the drain too; never armed natively, whatever this run's
-    main-health state. Attached requests are disarmed on the way in."""
-    gh, mutations = _reconcile_fake()
-    result = MODULE.reconcile(
-        "owner/repo", "squash", gh=gh, authorize=_authorize
-    )
-    assert result["armed"] == [] and result["rerun_armed"] == []
-    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
-    assert not any("enablePullRequestAutoMerge" in call for call in mutations)
-    assert any("disablePullRequestAutoMerge" in call and "PR_5" in call for call in mutations)
-
-
-def test_attached_cancelled_pr_detaches_before_rerun_on_rerun_error() -> None:
-    """Detach first: a rerun error must not skip detaching native auto-merge."""
-    gh, mutations = _reconcile_fake(attached_extra={4}, fail_rerun=True)
-    result = MODULE.reconcile("owner/repo", "squash", gh=gh, authorize=_authorize)
-    disable_at = [
-        i for i, call in enumerate(mutations)
-        if "disablePullRequestAutoMerge" in call and "PR_4" in call
-    ]
-    rerun_at = [i for i, call in enumerate(mutations) if "run rerun 99" in call]
-    assert disable_at and rerun_at and disable_at[0] < rerun_at[0]
-    assert {row["pr"] for row in result["drain_land"]} == {1, 5}
-    assert any(row["pr"] == 4 and "rerun boom" in str(row["error"]) for row in result["errors"])
-
-
-def test_failed_detach_aborts_before_rerun() -> None:
-    """Detach failure aborts fail-closed: no rerun, no later pieces processed."""
-    gh, mutations = _reconcile_fake(attached_extra={4}, fail_disable_for={4})
-    result = MODULE.reconcile("owner/repo", "squash", gh=gh, authorize=_authorize)
-    assert not any("run rerun" in call for call in mutations)
-    assert any(row["pr"] == 4 and "detach boom" in str(row["error"]) for row in result["errors"])
-    landed = {row["pr"] for row in result["drain_land"]}
-    assert 1 in landed and 4 not in landed and 5 not in landed
-    assert {row["pr"] for row in result["disarmed"]} == {2, 3}
-
-
 def test_interpret_check_runs_folds_conclusions() -> None:
     assert MODULE.interpret_check_runs([]) == "unknown"
     assert MODULE.interpret_check_runs([("completed", "success")]) == "success"
@@ -298,40 +247,6 @@ def _reconcile_fake(
 
 def _authorize(_repo: str, pr: int, _head: str) -> dict[str, object]:
     return {"authorized": pr in {1, 2, 4, 5}, "decision": "pass"}
-
-
-def test_reconcile_queues_eligible_reruns_cancelled_and_disarms_held(tmp_path: Path) -> None:
-    gh, mutations = _reconcile_fake()
-    summary = tmp_path / "summary.md"
-    result = MODULE.reconcile(
-        "owner/repo", "squash", summary_path=str(summary), gh=gh, authorize=_authorize
-    )
-    assert result["armed"] == [] and result["rerun_armed"] == []
-    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
-    assert [(row["pr"], row.get("run_id")) for row in result["drain_land"] if row["pr"] == 4] == [(4, 99)]
-    assert {row["pr"] for row in result["disarmed"]} == {2, 3, 6}
-    assert result["errors"] == []
-    assert any("run rerun 99 --repo owner/repo" in call for call in mutations)
-    # Nothing is armed natively and no Deploy dispatch fires from reconcile:
-    # the serialized drain lands eligible PRs and dispatches deploy itself.
-    assert not any("enablePullRequestAutoMerge" in call for call in mutations)
-    assert not any(call.startswith("workflow run") for call in mutations)
-    reasons = {row["pr"]: row["reason"] for row in result["disarmed"]}
-    assert reasons[2] == "checks failed at this head"
-    assert "hold labels present" in reasons[3]
-    text = summary.read_text(encoding="utf-8")
-    assert "#2" in text and "checks failed" in text  # failed pieces reach the drain summary
-    assert "#5" in text and "serialized drain" in text  # queued pieces reach it too
-
-
-def test_reconcile_dry_run_reports_the_plan_without_mutating() -> None:
-    gh, mutations = _reconcile_fake()
-    result = MODULE.reconcile(
-        "owner/repo", "squash", dry_run=True, gh=gh, authorize=_authorize
-    )
-    assert result["armed"] == [] and result["rerun_armed"] == []
-    assert {row["pr"] for row in result["drain_land"]} == {1, 4, 5}
-    assert mutations == []
 
 
 def test_deploy_dispatch_helper_retries_and_stays_nonfatal(

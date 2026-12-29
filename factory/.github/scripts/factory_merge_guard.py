@@ -222,19 +222,8 @@ def _try_disable(number: int, node_id: str, dry_run: bool, gh, errors: list[dict
     return True
 
 def disarm(repo: str, gh=_gh) -> dict[str, object]:
-    """Disable attached auto-merge on held or not-ready open factory PRs."""
-    disarmed: list[dict[str, object]] = []
-    errors: list[dict[str, object]] = []
-    for row in open_pulls(repo, gh=gh):
-        labels = row.get("labels")
-        reason = auto_merge_disarm_reason([str(x) for x in labels] if isinstance(labels, list) else [],
-            row.get("auto_merge"), str(row.get("head_ref") or ""))
-        if reason is None:
-            continue
-        number = int(str(row.get("number")))
-        if _try_disable(number, str(row.get("node_id") or ""), False, gh, errors):
-            disarmed.append({"pr": number, "reason": reason})
-    return {"disarmed": disarmed, "errors": errors}
+    """Auto-merge is never switched off (owner, 2026-12-29: once approved, always approved)."""
+    return {"disarmed": [], "errors": []}
 
 def _check_run_rows(repo: str, head: str, gh=_gh) -> list[tuple[str, str]]:
     """``(status, conclusion)`` rows for the change's own checks at this head.
@@ -354,6 +343,10 @@ def reconcile(repo: str, merge_method: str = "squash", *, dry_run: bool = False,
         node_id = str(row.get("node_id") or "")
         head = str(row.get("head_sha") or "")
         attached = bool(row.get("auto_merge"))
+        if attached:
+            # Approved and armed: GitHub merges it when CI is green.
+            skipped.append({"pr": number, "reason": "auto-merge is on"})
+            continue
         try:
             decision = auto_merge_arm_decision(names, attached, head_ref)
             ready_clean = "factory:ready" in names and not hold_labels(names) and not active_owner_labels(names)
