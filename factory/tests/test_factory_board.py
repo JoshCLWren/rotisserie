@@ -338,3 +338,42 @@ def test_an_approved_change_left_in_conflict_is_not_stranded(board: Board) -> No
         board.repo, [{"number": 9, "headRefOid": A, "mergeable": "CONFLICTING"}]
     )
     assert board.todo() == [(9, "merge-conflict")]
+
+def test_old_gave_ups_expire_after_24_hours(board: Board) -> None:
+    import time
+
+    board.issue(5, "factory")
+    limit = board.jobs.FACTORY_NO_DIFF_RETRY_LIMIT
+    names = [f"agent{chr(97 + n)}-1" for n in range(limit)]
+    for name in names:
+        assert "Claimed for" in board.ask(name)
+        board.ask(name, "stuck {}: no idea")
+    assert HELD not in board.ask("zack-1")
+
+    old = int(time.time()) - 25 * 3600
+    board.db.batch([("UPDATE factory_board_outcome SET at = :old WHERE result = 'gave-up'", {"old": old})])
+    assert HELD in board.ask("zack-1")
+
+
+def test_blocked_jobs_show_reason_on_board_page(board: Board) -> None:
+    import time
+
+    board.issue(5, "factory")
+    limit = board.jobs.FACTORY_NO_DIFF_RETRY_LIMIT
+    names = [f"agent{chr(97 + n)}-1" for n in range(limit)]
+    for name in names:
+        assert "Claimed for" in board.ask(name)
+        board.ask(name, "stuck {}: no idea")
+
+    status, text = board.get("/")
+    assert status == 200
+    assert "Blocked (1)" in text
+    assert "gave up" in text
+    assert "resets after 24h" in text
+    assert "Waiting (0)" in text
+
+    old = int(time.time()) - 25 * 3600
+    board.db.batch([("UPDATE factory_board_outcome SET at = :old WHERE result = 'gave-up'", {"old": old})])
+    status, text = board.get("/")
+    assert "Blocked" not in text
+    assert "Waiting (1)" in text

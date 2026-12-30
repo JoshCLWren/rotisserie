@@ -22,7 +22,7 @@ from factory_work_policy import (
     FACTORY_PR_WIP_LIMIT,
     linked_issue_from_pr,
 )
-from factory_work_policy_base import BLOCKED_LABELS
+from factory_work_policy_base import BLOCKED_LABELS, FACTORY_NO_DIFF_RETRY_RESET_SECONDS
 from factory_work_policy_priority import priority_rank
 
 ASK_SECONDS = 300  # an ask made while the last job is still ending waits this long
@@ -236,19 +236,55 @@ def said_done(repo: str) -> dict[int, str]:
     return {int(row["number"]): str(row["note"]) for row in rows}
 
 
-def _allowed(
-    repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]], *, own: bool = False
-) -> bool:
-    """Not a job this agent already tried or one that keeps failing. Reviewing its own work is
-    refused unless `own`, which the caller sets when nothing else is left for this agent."""
+def _recent(outcome: Mapping[str, Any], now: int) -> bool:
+    return now - int(outcome.get("at") or 0) < FACTORY_NO_DIFF_RETRY_RESET_SECONDS
+
+
+def blocked_reason(
+    repo: str, job: Job, outcomes: list[dict[str, Any]], *, now: int | None = None
+) -> str:
+    """Why no agent can take this job now, or empty when at least one agent might."""
+    now = int(time.time()) if now is None else now
     same = [
         o
         for o in outcomes
         if o["number"] == job.number and o["action"] == job.action and o["head"] == job.head
     ]
-    if any(o["agent"] == agent for o in same):
+    recent_same = [o for o in same if _recent(o, now)]
+    gave_up = sum(o["result"] == "gave-up" for o in recent_same)
+    if gave_up >= FACTORY_NO_DIFF_RETRY_LIMIT:
+        return f"gave up {gave_up} times in 24h (limit {FACTORY_NO_DIFF_RETRY_LIMIT}); resets after 24h"
+    if job.kind == "issue" and job.action == "implement":
+        try:
+            from factory_split_identity import guard
+
+            sql, params = guard(job.number)
+            if sql != "1":
+                rows = core.store().read(
+                    f"SELECT 1 AS held WHERE NOT ({sql})", {"repo": repo, **params}
+                )
+                if rows:
+                    return "split parent: waiting for acceptance/children (complete split or reopen clears)"
+        except Exception:
+            pass
+    return ""
+
+
+def _allowed(
+    repo: str, agent: str, job: Job, outcomes: list[dict[str, Any]], *, own: bool = False, now: int | None = None
+) -> bool:
+    """Not a job this agent already tried or one that keeps failing. Reviewing its own work is
+    refused unless `own`, which the caller sets when nothing else is left for this agent."""
+    now = int(time.time()) if now is None else now
+    same = [
+        o
+        for o in outcomes
+        if o["number"] == job.number and o["action"] == job.action and o["head"] == job.head
+    ]
+    recent_same = [o for o in same if _recent(o, now)]
+    if any(o["agent"] == agent for o in recent_same):
         return False
-    if sum(o["result"] == "gave-up" for o in same) >= FACTORY_NO_DIFF_RETRY_LIMIT:
+    if sum(o["result"] == "gave-up" for o in recent_same) >= FACTORY_NO_DIFF_RETRY_LIMIT:
         return False
     wrote = any(
         o["agent"] == agent and o["number"] in job.targets and o["action"] != "review"
@@ -371,16 +407,17 @@ def _claim_next(repo: str, agent: str, worker: str) -> bool:
     outcomes = [
         dict(row) | {"number": int(row["number"])}
         for row in core.store().read(
-            "SELECT agent, number, action, head, result FROM factory_board_outcome"
+            "SELECT agent, number, action, head, result, at FROM factory_board_outcome"
             " WHERE repo = :repo",
             {"repo": repo},
         )
     ]
+    now = int(time.time())
     done = said_done(repo)
     listed = jobs(repo)
     # Independent review is a preference: own work comes only after everything else.
-    offers = [j for j in listed if _allowed(repo, agent, j, outcomes)]
-    offers += [j for j in listed if j not in offers and _allowed(repo, agent, j, outcomes, own=True)]
+    offers = [j for j in listed if _allowed(repo, agent, j, outcomes, now=now)]
+    offers += [j for j in listed if j not in offers and _allowed(repo, agent, j, outcomes, own=True, now=now)]
     for job in offers:
         if job.number in done or held & set(job.targets):
             continue

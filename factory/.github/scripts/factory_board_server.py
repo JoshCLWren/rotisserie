@@ -141,6 +141,14 @@ def page(repo: str) -> str:
         " WHERE repo = :repo ORDER BY at DESC LIMIT 20",
         {"repo": repo},
     )
+    outcomes = [
+        dict(row) | {"number": int(row["number"])}
+        for row in db.read(
+            "SELECT agent, number, action, head, result, at FROM factory_board_outcome"
+            " WHERE repo = :repo",
+            {"repo": repo},
+        )
+    ]
     held = board._held(repo)
     text = html.escape
 
@@ -155,11 +163,17 @@ def page(repo: str) -> str:
         return f"<table><tr>{top}</tr>{body}</table>"
 
     done = board.said_done(repo)
-    waiting = [
-        (text(board.TITLES[job.action]), link(job.number, job.title))
-        for job in listed
-        if not held & set(job.targets) and job.number not in done
-    ]
+    waiting: list[tuple[str, ...]] = []
+    blocked: list[tuple[str, ...]] = []
+    for job in listed:
+        if held & set(job.targets) or job.number in done:
+            continue
+        reason = board.blocked_reason(repo, job, outcomes)
+        row = (text(board.TITLES[job.action]), link(job.number, job.title))
+        if reason:
+            blocked.append((*row, text(reason)))
+        else:
+            waiting.append(row)
     working = [
         (
             text(str(row["agent"]) + (f"-{row['worker']}" if str(row["worker"]).isdigit() else "")),
@@ -197,6 +211,8 @@ def page(repo: str) -> str:
         + table(("Agent", "Job", "Item", "Until"), working, "Nobody holds a job.")
         + f"<h2>Waiting ({len(waiting)})</h2>"
         + table(("Job", "Item"), waiting, "Nothing is waiting.")
+        + (f"<h2>Blocked ({len(blocked)})</h2>" if blocked else "")
+        + (table(("Job", "Item", "Reason"), blocked, "") if blocked else "")
         + (f"<h2>Check and close ({len(done)})</h2>" if done else "")
         + (table(("Item", "An agent says"), checks, "") if done else "")
         + "<h2>Finished lately</h2>"

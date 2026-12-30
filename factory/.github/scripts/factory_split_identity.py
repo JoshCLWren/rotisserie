@@ -21,9 +21,15 @@ def guard(number: int | None) -> tuple[str, dict[str, Any]]:
     if number is None:
         return "1", {}
     return (
-        f"NOT EXISTS (SELECT 1 FROM factory_state_events WHERE {PLAN}"
-        " AND event_id = :split_id)",
-        {"split_id": f"split:plan:{number}"},
+        "NOT EXISTS (SELECT 1 FROM factory_state_events plan"
+        " WHERE plan.repo = :repo AND plan.event_type = 'factory_split'"
+        " AND plan.origin = 'github-actions' AND plan.detail ->> 'kind' = 'plan'"
+        " AND plan.event_id = :split_id"
+        " AND NOT EXISTS (SELECT 1 FROM factory_state_events done"
+        " WHERE done.repo = plan.repo AND done.event_type = 'factory_split'"
+        " AND done.origin = 'github-actions' AND done.detail ->> 'kind' = 'complete'"
+        " AND done.detail ->> 'issue' = :split_n))",
+        {"split_id": f"split:plan:{number}", "split_n": str(number)},
     )
 
 
@@ -58,6 +64,18 @@ def annotate(repo: str, rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
                 {"repo": repo, **params},
             )
             found.update(ids[row["event_id"]] for row in entries)
+        if found:
+            numbers = [str(n) for n in found]
+            for offset in range(0, len(numbers), 400):
+                marks, params = placeholders("n", numbers[offset : offset + 400])
+                done = core.store().read(
+                    "SELECT detail ->> 'issue' AS issue FROM factory_state_events"
+                    " WHERE repo = :repo AND event_type = 'factory_split'"
+                    " AND origin = 'github-actions' AND detail ->> 'kind' = 'complete'"
+                    f" AND detail ->> 'issue' IN ({marks})",
+                    {"repo": repo, **params},
+                )
+                found.difference_update(int(row["issue"]) for row in done if row["issue"])
     except Exception:  # An unreadable authoritative store cannot grant fresh implementation.
         return [dict(row, _split_hold=UNKNOWN) for row in clean]
     return [dict(row, _split_hold=HOLD) if row["number"] in found else row for row in clean]
