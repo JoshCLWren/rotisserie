@@ -11,17 +11,14 @@ Rotisserie builds on operating experience with parallel implementation,
 independent review, repair, CI, merge readiness, model fallback, and
 interrupted-work recovery. Its job is to make those mechanics portable.
 
-> **Current state: bounded adopter integration is complete; operational runtime extraction is next.**
-> Rotisserie now has a standalone package, generic graph and coordination
-> policy, secure GitHub adapter, application orchestration, and provider-neutral
-> worker contracts, plus a local CLI with durable state and diagnostics. The
-> operator can produce fixture, read-only projection, and credential-free
-> mutation-plan evidence, completed its guarded merge canary, and now exposes a
-> versioned decision-shadow contract that the first adopter consumes at its bounded
-> issue-intake runtime boundary. The opt-in `execute` command now owns bounded
-> local worker process execution. The live controller and provider bridges
-> remain in the first adopter pending operational extraction and verified cutover.
-> General autonomous dispatch and external-repository mutation remain disabled.
+> **Current state: reusable factory runtime with an adopter in production.**
+> Rotisserie includes the standalone graph policy, Baste operator console,
+> webhook board and reusable factory runtime. Adopters install thin workflow
+> callers that pin the runtime and supply their own configuration and secrets.
+> The Rotisserie repository itself does not autonomously run the factory.
+> See the [factory architecture and operator guide](docs/factory-architecture.md)
+> for the work loop, claims, review and merge paths, labels, and local versus
+> hosted components.
 
 ## What “graph engineering” means
 
@@ -45,7 +42,7 @@ The intended result is a system that can:
 
 - select executable work from dependencies, priority, leases, and capacity;
 - coordinate multiple implementation and review workers without duplicate work;
-- require independent review and exact-revision evidence before merge;
+- coordinate independent review, approval and exact-revision CI evidence;
 - recover safely from stale claims, crashed workers, and provider failures;
 - preserve a durable handoff packet when a different worker must continue;
 - keep credentials, mutation authority, and human-only decisions outside model
@@ -85,6 +82,8 @@ The intended result is a system that can:
 | `src/rotisserie/factory_console/` | `baste` operator console ([docs](docs/factory-console.md)) |
 | `src/rotisserie/web.py` + `web_ui.html` + `web_ui.js` | Local-only browser control room over the same factory CLI (`rotisserie web`) |
 | `prototype/` | Dependency and eligibility migration evidence with domain compatibility tests |
+| `factory/` | Reusable adopter runtime, webhook board, installer, policies and tests |
+| `docs/factory-architecture.md` | End-to-end factory architecture and operation |
 | `tests/` | Rotisserie repository-safety guards |
 | `.github/workflows/ci.yml` | Read-only Rotisserie CI |
 | `.github/workflows/canary-merge.yml` | Manually dispatched, issue-9-only merge canary |
@@ -95,16 +94,13 @@ provenance.
 ## Safety boundary
 
 Rotisserie can execute an explicitly assigned, leased local worker process when
-both operator configuration and `execute --apply` authorize it. It does **not**
-automatically dispatch agents, mutate external issues, or deploy software.
-Imported operational Actions live outside `.github/workflows/`
-and therefore cannot execute. The only write-capable workflow is the completed,
-manually dispatched issue-9 canary; it is repository-scoped, allowlisted, and
-unscheduled. Regression tests enforce this boundary.
-
-The operational runtime will only be enabled after repository identity,
-permissions, credentials, dry-run behavior, and end-to-end mutation tests are
-Rotisserie-specific.
+both operator configuration and `execute --apply` authorize it. Adopter
+repositories run the factory through thin workflow callers installed from
+`factory/install/callers/`. The reusable workflows in
+`.github/workflows/` trigger only through `workflow_call`. They do not run
+autonomously in this repository. Its only write-capable active workflow is the
+guarded manual issue-9 canary; its active CI is read-only. Regression tests
+enforce this boundary.
 
 ## Development
 
@@ -184,11 +180,10 @@ canonical dependency-ordered plan. Current progress:
 - [x] build the operator CLI, configuration model, persistence, and observability surface;
 - [x] safely dogfood Rotisserie on its own repository;
 - [x] integrate the first external adopter through the public boundary;
-- [ ] move the operational controller and worker machinery upstream, leaving the first adopter with configuration and thin bridges;
+- [x] move the operational controller and worker machinery upstream, leaving the first adopter with configuration and thin bridges;
 - [ ] harden and publish the first supported open-source release.
 
-Operational extraction takes priority over release publication. Interim adopter
-pins can validate runtime slices before a supported public release exists.
+Adopter pins can validate the runtime before a supported public release exists.
 
 No adopter needs to replace working automation before the new boundary is
 proven.

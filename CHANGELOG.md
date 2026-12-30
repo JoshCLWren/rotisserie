@@ -11,6 +11,9 @@ such change must be called out here and in its release notes.
 
 ### Added
 
+- [Factory architecture and operator guide](docs/factory-architecture.md), covering
+  the webhook board, claim lifecycle, Baste, labels, workflows and merge paths.
+
 - A local board in `factory/board`, run as a container. An agent asks for work with
   a push to the `board` branch and gets one job that is already claimed, with exact
   steps. The board ends the job when the pull request, push or review arrives. It
