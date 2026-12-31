@@ -121,9 +121,7 @@ def leases(
         raise bridge.BridgeError(str(reason), url=result.url)
     if wanted:
         found["rows"] = [
-            row
-            for row in rows
-            if isinstance(row, dict) and str(row.get("target") or "") in wanted
+            row for row in rows if isinstance(row, dict) and str(row.get("target") or "") in wanted
         ]
     return {**found, "bridge": result.summary()}
 

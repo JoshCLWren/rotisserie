@@ -363,9 +363,7 @@ def test_leases_reads_through_the_operator_workflow_and_filters_requested_target
         inputs: dict[str, str],
         **kwargs: object,
     ) -> bridge.BridgeRun:
-        calls.append(
-            (workflow, inputs, str(kwargs["artifact"]), float(str(kwargs["timeout"])))
-        )
+        calls.append((workflow, inputs, str(kwargs["artifact"]), float(str(kwargs["timeout"]))))
         return _bridge_run(
             {
                 "exit_code": 0,
