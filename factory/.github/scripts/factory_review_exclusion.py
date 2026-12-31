@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Which models may not review a pull request: every known contributor pair.
+"""Which models may not review a pull request's current head.
 
-Owner decision (2026-12-24, #890): a known provider/model pair that contributed
-to any head of the PR may not review it. Unknown identity is assumed distinct
-and allowed; reasoning effort, worker name and account create no independence.
-``factory_review_policy.head_author_record`` holds the order of evidence. This module
-reads it from GitHub through a single ``fetch`` callable so reviewer selection, the
-outside-review bridge, the review controller, and the console agree.
+Owner decision (2026-12-31): independence is best effort against the model/provider
+pair that authored the current head or last repair. Earlier repairers do not
+accumulate into an exclusion list; unknown authorship is allowed. Reasoning effort,
+worker name and account create no independence. ``factory_review_policy.head_author_record``
+holds the order of evidence. This module reads it from GitHub through a single
+``fetch`` callable so reviewer selection, the outside-review bridge, the review
+controller, and the console agree.
 """
 
 from __future__ import annotations
@@ -130,7 +131,7 @@ class Exclusion:
     author_commit: str  # the commit whose author record decided; "" when none
     excluded: tuple[str, ...]  # models that may not review the current head
     carried: tuple[str, ...]  # clean default-branch merges walked to reach author_commit
-    earlier_authors: tuple[str, ...]  # every recorded author on the PR (all excluded)
+    earlier_authors: tuple[str, ...]  # recorded PR authors for audit (not excluded)
     source: str = ""  # marker, trailer, a FAIL_CLOSED key, or "" (no evidence)
     allowed_by: str = ""  # legacy grant field retained for callers
     lifted: tuple[str, ...] = ()  # legacy grant field retained for callers
@@ -153,12 +154,12 @@ class Exclusion:
         if self.source in FAIL_CLOSED:
             if self.excluded:
                 return (
-                    f"{FAIL_CLOSED[self.source]}; every recorded author "
+                    f"{FAIL_CLOSED[self.source]}; current-head author "
                     f"({', '.join(self.excluded)}) is excluded."
                 )
             return (
-                f"{FAIL_CLOSED[self.source]}; no model is recorded for any "
-                "head of this PR; any recorded approval counts by attestation."
+                f"{FAIL_CLOSED[self.source]}; unknown authorship excludes no model; "
+                "any recorded approval counts by attestation."
             )
         if not self.author_commit:
             return "The current head has no author record (a human or outside push); none excluded."
@@ -232,19 +233,19 @@ def _resolve(
             rows, pr=pr, heads=(sha,), trailers=trailers
         )
         if models:
-            excluded = tuple(sorted({*models, *earlier}))
-            return Exclusion(pr, head, decided, excluded, tuple(walked), earlier, source)
+            return Exclusion(pr, head, decided, tuple(sorted(set(models))), tuple(walked), earlier, source)
         status, parent = merge_status(read, sha, base_branch=base_branch, commit=commit)
         if status == UNKNOWN:
-            return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "unprovable-merge")
+            return Exclusion(pr, head, sha, (), tuple(walked), earlier, "unprovable-merge")
         if status == NOT_SYNC:
             if not decided:
-                return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "unattributable")
-            # Human head: known earlier contributors remain excluded.
-            return Exclusion(pr, head, decided, earlier, tuple(walked), earlier, source)
+                return Exclusion(pr, head, sha, (), tuple(walked), earlier, "unattributable")
+            # Known exact-head author with no model (human or unrecorded worker):
+            # unknown authorship excludes no model.
+            return Exclusion(pr, head, decided, (), tuple(walked), earlier, source)
         walked.append(sha)
         sha = parent
-    return Exclusion(pr, head, sha, earlier, tuple(walked), earlier, "sync-chain-too-long")
+    return Exclusion(pr, head, sha, (), tuple(walked), earlier, "sync-chain-too-long")
 
 
 def comment_records(fetch: Fetch, pr: int, *, limit: int = 30) -> list[dict[str, Any]]:
