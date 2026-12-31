@@ -19,6 +19,7 @@ from typing import Any
 
 import factory_review_policy as policy
 from factory_re_age_provenance import predecessor_models
+from factory_strict_pagination import IncompleteHistory
 import factory_self_review_allowance as allowance
 
 Fetch = Callable[[str], object]
@@ -37,7 +38,9 @@ def _rows(value: object) -> list[Any]:
 
 
 CLEAN, NOT_SYNC, UNKNOWN = "clean", "not-sync", "unknown"
+INCOMPLETE_RE_AGE = "unprovable-re-age"
 FAIL_CLOSED = {
+    INCOMPLETE_RE_AGE: "This pull request's re-age lineage cannot be proven",
     "unrecorded-worker": "A factory worker pushed the head without a model record",
     "unprovable-merge": "A merge under the head could not be proven to be a clean sync",
     "sync-chain-too-long": f"The head sits on more than {MAX_BASE_MERGE_CHAIN} syncs",
@@ -192,7 +195,10 @@ def resolve(
     Ordinary metadata requires no extra lineage read.
     """
     found = _resolve(fetch, pr=pr, head=head, base_branch=base_branch, comments=comments)
-    historical = predecessor_models(fetch, pr, pull, expected_head=head) if pull is not None else ()
+    try:
+        historical = predecessor_models(fetch, pr, pull, expected_head=head) if pull is not None else ()
+    except IncompleteHistory:
+        return replace(found, source=INCOMPLETE_RE_AGE, allowed_by="")
     if historical:
         return replace(found, excluded=tuple(sorted({*found.excluded, *historical})),
                        earlier_authors=tuple(sorted({*found.earlier_authors, *historical})),

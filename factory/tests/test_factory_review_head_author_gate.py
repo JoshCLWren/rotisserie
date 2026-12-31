@@ -77,6 +77,26 @@ def gate(monkeypatch: pytest.MonkeyPatch):
     return world, verdict
 
 
+def test_incomplete_reage_lineage_withholds_review_without_crashing(gate) -> None:
+    world, verdict = gate
+    branch = "factory/re-age-8325-aaaaaaaaaaaa"
+    repo = {"full_name": "JoshCLWren/comic-pile"}
+    world.paths[f"pulls/{PR}"] = {
+        "number": PR, "state": "open", "base": {"ref": "main", "repo": repo},
+        "head": {"ref": branch, "sha": HEAD, "repo": repo},
+        "headRefName": branch, "headRefOid": HEAD,
+    }
+    world.paths["pulls/8325"] = {
+        "number": 8325, "state": "open", "merged": False,
+        "head": {"ref": "old", "sha": HEAD, "repo": repo},
+        "base": {"ref": "main", "repo": repo},
+    }
+    found = verdict([author(A, HEAD, "42")])
+    assert not found.eligible
+    assert "re-age lineage cannot be proven" in found.reason
+    assert "withheld" in found.reason
+
+
 def history() -> list[str]:
     return [author(A, FIRST, "40"), author(B, SECOND, "41"), author(C, HEAD, "42")]
 

@@ -103,6 +103,8 @@ def main() -> None:
         comments=controller.model_comment_bodies(pr_number),
         pull=pr,
     )
+    if exclusion.source == controller._review_exclusion.INCOMPLETE_RE_AGE:
+        raise RuntimeError("re-age lineage is incomplete; reviewer independence cannot be proven")
     # Owner ruling 2026-12-15: an unresolved author (unattributable or
     # unrecorded-worker) may be released unattested; resolved heads still
     # require exact-head attestation, mirroring factory_external_review.
