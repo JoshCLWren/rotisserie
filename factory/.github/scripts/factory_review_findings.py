@@ -26,6 +26,7 @@ import factory_review_blockers as review_blockers  # noqa: E402
 from factory_adopter import MARKER_PREFIX  # noqa: E402
 
 PREFIX = "FACTORY_REVIEW_FINDINGS_V1="
+CONTRACT_HEADING_RE = re.compile(r"^#{1,6}[ \t]+")
 BLOCKING = "blocking"
 NON_BLOCKING = "non-blocking"
 SEVERITIES = (BLOCKING, NON_BLOCKING)
@@ -131,8 +132,9 @@ def _record_texts(text: str) -> list[str]:
     """Record lines at column zero, from plain logs or OpenCode JSONL text events."""
     found: list[str] = []
     for raw in text.splitlines():
-        if raw.startswith(PREFIX):
-            found.append(raw[len(PREFIX) :])
+        line = CONTRACT_HEADING_RE.sub("", raw, count=1)
+        if line.startswith(PREFIX):
+            found.append(line[len(PREFIX) :])
             continue
         if not raw.startswith("{"):
             continue
@@ -147,9 +149,10 @@ def _record_texts(text: str) -> list[str]:
             part.get("text") if isinstance(part, dict) and part.get("type") == "text" else None
         )
         if isinstance(message, str):
-            found += [
-                line[len(PREFIX) :] for line in message.splitlines() if line.startswith(PREFIX)
-            ]
+            for row in message.splitlines():
+                line = CONTRACT_HEADING_RE.sub("", row, count=1)
+                if line.startswith(PREFIX):
+                    found.append(line[len(PREFIX) :])
     return found
 
 def parse_record(text: str, *, head: str) -> tuple[Record | None, str]:

@@ -69,3 +69,29 @@ def test_unpaired_fence_conflict_is_still_detected(tmp_path: Path) -> None:
     assert conflict(
         tmp_path, "diff\n ```\nFACTORY_GATE_READY\nmore\nFACTORY_GATE_BLOCKED\n"
     )
+
+
+def test_markdown_heading_around_a_marker_is_tolerated(tmp_path: Path) -> None:
+    assert marker(tmp_path, "review prose\n## FACTORY_GATE_BLOCKED\n") == (
+        0,
+        "FACTORY_GATE_BLOCKED",
+    )
+    assert marker(tmp_path, "review prose\n### **FACTORY_GATE_READY**\n") == (
+        0,
+        "FACTORY_GATE_READY",
+    )
+    assert not conflict(tmp_path, "Example:\n```\n## FACTORY_GATE_READY\n```\n")
+
+
+def test_line_gate_tolerates_markdown_heading_marker() -> None:
+    import importlib.util
+    import sys
+
+    path = ROOT / ".github/scripts/factory_review_line_gate.py"
+    spec = importlib.util.spec_from_file_location("factory_review_line_gate_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    assert module.gate_markers("prose\n## FACTORY_GATE_BLOCKED\n") == ["FACTORY_GATE_BLOCKED"]
+    assert module.gate_markers("```\n## FACTORY_GATE_READY\n```\n") == []

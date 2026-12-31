@@ -369,3 +369,14 @@ def test_mission_cli_reads_changed_paths_from_the_environment():
     )
     assert "native/src/lib.rs" in result.stdout
     assert "FILE CITATION RULE" in result.stdout
+
+
+def test_markdown_heading_around_report_line_is_tolerated():
+    import json
+
+    report = complete_report()
+    line = "## " + acceptance.PREFIX + json.dumps(report)
+    assert acceptance.report_from_text("prose\n" + line + "\n## FACTORY_GATE_READY") == report
+    replaced = acceptance.replace_report_line("prose\n" + line + "\n", report)
+    assert "\n" + acceptance.PREFIX in replaced
+    assert "## " + acceptance.PREFIX not in replaced

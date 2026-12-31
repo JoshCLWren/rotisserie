@@ -498,3 +498,16 @@ def test_review_stage_mission_delivers_the_contract(tmp_path: Path, stage: str, 
     assert result.returncode == 0, result.stderr
     assert (findings.PREFIX in result.stdout and REVIEWED_HEAD in result.stdout) is delivered
     assert "CONTRACT UNAVAILABLE" not in result.stdout
+
+
+def test_markdown_heading_around_findings_record_is_tolerated() -> None:
+    payload = {"head": REVIEWED_HEAD, "findings": []}
+    text = (
+        "prose\n## "
+        + findings.PREFIX
+        + json.dumps(payload)
+        + "\n## FACTORY_GATE_BLOCKED\n"
+    )
+    parsed, error = findings.parse_record(text, head=REVIEWED_HEAD)
+    assert parsed is not None and error == ""
+    assert parsed.blockers == ()

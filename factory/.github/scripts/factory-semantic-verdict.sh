@@ -59,6 +59,7 @@ for index, line in enumerate(lines):
     if paired[index]:
         continue
     stripped = line.strip("*_`").strip()
+    stripped = re.sub(r"^#{1,6}[ \t]+", "", stripped).strip("*_`").strip()
     if MARKER.fullmatch(stripped):
         print(stripped)
 PY
@@ -419,7 +420,7 @@ factory_line_review_decision() {
   if [[ "$log_file" =~ /opencode-factory-([0-9]+)(\.sanitized)?\.log$ ]]; then
     worker="${BASH_REMATCH[1]}"
     record="/tmp/factory-review-findings-${worker}-pr${pr}-review.json"
-    if ! grep -q '^FACTORY_REVIEW_FINDINGS_V1=' "$log_file" \
+    if ! grep -Eq '^(#{1,6}[[:space:]]+)?FACTORY_REVIEW_FINDINGS_V1=' "$log_file" \
       && [[ -s "$record" ]] && jq -e 'type == "object"' "$record" >/dev/null 2>&1; then
       # A reviewer may write the record to its review file instead of printing
       # it. Make it visible to the controller, which still validates the exact
