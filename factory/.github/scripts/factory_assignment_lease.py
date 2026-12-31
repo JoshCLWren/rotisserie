@@ -10,7 +10,6 @@ never authorizes an expired or replaced claim.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from collections.abc import Callable, Mapping
@@ -77,7 +76,7 @@ def assignment_lease_verdict(
     if not claim_id or type(number) is not int or number <= 0 or number not in targets:
         return _unavailable("assignment lacks an exact target claim")
     if not ledger.enabled():
-        if ledger.required() or os.environ.get("GITHUB_ACTIONS") == "true":
+        if ledger.required():
             return _unavailable("factory store not connected")
         # Local/legacy no-store mode: the caller's active GitHub ownership
         # check is the only authority, and no store state is claimed.
