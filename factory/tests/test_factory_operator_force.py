@@ -204,7 +204,7 @@ def test_worker_accepts_a_forced_pull_request_that_is_not_normally_executable(mo
     marker = '<!-- widgets-factory-controller-claim-v1:pr-77:9:1795300000:source=operator:action=ci-repair -->'
     monkeypatch.setattr(controller, 'gh_json', lambda argv: [[{'body': marker}]])
     monkeypatch.setattr(controller, 'comment_is_trusted', lambda _c: True)
-    assert controller.validate_assignment('9', json.dumps(context)) == context
+    assert controller.validate_assignment('9', json.dumps(context)) == context | {'lease_verdict': 'clear'}
     # Without operator provenance the ordinary rule still applies: a clean skip.
     monkeypatch.setattr(controller, 'gh_json', lambda argv: [[{'body': marker.replace('source=operator:', '')}]])
     skipped = controller.validate_assignment('9', json.dumps(context))

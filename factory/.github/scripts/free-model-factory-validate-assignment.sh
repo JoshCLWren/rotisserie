@@ -12,8 +12,8 @@ if [[ "$(jq -r '.kind // empty' <<< "$validated")" == none ]]; then
   exit 0
 fi
 # A review's CI receipt is a trusted output, never copied from the raw input.
-review_ci="$(jq -c '.review_ci // empty' <<< "$validated")"
-if [[ -n "$review_ci" ]]; then echo "review_ci=$review_ci" >> "$GITHUB_OUTPUT"; fi
+review_ci="$(jq -c '.review_ci // empty' <<< "$validated")"; if [[ -n "$review_ci" ]]; then echo "review_ci=$review_ci" >> "$GITHUB_OUTPUT"; fi
+lease_verdict="$(jq -r '.lease_verdict // empty' <<< "$validated")"; [[ "$lease_verdict" == clear ]] || { echo "::error::Trusted assignment omitted a verified clear lease verdict (${lease_verdict:-missing})" >&2; exit 1; }; echo "lease_verdict=$lease_verdict" >> "$GITHUB_OUTPUT"
 # Only a verified operator claim (baste run --force, baste unstick) is forced.
 operator_forced="$(jq -r 'if .operator_forced == true then "true" else "false" end' <<< "$validated" 2>/dev/null || echo false)"
 if [[ "$REQUESTED_MODEL" != auto || "$REQUESTED_PROVIDER" != auto ]]; then

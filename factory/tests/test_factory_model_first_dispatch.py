@@ -313,7 +313,7 @@ def test_worker_preflight_preserves_live_conflict_state_from_leased_pr(monkeypat
         return candidate.conflicted is True
     monkeypatch.setattr(controller, 'candidate_is_live_executable', gate)
 
-    assert controller.validate_assignment(worker, json.dumps(ctx)) == ctx
+    assert controller.validate_assignment(worker, json.dumps(ctx)) == ctx | {'lease_verdict': 'clear'}
     assert inspected[-1].conflicted is True
     live['mergeable'] = True
     live['mergeable_state'] = 'clean'

@@ -265,6 +265,7 @@ jobs:
       candidate_health: ${{ steps.prepare.outputs.candidate_health }}
       fleet_sources: ${{ steps.prepare.outputs.fleet_sources }}
       review_authors: ${{ steps.prepare.outputs.review_authors }}
+      lease_verdict: ${{ steps.prepare.outputs.lease_verdict }}
       memory: ${{ steps.memory.outputs.memory }}
       reserved_pairs: ${{ steps.reserve.outputs.reserved_pairs }}
       reserved_mode: ${{ steps.reserve.outputs.reserved_mode }}
@@ -464,6 +465,7 @@ jobs:
       FACTORY_CANDIDATE_HEALTH: ${{ needs.validate_assignment.outputs.candidate_health }}
       FACTORY_FLEET_SOURCES: ${{ needs.validate_assignment.outputs.fleet_sources }}
       FACTORY_REVIEW_AUTHORS: ${{ needs.validate_assignment.outputs.review_authors || '[]' }}
+      FACTORY_TRUSTED_LEASE_VERDICT: ${{ needs.validate_assignment.outputs.lease_verdict || '' }}
       FACTORY_MEMORY_CONTEXT: ${{ needs.validate_assignment.outputs.memory || '' }}
       # Trusted preparation reserved these pairs. The model job may run only
       # them; it never writes or reads the store.
@@ -1174,6 +1176,7 @@ jobs:
         id: confirm_release
         if: ${{ fromJSON(inputs.assignment || '{}').kind == 'pr' }}
         env:
+          GH_TOKEN: ${{ github.token }}
           FACTORY_WORKER: ${{ inputs.worker }}
           FACTORY_ASSIGNMENT: ${{ inputs.assignment }}
         run: |
@@ -1181,6 +1184,7 @@ jobs:
           import json, os
           from pathlib import Path
           from factory_turso_leases import confirmed_review_release
+          from factory_assignment_lease import demote_stale_review_result
 
           job = json.loads(os.environ["FACTORY_ASSIGNMENT"])
           receipt = json.loads((Path(os.environ["RUNNER_TEMP"]) / "review-release.json").read_text())
@@ -1189,7 +1193,8 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print("confirmed=" + str(confirmed).lower(), file=output)
           if not confirmed:
-              raise SystemExit("No verified release receipt for this review; no merge wake")
+              demoted = demote_stale_review_result(os.environ["GITHUB_REPOSITORY"], job)
+              raise SystemExit(f"No verified release receipt for this review; no merge wake (stale result: {demoted})")
           PY
       - name: Record trusted worker exit in the factory store
         if: always()
