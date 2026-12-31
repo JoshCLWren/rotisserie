@@ -211,13 +211,12 @@ change/work/head must match the trusted assignment; a caller cannot authorize a
 different candidate by changing repository content or supplying host approvals.
 
 Each candidate contains the existing domain `ReviewIndependenceSignals` and an
-explicit fresh, complete, trusted acquisition attestation. Its contributor set
-must include the producer and the entire required reachable implementation
-lineage, including earlier repairers. Selection uses the domain
-`excluded_reviewers()` rule. It additionally requires recorded current-commit
-provenance, an attested known producer matching the graph, and resolved
-contributor/semantic-approver identities. Missing, unknown, contradictory,
-incomplete, untrusted, future or stale provenance yields `provenance_hold`.
+explicit fresh, complete, trusted acquisition attestation. Reviewer independence is a best-effort check against the model/provider pair
+that authored the PR head or last repair (owner decision, 2026-12-31), not every
+historical contributor. Missing or unknown provenance is accepted and does not
+hold review; conflicting known model/provider data is handled by the shared
+review-exclusion resolver. Do not compound earlier repairers into an exclusion
+list.
 Adapters must report identity ambiguity as incomplete acquisition/provenance;
 a partial list must never receive a completeness attestation.
 
@@ -497,8 +496,8 @@ are deliberately insufficient for controller mutation authority.
 
 | Behavior | Working source retained | Deliberate strengthening / boundary |
 | --- | --- | --- |
-| Semantic approval at current head | Required before merge | Complete trusted semantic records; formal approvals cannot substitute |
-| Producer and prior repairers excluded | Current contributor lineage rule | Complete attested producer/lineage before ownership mutation |
+| Approval (formal review or comment) | Required before merge | PR-level durable approval; any approval form from owner/formal reviewer; CI green |
+| Producer/last repairer excluded | Best-effort last maker/last repair pair check | Unknown provenance accepted; no full-lineage exclusion |
 | Required checks / mechanical gates | Missing, failed, unknown or unresolved gates block | Explicit CI/readiness sets for the current commit and complete trusted acquisition |
 | Merge head guard | Host `--match-head-commit` | Required at actual effect, alongside full-view CAS enforcement |
 | Iteration and retries for working through all ready PRs | Adapter-declared demand order | One attempt, no skip over holds and no automatic uncertain retry |

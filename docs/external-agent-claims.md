@@ -139,28 +139,25 @@ after the verdict line is allowed.
 - `Verdict: changes-requested` on the current head moves the PR to
   `factory:changes-requested`. The repair worker gets your line comments and
   your summary in its findings file.
-- An approval merges the PR (owner decision, 2026-11-25). A formal
-  **Approve** review with a `Model:` line, or a `Verdict: approve` last line,
-  at the current head moves the PR to `factory:ready`. The pass that works through all ready PRs then
-  merges it one at a time onto a green `main`, after its usual current-commit
-  checks. The factory records the approval as the merge authorization in its
-  factory database, with your model and the review or comment URL. An outside approval
-  needs no acceptance record.
-- The factory does not merge on an outside approval when:
-  - the approval is on an older head;
-  - required CI is not green on the head;
-  - your `Model:` line is empty;
-  - your `Model:` value is the model on any `Model:` line of the PR's commits,
-    or the head author the factory recorded (the same model in another
-    session is not independent). A value with no model id, such as
-    `Model: freebuff (model unavailable)`, is that tool's identity: it is
-    independent only when the tool name differs from every one of those
-    values. Tool names are compared as exact, case-insensitive strings.
-  - anyone requested changes on the same head: a `Request changes` review, a
-    `Verdict: changes-requested` line, or a factory reviewer's repair verdict;
-  - the PR is blocked, parked, building or manual-only.
-- A verdict on an older head does nothing, and a PR in `factory:building`
-  does not move.
+- An approval merges the PR: a formal **Approve** review or a `Verdict: approve`
+  last line from the repository owner or configured formal reviewer (or their
+  configured alternate) counts. `RotisserieOven` and `JoshCLWren` may approve
+  each other. Approval is PR-level and durable across later pushes, rebases,
+  main syncs, conflict repairs, and CI repairs until an explicit later rejection
+  reopens review. The factory arms automerge as soon as required CI is green and
+  the PR is mergeable; the pass that works through ready PRs merges it one at a
+  time onto a green main. The factory records approval with your model and the
+  review or comment URL. An outside approval needs no acceptance record.
+- The factory does not merge when:
+  - required CI is not green on the current commit;
+  - actionable findings remain unresolved or were not independently accepted;
+  - your `Model:` line matches the model/provider pair that authored the PR head
+    or last repair (best effort; unknown provenance is accepted);
+  - the PR is blocked, parked, building, or manual-only.
+- Findings from an earlier reviewed head remain blocking until resolved and
+  independently accepted. A later push does not silently clear them. If a
+  reviewer's stated condition is met by a minor repair/rebase/metadata change,
+  does not hold the PR for another review round; automerge when green.
 
 Rotisserie owns ranking, GitHub owns PR/review/CI/merge facts, and the existing
 The factory database (libSQL) ledger owns work claims. **A candidate from the next selectable work is not a
