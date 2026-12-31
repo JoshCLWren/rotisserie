@@ -723,8 +723,9 @@ baste burndown --json           # one machine-readable document
 
 `burndown` answers how long it takes to close every open issue at the current
 pace. It reads the open issue count, the issues closed in the window with their
-`via:` labels, and the issues opened in the window. A closure counts toward the
-pace only when its `via:<route>/<model>` lane is active now: the provider is
+`via:` labels (each names the last assigned route/model), and the issues opened
+in the window. A closure counts toward the pace only when its
+`via:<route>/<model>` lane is active now: the provider is
 set up and not turned off with the fleet switch, and the model is not turned
 off, excluded by the published worker exclusions, paused or retired. Local
 lanes (`via:local/...`) follow the same model rule without needing a cloud

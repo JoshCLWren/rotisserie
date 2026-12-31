@@ -281,9 +281,9 @@ At publication the handoff rereads GitHub and returns a receipt:
   both SHAs and blocks);
 - issue linkage must be standalone: `Closes #N` for full closure, `Part of #N`
   for partial scope, with a standalone `Claim: <accepted UUID>` line. Partial evidence must be one newly created same-repository PR for the claimant, with no other linkage or closing keywords in the title, body or commits. The controller verifies it before publishing to independent review; the issue stays open. Linkage embedded in prose does not count;
-- the factory stage and any `via:` provenance label must be present and
-  truthful, and each delivered commit's `Model:` trailer is compared with the
-  declared model identity when one is known;
+- the factory stage and the single `via:` label naming the last assigned
+  lane/model must be present and truthful, and each delivered commit's `Model:`
+  trailer is compared with the declared model identity when one is known;
 - pending CI leaves the pull request `published` / waiting for evidence. It is
   never marked `verified`; only complete evidence and every required gate can
   do that.

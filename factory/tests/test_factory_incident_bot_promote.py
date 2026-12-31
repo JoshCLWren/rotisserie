@@ -1,4 +1,4 @@
-"""The incident promote transition replaces only owner/stage, never via: provenance."""
+"""The incident promote transition replaces only owner/stage; via: labels pass through."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ START = [
 ]
 
 
-def test_owner_stage_projection_preserves_author_via() -> None:
+def test_owner_stage_projection_preserves_existing_via() -> None:
     labels = write.project_owner_stage(START, "factory:66", "factory:review")
     assert "via:chatgpt/gpt-6.2-astra" in labels
     assert {"bug", "ralph-priority:high"} <= set(labels)
@@ -30,11 +30,11 @@ def test_owner_stage_projection_preserves_author_via() -> None:
     assert "factory:available" not in labels
 
 
-def test_owner_stage_projection_keeps_author_and_actor_via_together() -> None:
-    labels = write.project_owner_stage(
-        [*START, "via:synap/team-planner"], "factory:66", "factory:review"
-    )
-    assert {"via:chatgpt/gpt-6.2-astra", "via:synap/team-planner"} <= set(labels)
+def test_owner_stage_projection_does_not_add_via_labels() -> None:
+    labels = write.project_owner_stage(START, "factory:66", "factory:review")
+    assert [label for label in labels if label.startswith("via:")] == [
+        "via:chatgpt/gpt-6.2-astra"
+    ]
 
 
 def test_replacement_uses_the_shared_projection() -> None:

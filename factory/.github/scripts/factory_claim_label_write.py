@@ -178,9 +178,9 @@ def rollback_once(
 def project_owner_stage(current: list[str], owner: str, stage: str | None) -> list[str]:
     """Replace only factory owner, stage and availability from the live label set.
 
-    Every other label is carried through verbatim. In particular an author's
-    ``via:`` provenance is never removed, rewritten or normalized by a
-    transition, and an actor's ``via:`` coexists beside it.
+    Every other label is carried through verbatim. ``via:`` labels are owned by
+    worker assignment and checkpoint publication, which replace older ones with
+    the latest assigned provider/model; a transition does not add or normalize them.
     """
     # Availability is only ever re-derived by the label doctor. Every owner is
     # replaced atomically, including factory:claimed: leaving it beside the new
