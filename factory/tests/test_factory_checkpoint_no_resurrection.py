@@ -12,6 +12,7 @@ harmless because untouched paths are never carried in the patch.
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -278,3 +279,30 @@ def test_checkpoint_snapshots_only_changed_paths_without_sweeping(tmp_path: Path
     assert '.env' not in paths
     assert 'stray.gen.txt' not in paths
     assert 'target/debug/library.rlib' not in paths
+
+
+def test_checkpoint_recovers_when_private_index_directory_is_removed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A cleaned RUNNER_TEMP checkpoint directory is recreated, not fatal."""
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    monkeypatch.setenv("RUNNER_TEMP", str(runner_temp))
+    work = stale_branchpoint_repo(tmp_path)
+    (work / "tracked.rs").write_text("fn edited() {}\n")
+    proc = start(work)
+    try:
+        sha = wait_for_ref(work)
+        state_dirs = list(runner_temp.glob("factory-checkpoint.*"))
+        assert state_dirs, "checkpoint private state directory was not created"
+        for directory in state_dirs:
+            shutil.rmtree(directory)
+        (work / "tracked.rs").write_text("fn edited-again() {}\n")
+        sha = wait_for_ref_change(work, sha)
+        error = stop_capture(proc)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert error == ""
+    assert git(work, "show", f"{sha}:tracked.rs") == "fn edited-again() {}"

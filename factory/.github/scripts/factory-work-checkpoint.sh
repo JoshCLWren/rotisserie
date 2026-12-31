@@ -73,6 +73,9 @@ checkpoint_once() {
   local current_tree commit parent local_head artifact_commit current_main merge_base
   local -a changed_paths=()
   local path
+  # RUNNER_TEMP cleanup or an interrupted prior run can remove the private
+  # directory; recreate it instead of failing every future snapshot on index.lock.
+  mkdir -p "$state_dir"
   # The agent can inspect refs, but this writer only snapshots the exact
   # checked-out target branch. Never follow its arbitrary branch switches.
   [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || :)" == "$source_branch" ]] || return 0
