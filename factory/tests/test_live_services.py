@@ -196,6 +196,7 @@ def test_services_name_the_checkout(computer: Computer) -> None:
 
 
 def test_services_install_the_local_factory_units_from_the_repo(computer: Computer) -> None:
+    _git(computer.adopter, "remote", "add", "origin", "git@github.com:JoshCLWren/comic-pile.git")
     _stub(computer.bin / "systemctl", f'echo "systemctl $*" >>"{computer.calls}"')
     _stub(computer.bin / "loginctl", f'echo "loginctl $1" >>"{computer.calls}"; echo no')
     env = {
@@ -226,3 +227,6 @@ def test_services_install_the_local_factory_units_from_the_repo(computer: Comput
     webhook = (units / "factory-github-webhook.service").read_text(encoding="utf-8")
     assert f'"{computer.bin}/python"' in webhook
     assert f'"{repo}/factory/.github/scripts/factory_github_webhook.py"' in webhook
+    assert '--repo "JoshCLWren/comic-pile"' in webhook
+    assert '--repo "JoshCLWren/comic-pile.git"' not in webhook
+    assert 'FACTORY_REPO=JoshCLWren/comic-pile"' in coordinator
