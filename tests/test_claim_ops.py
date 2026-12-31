@@ -337,3 +337,104 @@ def test_bridge_gives_up_on_a_missing_run_at_the_deadline(
 
     with pytest.raises(bridge.BridgeError, match="could not be read"):
         claimops.doctor(cast(GitHub, Missing()), Ticking(), "dry-run")
+
+
+def _bridge_run(
+    payload: dict[str, Any], *, workflow: str = claimops.READ_WORKFLOW
+) -> bridge.BridgeRun:
+    return bridge.BridgeRun(
+        workflow,
+        9,
+        f"https://github.com/{REPO}/actions/runs/9",
+        "success",
+        payload,
+    )
+
+
+def test_leases_reads_through_the_operator_workflow_and_filters_requested_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, str], str, float]] = []
+
+    def fake_run(
+        github: object,
+        clock: object,
+        workflow: str,
+        inputs: dict[str, str],
+        **kwargs: object,
+    ) -> bridge.BridgeRun:
+        calls.append((workflow, inputs, str(kwargs["artifact"]), float(str(kwargs["timeout"]))))
+        return _bridge_run(
+            {
+                "exit_code": 0,
+                "reads": [
+                    {
+                        "name": "leases",
+                        "result": {
+                            "command": "leases",
+                            "exit_code": 0,
+                            "source": "neon",
+                            "note": "",
+                            "rows": [
+                                {"target": "#7", "holder": "worker 1", "active": True},
+                                {"target": "#8", "holder": "worker 2", "active": True},
+                                {"target": "external:x", "holder": "agent", "active": True},
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(bridge, "run", fake_run)
+    data = claimops.leases(cast(GitHub, Fake()), Ticking(), ["pr:7"])
+    ((workflow, inputs, artifact, timeout),) = calls
+    assert workflow == "rotisserie-operator-read.yml"
+    assert artifact == "rotisserie-operator-{run_id}"
+    assert timeout == claimops.READ_TIMEOUT
+    assert json.loads(inputs["request"]) == {"operation": "read", "reads": [{"name": "leases"}]}
+    assert data["source"] == "neon"
+    rows = cast(list[dict[str, Any]], data["rows"])
+    assert [row["target"] for row in rows] == ["#7"]
+    assert cast(dict[str, Any], data["bridge"])["run_id"] == 9
+
+
+def test_leases_without_targets_keeps_every_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        bridge,
+        "run",
+        lambda *a, **k: _bridge_run(
+            {
+                "exit_code": 0,
+                "reads": [
+                    {
+                        "result": {
+                            "exit_code": 0,
+                            "source": "neon",
+                            "rows": [{"target": "#7"}, {"target": "#8"}],
+                        }
+                    }
+                ],
+            }
+        ),
+    )
+    data = claimops.leases(cast(GitHub, Fake()), Ticking(), [])
+    rows = cast(list[dict[str, Any]], data["rows"])
+    assert [row["target"] for row in rows] == ["#7", "#8"]
+
+
+@pytest.mark.parametrize(
+    "envelope",
+    [
+        {"exit_code": 0, "reads": []},
+        {"exit_code": 0, "error": "requester is not an administrator"},
+        {"exit_code": 0, "reads": [{"result": {"exit_code": 4, "error": "denied"}}]},
+        {"exit_code": 0, "reads": [{"result": {"exit_code": 0}}]},
+    ],
+)
+def test_leases_fails_closed_when_the_read_has_no_trustworthy_report(
+    monkeypatch: pytest.MonkeyPatch, envelope: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(bridge, "run", lambda *a, **k: _bridge_run(envelope))
+    with pytest.raises(bridge.BridgeError):
+        claimops.leases(cast(GitHub, Fake()), Ticking(), ["pr:7"])

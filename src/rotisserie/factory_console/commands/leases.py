@@ -33,7 +33,7 @@ def cmd_leases(context: Context, arguments: argparse.Namespace) -> Outcome:
         console.ok(f"Removed {purged} lease row(s) that expired over an hour ago.")
         return Outcome(Result.COMPLETED, EXIT_OK, {"released": purged})
     if arguments.via == "github":
-        console.waiting("Reading store leases through the label claim workflow on GitHub")
+        console.waiting("Reading store leases through the read-only operator workflow on GitHub")
         try:
             data = claimops.leases(
                 context.github, context.clock, list(arguments.what), started=context.progress
