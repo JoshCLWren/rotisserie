@@ -58,6 +58,7 @@ import factory_work_capacity as _factory_work_capacity
 import factory_unstaged_pr
 import factory_issue_intake_guard
 from factory_pr_merge_state import fill_merge_state, graphql_merge_state_reader, ready_conflict_is_live
+from factory_assignment_lease import assignment_lease_verdict, verify_result_ownership
 from factory_assignment_scope import AssignmentSkipped, assignment_skip, attest_or_skip, live_pr_stage, owned_assignment
 REPO = repository()
 GH_TIMEOUT_SECONDS = env_positive_int("FACTORY_GH_TIMEOUT_SECONDS", 120)
@@ -1107,11 +1108,7 @@ def assign_from_pool(worker: str, kinds: tuple[str, ...] | None = None,
 
 
 def _active_claim(worker: str, number: int, claim_id: object = '') -> tuple[str, list[int]] | None:
-    """Without the factory store the GitHub owner label is the lease; the caller checks it.
-
-    A handoff that carries a claim ID was issued through the factory store and is always
-    checked against the factory store.
-    """
+    """Legacy no-store labels are the lease; a store claim ID is always verified in the store."""
     if not claim_id and not ledger_enabled() and os.environ.get('FACTORY_STATE_REQUIRED') != 'true':
         return '', [number]
     return worker_claim(REPO, worker, active_only=True)
@@ -1154,6 +1151,8 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
     claim = _active_claim(worker, number, context.get('claim_id'))
     if claim is None or claim[0] != context.get('claim_id') or number not in claim[1]:
         return assignment_skip('claim expired or was replaced', number)
+    lease_verdict = assignment_lease_verdict(REPO, worker, number, str(context.get('claim_id') or ''), claim[1])
+    if lease_verdict != 'clear': return assignment_skip(f'trusted lease verdict {lease_verdict}', number)
     target = target_json(number)
     if target.get('state') != 'open' or owner_of(labels_of(target)) != f'factory:{worker}':
         return assignment_skip('Assignment target is no longer owned', number)
@@ -1175,7 +1174,7 @@ def validate_assignment(worker: str, raw: str) -> dict[str, object]:
             'pr', number, 3, 0, '', stage=stage, conflicted=conflicted,
         )) and not operator_forced_claim(number, worker):
             return assignment_skip('PR is waiting or no longer executable', number)
-    return context | ({'operator_forced': operator_forced_claim(number, worker)} if context.get('operator_forced') is True else {})
+    return context | {'lease_verdict': lease_verdict} | ({'operator_forced': operator_forced_claim(number, worker)} if context.get('operator_forced') is True else {})
 
 
 def inspect_assignment(worker: str) -> dict[str, Any]:
@@ -1185,12 +1184,7 @@ def inspect_assignment(worker: str) -> dict[str, Any]:
 
 def record_claim_released(number: int, worker: str, kind: str, reason: str) -> None:
     """Post a trusted claim-released marker for one controller lease."""
-    epoch = int(time.time())
-    worker_id = f'opencode-free-model-factory-{worker}'
-    marker = (
-        f'<!-- {MARKER_PREFIX}-factory-claim-released-v3:'
-        f'{kind}-{number}:{worker_id}:{epoch}:{reason} -->'
-    )
+    marker = f'<!-- {MARKER_PREFIX}-factory-claim-released-v3:{kind}-{number}:opencode-free-model-factory-{worker}:{int(time.time())}:{reason} -->'
     run_gh(['issue', 'comment', str(number), '--repo', REPO, '--body', marker])
 
 
@@ -1244,8 +1238,14 @@ def release_worker(worker: str, reason: str = 'controller-release', *, details=N
         original_claim is None or original_claim[0] != expected_claim
     ):
         if details is not None:
-            details.update({'status': 'stale_completion', 'released': []})
+            details.update({'status': 'stale_completion', 'released': [], 'ownership_verified': False})
         return []
+    if reason.startswith('post-session-exit-run-') and expected_claim:
+        ownership = verify_result_ownership(REPO, worker, expected_claim, list(original_claim[1]))
+        if not ownership.get('verified'):
+            if details is not None:
+                details.update({'status': 'stale_completion', 'released': [], 'ownership_verified': False, 'ownership': ownership})
+            return []
 
     released: list[int] = []
     if trusted_exit:

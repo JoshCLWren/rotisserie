@@ -95,9 +95,13 @@ def _trusted_dir(tmp_path: Path, *, contract: str = "CONTRACT-STUB") -> Path:
     return trusted
 
 
-def _run(script: str, tmp_path: Path, *, contract: str = "CONTRACT-STUB") -> str:
+def _run(
+    script: str, tmp_path: Path, *, contract: str = "CONTRACT-STUB",
+    extra_env: dict[str, str] | None = None,
+) -> str:
     trusted = _trusted_dir(tmp_path, contract=contract)
     env = os.environ.copy()
+    env.pop("FACTORY_TRUSTED_LEASE_VERDICT", None)
     env.update(
         {
             "GITHUB_REPOSITORY": "acme/widgets",
@@ -105,6 +109,7 @@ def _run(script: str, tmp_path: Path, *, contract: str = "CONTRACT-STUB") -> str
             "WORKER": "7",
         }
     )
+    env.update(extra_env or {})
     completed = subprocess.run(
         ["bash", "-c", f'source "{MISSION}"\n{script}'],
         cwd=ROOT,
@@ -171,6 +176,33 @@ def test_review_mission_is_read_only_contract_first_and_compact(tmp_path: Path) 
     assert_concept(output, "file_record_never_read")
     # A review must not receive the repair task or the edit framing.
     assert_no_concept(output, "repair_instruction")
+
+
+def test_review_mission_consumes_trusted_lease_verdict_without_calling_store(tmp_path: Path) -> None:
+    clear = _run(
+        _gh_stub()
+        + 'factory_issue_acceptance_mission() { printf "ACCEPTANCE-STUB"; }\n'
+        + f'factory_review_mission_text 42 "{HEAD}"',
+        tmp_path,
+        extra_env={"FACTORY_TRUSTED_LEASE_VERDICT": "clear"},
+    )
+    assert "LEASE_VERDICT=clear" in clear
+    assert "Do not run `baste leases --via github --verdict` or query the store yourself" in clear
+    held = _run(
+        _gh_stub()
+        + 'factory_issue_acceptance_mission() { printf "ACCEPTANCE-STUB"; }\n'
+        + f'factory_review_mission_text 42 "{HEAD}"',
+        tmp_path,
+        extra_env={"FACTORY_TRUSTED_LEASE_VERDICT": "held-by-worker-4"},
+    )
+    assert "LEASE_VERDICT=held-by-worker-4" in held
+    missing = _run(
+        _gh_stub()
+        + 'factory_issue_acceptance_mission() { printf "ACCEPTANCE-STUB"; }\n'
+        + f'factory_review_mission_text 42 "{HEAD}"',
+        tmp_path,
+    )
+    assert "LEASE_VERDICT=unavailable-with-evidence-missing-trusted-verdict" in missing
 
 
 def test_review_mission_fails_closed_without_the_trusted_contract(tmp_path: Path) -> None:

@@ -162,7 +162,7 @@ def test_matching_head_and_stage_returns_full_assignment(monkeypatch):
 
     result = controller.validate_assignment('9', json.dumps(context))
 
-    assert result == _context() | {'review_ci': receipt}
+    assert result == _context() | {'review_ci': receipt, 'lease_verdict': 'clear'}
 
 
 def test_workflow_releases_and_skips_without_starting_a_model():

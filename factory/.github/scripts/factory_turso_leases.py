@@ -136,6 +136,8 @@ def confirmed_review_release(repo: str, worker: str, token: str, number: int, re
     """Only the original worker's transactional release event can prove a review handoff."""
     if not token or type(number) is not int or number <= 0 or not isinstance(receipt, dict):
         return False
+    if receipt.get("ownership_verified") is False:
+        return False
     if receipt.get("status") == "released":
         if (receipt.get("claim_id") != token or receipt.get("claim_released") is not True
                 or any(receipt.get(key) != [] for key in ("failed", "deferred", "labels_pending"))

@@ -44,7 +44,9 @@ def test_assignment_validation_reads_only_target(controller, assignment, monkeyp
         'labels': [{'name': 'factory:review'}]})
     receipt = {'repo': controller.REPO, 'pr': 9001, 'head': 'a' * 40, 'state': 'passed'}
     monkeypatch.setattr(controller.factory_quick_checks, 'review_ci_receipt', lambda *a: receipt)
-    assert controller.validate_assignment('54', json.dumps(assignment)) == assignment | {'review_ci': receipt}
+    assert controller.validate_assignment('54', json.dumps(assignment)) == assignment | {
+        'review_ci': receipt, 'lease_verdict': 'clear',
+    }
 
 
 @pytest.mark.parametrize('change', ['worker', 'claim', 'head', 'ci', 'owner', 'stage'])

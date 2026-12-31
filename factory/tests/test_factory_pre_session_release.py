@@ -248,8 +248,8 @@ def _load_controller_release(helpers: dict[str, object]):
         "target_json": lambda number: {"labels": []},
         "OWNER_RE": __import__("re").compile(r"^factory:(?:unowned|[0-9]+)$"),
         "json": json,
-        "release_lease": lambda *args: False,
-        "refresh_discovery_after_label_change": lambda *_args: None,
+        "release_lease": lambda *args: False, "refresh_discovery_after_label_change": lambda *_args: None,
+        "verify_result_ownership": helpers.pop("verify_result_ownership", lambda *args, **kwargs: {"verified": True}),
         **helpers,
     }
     exec(compile(module, "<factory-controller-release>", "exec"), namespace)
