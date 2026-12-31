@@ -256,6 +256,30 @@ def test_catalog_without_type_metadata_skips_non_chat_models() -> None:
                       "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"}
 
 
+
+def test_catalog_without_type_metadata_excludes_observed_specialist_models() -> None:
+    """Specialist IDs observed in live repair leases cannot run a coding session."""
+    catalog = json.dumps({"data": [{"id": model} for model in (
+        "Whisper-Large-v3",
+        "E5-Mistral-7B-Instruct",
+        "bge-m3",
+        "image-01",
+        "stable-diffusion-xl-base-v10",
+        "FLUX.2-pro",
+        "plamo-3.0-translate-trial",
+        "Olala-v1.0-translate",
+        "qwen/qwen3-vl-30b-a3b",
+        "nvidia/nemotron-3.5-super-vl",
+        "deepseek-ai/DeepSeek-V4-Pro",
+    )]})
+    result = CANDIDATES.discover("infercom", catalog)
+    assert {c.model for c in result.candidates} == {
+        "qwen/qwen3-vl-30b-a3b",
+        "nvidia/nemotron-3.5-super-vl",
+        "deepseek-ai/DeepSeek-V4-Pro",
+    }
+
+
 def test_explicit_language_metadata_is_trusted_over_the_name_heuristic() -> None:
     catalog = json.dumps({"data": [{"id": "vendor/guard-coder-7b", "type": "language"}]})
     assert [c.model for c in CANDIDATES.discover("nvidia", catalog).candidates] == ["vendor/guard-coder-7b"]
