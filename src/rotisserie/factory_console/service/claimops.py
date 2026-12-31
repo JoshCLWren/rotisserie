@@ -1,9 +1,11 @@
 """Label claim operations for agents and the console (issue #191 follow-up).
 
 Every function returns plain data, so the CLI, the web UI and any other
-consumer share one implementation. Bridge calls run the adopter's trusted
+consumer share one implementation. Claim calls run the adopter's trusted
 ``rotisserie-label-claim.yml`` workflow; claim calls change only the
 claim label (``factory:claimed`` or ``agent:NAME``) and wait for that workflow's answer.
+Read-only lease inspection uses the active ``rotisserie-operator-read.yml``
+workflow, which needs only the read token.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import json
 import re
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from rotisserie.factory_console import runtime
@@ -29,6 +31,9 @@ from rotisserie.factory_console.tracker import Clock
 
 LABEL_WORKFLOW = "rotisserie-label-claim.yml"
 LABEL_ARTIFACT = "rotisserie-label-claim-{run_id}"
+READ_WORKFLOW = "rotisserie-operator-read.yml"
+READ_ARTIFACT = "rotisserie-operator-{run_id}"
+READ_TIMEOUT = 600.0
 CLAIMED = "factory:claimed"
 DOCTOR_MODES = ("dry-run", "repair", "delete-legacy")
 ANSWER_TIMEOUT = 600.0
@@ -78,19 +83,49 @@ def leases(
     *,
     started: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Store lease holders (factory and outside claims), read by the trusted workflow."""
-    for target in targets:
-        parse_target(target)
+    """Store lease holders (factory and outside claims), read by the read-only workflow."""
+    wanted = {f"#{parse_target(target)[1]}" for target in targets}
+    request = json.dumps({"operation": "read", "reads": [{"name": "leases"}]})
     result = bridge.run(
         github,
         clock,
-        LABEL_WORKFLOW,
-        {"mode": "leases", "targets": " ".join(targets)},
-        artifact=LABEL_ARTIFACT,
-        timeout=bridge.CLAIM_TIMEOUT,
+        READ_WORKFLOW,
+        {"request": request},
+        artifact=READ_ARTIFACT,
+        timeout=READ_TIMEOUT,
         started=started,
     )
-    return {**result.data, "bridge": result.summary()}
+    reads = result.data.get("reads")
+    answer: dict[str, Any] = (
+        cast(dict[str, Any], reads[0])
+        if isinstance(reads, list) and reads and isinstance(reads[0], dict)
+        else {}
+    )
+    payload = obj(answer.get("result"))
+    if not payload or result.data.get("error"):
+        reason = result.data.get("error") or "the read workflow returned no lease report"
+        raise bridge.BridgeError(str(reason), url=result.url)
+    found: dict[str, Any] = {key: value for key, value in payload.items() if key != "exit_code"}
+    code = payload.get("exit_code")
+    if code not in (0, None) or result.data.get("error"):
+        reason = (
+            found.get("error")
+            or found.get("reason")
+            or result.data.get("error")
+            or f"the lease read failed in the trusted workflow (exit {code})"
+        )
+        raise bridge.BridgeError(str(reason), url=result.url)
+    rows = found.get("rows")
+    if "source" not in found or not isinstance(rows, list):
+        reason = found.get("error") or "the read workflow returned no lease report"
+        raise bridge.BridgeError(str(reason), url=result.url)
+    if wanted:
+        found["rows"] = [
+            row
+            for row in rows
+            if isinstance(row, dict) and str(row.get("target") or "") in wanted
+        ]
+    return {**found, "bridge": result.summary()}
 
 
 # Controller runs for one item -------------------------------------------------------

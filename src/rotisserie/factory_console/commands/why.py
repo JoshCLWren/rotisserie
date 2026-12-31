@@ -87,7 +87,7 @@ def cmd_why(context: Context, arguments: argparse.Namespace) -> Outcome:
     data["reasons"] = reasons
     data["dependencies"] = links
     if arguments.via == "github":
-        context.console.waiting("Reading who holds it through the label claim workflow")
+        context.console.waiting("Reading who holds it through the read-only operator workflow")
         try:
             held = claimops.leases(
                 context.github, context.clock, [f"issue:{number}"], started=context.progress

@@ -124,7 +124,7 @@ def command(context: Context, arguments: argparse.Namespace) -> Outcome:
         raise UsageError("leases --verdict needs at least one issue:N or pr:N target")
     numbers = [_split_target(value)[1] for value in targets]
     if arguments.via == "github":
-        console.waiting("Reading store leases through the label claim workflow on GitHub")
+        console.waiting("Reading store leases through the read-only operator workflow on GitHub")
         try:
             report = claimops.leases(
                 context.github, context.clock, targets, started=context.progress
