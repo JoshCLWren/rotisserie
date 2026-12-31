@@ -45,6 +45,13 @@ from factory_bridge_status import (  # noqa: E402
     render_bridge_report,
     summarize_bridges,
 )
+from factory_local_health import (  # noqa: E402
+    LOCAL_ALWAYS_ACTIVE,
+    LOCAL_HEALTH_UNITS,
+    LOCAL_ONESHOT_UNITS,
+    local_service_problems,
+    schema_problems,
+)
 
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROMPT = FACTORY_ROOT / "docs" / "factory-local-lane.md"
@@ -325,6 +332,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bridge-status", help="Path to bridge status snapshot JSON")
     parser.add_argument("--deployed-source", help="Path to deployed bridge source on disk")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--local-health", action="store_true",
+        help="check local systemd factory units and store schema before the GitHub heartbeat",
+    )
     return parser
 
 
@@ -360,6 +371,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         _print_bridge_status(args)
+        if args.local_health:
+            problems = [*local_service_problems(), *schema_problems()]
+            if problems:
+                for problem in problems:
+                    print(f"LOCAL_UNHEALTHY: {problem}")
+                return 3
+            print("local factory services healthy")
         reason = paused_reason(repo)
         if reason is not None:
             print(f"factory paused: {reason}; nothing to start")

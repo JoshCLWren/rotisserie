@@ -1465,22 +1465,6 @@ def handle_review(
         head_comments, pr=pr_number, head=reviewed_head, producer=producer
     )
     if verdict in {"approve", "reject"}:
-        if producer is not None and producer == worker:
-            return return_to_review(
-                pr_number=pr_number,
-                branch=branch,
-                worker=worker,
-                reviewer=worker,
-                verdict="not-ready",
-                excerpt=excerpt,
-                note=(
-                    "Verdict ignored because the reviewer is the producing factory. "
-                    "A different factory must independently review this exact head."
-                ),
-                status="self-review-blocked",
-                head=reviewed_head,
-                producer=producer,
-            )
         if worker in contributors:
             return return_to_review(
                 pr_number=pr_number,

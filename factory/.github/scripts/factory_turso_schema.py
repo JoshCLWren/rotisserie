@@ -13,11 +13,33 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from datetime import UTC, datetime
 from typing import Any
 
 import factory_libsql as libsql
+
+
+def expected_columns(text: str | None = None) -> dict[str, list[str]]:
+    """Every column each schema table should have, derived in an in-memory SQLite DB."""
+    conn = sqlite3.connect(":memory:")
+    try:
+        for sql in libsql.schema_statements(text):
+            conn.execute(sql)
+        names = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                " ORDER BY name"
+            )
+        ]
+        return {
+            name: [str(row[1]) for row in conn.execute(f'PRAGMA table_info("{name}")')]
+            for name in names
+        }
+    finally:
+        conn.close()
 
 
 def _iso(epoch: object) -> str | None:
@@ -41,7 +63,10 @@ def _last(store: libsql.Store) -> dict[str, Any] | None:
 
 
 def _reasons(
-    missing: list[str], stored: int | None, last: dict[str, Any] | None
+    missing: list[str],
+    missing_columns: list[str],
+    stored: int | None,
+    last: dict[str, Any] | None,
 ) -> tuple[str, list[str]]:
     code = libsql.SCHEMA_VERSION
     reasons: list[str] = []
@@ -50,6 +75,14 @@ def _reasons(
         more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
         noun = "object is" if len(missing) == 1 else "objects are"
         reasons.append(f"{len(missing)} expected {noun} missing: {', '.join(missing[:5])}{more}")
+        states.append("missing")
+    if missing_columns:
+        more = f" and {len(missing_columns) - 5} more" if len(missing_columns) > 5 else ""
+        noun = "column is" if len(missing_columns) == 1 else "columns are"
+        reasons.append(
+            f"{len(missing_columns)} expected {noun} missing: "
+            f"{', '.join(missing_columns[:5])}{more}"
+        )
         states.append("missing")
     if stored is None or stored < code:
         reasons.append(f"stored schema version {stored or 'none'} is behind this code's {code}")
@@ -71,13 +104,24 @@ def status(store: libsql.Store) -> dict[str, Any]:
         for kind, name in libsql.expected_objects()
     ]
     missing = [str(item["name"]) for item in objects if not item["present"]]
+    missing_columns: list[str] = []
+    for table, columns in expected_columns().items():
+        if table not in present:
+            continue
+        actual = {
+            str(row.get("name") if isinstance(row, dict) else row[1])
+            for row in store.read(f'PRAGMA table_info("{table}")')
+        }
+        missing_columns.extend(
+            f"{table}.{column}" for column in columns if column not in actual
+        )
     stored: int | None = None
     if "_schema_version" in present:
         rows = store.read("SELECT max(version) AS v FROM _schema_version")
         value = rows[0]["v"] if rows else None
         stored = int(value) if value is not None else None
     last = _last(store) if "_schema_upgrade" in present else None
-    state, reasons = _reasons(missing, stored, last)
+    state, reasons = _reasons(missing, missing_columns, stored, last)
     return {
         "status": state,
         "reasons": reasons,
@@ -85,6 +129,7 @@ def status(store: libsql.Store) -> dict[str, Any]:
         "stored_version": stored,
         "objects": objects,
         "missing": missing,
+        "missing_columns": missing_columns,
         "last_upgrade": last,
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }

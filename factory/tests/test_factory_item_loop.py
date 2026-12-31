@@ -88,6 +88,7 @@ def test_capacity_misses_do_not_count_and_old_runs_age_out() -> None:
     assert loop.assess("pr:1", runs, now=now) is None
 
 
+
 def test_ready_closed_and_parked_items_start_fresh() -> None:
     assert "pr:5766" not in at("2026-11-25T01:30:00Z", **{"pr:5766": ["factory", "factory:ready"]})
     assert "pr:5766" not in at("2026-11-25T01:30:00Z", **{"pr:9": ["factory"]})

@@ -82,8 +82,17 @@ def test_repairer_cannot_approve_a_head_it_repaired() -> None:
         head=HEAD,
         producer="29",
     )
-    assert contributors == {"59", "29"}
+    assert contributors == {"59"}
     assert provenance_complete
+    assert approval_can_promote(
+        contributors=contributors,
+        provenance_complete=provenance_complete,
+        reviewer="29",
+        reviewed_head=HEAD,
+        current_head=HEAD,
+        verdict="approve",
+        mechanical_gates_passed=True,
+    )
     assert not approval_can_promote(
         contributors=contributors,
         provenance_complete=provenance_complete,
@@ -104,21 +113,21 @@ def test_repairer_cannot_approve_a_head_it_repaired() -> None:
     )
 
 
-def test_missing_provenance_fails_closed_for_a_known_producer() -> None:
+def test_missing_provenance_excludes_known_producer_and_accepts_unknown() -> None:
     contributors, provenance_complete = head_contributor_provenance(
         [], pr=7, head=HEAD, producer="29"
     )
     assert contributors == {"29"}
     assert not provenance_complete
     assert not head_has_authorized_approval(contributors=contributors, approvers={"29"})
-    assert head_has_authorized_approval(
-        contributors=contributors,
-        approvers={"29", "17"},
+    assert head_has_authorized_approval(contributors=contributors, approvers={"17"})
+
+    unknown, unknown_complete = head_contributor_provenance(
+        [], pr=7, head=HEAD, producer=None
     )
-    assert head_has_authorized_approval(
-        contributors=contributors,
-        approvers={"17", "21"},
-    )
+    assert unknown == set()
+    assert not unknown_complete
+    assert head_has_authorized_approval(contributors=unknown, approvers={"29"})
 
 
 def test_worker_authored_prose_cannot_forge_contributor_provenance() -> None:

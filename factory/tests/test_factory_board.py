@@ -377,3 +377,15 @@ def test_blocked_jobs_show_reason_on_board_page(board: Board) -> None:
     status, text = board.get("/")
     assert "Blocked" not in text
     assert "Waiting (1)" in text
+
+def test_a_body_only_repair_does_not_loop_or_trigger_same_head_review(board: Board) -> None:
+    """Metadata/body-only repair at an unchanged head stops repair work, no re-review loop."""
+    board.pr(9)
+    board.check(A, "success")
+    board.review(9, "Verdict: changes-requested")
+    assert board.ask("dot-1").count("Fix the review comments") == 1
+    assert HELD not in board.ask("dot-1", "stuck dot-1: body-only repair done, no code push")
+    assert board.todo() == []
+    board.pr(9, B, "synchronize")
+    board.check(B, "success")
+    assert board.todo() == [(9, "review")]

@@ -19,6 +19,12 @@ The out-of-band timer is a workstation timer that does not depend on GitHub's sc
 
 - `factory/scripts/factory_watchdog.py` reads the factory heartbeat from the
   repository using Rotisserie's Actions API.
+- With `--local-health`, it first checks every local factory systemd user unit
+  and the store schema status (`factory_local_health.py`), so a broken local
+  interpreter, failed timer unit, or drifted schema is reported as
+  `LOCAL_UNHEALTHY` instead of failing silently. `run-factory-watchdog.sh` is
+  the shell launcher installed by the timer; it verifies the tool Python and
+  failed units even if Python cannot start.
 - If `baste pause` recorded a pause in the factory store, it exits without
   starting anything, here or on GitHub.
 - If a factory run is already being worked on, or one succeeded within the staleness window
@@ -54,8 +60,10 @@ The installer writes `rotisserie-factory-watchdog.service` and
 `rotisserie-factory-watchdog.timer` into
 `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`, runs `daemon-reload`, and
 enables the timer. The timer fires five minutes after boot and then every ten
-minutes. The service runs with the checkout of the repository using Rotisserie as its working directory
-and derives `owner/repo` from that checkout's `origin` remote.
+minutes. The service uses the uv-tool Python (`ROTISSERIE_PYTHON`) through
+`factory/scripts/run-factory-watchdog.sh`, runs with the checkout of the
+repository using Rotisserie as its working directory, and derives `owner/repo`
+from that checkout's `origin` remote.
 
 ## Manual use
 
@@ -71,7 +79,7 @@ python3 factory/scripts/factory_watchdog.py --local-lane
 ```
 
 Useful flags: `--repo`, `--stale-minutes`, `--retry-seconds`, `--local-model`,
-`--local-timeout-seconds`, and `--workdir`.
+`--local-timeout-seconds`, `--local-health`, and `--workdir`.
 
 ## Safety boundaries
 
