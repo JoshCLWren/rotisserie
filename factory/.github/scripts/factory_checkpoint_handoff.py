@@ -462,14 +462,14 @@ def via_label(source: str, model: str) -> str:
 
 
 def mark_via(repo: str, targets: list[dict | None], saved: dict) -> None:
-    """Add the saving model's via: beside the author's; never rewrite provenance."""
+    """Replace earlier via: labels with the saving model's last-assigned label."""
     source, model = saved.get("source", ""), saved.get("model", "")
     if not source or source == "unknown" or not model or model == "unknown-model":
         return
     name = via_label(source, model)
     try:
         api(f"repos/{repo}/labels", "POST", name=name, color="c5def5",
-            description="Factory provider and model currently working on this")
+            description="Factory provider and model last assigned")
     except RuntimeError:
         pass
     for target in targets:
@@ -478,10 +478,10 @@ def mark_via(repo: str, targets: list[dict | None], saved: dict) -> None:
         number = target["number"]
         try:
             current = labels_of(obj(f"repos/{repo}/issues/{number}"))
-            if any(label.startswith("via:") and label.rsplit("/", 1)[-1] == name.rsplit("/", 1)[-1]
-                   for label in current):
+            wanted = sorted({label for label in current if not label.startswith("via:")} | {name})
+            if wanted == sorted(current):
                 continue
-            api(f"repos/{repo}/issues/{number}/labels", "POST", labels=[name])
+            api(f"repos/{repo}/issues/{number}/labels", "PUT", labels=wanted)
         except RuntimeError as exc:
             print(f"::warning::Could not set {name} on #{number}: {exc}", file=sys.stderr)
 

@@ -117,8 +117,8 @@ do not steal it back.
 
 1. Claim with an atomic full label-set replacement (`gh api -X PUT .../issues/N/labels` with
    the complete set — never sequential add/remove): issue gets `ralph-status:in-progress`,
-   `factory`, `factory:building`, one owner, and `via:local/<model>` beside any existing
-   `via:*`. Follow the `github-issue-kanban` skill and
+   `factory`, `factory:building`, one owner, and exactly one `via:local/<model>`; omit any
+   earlier `via:*` labels. Follow the `github-issue-kanban` skill and
    `docs/AUTONOMOUS_FACTORY_POLICY.md`.
 2. Commit (imperative, component-scoped), push the branch, open a **ready-for-review** PR
    (never draft unless Josh asks). PR body states the verification evidence run.
@@ -127,8 +127,8 @@ do not steal it back.
 
    | Target | Labels |
    |---|---|
-   | Issue | `ralph-status:in-review`, `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ every existing `via:*` and priority/task/quality label) |
-   | PR | `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ every existing `via:*`) |
+   | Issue | `ralph-status:in-review`, `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ priority/task/quality labels) |
+   | PR | `factory`, `factory:review`, `factory:unowned`, `via:local/<model>` (+ priority/task/quality labels) |
 
    If you open or update a PR to repair red `main`, add `main-breakage` to the
    PR label set. When you set review ownership, keep it.
@@ -144,11 +144,9 @@ do not steal it back.
    Put `via:local/<model>` on every issue and PR this session works on.
    `<model>` is the short name of the model in this session
    (for example `via:local/claude-opus-5-5`), cut to 50 characters.
-   Never drop an old `via:` label. The first one is the author's provenance.
-
-   If no current `via:` names the same model (the part after `/`), add `via:local/<model>`.
-   A different route for the same model is a no-op.
-   Expect the author and actor `via:` labels to coexist.
+   Keep exactly one `via:` label: replace every earlier `via:*` label with
+   `via:local/<model>` in the same label replacement. Do not stack old models;
+   history stays in commits, comments, and the factory store.
 
    Create a missing label first with `gh label create <name> --color c5def5 --force`.
 
@@ -197,5 +195,5 @@ the new pull request. The old branch stays. The factory does not re-age approved
 - Never edit `docs/changelog.md` / `docs/changelog.d/` for implementation PRs.
 - Never enable auto-merge. Never merge without proof of every current-commit requirement.
 - Never leave an open factory PR without `factory`, one workflow-state label, one owner
-  label, and a `via:` label that names the model that last worked on it. Add that label.
-  Never remove another `via:` to keep only one.
+  label, and exactly one `via:` label that names the model most recently assigned to it.
+  Replace an older `via:` label when new work starts; do not keep old ones.

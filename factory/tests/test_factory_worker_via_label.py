@@ -1,4 +1,4 @@
-"""The readable via: label names the provider and model that last worked on a target."""
+"""The single readable via: label names the provider/model last assigned to a target."""
 from __future__ import annotations
 
 import os
@@ -39,45 +39,57 @@ def test_label_names_provider_and_short_model_within_github_limit(tmp_path: Path
     assert len(long) == 50 and long.startswith("via:cloudflare-workers-ai/")
 
 
-def test_author_via_survives_a_changes_requested_transition(tmp_path: Path) -> None:
+def test_new_assignment_replaces_the_previous_via_label(tmp_path: Path) -> None:
     _, calls = _run(tmp_path, "opencode-free", "beam-contributor", "via:chatgpt/gpt-6.2-astra")
     edit = next(call for call in calls if call.startswith("issue edit 42"))
     assert "--add-label via:opencode-free/beam-contributor" in edit
-    assert "--remove-label" not in edit
+    assert "--remove-label via:chatgpt/gpt-6.2-astra" in edit
 
 
-def test_author_via_survives_review_and_ready_transitions(tmp_path: Path) -> None:
-    author = "via:chatgpt/gpt-6.2-astra"
+def test_review_and_repair_assignments_replace_the_previous_via_label(tmp_path: Path) -> None:
+    old = "via:chatgpt/gpt-6.2-astra"
     for source, model in (("blockrun", "laguna-xs-2.1"), ("bazaarlink", "nemotron-3.5-lightning-free")):
-        _, calls = _run(tmp_path, source, model, author)
+        _, calls = _run(tmp_path, source, model, old)
         edit = next(call for call in calls if call.startswith("issue edit 42"))
         assert f"--add-label via:{source}/{model}" in edit
-        assert "--remove-label" not in edit
+        assert f"--remove-label {old}" in edit
 
 
-def test_actor_via_coexists_with_the_author_via(tmp_path: Path) -> None:
+def test_all_older_via_labels_are_removed(tmp_path: Path) -> None:
     current = "via:chatgpt/gpt-6.2-astra\nvia:opencode-free/beam-contributor"
     _, calls = _run(tmp_path, "blockrun", "laguna-xs-2.1", current)
     edit = next(call for call in calls if call.startswith("issue edit 42"))
     assert "--add-label via:blockrun/laguna-xs-2.1" in edit
-    assert "--remove-label" not in edit
+    assert "--remove-label via:chatgpt/gpt-6.2-astra" in edit
+    assert "--remove-label via:opencode-free/beam-contributor" in edit
 
 
-def test_normalization_is_a_no_op_for_the_same_model_on_another_route(tmp_path: Path) -> None:
+def test_same_model_on_another_route_updates_to_the_current_route(tmp_path: Path) -> None:
     _, calls = _run(tmp_path, "opencode-free", "subq-savant-1.4-free", "via:local/subq-savant-1.4-free")
-    assert not any(call.startswith(("label create", "issue edit")) for call in calls)
+    edit = next(call for call in calls if call.startswith("issue edit 42"))
+    assert "--add-label via:opencode-free/subq-savant-1.4-free" in edit
+    assert "--remove-label via:local/subq-savant-1.4-free" in edit
 
 
-def test_repair_takeover_adds_the_new_via_and_keeps_the_old(tmp_path: Path) -> None:
+def test_repair_takeover_replaces_the_previous_via_label(tmp_path: Path) -> None:
     _, calls = _run(tmp_path, "ai21", "gpt-6.2-sol", "via:local/subq-savant-1.4-free")
     edit = next(call for call in calls if call.startswith("issue edit 42"))
     assert "--add-label via:ai21/gpt-6.2-sol" in edit
-    assert "--remove-label" not in edit
+    assert "--remove-label via:local/subq-savant-1.4-free" in edit
 
 
-def test_skips_when_the_actor_via_is_already_current(tmp_path: Path) -> None:
+def test_skips_when_the_actor_via_is_already_the_only_via_label(tmp_path: Path) -> None:
     _, calls = _run(tmp_path, "groq-free", "llama-3.3", "via:groq-free/llama-3.3")
     assert not any(call.startswith(("label create", "issue edit")) for call in calls)
+
+
+def test_removes_stale_via_labels_even_when_the_actor_label_is_present(tmp_path: Path) -> None:
+    current = "via:groq-free/llama-3.3\nvia:chatgpt/gpt-6.2-astra"
+    _, calls = _run(tmp_path, "groq-free", "llama-3.3", current)
+    edit = next(call for call in calls if call.startswith("issue edit 42"))
+    assert "--add-label via:groq-free/llama-3.3" in edit
+    assert "--remove-label via:chatgpt/gpt-6.2-astra" in edit
+    assert not any(call.startswith("label create") for call in calls)
 
 
 WORKER = ROOT / ".github/scripts/free-model-factory-worker.sh"
