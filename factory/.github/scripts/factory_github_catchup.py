@@ -1,23 +1,34 @@
 """Keep the recorded GitHub deliveries complete and check them against GitHub.
 
 ``catch-up`` records all open issues and PRs in one paginated pass. With
-``--hook``, also request replay of unsuccessful deliveries.
+``--hook``, also request replay of unsuccessful deliveries. Delivery history
+is read in bounded pages, with a durable resumable cursor in the store so an
+interrupted scan replays nothing early and loses no failure.
 ``compare`` prints each open item whose newest recorded state differs from
 GitHub, and exits 1 when there is any difference.
 """
 
 import argparse
 import json
+import re
 import subprocess
 import time
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
-from typing import TypedDict
+from typing import Any, TypedDict
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import factory_libsql as libsql
 from factory_github_webhook import valid_repo
 
 PAGE = 50  # payloads are large and the store caps one response
+DELIVERY_PAGE = 100  # maximum allowed by GitHub webhook deliveries API
+MAX_DELIVERY_PAGES = 25  # bounded per invocation; the durable cursor resumes
+MAX_REPLAYS = 20  # bounded per invocation; pending requests persist
+REPLAYED_LIMIT = 20_000  # keep dedupe evidence bounded
+CURSOR_NAME = "github-hook-catchup"
+_LINK_NEXT = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+_LINK_HEADER = re.compile(r"^link:\s*(.+)$", re.I | re.M)
 
 
 class Delivery(TypedDict):
@@ -61,14 +72,191 @@ def pages(listed: str) -> Iterator[Delivery]:
             at += 1
 
 
-def catch_up(repo: str, hook: int, api: Api = gh) -> int:
+def _next_cursor(link: str) -> str | None:
+    """Extract only the opaque cursor for the next page, never a full URL."""
+    match = _LINK_NEXT.search(link)
+    if not match:
+        return None
+    values = parse_qs(urlsplit(match.group(1)).query).get("cursor", [])
+    return values[0] if values and values[0] else None
+
+
+def _page(response: str) -> tuple[list[Delivery], str | None]:
+    """Decode one ``gh api --include`` response into its page and next cursor."""
+    if response.startswith("HTTP/"):
+        parts = re.split(r"\r?\n\r?\n", response, maxsplit=1)
+        head = parts[0]
+        body = parts[1] if len(parts) > 1 else ""
+        links = _LINK_HEADER.findall(head)
+        next_cursor = _next_cursor(links[-1]) if links else None
+    else:
+        body, next_cursor = response, None
+    decoded = json.loads(body or "[]")
+    if not isinstance(decoded, list):
+        raise ValueError("webhook delivery page is not a JSON array")
+    return decoded, next_cursor
+
+
+def _load_cursor(store: libsql.Store, repo: str, name: str) -> dict[str, Any]:
+    rows = store.read(
+        "SELECT detail FROM factory_cursor WHERE repo = :repo AND name = :name",
+        {"repo": repo, "name": name},
+    )
+    if not rows:
+        return {}
+    detail = json.loads(str(rows[0]["detail"] or "{}"))
+    return detail if isinstance(detail, dict) else {}
+
+
+def _save_cursor(store: libsql.Store, repo: str, name: str, state: dict[str, Any]) -> None:
+    store.batch(
+        [
+            (
+                "INSERT INTO factory_cursor (repo, name, cursor_at, updated_at, detail)"
+                " VALUES (:repo, :name, :at, unixepoch(), :detail)"
+                " ON CONFLICT (repo, name) DO UPDATE SET cursor_at = excluded.cursor_at,"
+                " updated_at = excluded.updated_at, detail = excluded.detail",
+                {
+                    "repo": repo,
+                    "name": name,
+                    "at": int(time.time()),
+                    "detail": json.dumps(state, separators=(",", ":")),
+                },
+            )
+        ]
+    )
+
+
+def _record(
+    seen: dict[str, list[Any]], page: Iterable[Delivery], *, after_watermark: int
+) -> int:
+    """Fold one page into per-guid newest failure state; return its highest id."""
+    highest = after_watermark
+    for delivery in page:
+        number = int(delivery.get("id", 0) or 0)
+        highest = max(highest, number)
+        if number <= after_watermark:
+            continue
+        guid = str(delivery.get("guid") or "")
+        if not guid:
+            continue
+        code = int(delivery.get("status_code", 0) or 0)
+        delivered = 200 <= code < 300
+        existing = seen.get(guid)
+        if existing is None or number > int(existing[0]):
+            seen[guid] = [number, delivered or bool(existing and existing[1])]
+        elif delivered:
+            existing[1] = True
+    return highest
+
+
+def delivered_locally(store: libsql.Store, repo: str, guids: Iterable[str]) -> set[str]:
+    """Guids already received by this store; those failures need no replay."""
+    wanted = sorted({guid for guid in guids if guid})
+    found: set[str] = set()
+    for at in range(0, len(wanted), 200):
+        chunk = wanted[at : at + 200]
+        rows = store.read(
+            "SELECT delivery_id FROM factory_github_delivery"
+            " WHERE repo = :repo AND delivery_id IN (SELECT value FROM json_each(:ids))",
+            {"repo": repo, "ids": json.dumps(chunk)},
+        )
+        found.update(str(row["delivery_id"]) for row in rows)
+    return found
+
+
+def _finish_scan(
+    store: libsql.Store | None,
+    repo: str,
+    state: dict[str, Any],
+    *,
+    watermark: int,
+) -> None:
+    seen = state.pop("seen", {})
+    state["cursor"] = None
+    state["watermark"] = max(int(state.get("watermark", 0) or 0), watermark)
+    present = (
+        delivered_locally(store, repo, seen)
+        if store is not None
+        else set()
+    )
+    replayed = state.setdefault("replayed", {})
+    pending: list[list[Any]] = []
+    for guid, (number, delivered) in sorted(seen.items(), key=lambda item: int(item[1][0])):
+        if delivered or guid in present:
+            continue
+        if int(replayed.get(guid, 0) or 0) >= int(number):
+            continue
+        pending.append([int(number), guid])
+    state["pending"] = pending
+    if len(replayed) > REPLAYED_LIMIT:
+        kept = sorted(replayed.items(), key=lambda item: int(item[1] or 0))[-REPLAYED_LIMIT:]
+        state["replayed"] = dict(kept)
+
+
+def catch_up(
+    repo: str,
+    hook: int,
+    api: Api = gh,
+    *,
+    store: libsql.Store | None = None,
+    max_pages: int = MAX_DELIVERY_PAGES,
+    max_replays: int = MAX_REPLAYS,
+) -> int:
+    """Scan failed deliveries in bounded resumable pages, then ask for replays."""
     base = f"repos/{repo}/hooks/{hook}/deliveries"
-    # No `-q`: gh's filter rounds these 64-bit ids.
-    listed = api(["--paginate", f"{base}?per_page=100"])
-    again = missed(pages(listed))
-    for number in again:
+    name = f"{CURSOR_NAME}:{hook}"
+    state = _load_cursor(store, repo, name) if store is not None else {}
+    state.setdefault("cursor", None)
+    state.setdefault("seen", {})
+    state.setdefault("replayed", {})
+    state.setdefault("watermark", 0)
+    state.setdefault("pending", [])
+    watermark = int(state["watermark"] or 0)
+
+    if not state["pending"]:
+        for _ in range(max(0, max_pages)):
+            cursor = state["cursor"]
+            query = {"per_page": DELIVERY_PAGE, "status": "failure"}
+            if cursor:
+                query["cursor"] = str(cursor)
+            response = api(["--include", f"{base}?{urlencode(query)}"])
+            page, next_cursor = _page(response)
+            # No `-q`: gh's filter rounds these 64-bit ids.
+            high = _record(state["seen"], page, after_watermark=watermark)
+            if not page or high <= watermark or next_cursor is None:
+                _finish_scan(store, repo, state, watermark=high)
+            else:
+                state["cursor"] = next_cursor
+            if store is not None:
+                _save_cursor(store, repo, name, state)
+            else:
+                pass
+            if state["cursor"] is None:
+                break
+        else:
+            if state["cursor"] is not None:
+                if store is None:
+                    raise RuntimeError("catch-up scan needs the store to resume later")
+                _save_cursor(store, repo, name, state)
+                return 0
+        if store is not None and state["cursor"] is not None:
+            _save_cursor(store, repo, name, state)
+            return 0
+
+    pending: list[list[Any]] = state["pending"]
+    sent = 0
+    while pending and sent < max_replays:
+        number, guid = int(pending[0][0]), str(pending[0][1])
         api(["--method", "POST", f"{base}/{number}/attempts"])
-    return len(again)
+        pending.pop(0)
+        state["replayed"][guid] = number
+        if store is not None:
+            _save_cursor(store, repo, name, state)
+        sent += 1
+    if store is not None and not pending:
+        _save_cursor(store, repo, name, state)
+    return sent
 
 
 def open_items(repo: str, api: Api) -> tuple[dict[int, State], dict[int, str]]:
@@ -231,7 +419,8 @@ def main() -> int:
         libsql.ensure_schema(store, source="github-catchup")
         print(f"observed {refresh(store, args.repo)} open items")
         if args.hook is not None:
-            print(f"asked GitHub to send {catch_up(args.repo, args.hook)} deliveries again")
+            sent = catch_up(args.repo, args.hook, store=store)
+            print(f"asked GitHub to send {sent} deliveries again (bounded resumable pass)")
         return 0
     found = differences(store, args.repo)
     print("\n".join(found) or "no differences")

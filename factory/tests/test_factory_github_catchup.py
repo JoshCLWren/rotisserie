@@ -13,10 +13,22 @@ import factory_github_webhook as webhook
 import factory_libsql as libsql
 
 
+def included_page(page: list[dict[str, object]], cursor: str | None = None) -> str:
+    link = (
+        f'Link: <https://api.github.com/repositories/1/hooks/9/deliveries'
+        f'?per_page=100&status=failure&cursor={cursor}>; rel="next"\n'
+        if cursor
+        else ""
+    )
+    return f"HTTP/2.0 200 OK\n{link}\n{json.dumps(page)}"
+
+
 def test_only_messages_that_never_arrived_are_requested_again() -> None:
-    listed = [
+    first = [
         {"id": 1, "guid": "arrived", "status_code": 204},
         {"id": 2, "guid": "retried", "status_code": 502},
+    ]
+    second = [
         {"id": 5, "guid": "retried", "status_code": 204},
         {"id": 3, "guid": "lost", "status_code": 502},
         {"id": 3861663765883781123, "guid": "lost", "status_code": 0},
@@ -25,12 +37,131 @@ def test_only_messages_that_never_arrived_are_requested_again() -> None:
 
     def api(args: list[str]) -> str:
         calls.append(args)
-        return json.dumps(listed[:2]) + "\n" + json.dumps(listed[2:])
+        if args[0] == "--include":
+            if "cursor=v1_next" in args[1]:
+                return included_page(second)
+            return included_page(first, "v1_next")
+        return ""
 
     assert catchup.catch_up("o/r", 9, api) == 1
-    assert calls[1:] == [
+    assert calls[0] == [
+        "--include",
+        "repos/o/r/hooks/9/deliveries?per_page=100&status=failure",
+    ]
+    assert calls[1] == [
+        "--include",
+        "repos/o/r/hooks/9/deliveries?per_page=100&status=failure&cursor=v1_next",
+    ]
+    assert calls[2:] == [
         ["--method", "POST", "repos/o/r/hooks/9/deliveries/3861663765883781123/attempts"]
     ]
+
+
+def test_bounded_pages_persist_cursor_and_resume_without_loss(tmp_path: Path) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    pages = [
+        included_page([{"id": 40, "guid": "g4", "status_code": 502}], "v1_p2"),
+        included_page([{"id": 30, "guid": "g3", "status_code": 502}], "v1_p3"),
+        included_page([{"id": 20, "guid": "g2", "status_code": 502}], "v1_p4"),
+        included_page([{"id": 10, "guid": "g1", "status_code": 502}]),
+    ]
+    scanned: list[str] = []
+    posted: list[str] = []
+
+    def api(args: list[str]) -> str:
+        if args[0] == "--include":
+            scanned.append(args[1])
+            return pages[len(scanned) - 1]
+        posted.append(args[-1])
+        return ""
+
+    assert catchup.catch_up("o/r", 9, api, store=store, max_pages=2) == 0
+    assert len(scanned) == 2
+    saved = catchup._load_cursor(store, "o/r", "github-hook-catchup:9")
+    assert saved["cursor"] == "v1_p3"
+    assert set(saved["seen"]) == {"g3", "g4"}
+    assert posted == []
+
+    assert catchup.catch_up("o/r", 9, api, store=store, max_pages=2, max_replays=1) == 1
+    assert len(scanned) == 4
+    assert "cursor=v1_p3" in scanned[2]
+    assert posted == ["repos/o/r/hooks/9/deliveries/10/attempts"]
+    saved = catchup._load_cursor(store, "o/r", "github-hook-catchup:9")
+    assert [pair[0] for pair in saved["pending"]] == [20, 30, 40]
+
+    assert catchup.catch_up("o/r", 9, api, store=store, max_pages=2, max_replays=2) == 2
+    assert len(scanned) == 4  # pending replay resumed without rescanning
+    assert posted == [
+        "repos/o/r/hooks/9/deliveries/10/attempts",
+        "repos/o/r/hooks/9/deliveries/20/attempts",
+        "repos/o/r/hooks/9/deliveries/30/attempts",
+    ]
+    assert catchup.catch_up("o/r", 9, api, store=store) == 1
+    assert posted[-1] == "repos/o/r/hooks/9/deliveries/40/attempts"
+
+
+def test_interrupted_scan_resumes_same_page_after_save_failure(tmp_path: Path) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    pages = [
+        included_page([{"id": 20, "guid": "g2", "status_code": 502}], "v1_p2"),
+        included_page([{"id": 10, "guid": "g1", "status_code": 502}]),
+    ]
+    scanned: list[str] = []
+    posted: list[str] = []
+
+    def interrupted(args: list[str]) -> str:
+        if args[0] == "--include":
+            if len(scanned) == 1:
+                raise RuntimeError("network interrupted before second page")
+            scanned.append(args[1])
+            return pages[0]
+        posted.append(args[-1])
+        return ""
+
+    with pytest.raises(RuntimeError):
+        catchup.catch_up("o/r", 9, interrupted, store=store, max_pages=2)
+    saved = catchup._load_cursor(store, "o/r", "github-hook-catchup:9")
+    assert saved["cursor"] == "v1_p2"
+    assert saved["seen"] == {"g2": [20, False]}
+
+    def resumed(args: list[str]) -> str:
+        if args[0] == "--include":
+            scanned.append(args[1])
+            return pages[1]
+        posted.append(args[-1])
+        return ""
+
+    assert catchup.catch_up("o/r", 9, resumed, store=store, max_pages=2) == 2
+    assert scanned[-1].endswith("cursor=v1_p2")
+    assert posted == [
+        "repos/o/r/hooks/9/deliveries/10/attempts",
+        "repos/o/r/hooks/9/deliveries/20/attempts",
+    ]
+
+
+def test_locally_delivered_guid_is_not_requested_again(tmp_path: Path) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    webhook.record(
+        store, "g1", "issues", {"issue": {"number": 1, "state": "open", "labels": []}}, "o/r"
+    )
+    posted: list[str] = []
+
+    def api(args: list[str]) -> str:
+        if args[0] == "--include":
+            return included_page(
+                [
+                    {"id": 20, "guid": "g2", "status_code": 502},
+                    {"id": 10, "guid": "g1", "status_code": 502},
+                ]
+            )
+        posted.append(args[-1])
+        return ""
+
+    assert catchup.catch_up("o/r", 9, api, store=store) == 1
+    assert posted == ["repos/o/r/hooks/9/deliveries/20/attempts"]
 
 
 def test_compare_uses_the_newest_state_even_when_an_old_delivery_is_last(tmp_path: Path) -> None:
