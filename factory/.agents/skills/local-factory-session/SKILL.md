@@ -117,7 +117,7 @@ do not steal it back.
 
 1. Claim with an atomic full label-set replacement (`gh api -X PUT .../issues/N/labels` with
    the complete set — never sequential add/remove): issue gets `ralph-status:in-progress`,
-   `factory`, `factory:building`, one owner, and exactly one `via:local/<model>`; omit any
+   `factory`, `factory:building`, one owner, and exactly one `via:local/<model>`. Omit any
    earlier `via:*` labels. Follow the `github-issue-kanban` skill and
    `docs/AUTONOMOUS_FACTORY_POLICY.md`.
 2. Commit (imperative, component-scoped), push the branch, open a **ready-for-review** PR
@@ -144,9 +144,9 @@ do not steal it back.
    Put `via:local/<model>` on every issue and PR this session works on.
    `<model>` is the short name of the model in this session
    (for example `via:local/claude-opus-5-5`), cut to 50 characters.
-   Keep exactly one `via:` label: replace every earlier `via:*` label with
-   `via:local/<model>` in the same label replacement. Do not stack old models;
-   history stays in commits, comments, and the factory store.
+   Keep exactly one `via:` label. Replace every earlier `via:*` label with
+   `via:local/<model>` in the same label replacement. Do not stack old models.
+   History stays in commits, comments, and the factory store.
 
    Create a missing label first with `gh label create <name> --color c5def5 --force`.
 
@@ -195,5 +195,5 @@ the new pull request. The old branch stays. The factory does not re-age approved
 - Never edit `docs/changelog.md` / `docs/changelog.d/` for implementation PRs.
 - Never enable auto-merge. Never merge without proof of every current-commit requirement.
 - Never leave an open factory PR without `factory`, one workflow-state label, one owner
-  label, and exactly one `via:` label that names the model most recently assigned to it.
-  Replace an older `via:` label when new work starts; do not keep old ones.
+  label, and one `via:` label. The `via:` label names the model most recently assigned
+  to the PR. Replace an older `via:` label when new work starts. Do not keep old ones.
