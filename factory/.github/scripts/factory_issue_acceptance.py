@@ -31,6 +31,7 @@ from factory_issue_references import parse  # noqa: E402
 from factory_owner_provenance import manual_owner_pr  # noqa: E402
 
 PREFIX = "FACTORY_ACCEPTANCE_V1="
+CONTRACT_HEADING_RE = re.compile(r"^#{1,6}[ \t]+")
 
 
 def digest(body: str) -> str:
@@ -92,8 +93,9 @@ def report_from_text(review_text: str) -> Mapping[str, Any] | None:
     # metadata can contain echoed examples or untrusted acceptance markers.
     lines: list[str] = []
     for raw_line in review_text.splitlines():
-        if raw_line.startswith(PREFIX):
-            lines.append(raw_line[len(PREFIX):])
+        line = CONTRACT_HEADING_RE.sub("", raw_line, count=1)
+        if line.startswith(PREFIX):
+            lines.append(line[len(PREFIX):])
             continue
         if not raw_line.startswith("{"):
             continue
@@ -109,8 +111,10 @@ def report_from_text(review_text: str) -> Mapping[str, Any] | None:
         message = part.get("text")
         if not isinstance(message, str):
             continue
-        lines.extend(line[len(PREFIX):] for line in message.splitlines()
-                     if line.startswith(PREFIX))
+        for row in message.splitlines():
+            line = CONTRACT_HEADING_RE.sub("", row, count=1)
+            if line.startswith(PREFIX):
+                lines.append(line[len(PREFIX):])
     # Models often print their report and then cat or echo it again. Identical
     # copies are one report; two different reports stay ambiguous.
     reports: list[dict[str, Any]] = []
@@ -360,7 +364,12 @@ def normalize_report(report: Any, mission_text: str) -> Any:
 def replace_report_line(text: str, report: Mapping[str, Any]) -> str:
     """Rewrite the single acceptance line so the controller sees the normalized report."""
     line = PREFIX + json.dumps(report, separators=(",", ":"))
-    return "\n".join(line if row.startswith(PREFIX) else row for row in text.split("\n"))
+    return "\n".join(
+        line
+        if CONTRACT_HEADING_RE.sub("", row, count=1).startswith(PREFIX)
+        else row
+        for row in text.split("\n")
+    )
 
 
 def report_matches_mission(report: Mapping[str, Any] | None, mission_text: str) -> bool:

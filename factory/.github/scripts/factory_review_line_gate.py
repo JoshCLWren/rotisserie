@@ -182,7 +182,10 @@ def gate_markers(text: str) -> list[str]:
     return [
         stripped
         for index, line in enumerate(lines)
-        if not paired[index] and GATE_RE.fullmatch(stripped := line.strip("*_`").strip())
+        if not paired[index]
+        and GATE_RE.fullmatch(
+            stripped := re.sub(r"^#{1,6}[ \t]+", "", line.strip("*_`").strip()).strip("*_`").strip()
+        )
     ]
 
 
