@@ -221,6 +221,8 @@ def _record_verified(
         comments=ctrl.model_comment_bodies(pr_number),
         pull=pr,
     )
+    if exclusion.source == ctrl._review_exclusion.INCOMPLETE_RE_AGE:
+        raise ValueError("re-age lineage is incomplete; reviewer independence cannot be proven")
     # Unknown head authorship does not erase verified re-age contributors.
     unresolved = exclusion.source in ("unattributable", "unrecorded-worker")
     clash = ([a for a in exclusion.historical_authors if policy.same_actual_model(model, a)]

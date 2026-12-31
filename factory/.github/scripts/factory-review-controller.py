@@ -874,6 +874,17 @@ def review_eligibility(
     found = _review_exclusion.resolve(
         repo_fetch, pr=pr_number, head=head, base_branch=base, comments=comments, pull=pull
     )
+    if found.source == _review_exclusion.INCOMPLETE_RE_AGE:
+        return _review_policy.ReviewEligibility(
+            eligible=False,
+            status="no-approval",
+            author_models=tuple(found.excluded),
+            qualifying=(),
+            self_reviews=(),
+            cleared_agents=(),
+            reason=_review_exclusion.FAIL_CLOSED[found.source]
+            + "; review and approval are withheld until the lineage is repaired.",
+        )
     verdict = evaluate_review_eligibility(
         comments, pr=pr_number, head=head, approvers=approvers, excluded=found.excluded,
         author_unresolved=found.source in ("unattributable", "unrecorded-worker") and not found.allowed_by)

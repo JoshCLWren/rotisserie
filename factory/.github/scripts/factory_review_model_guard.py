@@ -50,6 +50,9 @@ def _authors(repo: str, pr: int) -> int:
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
         print(f"review guard: authorship unavailable: {exc}", file=sys.stderr)
         return 2
+    if found.source == exclusion.INCOMPLETE_RE_AGE:
+        print(f"review guard: authorship unavailable: {found.describe()}", file=sys.stderr)
+        return 2
     print(f"review guard: {found.describe()}", file=sys.stderr)
     print(json.dumps(list(found.excluded)))
     return 0
