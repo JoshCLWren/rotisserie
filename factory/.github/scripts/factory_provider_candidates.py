@@ -101,7 +101,8 @@ def _json_catalog(raw_catalog: str) -> list[dict[str, Any]] | None:
 # model whose id names one of these non-chat capabilities is not a candidate.
 _NON_CHAT_ID = re.compile(
     r"(?:^|[/_.-])(?:[a-z0-9]*embed[a-z0-9]*|rerank[a-z0-9]*|[a-z]*retriever|reward|"
-    r"content-safety|safety-guard|[a-z]*guard|clip|nv-ingest|parse|detector|ocr)(?:$|[/_.:-])",
+    r"content-safety|safety-guard|[a-z]*guard|clip|nv-ingest|parse|detector|ocr|"
+    r"whisper|e5-mistral|bge-m3|stable-diffusion|flux[.-][12]|image-[0-9]+|translate)(?:$|[/_.:-])",
     re.I,
 )
 

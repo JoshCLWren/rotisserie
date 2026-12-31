@@ -431,14 +431,14 @@ def never_ran(failed: int, **failures: int) -> dict:
 
 def test_a_model_that_never_started_a_session_is_skipped_after_four_trials(history) -> None:
     """NVIDIA's riva-translate / gliner2-pii / gemma-3-4b each burned runs a week."""
-    history({"lab/translate": never_ran(4), "lab/pii": never_ran(5, model_unavailable=2, unknown_failure=3)})
-    found = picks(("lab/translate", "lab/pii", NEW), runs=300)
+    history({"lab/coder-trial": never_ran(4), "lab/pii": never_ran(5, model_unavailable=2, unknown_failure=3)})
+    found = picks(("lab/coder-trial", "lab/pii", NEW), runs=300)
     assert set(found) == {NEW}
 
 
 def test_three_never_ran_trials_still_explore(history) -> None:
-    history({"lab/translate": never_ran(3)})
-    assert picks(("lab/translate", NEW), runs=300)["lab/translate"] > 0
+    history({"lab/coder-trial": never_ran(3)})
+    assert picks(("lab/coder-trial", NEW), runs=300)["lab/coder-trial"] > 0
 
 
 def test_never_ran_trials_count_across_action_kinds(history) -> None:
