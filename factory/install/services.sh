@@ -58,7 +58,7 @@ webhook_secret="${FACTORY_WEBHOOK_SECRET_FILE:-$HOME/.config/factory-webhook.sec
 github_repo="${FACTORY_GITHUB_REPO:-}"
 if [[ -z "$github_repo" ]]; then
   remote="$(git -C "$adopter" remote get-url origin 2>/dev/null || true)"
-  github_repo="$(printf '%s' "$remote" | sed -nE 's#.*[:/]([^/:]+/[^/]+?)(\.git)?$#\1#p')"
+  github_repo="$(printf '%s' "$remote" | sed -E 's#.*[:/]([^/:]+/[^/:]+)$#\1#; s#\.git$##')"
 fi
 github_repo="${github_repo:-JoshCLWren/comic-pile}"
 catchup_hook="${FACTORY_GITHUB_HOOK:-729825236}"
