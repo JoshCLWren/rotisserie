@@ -301,25 +301,22 @@ def head_contributor_provenance(
     head: str,
     producer: str | None = None,
 ) -> tuple[set[str], bool]:
-    """Return the trusted contributor set and whether provenance was recorded.
+    """Return the exact-head contributors and whether provenance was recorded.
 
-    The excluded set is every worker with a trusted record anywhere on this
-    pull request plus the declared branch/body producer, because a repair
-    stacks commits onto the previous head rather than replacing it. Excluding
-    only the workers recorded against ``head`` would let an earlier repairer
-    approve a later head that still carries its own commits, which is the #2846
-    defect one repair cycle later. ``provenance_complete`` reports whether a
-    controller-authored contributor marker exists for this exact head; when one
-    does not, review independence must fail closed instead of assuming the
-    apparent reviewer never touched the head. A caller that also holds a
-    controller-authored exact-head author attestation composes that in; see
-    :func:`factory-review-controller.exact_head_provenance`.
+    Reviewer independence is best effort against the model/provider pair that
+    made the current head or last repair (owner decision, 2026-12-31), not every
+    historical contributor. Only exact-head records count; earlier repairers do
+    not accumulate into an exclusion list. When no exact-head record exists, the
+    declared branch/body producer is the best available exact-head maker. An
+    unknown producer excludes nobody. ``provenance_complete`` reports whether a
+    controller-authored contributor marker exists for this exact head.
     """
     exact = current_head_contributors(comments, pr=pr, head=head)
-    contributors = recorded_pr_contributors(comments, pr=pr)
+    if exact:
+        return exact, True
     if producer is not None:
-        contributors.add(producer)
-    return contributors, bool(exact)
+        return {str(producer)}, False
+    return set(), False
 
 
 def semantic_repair_heads(
@@ -773,16 +770,11 @@ def head_author_record(
     heads: Sequence[str],
     trailers: Mapping[str, Iterable[str]] | None = None,
 ) -> tuple[str, tuple[str, ...], str]:
-    """``(commit, models, source)``: the current head's authors, who may not review it.
+    """``(commit, models, source)``: the current head's maker models.
 
-    Owner rule (2026-12-24, #890): every known contributor pair on the PR is excluded,
-    not only the head author. Unknown identity is assumed distinct; known same pair is not.
-    ``heads`` is the current head, then the PR-side parent of each clean
-    default-branch merge it sits on (a sync carries that parent's author). The
-    first commit with evidence decides: every controller author marker for it
-    (all of them when they disagree; ``human`` excludes no model), else, when a
-    worker recorded it but no model, every author on the PR (eligibility unresolved), else
-    its ``Model:`` trailers. ``("", (), "")``: no evidence, nobody excluded.
+    Best-effort only: compare the reviewer against the model/provider pair that
+    made the current head or last repair. Earlier heads do not accumulate into
+    an exclusion list, and unknown or unrecorded authorship excludes no model.
     """
     rows = [str(body or "").strip() for body in comments]
     for sha in heads:
@@ -795,11 +787,11 @@ def head_author_record(
             and marker["head"] == sha
         }
         if markers:
-            return sha, _models([*markers, *known_author_models(rows, pr=pr)]), "marker"
+            return sha, _models(markers), "marker"
         if current_head_contributors(rows, pr=pr, head=sha):
-            return sha, tuple(known_author_models(rows, pr=pr)), "unrecorded-worker"
+            return sha, (), "unrecorded-worker"
         if found := set((trailers or {}).get(sha, ())):
-            return sha, _models([*found, *known_author_models(rows, pr=pr)]), "trailer"
+            return sha, _models(found), "trailer"
     return "", (), ""
 
 
@@ -912,8 +904,8 @@ def evaluate_review_eligibility(
     else:
         found = excluded
         unresolved = author_unresolved
-    # Known contributors stay excluded even when the head author is unresolved.
-    authors = sorted({*found, *known_author_models(rows, pr=pr)}) if excluded is None else list(found)
+    # Only the current head/last repair models are excluded; unknown accepts.
+    authors = sorted(set(found)) if excluded is None else list(found)
     records = head_reviewer_models(rows, pr=pr, head=head)
     qualifying = [
         (model, agent)

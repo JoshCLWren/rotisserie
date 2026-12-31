@@ -1,4 +1,4 @@
-"""Owner rule (2026-12-24, #890): no known contributor pair may review the PR."""
+"""Owner rule (2026-12-31): exclude only the current head/last-repair author model."""
 
 from __future__ import annotations
 
@@ -42,13 +42,13 @@ def test_head_without_author_record_or_approval_is_no_approval_not_blocked() -> 
     assert verdict.author_unresolved and "No approval" in verdict.reason
 
 
-def test_worker_push_without_a_model_carries_every_recorded_author_for_audit() -> None:
-    """The record layer names every known author; all of them are excluded."""
+def test_worker_push_without_a_model_accepts_unknown_author_for_review() -> None:
+    """Unknown authorship is accepted; earlier recorded authors do not accumulate."""
     pushed = policy.head_contributor_marker(pr=PR, head=HEAD, worker="12", epoch=1)
     comments = [author(A, FIRST), author(B, SECOND), pushed]
     assert policy.head_author_record(comments, pr=PR, heads=(HEAD,)) == (
         HEAD,
-        ("mistral+devstral-2", "zai+glm-4.6"),
+        (),
         "unrecorded-worker",
     )
 
@@ -104,30 +104,26 @@ def guard_authors(
     return json.loads(capsys.readouterr().out)
 
 
-def test_guard_excludes_every_contributor(
+def test_guard_excludes_only_the_current_head_author(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     hub = Hub(history(), {HEAD: commit(HEAD, SECOND)})
     excluded = guard_authors(monkeypatch, capsys, hub)
-    assert excluded == ["mistral+devstral-2", "opencode-go+hy4-flash-free", "zai+glm-4.6"]
+    assert excluded == ["opencode-go+hy4-flash-free"]
     for earlier in (A, B):
         assert (
-            guard.main(["check", "--authors-json", json.dumps(excluded), "--model", earlier]) == 0
+            guard.main(["check", "--authors-json", json.dumps(excluded), "--model", earlier]) == 1
         )
     assert guard.main(["check", "--authors-json", json.dumps(excluded), "--model", C]) == 0
     assert "authored the current head" in capsys.readouterr().out
 
 
-def test_guard_head_without_record_excludes_every_recorded_author(
+def test_guard_head_without_record_accepts_unknown_author(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A head with no trailer and no record is unattributable (issue #544):
-    the guard excludes every recorded author instead of nobody."""
+    """A head with no trailer and no record is unknown authorship: no model excluded."""
     hub = Hub([author(A, FIRST), author(B, SECOND)], {HEAD: commit(HEAD, SECOND)})
-    assert guard_authors(monkeypatch, capsys, hub) == [
-        "mistral+devstral-2",
-        "zai+glm-4.6",
-    ]
+    assert guard_authors(monkeypatch, capsys, hub) == []
 
 
 def test_guard_ignores_author_records_outside_the_controller_stream(
@@ -144,7 +140,7 @@ def test_guard_reads_the_head_commit_model_trailer(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     hub = Hub([author(A, FIRST)], {HEAD: commit(HEAD, FIRST, message="fix\n\nModel: gpt-5.2")})
-    assert guard_authors(monkeypatch, capsys, hub) == ["gpt-5.2", "zai+glm-4.6"]
+    assert guard_authors(monkeypatch, capsys, hub) == ["gpt-5.2"]
 
 
 def test_guard_carries_the_author_through_a_clean_sync(
@@ -157,22 +153,18 @@ def test_guard_carries_the_author_through_a_clean_sync(
         f"compare/{SECOND}...{SYNC}": {"files": [{"filename": "from_main.py"}]},
         f"compare/{MAIN}...{SYNC}": {"files": [{"filename": "pr_only.py"}]},
     }
-    assert guard_authors(monkeypatch, capsys, hub) == [
-        "opencode-go+hy4-flash-free",
-        "zai+glm-4.6",
-    ]
+    assert guard_authors(monkeypatch, capsys, hub) == ["opencode-go+hy4-flash-free"]
 
 
-def test_guard_conflict_resolving_merge_without_evidence_excludes_recorded_authors(
+def test_guard_conflict_resolving_merge_without_evidence_accepts_unknown_author(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A conflict-resolving merge carries no author evidence of its own, so
-    it is unattributable (issue #544) rather than a free carry-through: every
-    recorded author is excluded, whoever resolved the conflict."""
+    """A conflict-resolving merge with no author evidence excludes no model."""
     hub = Hub([author(C, SECOND)], {SYNC: commit(SYNC, SECOND, MAIN)}, head=SYNC)
     hub.compares = {
         f"compare/{MAIN}...main": {"status": "identical"},
         f"compare/{SECOND}...{SYNC}": {"files": [{"filename": "shared.py"}]},
+        f"compare/{SECOND}...{MAIN}": {"files": [{"filename": "shared.py"}]},
         f"compare/{MAIN}...{SYNC}": {"files": [{"filename": "shared.py"}]},
     }
-    assert guard_authors(monkeypatch, capsys, hub) == ["opencode-go+hy4-flash-free"]
+    assert guard_authors(monkeypatch, capsys, hub) == []

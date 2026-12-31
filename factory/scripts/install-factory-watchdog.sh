@@ -59,10 +59,17 @@ if [[ ! -f "$watchdog" ]]; then
   exit 2
 fi
 
-python_bin="/usr/bin/python3"
-if [[ ! -x "$python_bin" ]]; then
-  python_bin="$(command -v python3)"
+python_bin="${ROTISSERIE_PYTHON:-}"
+if [[ -z "$python_bin" ]]; then
+  for candidate in \
+    "$HOME/.local/share/uv/tools/rotisserie/bin/python" \
+    "$(uv tool dir 2>/dev/null)/rotisserie/bin/python" \
+    "$(command -v python3 2>/dev/null)"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then python_bin="$candidate"; break; fi
+  done
 fi
+[[ -n "$python_bin" && -x "$python_bin" ]] || { echo "python interpreter not found" >&2; exit 2; }
+wrapper="$script_dir/run-factory-watchdog.sh"
 opencode_dir="$(dirname "$(command -v opencode 2>/dev/null || echo /usr/bin/opencode)")"
 service_path="$opencode_dir:/usr/local/bin:/usr/bin:/bin"
 mkdir -p "$unit_dir"
@@ -85,7 +92,8 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=$workdir
 Environment=PATH=$service_path
-${store_environment}ExecStart=$python_bin -u $watchdog --workdir $workdir$local_lane
+${store_environment}Environment="ROTISSERIE_PYTHON=$python_bin"
+ExecStart=$wrapper --workdir $workdir$local_lane
 TimeoutStartSec=3900
 Nice=10
 EOF

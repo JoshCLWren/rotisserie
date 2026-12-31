@@ -81,7 +81,7 @@ def history() -> list[str]:
     return [author(A, FIRST, "40"), author(B, SECOND, "41"), author(C, HEAD, "42")]
 
 
-def test_more_syncs_than_the_cap_exclude_every_recorded_author() -> None:
+def test_more_syncs_than_the_cap_leave_author_unknown_and_exclude_nobody() -> None:
     world = World()
     chain = [f"{n:x}" * 40 for n in range(6, 6 + exclusion.MAX_BASE_MERGE_CHAIN + 1)]
     for sha, below in zip(chain, [*chain[1:], SECOND], strict=True):
@@ -90,4 +90,4 @@ def test_more_syncs_than_the_cap_exclude_every_recorded_author() -> None:
         world.fetch, pr=PR, head=chain[0], base_branch="main", comments=[author(C, SECOND)]
     )
     assert found.source == "sync-chain-too-long"
-    assert found.excluded == ("opencode-go+hy4-flash-free",)
+    assert found.excluded == ()

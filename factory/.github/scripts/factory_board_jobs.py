@@ -9,6 +9,8 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+from factory_board_review import pr_action
 from datetime import UTC, datetime
 from typing import Any
 
@@ -126,21 +128,6 @@ class Job:
         return [step.format(**values) for step in STEPS[self.action]]
 
 
-def pr_action(item: Mapping[str, Any], checks: Mapping[str, str]) -> str | None:
-    """What a pull request needs now, or None when it needs nobody."""
-    if item["draft"]:
-        return None
-    if item["conflict"]:
-        return "merge-conflict"
-    states = set(checks.values())
-    if "failed" in states:
-        return "ci-repair"
-    if item["verdict"] == "changes-requested" and item["verdict_head"] == item["head"]:
-        return "review-findings"
-    if item["verdict"] == "approve" or "running" in states or not states:
-        return None
-    return "review"
-
 
 def _linked(row: Mapping[str, Any], labels: set[str]) -> int | None:
     found = linked_issue_from_pr(
@@ -171,6 +158,15 @@ def jobs(repo: str) -> list[Job]:
         where,
     ):
         checks.setdefault(str(row["head"]), {})[str(row["name"])] = str(row["state"])
+    outcomes = db.read(
+        "SELECT number, action, head FROM factory_board_outcome WHERE repo = :repo",
+        where,
+    )
+    repaired = {
+        (int(row["number"]), str(row["head"]))
+        for row in outcomes
+        if str(row["action"]) == "review-findings" and str(row["head"])
+    }
     found: list[Job] = []
     delivered: set[int] = set()
     issues = []
@@ -188,7 +184,7 @@ def jobs(repo: str) -> list[Job]:
         # A change that says "Part of #5" keeps issue 5 to itself while it is open.
         delivered.update(int(found) for found in PART_OF.findall(str(row["body"])))
         results = checks.get(head, {})
-        action = pr_action(row, results)
+        action = pr_action(row, results, repair_attempted=(number, head) in repaired)
         if action and not held:
             failing = tuple(sorted(name for name, state in results.items() if state == "failed"))
             title, branch = str(row["title"]), str(row["branch"])

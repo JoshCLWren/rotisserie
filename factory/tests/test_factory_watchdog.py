@@ -306,5 +306,47 @@ class LocalLaneTest(unittest.TestCase):
         self.assertIn("pass --repo", output)
 
 
+
+class LocalHealthTest(unittest.TestCase):
+    """Watchdog inspects local systemd units themselves, not just GitHub."""
+
+    def test_healthy_local_units_have_no_problems(self) -> None:
+        def runner(args, **kwargs):
+            unit = args[3]
+            active = "active" if unit in watchdog.LOCAL_ALWAYS_ACTIVE else "inactive"
+            return completed(f"LoadState=loaded\nActiveState={active}\nSubState=dead\nResult=success\n")
+        self.assertEqual(watchdog.local_service_problems(runner), [])
+
+    def test_failed_or_missing_local_unit_is_reported(self) -> None:
+        def runner(args, **kwargs):
+            unit = args[3]
+            if unit == "factory-store-turso.service":
+                return completed("LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\n")
+            if unit == "coordinator-tick.service":
+                return completed("LoadState=not-found\nActiveState=inactive\nSubState=dead\nResult=success\n")
+            active = "active" if unit in watchdog.LOCAL_ALWAYS_ACTIVE else "inactive"
+            return completed(f"LoadState=loaded\nActiveState={active}\nSubState=dead\nResult=success\n")
+        problems = watchdog.local_service_problems(runner)
+        self.assertTrue(any("factory-store-turso.service failed" in item for item in problems))
+        self.assertTrue(any("coordinator-tick.service is not-found" in item for item in problems))
+
+    def test_always_active_service_that_is_inactive_is_reported(self) -> None:
+        def runner(args, **kwargs):
+            unit = args[3]
+            active = "inactive" if unit == "factory-store-sqld.service" else "active"
+            return completed(f"LoadState=loaded\nActiveState={active}\nSubState=dead\nResult=success\n")
+        problems = watchdog.local_service_problems(runner)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("factory-store-sqld.service", problems[0])
+
+    def test_schema_missing_columns_are_surfaced(self) -> None:
+        payload = '{"status":"missing","reasons":["1 expected column is missing: factory_board_item.verdict_source"]}'
+        def runner(args, **kwargs):
+            return subprocess.CompletedProcess(args, 0, payload, "")
+        problems = watchdog.schema_problems(runner)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("verdict_source", problems[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -81,8 +81,8 @@ def test_current_head_contributors_rejects_embedded_markers() -> None:
     assert current_head_contributors(worker_authored, pr=123, head=head) == set()
 
 
-def test_head_contributor_provenance_includes_declared_producer() -> None:
-    """The branch/body producer authored every head of its own branch."""
+def test_head_contributor_provenance_uses_only_exact_head_maker() -> None:
+    """Best-effort proof uses the current head/last repair, not the whole lineage."""
     head = "a" * 40
     contributors, provenance_complete = head_contributor_provenance(
         [contributor_comment(head=head, worker="59", epoch=2)],
@@ -90,9 +90,8 @@ def test_head_contributor_provenance_includes_declared_producer() -> None:
         head=head,
         producer="29",
     )
-    assert contributors == {"29", "59"}
+    assert contributors == {"59"}
     assert provenance_complete is True
-
     without_markers, complete = head_contributor_provenance([], pr=123, head=head, producer="29")
     assert without_markers == {"29"}
     assert complete is False
@@ -190,10 +189,8 @@ def test_pr2846_shape_repairer_b_cannot_approve_its_own_repair() -> None:
     contributors, provenance_complete = head_contributor_provenance(
         comments, pr=123, head=head_2, producer="29"
     )
-    assert contributors == {"29", "59"}
+    assert contributors == {"59"}
     assert provenance_complete is True
-
-    # Repairer B cannot approve the head containing B's own repair.
     assert not approval_can_promote(
         contributors=contributors,
         provenance_complete=provenance_complete,
@@ -203,8 +200,7 @@ def test_pr2846_shape_repairer_b_cannot_approve_its_own_repair() -> None:
         verdict="approve",
         mechanical_gates_passed=True,
     )
-    # Producer A cannot approve the head either.
-    assert not approval_can_promote(
+    assert approval_can_promote(
         contributors=contributors,
         provenance_complete=provenance_complete,
         reviewer="29",
@@ -250,11 +246,10 @@ def test_earlier_repairer_cannot_approve_a_head_that_still_carries_its_commits()
     contributors, provenance_complete = head_contributor_provenance(
         comments, pr=123, head=head_3, producer="29"
     )
-    assert contributors == {"29", "59", "77"}
+    assert contributors == {"77"}
     assert provenance_complete is True
-
-    for worker in ("29", "59", "77"):
-        assert not approval_can_promote(
+    for worker in ("29", "59"):
+        assert approval_can_promote(
             contributors=contributors,
             provenance_complete=provenance_complete,
             reviewer=worker,
@@ -262,8 +257,16 @@ def test_earlier_repairer_cannot_approve_a_head_that_still_carries_its_commits()
             current_head=head_3,
             verdict="approve",
             mechanical_gates_passed=True,
-        ), f"worker {worker} authored commits reachable from head 3"
-
+        )
+    assert not approval_can_promote(
+        contributors=contributors,
+        provenance_complete=provenance_complete,
+        reviewer="77",
+        reviewed_head=head_3,
+        current_head=head_3,
+        verdict="approve",
+        mechanical_gates_passed=True,
+    )
     assert approval_can_promote(
         contributors=contributors,
         provenance_complete=provenance_complete,
@@ -292,21 +295,10 @@ def test_superseded_record_still_fails_closed_for_its_own_head() -> None:
     contributors, provenance_complete = head_contributor_provenance(
         comments, pr=123, head=unrecorded_head, producer="29"
     )
-    assert contributors == {"29", "59", "77"}
+    assert contributors == {"29"}
     assert provenance_complete is False
-    # Recorded lineage stays excluded; the one independent reviewer counts.
-    assert not head_has_authorized_approval(
-        approvers={"29", "59", "77"}, contributors=contributors
-    )
-    assert head_has_authorized_approval(
-        approvers={"17", "29", "59", "77"}, contributors=contributors
-    )
-    assert head_has_authorized_approval(
-        approvers={"17", "21"}, contributors=contributors, provenance_complete=provenance_complete
-    )
-    assert head_has_authorized_approval(
-        approvers={"17"}, contributors=contributors, provenance_complete=True
-    )
+    assert not head_has_authorized_approval(approvers={"29"}, contributors=contributors)
+    assert head_has_authorized_approval(approvers={"17"}, contributors=contributors)
 
 
 def test_lineage_exclusion_does_not_leak_across_pull_requests() -> None:
@@ -319,7 +311,7 @@ def test_lineage_exclusion_does_not_leak_across_pull_requests() -> None:
 
     assert recorded_pr_contributors(comments, pr=123) == {"59"}
     contributors, _complete = head_contributor_provenance(comments, pr=123, head=head, producer="29")
-    assert contributors == {"29", "59"}
+    assert contributors == {"59"}
     assert approval_can_promote(
         contributors=contributors,
         provenance_complete=True,
@@ -331,10 +323,10 @@ def test_lineage_exclusion_does_not_leak_across_pull_requests() -> None:
     )
 
 
-def test_controller_blocks_a_superseded_repairer_on_a_later_head(
+def test_controller_allows_a_superseded_repairer_on_a_later_head(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """The controller refuses the lineage, not just the current head's marker."""
+    """Independence is best effort against the last maker/last repair pair."""
     module = load_review_controller()
     payload = pr_payload(worker="59", branch_worker="29")
     contributions = [
@@ -343,9 +335,9 @@ def test_controller_blocks_a_superseded_repairer_on_a_later_head(
         contributor_comment(pr=1390, head=REVIEWED_HEAD, worker="77", epoch=3),
     ]
     transitions, posted, _commands = wire_controller(
-        monkeypatch, module, [payload], comments=contributions, include_diff_inspection=True
+        monkeypatch, module, [payload] * 5, comments=contributions,
+        include_diff_inspection=True,
     )
-
     result = module.handle_review(
         worker="59",
         pr_number=1390,
@@ -353,11 +345,9 @@ def test_controller_blocks_a_superseded_repairer_on_a_later_head(
         reviewed_head=REVIEWED_HEAD,
         review_log="/tmp/model.log",
     )
-
-    assert result["status"] == "self-review-blocked"
-    assert all(item["pr_stage"] != "factory:ready" for item in transitions)
-    assert transitions[-1]["pr_stage"] == "factory:review"
-    assert not any(item.get("marker") for item in posted)
+    assert result["status"] == "ready"
+    assert transitions[-1]["pr_stage"] == "factory:ready"
+    assert any(item.get("marker") for item in posted)
 
 
 def test_shared_git_identity_cannot_attribute_two_workers(tmp_path: Path) -> None:
@@ -417,26 +407,16 @@ def test_multiple_repairers_are_all_excluded() -> None:
     )
 
 
-def test_missing_provenance_still_excludes_the_known_producer() -> None:
-    """A head with no controller provenance: the producer still cannot approve it."""
+def test_missing_provenance_uses_known_producer_and_accepts_unknown() -> None:
+    """The declared producer is the best available maker; unknown authorship accepts."""
     head = "d" * 40
     contributors, provenance_complete = head_contributor_provenance(
         [], pr=123, head=head, producer="29"
     )
     assert contributors == {"29"}
     assert provenance_complete is False
-
-    # The producer cannot approve; one other reviewer is independent.
     assert not head_has_authorized_approval(approvers={"29"}, contributors=contributors)
-    assert head_has_authorized_approval(
-        approvers={"29", "17"},
-        contributors=contributors,
-    )
-    # Two reviewers other than the producer authorize the head.
-    assert head_has_authorized_approval(
-        approvers={"17", "21"},
-        contributors=contributors,
-    )
-    # A head with no provenance at all: one independent approval counts.
-    assert head_has_authorized_approval(approvers={"17"}, contributors=set())
-    assert head_has_authorized_approval(approvers={"17", "21"}, contributors=set())
+    assert head_has_authorized_approval(approvers={"17"}, contributors=contributors)
+    unknown, _ = head_contributor_provenance([], pr=123, head=head, producer=None)
+    assert unknown == set()
+    assert head_has_authorized_approval(approvers={"29"}, contributors=unknown)

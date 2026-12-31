@@ -330,3 +330,18 @@ def test_version_13_upgrades_comment_indexes_without_losing_snapshot(tmp_path: P
     ]
     assert libsql.ensure_schema(store) is False
     assert schema.status(store)["missing"] == []
+
+def test_current_version_still_reports_a_missing_column_and_records_it(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    _sql(tmp_path / "store.db", "ALTER TABLE factory_board_item DROP COLUMN verdict_source")
+    report = schema.status(store)
+    assert report["status"] == "missing"
+    assert report["stored_version"] == libsql.SCHEMA_VERSION
+    assert report["missing"] == []
+    assert report["missing_columns"] == ["factory_board_item.verdict_source"]
+    assert any("verdict_source" in reason for reason in report["reasons"])
+    applied = schema.apply(store)
+    assert applied["applied"] == "ok"
+    assert applied["missing_columns"] == ["factory_board_item.verdict_source"]
