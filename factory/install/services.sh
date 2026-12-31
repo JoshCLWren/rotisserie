@@ -195,7 +195,7 @@ Description=$description
 
 [Service]
 Type=oneshot
-Environment="PATH=$HOME/.opencode/bin:/home/josh/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PATH=$HOME/.opencode/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 Environment=NO_UPDATE_NOTIFIER=1
 Environment="FACTORY_LOCAL_STATE_DIR=$state_dir"
 Environment="FACTORY_ADOPTER_DIR=$adopter"
