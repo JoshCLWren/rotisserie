@@ -131,19 +131,19 @@ def test_review_by_the_recorded_head_author_is_refused(ctrl) -> None:
         fe.record(pr_number=4, head=HEAD, actor="alice", review=review(), environment=ACTIONS)
 
 
-def test_an_earlier_head_author_may_not_review(ctrl) -> None:
-    # #890: every known contributor pair is excluded, not only the head author.
+def test_an_earlier_head_author_may_review_a_later_head(ctrl) -> None:
+    # Owner decision 2026-12-31: only the current head/last repair author is excluded.
     older = policy.agent_model_author_marker(pr=4, head=OLDER, model="claude-opus-5-5", agent="9")
     head = policy.agent_model_author_marker(pr=4, head=HEAD, model="gpt-5.2", agent="12")
-    ctrl("gpt-5.2", markers=[older, head], earlier=["claude-opus-5-5"])
-    with pytest.raises(ValueError, match="authored the current head"):
-        fe.record(
-            pr_number=4,
-            head=HEAD,
-            actor="alice",
-            review=review("CHANGES_REQUESTED"),
-            environment=ACTIONS,
-        )
+    fake = ctrl("gpt-5.2", markers=[older, head], earlier=["claude-opus-5-5"])
+    result = fe.record(
+        pr_number=4,
+        head=HEAD,
+        actor="alice",
+        review=review("CHANGES_REQUESTED"),
+        environment=ACTIONS,
+    )
+    assert result["verdict"] == "repair" and fake.repairs
 
 
 def test_unresolved_head_earlier_author_review_routes_to_repair(ctrl) -> None:
