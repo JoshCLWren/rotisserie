@@ -144,6 +144,6 @@ dry-run was clear, and the restart did not recreate it.
 
 ## Related documents
 
-- [FACTORY_STATE_STORE.md](FACTORY_STATE_STORE.md)
-- [FACTORY_OUT_OF_BAND_WATCHDOG.md](FACTORY_OUT_OF_BAND_WATCHDOG.md)
-- [../docs/factory-architecture.md](../../docs/factory-architecture.md)
+- [FACTORY_STATE_STORE.md](../factory/docs/FACTORY_STATE_STORE.md)
+- [FACTORY_OUT_OF_BAND_WATCHDOG.md](../factory/docs/FACTORY_OUT_OF_BAND_WATCHDOG.md)
+- [factory-architecture.md](factory-architecture.md)
