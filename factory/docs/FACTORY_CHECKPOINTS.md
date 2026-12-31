@@ -99,8 +99,11 @@ used. Legacy unintegrated saved refs remain linked from the original PR for
 explicit reconciliation without overwriting a newer owner's work.
 
 Finalization adopts persisted ancestry before overlap detection, retaining the
-initial base for full-attempt validation. It does not reapply an already-saved
-patch or create another implementation PR. Focused checks and ordinary commits
+initial base for full-attempt validation. Before moving HEAD to the saved tree,
+it refreshes main-side changed paths that the worker left untouched; actual
+local edits and untracked additions are preserved. A mixed reset alone would
+turn newer main bytes into apparent worker reversions on the next `git add -A`.
+It does not reapply an already-saved patch or create another implementation PR. Focused checks and ordinary commits
 continue on this same branch. Failed checks retain code and remain failures;
 publishing saved code is never evidence of validated delivery or approval.
 Normal product CI, independent review and required checks for merging remain authoritative.

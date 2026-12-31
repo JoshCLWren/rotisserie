@@ -280,6 +280,58 @@ def test_finalize_adopts_saved_ancestry_and_updates_same_pr_without_reapplying(t
     assert git(work, 'status', '--porcelain') == ''
 
 
+def test_adopt_checkpoint_does_not_revert_main_changes(tmp_path: Path) -> None:
+    """A saved tree includes newer main; finalization may not undo it."""
+    work = repo(tmp_path)
+    source = git(work, 'branch', '--show-current')
+    git(work, 'switch', 'main')
+    (work / 'main edit.txt').write_text('old main\n')
+    (work / 'removed.txt').write_text('old main\n')
+    git(work, 'add', '.')
+    git(work, 'commit', '-m', 'seed main files')
+    git(work, 'push', 'origin', 'main')
+    git(work, 'switch', source)
+    git(work, 'merge', '--ff-only', 'main')
+    base = git(work, 'rev-parse', 'HEAD')
+    git(work, 'switch', 'main')
+    (work / 'main edit.txt').write_text('new main\n')
+    (work / 'removed.txt').unlink()
+    (work / 'added.txt').write_text('new main file\n')
+    git(work, 'add', '-A')
+    git(work, 'commit', '-m', 'independent production fix')
+    git(work, 'push', 'origin', 'main')
+    git(work, 'switch', source)
+    (work / 'tracked.rs').write_text('fn saved() {}\n')
+    (work / 'worker.txt').write_text('saved worker addition\n')
+    proc = start(work)
+    try:
+        saved = wait_for_ref(work)
+        stop(proc)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    (work / 'tracked.rs').write_text('fn late_edit() {}\n')
+    (work / 'late.txt').write_text('late worker addition\n')
+    branch = 'factory/work-checkpoints/issue-123/provider-exact-model-free/123456'
+    state = tmp_path / 'saved-ref'
+    state.write_text(f'{saved}\n{branch}\n')
+    script = '\n'.join([
+        'set -Eeuo pipefail', f'EXPECTED_HEAD={base}', 'MODE=pr BRANCH=original',
+        f'CHECKPOINT_REF_FILE={state}', function('adopt_persisted_work'),
+        'adopt_persisted_work', 'git add -A',
+    ])
+    result = subprocess.run(['bash', '-c', script], cwd=work, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert git(work, 'rev-parse', 'HEAD') == saved
+    assert (work / 'main edit.txt').read_text() == 'new main\n'
+    assert not (work / 'removed.txt').exists()
+    assert (work / 'added.txt').read_text() == 'new main file\n'
+    assert (work / 'worker.txt').read_text() == 'saved worker addition\n'
+    assert (work / 'tracked.rs').read_text() == 'fn late_edit() {}\n'
+    assert git(work, 'diff', '--cached', '--name-only').splitlines() == ['late.txt', 'tracked.rs']
+
+
 def test_pr_repair_snapshots_never_move_the_assigned_pr_branch(tmp_path: Path) -> None:
     """PR #5299: per-minute checkpoint pushes to the PR head re-ran every PR
     workflow, exhausted the installation API quota and published unguarded
