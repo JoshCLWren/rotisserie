@@ -1,6 +1,8 @@
 """A prior re-age must not erase the actual conflict resolver's model."""
 
+import io
 import re
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -166,6 +168,19 @@ class TestReAgeProvenance(TestCase):
         self.assertEqual((False, None), review_state_snapshot(REPO, 8153, self.read))
         self.assertIsNone(formal_pr_approval(REPO, 8153, self.read))
         self.assertEqual([], roster_candidates([candidate], inventory, self.read))
+
+    def test_withheld_review_diagnostic_never_pollutes_controller_stdout(self):
+        candidate = Candidate(kind="pr", number=8153, stage="factory:review")
+        inventory = [{
+            "number": 8153, "headRefName": self.current["head"]["ref"], "headRefOid": HEAD,
+        }]
+        self.old["state"] = "open"
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            roster = roster_candidates([candidate], inventory, self.read)
+        self.assertEqual([], roster)
+        self.assertEqual("", stdout.getvalue())
+        self.assertIn("review withheld", stderr.getvalue())
 
     def test_real_merge_authority_denies_known_predecessor_before_mechanical_gate(self):
         self.native(AUTHOR)

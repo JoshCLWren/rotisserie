@@ -10,6 +10,7 @@ using its complete commit history. Reads cannot grant approval.
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -305,7 +306,7 @@ def roster_candidates(
             authors = predecessor_models(fetch, candidate.number, pull)
         except (ValueError, RuntimeError, OSError) as exc:
             # Unverified lineage is not unknown model identity: don't offer the PR.
-            print(f"PR #{candidate.number}: review withheld; {exc}")
+            print(f"PR #{candidate.number}: review withheld; {exc}", file=sys.stderr)
             continue
         selected.append(replace(candidate, head_author_models=frozenset(
             {*candidate.head_author_models, *authors}
