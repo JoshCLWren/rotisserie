@@ -128,7 +128,7 @@ find_overlapping_factory_pr() {
 }
 
 adopt_persisted_work() {
-  local head saved_branch
+  local head saved_branch changed path status
   [[ -n "${CHECKPOINT_REF_FILE:-}" && -s "$CHECKPOINT_REF_FILE" ]] || return 0
   head="$(sed -n '1p' "$CHECKPOINT_REF_FILE")"
   saved_branch="$(sed -n '2p' "$CHECKPOINT_REF_FILE")"
@@ -140,6 +140,31 @@ adopt_persisted_work() {
   if git merge-base --is-ancestor "$head" HEAD; then
     :
   elif git merge-base --is-ancestor HEAD "$head"; then
+    # The checkpoint tree is seeded from current main, but the worker's
+    # worktree may still be based on an older checkout. A mixed reset alone
+    # would turn untouched main-side updates into apparent worker reversions.
+    # Refresh those paths first, retaining every actual local edit (including
+    # untracked files and edits made after the last checkpoint).
+    changed="$(mktemp)" || return 1
+    git diff --name-only --no-renames -z HEAD "$head" -- > "$changed" || {
+      rm -f "$changed"; return 1;
+    }
+    while IFS= read -r -d '' path; do
+      if git diff --quiet HEAD -- ":(literal)$path"; then
+        # An untracked file may be a new/late model edit or an ignored local
+        # artifact. Never overwrite it just because the checkpoint added it.
+        if [[ -e "$path" || -L "$path" ]] && ! git ls-files --error-unmatch -- ":(literal)$path" >/dev/null 2>&1; then
+          continue
+        fi
+        if ! git restore --source="$head" --staged --worktree -- ":(literal)$path" >&2; then
+          rm -f "$changed"; return 1
+        fi
+      else
+        status=$?
+        if (( status != 1 )); then rm -f "$changed"; return 1; fi
+      fi
+    done < "$changed"
+    rm -f "$changed"
     git reset --mixed "$head" >&2 || return 1
   else
     return 1
