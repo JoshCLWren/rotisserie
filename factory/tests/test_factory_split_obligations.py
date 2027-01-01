@@ -72,6 +72,15 @@ def test_partial_and_done_split_parents_cannot_receive_a_new_offer_or_claim(env)
     assert len(hub.created) == 3
 
 
+def test_completed_split_event_releases_parent_hold(env):
+    _, repo = env
+    hub = completed_children(repo)
+    result = sweep(repo, hub)[0]
+    assert result["status"].startswith("complete:")
+    annotated = identity.annotate(repo, [{"number": PARENT}])[0]
+    assert "_split_hold" not in annotated
+
+
 def test_post_merge_closing_keyword_cannot_bypass_split_parent_acceptance(env, monkeypatch):
     import factory_post_merge_closure as closure
 

@@ -28,7 +28,7 @@ def guard(number: int | None) -> tuple[str, dict[str, Any]]:
         " AND NOT EXISTS (SELECT 1 FROM factory_state_events done"
         " WHERE done.repo = plan.repo AND done.event_type = 'factory_split'"
         " AND done.origin = 'github-actions' AND done.detail ->> 'kind' = 'complete'"
-        " AND done.detail ->> 'issue' = :split_n))",
+        " AND CAST(done.detail ->> 'issue' AS TEXT) = :split_n))",
         {"split_id": f"split:plan:{number}", "split_n": str(number)},
     )
 
@@ -69,10 +69,10 @@ def annotate(repo: str, rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             for offset in range(0, len(numbers), 400):
                 marks, params = placeholders("n", numbers[offset : offset + 400])
                 done = core.store().read(
-                    "SELECT detail ->> 'issue' AS issue FROM factory_state_events"
+                    "SELECT CAST(detail ->> 'issue' AS TEXT) AS issue FROM factory_state_events"
                     " WHERE repo = :repo AND event_type = 'factory_split'"
                     " AND origin = 'github-actions' AND detail ->> 'kind' = 'complete'"
-                    f" AND detail ->> 'issue' IN ({marks})",
+                    f" AND CAST(detail ->> 'issue' AS TEXT) IN ({marks})",
                     {"repo": repo, **params},
                 )
                 found.difference_update(int(row["issue"]) for row in done if row["issue"])
