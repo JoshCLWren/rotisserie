@@ -20,6 +20,19 @@ main history.
 - **Manual merges** use the repository's squash settings. There is no route
   that silently falls back to GitHub's default commit message.
 
+## Pull request lifecycle
+
+On every normal dispatcher pass before the scheduling inventory is captured,
+`factory_empty_pr_reconcile.py reconcile` lists open pull requests and closes
+any pull request proven to have zero changed files against its base. The
+dispatcher revalidates the fresh pull request and its file list before closing,
+posts a clear comment that there is no diff to review or merge, and leaves the
+branch, worktree and commits untouched. Closing removes the pull request from
+review, merge and active assignment matching. A pull request that becomes empty
+after its base moves or after later commits leave no net change closes on the
+same cadence. Pull requests with any changed file stay open, issues are never
+touched, and already-closed pull requests are tolerated idempotently.
+
 ## Idle merge drain
 
 For request reduction under #950, `factory_drain_idle.py` reads one live,

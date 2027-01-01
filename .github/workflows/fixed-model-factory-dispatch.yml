@@ -598,6 +598,22 @@ jobs:
           fi
           python3 .github/scripts/factory_state_operations.py bootstrap --repo "$GITHUB_REPOSITORY"
 
+      # A PR with zero changed files has nothing to review or merge. Close it
+      # before capturing this pass's inventory so review, merge and assignment
+      # matching never see the closed PR. Runs on every normal tick, so a PR
+      # that becomes empty after its base moves or after net-zero commits
+      # closes too. No issue is touched and the branch is preserved.
+      - name: Close open pull requests with no diff
+        if: steps.api_budget.outputs.allow == 'true' && !(inputs.target || inputs.provider)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          python3 .github/scripts/factory_empty_pr_reconcile.py reconcile \
+            --repo "$GITHUB_REPOSITORY"
+
       - name: Capture scheduling inventory once
         if: steps.api_budget.outputs.allow == 'true'
         env:
