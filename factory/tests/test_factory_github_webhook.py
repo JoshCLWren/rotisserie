@@ -86,6 +86,10 @@ def test_old_rows_are_deleted(server: webhook.Server, monkeypatch: pytest.Monkey
     assert [row["delivery_id"] for row in rows(server)] == ["new"]
 
 
+def test_delivery_retention_is_one_day() -> None:
+    assert webhook.RETENTION_SECONDS == 86_400
+
+
 @pytest.mark.parametrize(
     ("payload", "status"),
     [

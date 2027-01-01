@@ -159,7 +159,7 @@ including quiet periods. If neither source can establish history, the roster
 defers once without ranking more workers or immediately starting a successor.
 Active conflicting markers remain a hard error, but tied edits to expired
 markers no longer stop assignment.
-The default window is one day. The maximum is seven days of webhook retention.
+The default window is one day. Webhook retention is one day.
 The receiver records the latest pruned comment receipt per repository in
 the `issue-comment-pruned` cursor in the same batch as deletion. After ID
 selection, dispatch stops if that receipt falls within the required window.

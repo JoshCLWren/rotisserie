@@ -10,10 +10,10 @@ repository using Rotisserie application database is separate and unaffected.
 
 ## Check recorded GitHub state
 
-The receiver keeps signed deliveries for seven days. A quiet issue can predate
+The receiver keeps signed deliveries for one day. A quiet issue can predate
 that window. After initial setup or downtime, run the following commands from
 `factory/` with the trusted store configuration and the receiver's repository
-name. Refresh within seven days so that changes remain available.
+name. Refresh within one day so that changes remain available.
 
 ```sh
 python .github/scripts/factory_github_catchup.py catch-up --repo OWNER/REPO

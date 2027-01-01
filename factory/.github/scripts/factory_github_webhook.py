@@ -26,7 +26,7 @@ from typing import Any, TypeGuard
 
 import factory_libsql as libsql
 
-RETENTION_SECONDS = 7 * 86400
+RETENTION_SECONDS = 24 * 3600
 MAX_BYTES = 25 * 1024 * 1024  # GitHub's own payload cap
 # Repeated in every payload and never needed to rebuild item state.
 DROPPED = ("repository", "organization", "enterprise", "installation")
