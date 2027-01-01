@@ -166,3 +166,204 @@ def test_only_unique_native_ready_closer_inherits_main_repair(monkeypatch, condi
     monkeypatch.setattr(owner.health, "main_sha", lambda _: BLOB if condition == "main-moved" else MAIN)
     assert owner.reconcile_ready_repair(REPO, MAIN, 21) == expected
     assert writes == ([{"labels": ["main-breakage"]}] if expected else [])
+
+
+GREEN_RUN = {
+    "id": 71, "workflow": "ci.yml", "status": "completed", "conclusion": "success"
+}
+GREEN = {"state": "green", "sha": MAIN, "runs": [GREEN_RUN]}
+
+
+def labels(*names: str) -> list[dict[str, str]]:
+    return [{"name": name} for name in names]
+
+
+def green_api():
+    writes: list[tuple[str, str, object]] = []
+    issues = [
+        {
+            "number": 21,
+            "state": "open",
+            "body": owner.MARK + f"\nMain commit: `{MAIN}`",
+            "user": {"login": "github-actions[bot]"},
+            "labels": labels("factory", "factory:unowned", "main-breakage"),
+        },
+        {
+            "number": 22,
+            "state": "open",
+            "body": "Competing main repair",
+            "labels": labels("factory", "factory:review", "main-breakage"),
+        },
+        {
+            "number": 90,
+            "state": "open",
+            "body": "A PR returned by the issue query",
+            "pull_request": {"url": "https://example.invalid"},
+            "labels": labels("main-breakage"),
+        },
+    ]
+    pulls = [
+        {
+            "number": 41,
+            "state": "open",
+            "body": "",
+            "labels": labels("factory", "factory:ready", "main-breakage"),
+            "head": {"ref": "factory/7-22-fix"},
+        },
+        {
+            "number": 42,
+            "state": "open",
+            "body": "Fixes #21",
+            "labels": labels("factory", "factory:local"),
+            "head": {"ref": "factory/8-21-repair"},
+        },
+        {
+            "number": 43,
+            "state": "open",
+            "body": "Closes #99",
+            "labels": labels("factory", "factory:review"),
+            "head": {"ref": "factory/9-99-other"},
+        },
+        {
+            "number": 44,
+            "state": "closed",
+            "body": "Closes #21",
+            "labels": labels("main-breakage"),
+            "head": {"ref": "factory/10-21-old"},
+        },
+    ]
+
+    def api(path: str, *, method: str = "GET", payload: object = None) -> object:
+        if method != "GET":
+            writes.append((path, method, payload))
+            return {}
+        if path == f"repos/{REPO}/commits/main":
+            return {"sha": MAIN}
+        if path == f"repos/{REPO}/issues?state=open&labels=main-breakage&per_page=100":
+            return issues
+        if path == f"repos/{REPO}/pulls?state=open&per_page=100":
+            return pulls
+        raise AssertionError(f"unexpected read {path}")
+
+    return api, writes
+
+
+def test_green_main_closes_canonical_competing_issues_and_prs(monkeypatch):
+    api, writes = green_api()
+    monkeypatch.setattr(owner.health, "_api", api)
+    result = owner.ensure(REPO, GREEN)
+    assert result == {
+        "sha": MAIN,
+        "closed_issues": [21, 22],
+        "closed_prs": [41, 42],
+    }
+    touched = {" ".join((path, str(payload))) for path, _, payload in writes}
+    assert not any("#43" in item or "/issues/43" in item for item in touched)
+    assert not any("/issues/99" in item for item in touched)
+    assert not any("/issues/44" in item or "/pulls/44" in item for item in touched)
+    assert not any("/git/refs" in path or "delete" in path.lower() for path, _, _ in writes)
+
+    comments = {
+        path: str(payload["body"])
+        for path, method, payload in writes
+        if method == "POST" and isinstance(payload, dict) and "body" in payload
+    }
+    assert owner.MARK in comments[f"repos/{REPO}/issues/21/comments"]
+    assert MAIN in comments[f"repos/{REPO}/issues/21/comments"]
+    assert f"https://github.com/{REPO}/actions/runs/71" in comments[f"repos/{REPO}/issues/21/comments"]
+    for number in (22, 41, 42):
+        body = comments[f"repos/{REPO}/issues/{number}/comments"]
+        assert "Main is green" in body and "superseded" in body
+
+    issue_patches = {
+        path: payload
+        for path, method, payload in writes
+        if method == "PATCH" and "/issues/" in path and isinstance(payload, dict)
+    }
+    canonical_labels = issue_patches[f"repos/{REPO}/issues/21"]["labels"]
+    assert "ralph-status:done" in canonical_labels
+    assert "factory:unowned" not in canonical_labels
+    assert "main-breakage" in canonical_labels and "factory" in canonical_labels
+    competing_labels = issue_patches[f"repos/{REPO}/issues/22"]["labels"]
+    assert "ralph-status:done" in competing_labels
+    assert "factory:review" not in competing_labels
+
+    pull_closes = {
+        path: payload
+        for path, method, payload in writes
+        if method == "PATCH" and "/pulls/" in path
+    }
+    assert set(pull_closes) == {f"repos/{REPO}/pulls/41", f"repos/{REPO}/pulls/42"}
+    assert all(payload == {"state": "closed"} for payload in pull_closes.values())
+    label_puts = {
+        path: payload["labels"]
+        for path, method, payload in writes
+        if method == "PUT" and isinstance(payload, dict)
+    }
+    assert "ralph-status:done" in label_puts[f"repos/{REPO}/issues/41/labels"]
+    assert "factory:ready" not in label_puts[f"repos/{REPO}/issues/41/labels"]
+    assert "factory:local" not in label_puts[f"repos/{REPO}/issues/42/labels"]
+
+
+@pytest.mark.parametrize("state", ["red", "pending", "unverified"])
+def test_non_green_main_never_closes_anything(monkeypatch, state):
+    api, writes = green_api()
+    monkeypatch.setattr(owner.health, "_api", api)
+    assert owner.close_superseded(REPO, {"state": state, "sha": MAIN, "runs": []}) == {}
+    assert writes == []
+
+
+def test_green_cleanup_is_idempotent_and_tolerates_already_closed_items(monkeypatch):
+    state = {
+        "issues": [
+            {
+                "number": 21,
+                "state": "open",
+                "body": owner.MARK,
+                "labels": labels("factory", "factory:unowned", "main-breakage"),
+            }
+        ],
+        "pulls": [
+            {
+                "number": 41,
+                "state": "open",
+                "body": "Closes #21",
+                "labels": labels("factory", "factory:ready"),
+                "head": {"ref": "factory/7-21-fix"},
+            }
+        ],
+    }
+    writes: list[tuple[str, str, object]] = []
+    closed_race = {"value": False}
+
+    def api(path: str, *, method: str = "GET", payload: object = None) -> object:
+        if method != "GET":
+            writes.append((path, method, payload))
+            if method == "PATCH" and path == f"repos/{REPO}/issues/21":
+                state["issues"][0]["state"] = "closed"
+            if method == "PATCH" and path == f"repos/{REPO}/pulls/41":
+                if closed_race["value"]:
+                    raise owner.health.GitHubError("Pull request is closed")
+                state["pulls"][0]["state"] = "closed"
+            return {}
+        if path == f"repos/{REPO}/commits/main":
+            return {"sha": MAIN}
+        if path == f"repos/{REPO}/issues?state=open&labels=main-breakage&per_page=100":
+            return list(state["issues"])
+        if path == f"repos/{REPO}/pulls?state=open&per_page=100":
+            return list(state["pulls"])
+        raise AssertionError(f"unexpected read {path}")
+
+    monkeypatch.setattr(owner.health, "_api", api)
+    first = owner.ensure(REPO, GREEN)
+    assert first["closed_issues"] == [21] and first["closed_prs"] == [41]
+    after_first = len(writes)
+    assert owner.ensure(REPO, GREEN) == {}
+    assert len(writes) == after_first
+
+    # A concurrent closure between the listing and close is tolerated too.
+    closed_race["value"] = True
+    state["issues"][0]["state"] = "open"
+    state["pulls"][0]["state"] = "open"
+    racing = owner.ensure(REPO, GREEN)
+    assert racing["closed_issues"] == [21] and racing["closed_prs"] == [41]

@@ -79,6 +79,31 @@ only a green preview is landed. When opening or updating a PR intended to
 repair red main, add `main-breakage` so it gets the direct fast lane and
 priority instead of preview validation.
 
+### Main-repair lifecycle
+
+On red main, `factory_main_repair_owner.py` keeps one canonical repair issue
+(`<!-- rotisserie:canonical-main-repair:v1 -->`) with the failing run links.
+When the exact current `main` SHA is verified green by product CI, the
+dispatcher and drain close that canonical issue with a comment linking the
+green run and SHA. They also close competing open `main-breakage` issues and
+open PRs labeled `main-breakage` or linked to the canonical issue, with a
+"main is green, superseded" comment. The close applies even when a worker
+claimed the item; branches, worktrees and claim history are left untouched.
+Closing strips active `factory:` and `ralph-status:` labels and records
+`ralph-status:done`. Red, pending and unverified main states close nothing,
+and repeated healthy runs are idempotent and tolerate already-closed items.
+
+### Production-deployment recovery
+
+`factory_deploy_recovery.py` opens one managed production repair incident after
+a failed deployment. When a later run proves the actual deployment and both
+required production smoke probes passed, it closes that incident and any
+competing open repair PRs linked to the incident or labeled `deploy-fix` for
+the failure window, with a comment linking the successful run. Claimed repair
+attempts are superseded too; their branches and claim history remain. Active
+labels are cleaned up to `ralph-status:done`. Failed or unverified deployment
+evidence never closes a repair.
+
 ### Bounded flake classification
 
 Before a red `main` stops the lanes, the serialized drain classifies the newest

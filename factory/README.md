@@ -78,6 +78,13 @@ the deployment job and to locate its two required successful smoke steps. Omit
 it to keep the original `Migrate Neon and deploy exact main SHA` job name.
 This setting does not select or dispatch a workflow.
 
+`factory_main_repair_owner.py` is staged beside `factory_main_health.py` in the
+trusted worker bundle, so verified green main can close canonical and competing
+main-breakage repairs. `factory_deploy_recovery.py` and its
+`factory_deploy_repair_prs.py` helper ship through the `.github/scripts/` overlay
+wildcard; proven production recovery closes the incident and competing
+deploy-fix PRs. Both paths preserve branches, worktrees and claim history.
+
 ## Comment markers
 
 The factory records state in HTML comment markers on issues and pull

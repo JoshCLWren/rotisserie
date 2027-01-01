@@ -12,6 +12,7 @@ from pathlib import Path
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from factory_adopter import MARKER_PREFIX, attempted_deploy_job
+from factory_deploy_repair_prs import close_competing_prs
 
 RED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 
@@ -288,11 +289,16 @@ def reconcile(repository: str) -> None:
                 "--limit",
                 "100",
                 "--json",
-                "number,body,labels",
+                "number,body,labels,createdAt,updatedAt",
             ]
         )
     )
-    incidents = [issue for issue in issues if MARKER in str(issue.get("body") or "")]
+    incidents = [
+        issue
+        for issue in issues
+        if MARKER in str(issue.get("body") or "")
+        and str(issue.get("state") or "open").lower() == "open"
+    ]
     if latest.get("conclusion") in RED_CONCLUSIONS:
         body = incident_body(latest, attempt_revision(latest, repository))
         if incidents:
@@ -338,24 +344,11 @@ def reconcile(repository: str) -> None:
                 ]
             )
     elif successful_smokes(latest):
+        # Proven recovery supersedes every repair attempt, even one a worker
+        # claimed. Labels are cleaned; branches and claim history stay intact.
+        close_competing_prs(repository, latest, incidents, gh_json)
         for issue in incidents:
             labels = {str(label.get("name")) for label in mappings(issue.get("labels", []))}
-            # Let a live worker finish its own issue; never erase its lease.
-            if any(
-                label.startswith("factory:")
-                and label
-                not in {
-                    "factory:unowned",
-                    "factory:building",
-                    "factory:review",
-                    "factory:ci",
-                    "factory:ready",
-                    "factory:blocked",
-                    "factory:changes-requested",
-                }
-                for label in labels
-            ):
-                continue
             done_labels = sorted(
                 {label for label in labels if not label.startswith(("factory:", "ralph-status:"))}
                 | {"ralph-status:done"}

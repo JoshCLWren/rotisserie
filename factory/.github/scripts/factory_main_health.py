@@ -460,13 +460,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = {"main": main_record, "dispatched": dispatched}
             if recovery:
                 out["recovery"] = recovery
-            if main_record["state"] == "red" and not args.target:
+            if main_record["state"] in {"red", "green"} and not args.target:
                 from factory_main_repair_owner import ensure
 
                 try:
                     out["repair_owner"] = ensure(args.repo, health)
                 except GitHubError as exc:
-                    # Failure to publish is never evidence that main is healthy.
+                    # Failure to publish or reconcile is never evidence that main is healthy.
                     out["repair_owner"] = {"state": "unavailable", "reason": str(exc)}
         elif args.command == "gate":
             labels = None if args.labels is None else [x for x in args.labels.split(",") if x]

@@ -166,6 +166,10 @@ class FakeMain:
         if path == "actions/runs/7/rerun-failed-jobs" and method == "POST":
             self.reruns.append(7)
             return ""
+        if path == "issues?state=open&labels=main-breakage&per_page=100":
+            return json.dumps([])
+        if path == "pulls?state=open&per_page=100":
+            return json.dumps([])
         raise AssertionError(f"unexpected gh call {args}")
 
 
@@ -250,6 +254,7 @@ def test_green_main_keeps_the_fast_path(
     out = json.loads(capsys.readouterr().out)
     assert out["main"]["state"] == "green"
     assert "recovery" not in out
+    assert out["repair_owner"] == {}
     assert fake.jobs_reads == 0
     assert fake.reruns == []
 

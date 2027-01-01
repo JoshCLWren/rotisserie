@@ -22,6 +22,7 @@ review .github/scripts/factory_issue_intake_guard.py
 review .github/scripts/factory_issue_references.py
 review .github/scripts/factory_main_health.py
 review .github/scripts/factory_main_health_policy.py
+review .github/scripts/factory_main_repair_owner.py
 review .github/scripts/factory_merge_authority.py
 review .github/scripts/factory_merge_guard.py
 review .github/scripts/factory_merge_linkage.py

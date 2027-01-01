@@ -2,17 +2,25 @@
 
 The published ticket is located via GitHub, not a PR's title, branch or labels.
 The serialized drain reserves publication in the existing idempotent event store;
-an ambiguous publication cannot create another repair on retry.
+an ambiguous publication cannot create another repair on retry. Once the exact
+main commit is verified green, the issue and any competing main-breakage
+attempts are closed as superseded.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 import factory_main_health as health
 
 MARK = "<!-- rotisserie:canonical-main-repair:v1 -->"
 SHA = re.compile(r"[0-9a-f]{40}")
+BRANCH_ISSUE = re.compile(r"^factory/\d+-(\d+)-")
+CLOSING_ISSUE = re.compile(
+    r"(?i)\b(?:fix(?:e[sd]|ing)?|close[sd]?|closing|resolve[sd]?|resolving)\s+#(\d+)\b"
+)
+DONE_LABEL = "ralph-status:done"
 
 
 def trusted_issue(repo: str) -> dict | None:
@@ -123,7 +131,185 @@ def reconcile_ready_repair(repo: str, main: str, issue: int) -> int | None:
     return number
 
 
+def _label_names(item: Mapping) -> set[str]:
+    names: set[str] = set()
+    for label in item.get("labels") or []:
+        name = label.get("name") if isinstance(label, Mapping) else label
+        if isinstance(name, str) and name:
+            names.add(name)
+    return names
+
+
+def _is_open(item: Mapping) -> bool:
+    return str(item.get("state") or "open").lower() == "open"
+
+
+def _closed_labels(names: set[str]) -> list[str]:
+    kept = {name for name in names if not name.startswith(("factory:", "ralph-status:"))}
+    return sorted(kept | {DONE_LABEL})
+
+
+def _linked_issue(pr: Mapping) -> int | None:
+    head = pr.get("head")
+    ref = head.get("ref") if isinstance(head, Mapping) else None
+    branch = str(ref or pr.get("headRefName") or "")
+    match = BRANCH_ISSUE.match(branch)
+    if match:
+        return int(match.group(1))
+    for text in (str(pr.get("body") or ""), str(pr.get("title") or "")):
+        match = CLOSING_ISSUE.search(text)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _open_main_repair_issues(repo: str) -> list[Mapping]:
+    rows = health._api(f"repos/{repo}/issues?state=open&labels=main-breakage&per_page=100")
+    if (
+        not isinstance(rows, list)
+        or len(rows) >= 100
+        or any(not isinstance(row, Mapping) for row in rows)
+    ):
+        raise health.GitHubError("cannot establish a complete main-breakage issue list")
+    return [
+        row
+        for row in rows
+        if not row.get("pull_request") and _is_open(row)
+    ]
+
+
+def _open_main_repair_pulls(repo: str) -> list[Mapping]:
+    rows = health._api(f"repos/{repo}/pulls?state=open&per_page=100")
+    if (
+        not isinstance(rows, list)
+        or len(rows) >= 100
+        or any(not isinstance(row, Mapping) for row in rows)
+    ):
+        raise health.GitHubError("cannot establish a complete open pull request list")
+    return [row for row in rows if _is_open(row)]
+
+
+def _green_runs(snapshot: Mapping) -> list[Mapping]:
+    runs = snapshot.get("runs")
+    if not isinstance(runs, list):
+        return []
+    return [
+        run
+        for run in runs
+        if isinstance(run, Mapping)
+        and type(run.get("id")) is int
+        and run.get("status") == "completed"
+        and str(run.get("conclusion") or "").lower() in {"success", "neutral", "skipped"}
+    ]
+
+
+def _green_comment(
+    repo: str, sha: str, runs: list[Mapping], *, canonical: bool
+) -> str:
+    links = "\n".join(
+        f"- https://github.com/{repo}/actions/runs/{run['id']} "
+        f"({run.get('workflow') or 'workflow'})"
+        for run in runs
+    )
+    heading = f"Main is green at `{sha}`. Product CI passed:\n{links}\n\n"
+    if canonical:
+        return (
+            f"{MARK}\n\n{heading}"
+            "This canonical main-repair issue is superseded and closed."
+        )
+    return f"{heading}Main is green, so this competing repair attempt is superseded and closed."
+
+
+def _close_issue(repo: str, issue: Mapping, comment: str) -> None:
+    number = int(issue["number"])
+    labels = _closed_labels(_label_names(issue))
+    health._api(
+        f"repos/{repo}/issues/{number}/comments",
+        method="POST",
+        payload={"body": comment},
+    )
+    try:
+        health._api(
+            f"repos/{repo}/issues/{number}",
+            method="PATCH",
+            payload={"state": "closed", "state_reason": "completed", "labels": labels},
+        )
+    except health.GitHubError as exc:
+        message = str(exc).lower()
+        if "already closed" not in message and "is closed" not in message:
+            raise
+
+
+def _close_pull(repo: str, pull: Mapping, comment: str) -> None:
+    number = int(pull["number"])
+    health._api(
+        f"repos/{repo}/issues/{number}/comments",
+        method="POST",
+        payload={"body": comment},
+    )
+    try:
+        health._api(
+            f"repos/{repo}/pulls/{number}",
+            method="PATCH",
+            payload={"state": "closed"},
+        )
+    except health.GitHubError as exc:
+        message = str(exc).lower()
+        if "already closed" not in message and "is closed" not in message:
+            raise
+    labels = _closed_labels(_label_names(pull))
+    health._api(
+        f"repos/{repo}/issues/{number}/labels",
+        method="PUT",
+        payload={"labels": labels},
+    )
+
+
+def close_superseded(repo: str, snapshot: Mapping) -> dict:
+    """Close repair issues and PRs only after exact-main green evidence."""
+    if snapshot.get("state") != "green":
+        return {}
+    sha = str(snapshot.get("sha") or "")
+    runs = _green_runs(snapshot)
+    if not SHA.fullmatch(sha) or not runs:
+        return {}
+    if health.main_sha(repo) != sha:
+        return {"state": "main moved"}
+    issues = _open_main_repair_issues(repo)
+    pulls = _open_main_repair_pulls(repo)
+    repair_issues = {
+        int(issue["number"])
+        for issue in issues
+        if type(issue.get("number")) is int
+    }
+    closed_issues: list[int] = []
+    for issue in issues:
+        if type(issue.get("number")) is not int:
+            continue
+        is_canonical = MARK in str(issue.get("body") or "")
+        _close_issue(repo, issue, _green_comment(repo, sha, runs, canonical=is_canonical))
+        closed_issues.append(int(issue["number"]))
+    closed_pulls: list[int] = []
+    for pull in pulls:
+        if type(pull.get("number")) is not int:
+            continue
+        if "main-breakage" not in _label_names(pull) and _linked_issue(pull) not in repair_issues:
+            continue
+        _close_pull(repo, pull, _green_comment(repo, sha, runs, canonical=False))
+        closed_pulls.append(int(pull["number"]))
+    result: dict = {}
+    if closed_issues:
+        result["closed_issues"] = closed_issues
+    if closed_pulls:
+        result["closed_prs"] = closed_pulls
+    if result:
+        result["sha"] = sha
+    return result
+
+
 def ensure(repo: str, snapshot: dict) -> dict:
+    if snapshot.get("state") == "green":
+        return close_superseded(repo, snapshot)
     if snapshot.get("state") != "red":
         return {}
     runs = failure_runs(repo, snapshot)
