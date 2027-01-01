@@ -380,3 +380,71 @@ def test_markdown_heading_around_report_line_is_tolerated():
     replaced = acceptance.replace_report_line("prose\n" + line + "\n", report)
     assert "\n" + acceptance.PREFIX in replaced
     assert "## " + acceptance.PREFIX not in replaced
+
+
+def test_explicit_post_merge_paragraph_does_not_block_approved_migration():
+    body = (
+        "## Pre-merge acceptance\n"
+        "- Fresh migration tests pass and guards preserve retained tables.\n"
+        "## Required post-merge production verification (not a pre-merge gate)\n"
+        "The pipeline must confirm retired tables are absent and retained tables remain.\n"
+    )
+    report = complete_report()
+    report["issue_digest"] = acceptance.digest(body)
+    report["items"] = [
+        report["items"][0],
+        {"id": "A2", "status": "deferred", "file": "", "evidence": "", "test": ""},
+    ]
+    assert errors(report, body=body) == []
+    assert "A2 [verify_after_merge]" in acceptance.mission(4010, HEAD, body)
+    assert [name for name, _ in acceptance.deferred(body)] == ["A2"]
+    report["items"][0]["status"] = "deferred"
+    assert "A1: missing PASS evidence" in errors(report, body=body)
+
+
+def test_post_deployment_nested_sections_and_pre_merge_siblings():
+    from factory_acceptance_criteria import pending_after_merge
+
+    body = (
+        "## Post-deployment verification\n"
+        "### Database\n"
+        "- [ ] Retired tables are absent.\n"
+        "### Pre-merge checks\n"
+        "- Production safety tests prove rollback works.\n"
+        "### Smoke checks\n"
+        "- [x] App starts.\n"
+        "## Acceptance\n"
+        "- Production code must protect all existing data.\n"
+    )
+    items = acceptance.criteria(body)
+    assert [item.verify_after_merge for item in items] == [True, False, True, False]
+    assert [name for name, _ in pending_after_merge(body)] == ["A1"]
+
+
+def test_heading_mentions_do_not_defer_production_safety_requirements():
+    body = (
+        "## Production migration requirements\n"
+        "- Preserve safety checks.\n"
+        "## Post-merge incident background\n"
+        "- Fix migration guard.\n"
+        "## Pre-merge checks\n"
+        "- Confirm production migration behavior using a fixture.\n"
+    )
+    assert not acceptance.deferred(body)
+
+
+def test_verification_checks_remain_requirements_under_explicit_phase():
+    from factory_acceptance_criteria import pending_after_merge
+
+    body = (
+        "## Post-deployment acceptance\n"
+        "### Verification checks\n"
+        "- [ ] Database smoke test passes.\n"
+        "### Background\n"
+        "- An earlier deployment failed.\n"
+        "### Pre-merge acceptance\n"
+        "#### Verification checks\n"
+        "- Fresh migration tests pass.\n"
+    )
+    assert [item.verify_after_merge for item in acceptance.criteria(body)] == [True, False]
+    assert [name for name, _ in pending_after_merge(body)] == ["A1"]
