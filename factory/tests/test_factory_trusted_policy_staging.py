@@ -233,6 +233,7 @@ def test_main_health_policy_sibling_is_staged_by_every_worker(tmp_path: Path) ->
         staged = _staged_paths(name)
         assert ".github/scripts/factory_main_health.py" in staged, name
         assert ".github/scripts/factory_main_health_policy.py" in staged, name
+        assert ".github/scripts/factory_main_repair_owner.py" in staged, name
 
     staged = tmp_path / "trusted"
     staged.mkdir()

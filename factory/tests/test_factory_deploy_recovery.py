@@ -103,6 +103,7 @@ def exercise_reconcile(
     monkeypatch: pytest.MonkeyPatch,
     run: dict[str, object],
     incidents: list[dict[str, object]],
+    pulls: list[dict[str, object]] | None = None,
 ) -> list[list[str]]:
     """Run reconciliation against captured GitHub operations."""
     calls: list[list[str]] = []
@@ -115,6 +116,8 @@ def exercise_reconcile(
             return {"workflow_runs": [run]}
         if arguments[:2] == ["issue", "list"]:
             return incidents
+        if arguments and arguments[0] == "api" and "pulls?state=open" in arguments[-1]:
+            return list(pulls or [])
         return {}
 
     monkeypatch.setattr(recovery, "gh_json", api)
@@ -197,10 +200,10 @@ def test_green_attempt_closes_only_managed_incidents(
     assert not any("issues/9" in arg for call in calls for arg in call)
 
 
-def test_recovered_incident_keeps_active_worker_lease(
+def test_recovered_incident_closes_even_claimed_repair(
     recovery: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A successful external deploy does not steal an active repair issue."""
+    """Verified recovery supersedes a claimed repair and keeps labels truthful."""
     run = failed_run()
     run["conclusion"] = "success"
     run["jobs"] = [
@@ -218,11 +221,14 @@ def test_recovered_incident_keeps_active_worker_lease(
             {
                 "number": 8,
                 "body": recovery.MARKER,
-                "labels": [{"name": "factory:local"}],
+                "labels": [{"name": "factory:local"}, {"name": "deploy-fix"}],
             }
         ],
     )
-    assert len(calls) == 2
+    closes = [call for call in calls if "issues/8" in " ".join(call) and "PATCH" in call]
+    assert len(closes) == 1
+    assert "labels[]=ralph-status:done" in closes[0]
+    assert not any("factory:local" in argument for argument in closes[0])
 
 
 @pytest.mark.parametrize("invalid", [None, "sha", "run_id", "run_attempt"])
