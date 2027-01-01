@@ -276,7 +276,7 @@ def mission(
             " work. Never mark in-scope work `remaining` to bypass verification."
         )
     else:
-        scope = " Do not approve when any requirement is missing or unverified."
+        scope = " Do not approve when any pre-merge requirement is missing or unverified."
     # Build every ID rather than demonstrating A1 alone: in the production
     # incident the model copied the old one-item example despite a longer rubric.
     # Placeholders are deliberately invalid, not synthetic acceptance evidence.
@@ -290,7 +290,8 @@ def mission(
         scope += (
             f" Criteria marked [{VERIFY_AFTER_MERGE}] ({later.strip()}) need a deployed"
             " environment: report them with status `deferred`. They do not block"
-            " approval and keep the issue open after merge."
+            " approval and keep the issue open after merge. Do not report the absence of"
+            " deferred deployment evidence as a blocking review finding."
         )
     template = (
         f'{PREFIX}{{"issue":{issue},"head":"{head}",'
@@ -317,7 +318,7 @@ def mission(
         " lint/build), name that check in `test` (for example `git diff --name-only`"
         " or `pnpm --dir frontend run lint`); never write N/A. Never copy placeholder"
         " data or invent test"
-        " results. If even one criterion is missing, unsafe or unsupported, finish"
+        " results. If even one pre-merge criterion is missing, unsafe or unsupported, finish"
         " with FACTORY_GATE_BLOCKED rather than READY.\n"
         f"{template}\n"
         + changed_files_block(changed_paths)

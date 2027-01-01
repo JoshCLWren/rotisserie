@@ -18,7 +18,9 @@ required. The criterion text starts with "Verify", "Re-verify", "Confirm",
 "Observe", "Record", "Smoke test" or "After deploy". It also names a deployed
 environment: "in a deployed ...", "in production", "on prod", "after deploy"
 or "post-deploy". Descriptive text such as "Verified on production" or a
-criterion about production code stays strict. A deferred criterion keeps its
+criterion about production code stays strict. Explicit post-merge or post-deploy
+verification section headings also defer their contents, including nested sections,
+unless a nested pre-merge heading explicitly overrides the phase. A deferred criterion keeps its
 number, never blocks approval, and post-merge closure keeps the issue open
 until its checkbox is checked.
 """
@@ -97,6 +99,17 @@ _DEPLOYED = re.compile(
     r"|\bafter\s+(?:merge\s+and\s+)?deploy(?:ment)?\b|\bpost-deploy(?:ment)?\b"
 )
 VERIFY_AFTER_MERGE = "verify_after_merge"
+# Recognize an explicit phase at the beginning of a heading, not incidental
+# mentions of production, deployment or a discussion about post-merge work.
+_POST_PHASE = re.compile(
+    r"(?i)^(?:required\s+)?(?:post[- ](?:merge|deploy(?:ment)?)|"
+    r"after\s+(?:merge|deploy(?:ment)?))\b"
+    r"(?=\s*$|\s*[:—-]|.*\b(?:verification|verify|acceptance|checks?|validation|evidence|requirements?)\b)"
+)
+_PRE_PHASE = re.compile(
+    r"(?i)^(?:required\s+)?(?:pre[- ](?:merge|deploy(?:ment)?)|"
+    r"before\s+(?:merge|deploy(?:ment)?))\b"
+)
 _CITATION_SPLIT = re.compile(r",(?!\d)\s*|;\s*|\s+and\s+")
 _LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$")
 _RANGE_ONLY = re.compile(r"^\d+(?:-\d+)?$")
@@ -144,11 +157,12 @@ def is_verify_after_merge(text: str) -> bool:
     return bool(_VERIFY_FIRST.match(text) and _DEPLOYED.search(text))
 
 
-def _entries(body: str) -> list[tuple[str, str]]:
-    """Return ``(heading, text)`` for each criterion; raise ValueError when there is none."""
+def _entries(body: str) -> list[tuple[str, str, bool]]:
+    """Return ``(heading, text, deferred)`` for each criterion; raise ValueError when there is none."""
     body = _DETAILS.sub("", body)
     section = "Issue"
-    entries: list[tuple[bool, str, str]] = []
+    entries: list[tuple[bool, str, str, bool]] = []
+    headings: list[tuple[int, str]] = []
     current: list[str] = []
 
     def flush() -> None:
@@ -161,7 +175,20 @@ def _entries(body: str) -> list[tuple[str, str]]:
             context = is_context_heading(section) or (
                 not is_criteria_heading(section) and _CONTEXT_LABEL.match(text) is not None
             )
-            entries.append((context, section, text))
+            phase = next(
+                (name for _, name in reversed(headings)
+                 if _POST_PHASE.match(name) or _PRE_PHASE.match(name)),
+                None,
+            )
+            # A verification checks subsection is a requirement, not report
+            # context, when a parent explicitly declares its phase.
+            if phase is not None and section.lower().startswith("verification checks"):
+                context = False
+            after_merge = (
+                bool(_POST_PHASE.match(phase)) if phase is not None
+                else is_verify_after_merge(text)
+            )
+            entries.append((context, section, text, after_merge))
             current.clear()
 
     for source in body.splitlines():
@@ -172,6 +199,10 @@ def _entries(body: str) -> list[tuple[str, str]]:
         if heading:
             flush()
             section = heading.group(1).strip()
+            level = len(source) - len(source.lstrip("#"))
+            while headings and headings[-1][0] >= level:
+                headings.pop()
+            headings.append((level, section))
             continue
         if not line:
             flush()
@@ -188,8 +219,8 @@ def _entries(body: str) -> list[tuple[str, str]]:
     flush()
     if not entries:
         raise ValueError("Issue has no reviewable criteria, clarification required")
-    kept = [(section, text) for context, section, text in entries if not context]
-    return kept or [(section, text) for _, section, text in entries]
+    kept = [(section, text, later) for context, section, text, later in entries if not context]
+    return kept or [(section, text, later) for _, section, text, later in entries]
 
 
 def requirements(body: str) -> list[str]:
@@ -204,14 +235,14 @@ def requirements(body: str) -> list[str]:
     Raises:
         ValueError: If the issue provides no reviewable requirement text.
     """
-    return [f"{section}: {text}" for section, text in _entries(body)]
+    return [f"{section}: {text}" for section, text, _ in _entries(body)]
 
 
 def criteria(body: str) -> list[Criterion]:
     """Number-aligned criteria with their verify-after-merge classification."""
     return [
-        Criterion(f"{section}: {text}", is_verify_after_merge(text))
-        for section, text in _entries(body)
+        Criterion(f"{section}: {text}", later)
+        for section, text, later in _entries(body)
     ]
 
 
