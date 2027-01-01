@@ -95,6 +95,16 @@ prefix comes from the name, an adopter keeps recognizing the markers it wrote
 before. `FACTORY_MARKER_PREFIX` overrides it, for example after a rename.
 `factory-visibility.cjs` and the shell workers follow the same rule.
 
+## Pull request reconciliation
+
+`factory_empty_pr_reconcile.py` ships through the `.github/scripts/` overlay
+wildcard and needs no worker staging entry because only the dispatcher runs it.
+Each normal dispatcher tick, before capturing the scheduling inventory, it
+closes open pull requests whose branch has zero changed files against its base
+with a clear no-diff comment. It preserves branches and worktrees, leaves
+non-empty pull requests and all issues untouched, and tolerates already-closed
+pull requests. The merge-delivery policy documents the lifecycle.
+
 ## Scope
 
 The runtime started as a copy of the first adopter's factory at `29fd7ce`, the
