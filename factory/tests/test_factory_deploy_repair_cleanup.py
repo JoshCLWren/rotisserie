@@ -113,6 +113,13 @@ def test_success_closes_competing_deploy_fix_prs_only_for_failure_window(
             "created_at": "2026-11-08T10:40:00Z",
             "labels": labels("factory"),
         },
+        {
+            "number": 56,
+            "state": "open",
+            "body": "Later deploy fix",
+            "created_at": "2026-11-08T11:05:00Z",
+            "labels": labels("factory", "factory:review", "deploy-fix"),
+        },
     ]
     calls: list[list[str]] = []
 
@@ -142,7 +149,8 @@ def test_success_closes_competing_deploy_fix_prs_only_for_failure_window(
         "repos/example/repo/pulls/55",
     }
     joined = "\n".join(" ".join(arguments) for arguments in calls)
-    assert "/pulls/52" not in joined and "/pulls/53" not in joined and "/pulls/54" not in joined
+    for untouched in (52, 53, 54, 56):
+        assert f"/pulls/{untouched}" not in joined
     assert "refs/heads" not in joined and "delete" not in joined.lower()
 
     comments = {
@@ -227,3 +235,107 @@ def test_failed_deploy_never_closes_repair_prs(
     recovery.reconcile("example/repo")
     assert not any("pulls?state=open" in " ".join(arguments) for arguments in calls)
     assert not any("/pulls/" in " ".join(arguments) for arguments in calls)
+
+
+def test_healthy_repo_with_no_incident_closes_no_deploy_fix_prs(
+    recovery: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty incident list never authorizes label-based PR closure."""
+    run = successful_run()
+    calls: list[list[str]] = []
+
+    def gh_json(arguments: list[str]) -> object:
+        calls.append(arguments)
+        if arguments and arguments[0] == "api" and "deploy-production.yml/runs" in arguments[-1]:
+            return {"workflow_runs": [run]}
+        if arguments[:2] == ["issue", "list"]:
+            return []
+        if arguments and arguments[0] == "api" and "pulls?state=open" in arguments[-1]:
+            return [
+                {
+                    "number": 57,
+                    "state": "open",
+                    "body": "Outstanding fix",
+                    "created_at": "2026-11-08T10:30:00Z",
+                    "labels": labels("factory", "factory:review", "deploy-fix"),
+                }
+            ]
+        return {}
+
+    monkeypatch.setattr(recovery, "gh_json", gh_json)
+    recovery.reconcile("example/repo")
+
+    assert not any("--method" in call for call in calls)
+    assert not any("/pulls/57" in " ".join(call) for call in calls)
+
+
+def test_label_based_deploy_fix_requires_created_inside_incident_window() -> None:
+    run = successful_run()
+    incidents = [{"number": 8, "createdAt": "2026-11-08T10:05:00Z"}]
+    pulls = [
+        {
+            "number": 51,
+            "state": "open",
+            "created_at": "2026-11-08T10:30:00Z",
+            "labels": labels("deploy-fix"),
+        },
+        {
+            "number": 52,
+            "state": "open",
+            "created_at": "2026-11-08T11:05:00Z",
+            "labels": labels("deploy-fix"),
+        },
+        {
+            "number": 53,
+            "state": "open",
+            "labels": labels("deploy-fix"),
+        },
+        {
+            "number": 54,
+            "state": "open",
+            "created_at": "2026-11-08T11:05:00Z",
+            "body": "Closes #8",
+            "labels": labels("factory"),
+        },
+    ]
+
+    selected = cleanup.competing_pulls(pulls, incidents, run)
+
+    assert [pull["number"] for pull in selected] == [51, 54]
+    assert cleanup.competing_pulls(pulls, [], run) == []
+
+
+def test_mentions_and_negations_do_not_link_deploy_repair_prs() -> None:
+    assert cleanup.linked_issue(
+        {"head": {"ref": "feature/mention"}, "body": "Does not fix #8"}
+    ) is None
+    assert cleanup.linked_issue(
+        {"head": {"ref": "feature/related"}, "body": "Related to #8."}
+    ) is None
+    assert cleanup.linked_issue(
+        {
+            "head": {"ref": "factory/7-8-partial"},
+            "body": "Part of #8",
+        }
+    ) is None
+    assert cleanup.linked_issue(
+        {"head": {"ref": "feature/title"}, "title": "Fixes #8", "body": ""}
+    ) is None
+    assert cleanup.linked_issue(
+        {"head": {"ref": "feature/explicit"}, "body": "Closes #8"}
+    ) == 8
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"not": "a list"},
+        [{"number": 1}, "not an object"],
+        [{"number": number} for number in range(100)],
+    ],
+)
+def test_open_repair_prs_fails_closed_on_malformed_or_truncated_listing(
+    payload: object,
+) -> None:
+    with pytest.raises(cleanup.GitHubError):
+        cleanup.open_repair_prs("example/repo", lambda arguments: payload)

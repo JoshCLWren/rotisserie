@@ -231,6 +231,20 @@ def green_api():
             "labels": labels("main-breakage"),
             "head": {"ref": "factory/10-21-old"},
         },
+        {
+            "number": 45,
+            "state": "open",
+            "body": "Does not fix #21",
+            "labels": labels("factory", "factory:review"),
+            "head": {"ref": "feature/mention"},
+        },
+        {
+            "number": 46,
+            "state": "open",
+            "body": "Part of #21",
+            "labels": labels("factory", "factory:review"),
+            "head": {"ref": "factory/11-21-partial"},
+        },
     ]
 
     def api(path: str, *, method: str = "GET", payload: object = None) -> object:
@@ -261,6 +275,8 @@ def test_green_main_closes_canonical_competing_issues_and_prs(monkeypatch):
     assert not any("#43" in item or "/issues/43" in item for item in touched)
     assert not any("/issues/99" in item for item in touched)
     assert not any("/issues/44" in item or "/pulls/44" in item for item in touched)
+    assert not any("/issues/45" in item or "/pulls/45" in item for item in touched)
+    assert not any("/issues/46" in item or "/pulls/46" in item for item in touched)
     assert not any("/git/refs" in path or "delete" in path.lower() for path, _, _ in writes)
 
     comments = {
@@ -367,3 +383,25 @@ def test_green_cleanup_is_idempotent_and_tolerates_already_closed_items(monkeypa
     state["pulls"][0]["state"] = "open"
     racing = owner.ensure(REPO, GREEN)
     assert racing["closed_issues"] == [21] and racing["closed_prs"] == [41]
+
+
+@pytest.mark.parametrize(
+    "pull,expected",
+    [
+        ({"head": {"ref": "feature/mention"}, "body": "Does not fix #21"}, None),
+        ({"head": {"ref": "feature/related"}, "body": "Related to #21."}, None),
+        (
+            {
+                "head": {"ref": "factory/7-21-partial"},
+                "body": "Part of #21",
+            },
+            None,
+        ),
+        ({"head": {"ref": "feature/title"}, "title": "Fixes #21", "body": ""}, None),
+        ({"head": {"ref": "feature/foreign"}, "body": "Closes org/other#21"}, None),
+        ({"head": {"ref": "feature/explicit"}, "body": "Fixes #21"}, 21),
+        ({"head": {"ref": "factory/7-21-fix"}, "body": ""}, 21),
+    ],
+)
+def test_main_repair_pr_links_ignore_negations_and_mere_mentions(pull, expected):
+    assert owner._linked_issue(pull) == expected

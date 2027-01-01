@@ -13,13 +13,10 @@ import re
 from collections.abc import Mapping
 
 import factory_main_health as health
+from factory_merge_linkage import linkage
 
 MARK = "<!-- rotisserie:canonical-main-repair:v1 -->"
 SHA = re.compile(r"[0-9a-f]{40}")
-BRANCH_ISSUE = re.compile(r"^factory/\d+-(\d+)-")
-CLOSING_ISSUE = re.compile(
-    r"(?i)\b(?:fix(?:e[sd]|ing)?|close[sd]?|closing|resolve[sd]?|resolving)\s+#(\d+)\b"
-)
 DONE_LABEL = "ralph-status:done"
 
 
@@ -153,14 +150,12 @@ def _linked_issue(pr: Mapping) -> int | None:
     head = pr.get("head")
     ref = head.get("ref") if isinstance(head, Mapping) else None
     branch = str(ref or pr.get("headRefName") or "")
-    match = BRANCH_ISSUE.match(branch)
-    if match:
-        return int(match.group(1))
-    for text in (str(pr.get("body") or ""), str(pr.get("title") or "")):
-        match = CLOSING_ISSUE.search(text)
-        if match:
-            return int(match.group(1))
-    return None
+    link = linkage(
+        branch,
+        str(pr.get("body") or ""),
+        str(pr.get("title") or ""),
+    )
+    return link.issue
 
 
 def _open_main_repair_issues(repo: str) -> list[Mapping]:

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-BRANCH_ISSUE = re.compile(r"^factory/\d+-(\d+)-")
-CLOSING_ISSUE = re.compile(
-    r"(?i)\b(?:fix(?:e[sd]|ing)?|close[sd]?|closing|resolve[sd]?|resolving)\s+#(\d+)\b"
-)
+from factory_merge_linkage import linkage
+
 DONE_LABEL = "ralph-status:done"
+PULL_SCAN_LIMIT = 100
+
+
+class GitHubError(RuntimeError):
+    """A GitHub listing could not establish a complete repair PR inventory."""
 
 
 def label_names(item: Mapping[str, Any]) -> set[str]:
@@ -40,14 +42,12 @@ def _head_ref(pr: Mapping[str, Any]) -> str:
 
 
 def linked_issue(pr: Mapping[str, Any]) -> int | None:
-    match = BRANCH_ISSUE.match(_head_ref(pr))
-    if match:
-        return int(match.group(1))
-    for text in (str(pr.get("body") or ""), str(pr.get("title") or "")):
-        match = CLOSING_ISSUE.search(text)
-        if match:
-            return int(match.group(1))
-    return None
+    link = linkage(
+        _head_ref(pr),
+        str(pr.get("body") or ""),
+        str(pr.get("title") or ""),
+    )
+    return link.issue
 
 
 def _time(value: object) -> datetime | None:
@@ -96,7 +96,7 @@ def competing_pulls(
         if "deploy-fix" not in label_names(pull):
             continue
         created = _time(pull.get("created_at") or pull.get("createdAt"))
-        if window is None or created is None or window[0] <= created <= window[1]:
+        if window is not None and created is not None and window[0] <= created <= window[1]:
             selected.append(pull)
     return selected
 
@@ -137,6 +137,23 @@ def _close_pull(
     return number
 
 
+def open_repair_prs(
+    repository: str,
+    gh_json: Callable[[list[str]], object],
+) -> list[Mapping[str, Any]]:
+    """Read open PRs only when the listing proves it was not truncated or malformed."""
+    payload = gh_json([
+        "api", f"repos/{repository}/pulls?state=open&per_page={PULL_SCAN_LIMIT}"
+    ])
+    if (
+        not isinstance(payload, list)
+        or len(payload) >= PULL_SCAN_LIMIT
+        or any(not isinstance(row, Mapping) for row in payload)
+    ):
+        raise GitHubError("cannot establish a complete open pull request list")
+    return list(payload)
+
+
 def close_competing_prs(
     repository: str,
     run: Mapping[str, Any],
@@ -144,12 +161,8 @@ def close_competing_prs(
     gh_json: Callable[[list[str]], object],
 ) -> list[int]:
     """Close open repair PRs linked to the incident or opened in the failure window."""
-    payload = gh_json([
-        "api", f"repos/{repository}/pulls?state=open&per_page=100"
-    ])
-    if not isinstance(payload, list) or any(not isinstance(row, Mapping) for row in payload):
-        return []
+    pulls = open_repair_prs(repository, gh_json)
     closed: list[int] = []
-    for pull in competing_pulls(payload, incidents, run):
+    for pull in competing_pulls(pulls, incidents, run):
         closed.append(_close_pull(repository, pull, run, gh_json))
     return closed
