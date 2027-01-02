@@ -62,6 +62,10 @@ def _clock(epoch: Any) -> str:
     return moment.strftime("%-I:%M %p")
 
 
+def _worker_name(agent: Any, worker: Any) -> str:
+    return str(agent) + (f"-{worker}" if str(worker).isdigit() else "")
+
+
 def command(words: str) -> str:
     """The push that tells the board something, from any clone of the repository."""
     branch = items.ask_branch()
@@ -137,7 +141,7 @@ def page(repo: str) -> str:
         {"repo": repo},
     )
     recent = db.read(
-        "SELECT agent, number, action, result, note, at FROM factory_board_outcome"
+        "SELECT agent, worker, number, action, result, note, at FROM factory_board_outcome"
         " WHERE repo = :repo ORDER BY at DESC LIMIT 20",
         {"repo": repo},
     )
@@ -176,7 +180,7 @@ def page(repo: str) -> str:
             waiting.append(row)
     working = [
         (
-            text(str(row["agent"]) + (f"-{row['worker']}" if str(row["worker"]).isdigit() else "")),
+            text(_worker_name(row["agent"], row["worker"])),
             text(board.TITLES.get(str(row["action"]), str(row["action"]))),
             link(str(row["target"]).split(":")[1], str(row["target"]).replace(":", " ")),
             _clock(row["expires_at"]),
@@ -186,7 +190,7 @@ def page(repo: str) -> str:
     finished = [
         (
             _clock(row["at"]),
-            text(str(row["agent"])),
+            text(_worker_name(row["agent"], row["worker"])),
             text(str(row["result"])),
             link(row["number"], board.TITLES[str(row["action"])]),
             text(str(row["note"])),

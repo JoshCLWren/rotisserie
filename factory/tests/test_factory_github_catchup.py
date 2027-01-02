@@ -1,6 +1,7 @@
 """A gap is re-requested once, and recorded state is compared with GitHub."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -139,6 +140,37 @@ def test_interrupted_scan_resumes_same_page_after_save_failure(tmp_path: Path) -
         "repos/o/r/hooks/9/deliveries/10/attempts",
         "repos/o/r/hooks/9/deliveries/20/attempts",
     ]
+
+
+def test_pruned_delivery_is_dropped_and_later_ones_still_replayed(tmp_path: Path) -> None:
+    store = libsql.FileStore(tmp_path / "store.sqlite")
+    libsql.ensure_schema(store)
+    page = included_page(
+        [
+            {"id": 10, "guid": "gone", "status_code": 502},
+            {"id": 20, "guid": "new", "status_code": 502},
+        ]
+    )
+    posted: list[str] = []
+
+    def api(args: list[str]) -> str:
+        if args[0] == "--include":
+            return page
+        posted.append(args[-1])
+        if "/10/" in args[-1]:
+            raise subprocess.CalledProcessError(
+                1, ["gh", "api"], stderr="gh: Not Found (HTTP 404)"
+            )
+        return ""
+
+    assert catchup.catch_up("o/r", 9, api, store=store, max_replays=1) == 1
+    assert posted == [
+        "repos/o/r/hooks/9/deliveries/10/attempts",
+        "repos/o/r/hooks/9/deliveries/20/attempts",
+    ]
+    saved = catchup._load_cursor(store, "o/r", "github-hook-catchup:9")
+    assert saved["pending"] == []
+    assert saved["replayed"] == {"gone": 10, "new": 20}
 
 
 def test_locally_delivered_guid_is_not_requested_again(tmp_path: Path) -> None:
