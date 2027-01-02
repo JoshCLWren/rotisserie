@@ -105,6 +105,15 @@ def test_a_finished_worker_is_told_to_ask_again(board: Board) -> None:
     assert "has ended" not in board.get("/dot-2")[1], "another worker's job says nothing here"
 
 
+def test_finished_list_names_the_worker_with_its_number(board: Board) -> None:
+    board.issue(5, "factory")
+    board.ask("duet-2")
+    board.push("stuck duet-2: no access")
+    text = board.get("/")[1]
+    assert "<td>duet-2</td>" in text
+    assert "<td>duet</td>" not in text
+
+
 def test_a_worker_who_finds_nothing_is_told_to_stop(board: Board) -> None:
     board.issue(5, "factory")
     board.ask("dot-1")

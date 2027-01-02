@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 import factory_board_receipt as receipts
@@ -254,6 +255,48 @@ def _apply(repo: str, row: Mapping[str, Any]) -> list[Statement]:
     return statements
 
 
+def reconcile(repo: str) -> None:
+    """Drop board items closed before the last complete catch-up scan.
+
+    Webhooks are the fast path. A missed closure delivery used to leave a merged
+    pull request or closed issue on the board forever. The catch-up snapshot lists
+    everything open when its scan started; older items absent from that list are
+    closed. Items updated at or after the scan started stay, since the list may
+    not have included a change made while it was paginating.
+    """
+    rows = core.store().read(
+        "SELECT started_ns, inventory FROM factory_github_snapshot WHERE repo = :repo",
+        {"repo": repo},
+    )
+    if not rows:
+        return
+    snapshot = json.loads(str(rows[0]["inventory"]))
+    items = snapshot.get("items", snapshot)
+    started = int(rows[0]["started_ns"] or 0) // 1_000_000_000
+    if started <= 0:
+        return
+    cutoff = datetime.fromtimestamp(started, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    gone = {
+        "repo": repo,
+        "open": json.dumps(sorted({int(number) for number in items})),
+        "cutoff": cutoff,
+    }
+    core.store().batch(
+        [
+            (
+                "DELETE FROM factory_board_item WHERE repo = :repo AND updated_at < :cutoff"
+                " AND number NOT IN (SELECT value FROM json_each(:open))",
+                gone,
+            ),
+            (
+                "DELETE FROM factory_board_label WHERE repo = :repo AND number NOT IN"
+                " (SELECT number FROM factory_board_item WHERE repo = :repo)",
+                {"repo": repo},
+            ),
+        ]
+    )
+
+
 def refresh(repo: str) -> int:
     """Apply every stored delivery the board has not seen; returns how many."""
     db = core.store()
@@ -273,6 +316,7 @@ def refresh(repo: str) -> int:
             applied += len(rows)
             after = int(rows[-1]["id"]) if len(rows) == PAGE else last
             cursors.advance(repo, CURSOR, after, {})
+    reconcile(repo)
     return applied
 
 

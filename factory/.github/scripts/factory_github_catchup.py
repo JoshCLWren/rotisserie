@@ -29,6 +29,7 @@ REPLAYED_LIMIT = 20_000  # keep dedupe evidence bounded
 CURSOR_NAME = "github-hook-catchup"
 _LINK_NEXT = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 _LINK_HEADER = re.compile(r"^link:\s*(.+)$", re.I | re.M)
+_GONE = re.compile(r"HTTP (?:404|410)\b|Not Found", re.I)
 
 
 class Delivery(TypedDict):
@@ -49,6 +50,11 @@ def gh(args: list[str]) -> str:
     return subprocess.run(
         ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120
     ).stdout
+
+
+def _gone(error: subprocess.CalledProcessError) -> bool:
+    detail = f"{error.stderr or ''}\n{error.stdout or ''}"
+    return bool(_GONE.search(detail))
 
 
 def missed(deliveries: Iterable[Delivery]) -> list[int]:
@@ -248,7 +254,18 @@ def catch_up(
     sent = 0
     while pending and sent < max_replays:
         number, guid = int(pending[0][0]), str(pending[0][1])
-        api(["--method", "POST", f"{base}/{number}/attempts"])
+        try:
+            api(["--method", "POST", f"{base}/{number}/attempts"])
+        except subprocess.CalledProcessError as error:
+            if not _gone(error):
+                raise
+            # GitHub pruned the failed delivery before it could be replayed.
+            # Remember it so one forgotten attempt cannot block the queue forever.
+            pending.pop(0)
+            state["replayed"][guid] = number
+            if store is not None:
+                _save_cursor(store, repo, name, state)
+            continue
         pending.pop(0)
         state["replayed"][guid] = number
         if store is not None:

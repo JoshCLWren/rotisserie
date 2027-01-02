@@ -178,3 +178,44 @@ def test_a_load_drops_items_that_closed_unseen(board: Board) -> None:
     assert numbers == [6, 7], "5 closed unseen; 6 changed after the list was made"
     board.items.load(board.repo, [])
     assert board.jobs.jobs(board.repo) == [], "an empty list means that nothing is open"
+
+
+def test_a_catchup_snapshot_drops_items_closed_before_its_scan(board: Board) -> None:
+    import json
+    import time
+
+    board.issue(5, "factory", updated_at="2026-12-01T00:00:00Z")
+    board.issue(6, "factory", updated_at="2026-12-03T00:00:00Z")
+    board.issue(7, "factory", updated_at="2099-01-01T00:00:00Z")
+    board.items.refresh(board.repo)
+    started = int(time.time())
+    inventory = {
+        "finished": started,
+        "items": {"6": {"state": "open", "labels": ["factory"]}},
+        "updates": {"6": "2026-12-03T00:00:00Z"},
+        "prior": [],
+    }
+    board.db.batch(
+        [
+            (
+                "INSERT INTO factory_github_snapshot (repo, started_ns, inventory)"
+                " VALUES (:repo, :ns, :items)",
+                {
+                    "repo": board.repo,
+                    "ns": started * 1_000_000_000,
+                    "items": json.dumps(inventory),
+                },
+            )
+        ]
+    )
+    board.items.refresh(board.repo)
+    rows = board.db.read(
+        "SELECT number FROM factory_board_item WHERE repo = :repo ORDER BY number",
+        {"repo": board.repo},
+    )
+    assert [int(row["number"]) for row in rows] == [6, 7]
+    labels = board.db.read(
+        "SELECT number FROM factory_board_label WHERE repo = :repo AND number = 5",
+        {"repo": board.repo},
+    )
+    assert labels == []
